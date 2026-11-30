@@ -9,8 +9,6 @@
  */
 import type { GenomeBuild } from '../../standalone/ensembl';
 import { parOf } from './cghMosaic';
-import { detect, SEG_DEFAULTS, type ProbeEvent } from './cghSegment';
-import type { CghProbeChrom } from './cghProbes';
 
 /** a sample's depth per bin: bytes per bp (any unit: only ratios are used) */
 export interface DepthBins { bin: number; chroms: { chrom: string; v: Float64Array }[] }
@@ -55,15 +53,24 @@ export interface ScanOpts {
   bands?: Map<string, Band[]>;
   /** the chromosomes kept in the output (all of the sample's when absent); the normalisation uses all of them */
   only?: string[];
+  /** stretches where depth misleads (segmental duplications, blacklist), per chromosome: a bin half covered or more is left out */
+  difficult?: Map<string, { start: number; end: number }[]>;
 }
 export interface ScanRow { chrom: string; start: number; end: number; depth: number; lr: number }
 export interface ScanResult {
   rows: ScanRow[];
-  /** bins in the output, and those left out (masked, no reads, no reference) */
-  n: number; masked: number;
+  /** bins in the output, and those left out (masked, no reads, no reference); of them, those left out as difficult */
+  n: number; masked: number; difficult: number;
   /** robust spread of the log ratios of consecutive bins (the noise per bin, as the array's DLRS) */
   noise: number;
 }
+
+/**
+ * Detection settings of a scan, stricter than an array's (3 probes, |log2| 0.25): bins are not independent probes
+ * (GC and mappability waves span several), so 5 bins; and a log ratio of 0.3 with a reference sample, 0.4 without
+ * (its own median keeps the waves): a one-copy loss (−1) or gain (+0.58) passes, a mosaic under ~40 % does not.
+ */
+export const scanOpts = (withRef: boolean) => ({ minProbes: 5, minLr: withRef ? 0.3 : 0.4 });
 
 /** the floor of a log ratio: a bin with no read inside a covered stretch (a homozygous deletion) */
 export const LR_FLOOR = -4;
@@ -87,6 +94,17 @@ export function depthProfile(d: DepthBins, o: ScanOpts): ScanResult {
     }
     return m;
   };
+  // the share of each bin covered by difficult stretches (merged, then swept bin by bin)
+  const hard = new Map<string, Float32Array>();
+  for (const c of d.chroms) {
+    const iv = (o.difficult?.get(c.chrom) ?? []).slice().sort((a, b) => a.start - b.start), f = new Float32Array(c.v.length);
+    let cs = -1, ce = -1;
+    const add = (s: number, e: number) => { for (let b = Math.floor(s / B); b * B < e && b < f.length; b++) f[b] += (Math.min(e, (b + 1) * B) - Math.max(s, b * B)) / B; };
+    for (const x of iv) { if (x.start > ce) { if (ce > cs) add(cs, ce); cs = x.start; ce = x.end; } else ce = Math.max(ce, x.end); }
+    if (ce > cs) add(cs, ce);
+    hard.set(c.chrom, f);
+  }
+  let difficult = 0;
   const own = diploid(d, o.sex);
   const sameBin = (o.refs ?? []).filter(r => r.d.bin === B);
   // chrY against male references only (a female's chrY is reads of X-transposed and repeated stretches, not a copy); none: the sample's own median
@@ -98,7 +116,9 @@ export function depthProfile(d: DepthBins, o: ScanOpts): ScanResult {
     for (let b = 0; b < v.length; b++) {
       const s = b * B, e = s + B;
       let lr = NaN;
-      if (!(c.chrom === 'chrY' && o.sex === 'female') && !masks(c.chrom, s, e)) {
+      const isHard = (hard.get(c.chrom)?.[b] ?? 0) >= 0.5;
+      if (isHard && keep) difficult++;
+      if (!(c.chrom === 'chrY' && o.sex === 'female') && !masks(c.chrom, s, e) && !isHard) {
         if (rs.length) {
           const r = median(rs.map(m => m.get(c.chrom)?.[b] ?? NaN).filter(Number.isFinite));
           // a bin the reference has (almost) no read in: a gap or a stretch no read maps to, nothing to compare with
@@ -115,7 +135,7 @@ export function depthProfile(d: DepthBins, o: ScanOpts): ScanResult {
   const rows = raw.map(r => ({ ...r, lr: Number.isFinite(r.lr) ? Math.max(LR_FLOOR, r.lr - shift) : NaN }));
   const diffs: number[] = [];
   for (let i = 1; i < rows.length; i++) if (rows[i].chrom === rows[i - 1].chrom && Number.isFinite(rows[i].lr) && Number.isFinite(rows[i - 1].lr)) diffs.push(Math.abs(rows[i].lr - rows[i - 1].lr));
-  return { rows, n: rows.length, masked, noise: (median(diffs) * 1.4826) / Math.SQRT2 };
+  return { rows, n: rows.length, masked, difficult, noise: (median(diffs) * 1.4826) / Math.SQRT2 };
 }
 
 /**
@@ -131,31 +151,9 @@ export function scanTable(r: ScanResult, head: { sample: string; build: GenomeBu
 // ---- calls, and their check with the reads ----
 
 
-export interface ScanCall extends ProbeEvent { copies: number; hemi: boolean }
-
 /** a male's X / Y outside the PARs: one copy is normal */
 export const isHemi = (chrom: string, pos: number, sex: ScanSex, build: GenomeBuild) =>
   sex === 'male' && (chrom === 'chrX' || chrom === 'chrY') && !(parOf(build)[chrom] ?? []).some(([a, b]) => pos >= a && pos <= b);
-
-/** the copies a mean log ratio stands for: n with log2(n / normal) nearest (x0 below −1.5, as on the array-CGH page) */
-export function copiesOfLr(lr: number, hemi: boolean): number {
-  const base = hemi ? 1 : 2;
-  if (lr < -1.5) return 0;
-  const n = Math.round(base * 2 ** lr);
-  return lr < 0 ? Math.min(base - 1, Math.max(hemi ? 0 : 1, n)) : Math.max(base + 1, n);
-}
-
-/** the bins as probes, segmented and called by the array-CGH page's CBS (cghSegment.ts), with their copies */
-export function scanCalls(r: ScanResult, build: GenomeBuild, sex: ScanSex): { calls: ScanCall[]; segs: Map<string, { start: number; end: number; mean: number }[]>; sigma: number } {
-  const byChrom = new Map<string, CghProbeChrom>();
-  for (const c of [...new Set(r.rows.map(x => x.chrom))]) {
-    const rs = r.rows.filter(x => x.chrom === c);
-    byChrom.set(c, { start: Uint32Array.from(rs, x => x.start + 1), end: Uint32Array.from(rs, x => x.end), lr: Float32Array.from(rs, x => x.lr), name: rs.map(() => '') });
-  }
-  const pc = detect({ sample: '', build, n: r.rows.length, byChrom, dlrs: null }, SEG_DEFAULTS, sex === 'male');
-  const calls = pc.events.map(e => { const hemi = isHemi(e.chrom, (e.start + e.end) / 2, sex, build); return { ...e, hemi, copies: copiesOfLr(e.mean, hemi) }; });
-  return { calls, segs: new Map([...pc.segs].map(([c, s]) => [c, s.map(x => ({ start: x.start, end: x.end, mean: x.mean }))])), sigma: pc.sigma };
-}
 
 /** windows read per call: inside it, and on each side of it */
 export const CHECK_IN = 8, CHECK_FLANK = 4, CHECK_BP = 2000, CHECK_MAPQ = 20;

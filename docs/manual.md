@@ -402,21 +402,34 @@ not carried over (Cancel to export them first).
 
 **CNV screen** (button of the viewer's toolbar, beside *Basket*, GRCh38 / GRCh37). The read depth of a BAM or CRAM
 sample along the chromosome of the view, or along chr1–22, X and Y, made into an array: one "probe" per bin, its log
-ratio log2 of the sample's depth over the expected depth, segmented and called by the array-CGH page's CBS. The plot
-opens in the viewer, above the tracks: dots per bin (black within ±0.2, red above, green below), the segments, the
-calls as bars (loss red, gain blue), the cytobands of a chromosome, and the viewer's window in teal. A click on a call
-(bar or row of the table under the plot) opens it in the viewer; on the genome, a click on a chromosome opens it in the
-plot, and on a chromosome a click opens that place in the viewer. *Array-CGH page ›* sends the same bins there as a
-probes-only patient `<sample> · depth` (above): ISCN, ClinGen, DGV, classification, export.
+ratio log2 of the sample's depth over the expected depth. The scan is a probes-only patient of the Array-CGH page,
+`<sample> · depth` (above), and its array-CGH view opens in the viewer, above the tracks: the whole-genome and
+chromosome probe plots (a scan of one chromosome opens on it), the patient's tab, the calls' table with their band,
+copies, ISCN, genes, dosage, DGV, PanelApp, priority and classification, the call's detail under its row. A click on a
+call (its bar or its row) opens it in the viewer instead of the SV browser's window. *Array-CGH page ›* opens the page
+itself (export, CNV groups, the lab's benign list); a scan run again replaces the patient.
+- **Specificity.** Two things keep the false calls of read depth away, both measured on GIAB HG002 (60×, whole genome):
+  - *Leave out segmental duplications and the ENCODE blacklist* (on by default): a bin half covered or more by the
+    UCSC `genomicSuperDups` track (1 kb or more at 90 % identity, Bailey JA et al., *Science* 2002) or `encBlacklist`
+    (Amemiya HM et al., *Sci Rep* 2019) is left out; reads map there ambiguously and the depth follows the paralogues'
+    copies. About 3,400 of 31,000 bins.
+  - *Calls* need 5 bins (not 3 probes) and a mean |log2| of 0.3 against a reference sample, 0.4 against the sample's
+    own median (an array's 0.25): bins are not independent probes, the waves of GC and mappability span several. A
+    one-copy loss (−1) or gain (+0.58) passes; a mosaic under about 40 % does not.
+  - HG002: 76 calls before (own median, array settings), 39 with the call settings, 2 with the mask; against HG001,
+    26, 13, then 1 (IGL, 22q11.22, the cell lines' own rearrangement).
+  - Recurrent CNVs between duplications stay seen, as their unique sequence is kept: the 22q11.2 (LCR22A–D), 7q11.23,
+    15q13.3 deletions and the 16p11.2 (BP4–BP5) and 17p12 duplications planted in HG002's depth were all called, with
+    and without the mask, against its own median or HG001; the mask trims their ends to the unique sequence.
 - **Check with reads (MAPQ ≥ 20).** The index counts every read, multi-mapping ones too, and knows no mapping quality.
   The check reads each call's own reads: 8 windows of 2 kb inside it and 4 on each side (in a flank half as long as the
-  call, 100 kb to 2 Mb, out of masked bands), counting the reads of MAPQ 20 or more; with a reference sample, the same
-  windows in it, so that the ratio inside / flanks is compared with the reference's (the flanks of a duplicated stretch
-  differ from it in mappability and GC content). *confirmed*: the ratio goes the call's way by half a copy or more
-  (log2 −0.42 for a loss, +0.32 for a gain; a male's X: −1 / +0.58); *not confirmed*; *low mappability*: under half of
-  the reads inside map uniquely. *confirmed only* hides the rest. Cost: a few windows per call, but a BAI reads its
-  16 kb tile at least, about 15 MB per call and sample at 60× (2 min for 26 calls of a 60× BAM from a URL; seconds from
-  disk). It tells whether the difference is in the reads, not whether it is pathogenic or polymorphic.
+  call, 100 kb to 2 Mb, out of masked stretches), counting the reads of MAPQ 20 or more; with a reference sample, the same
+  windows in it, so that the ratio inside / flanks is compared with the reference's. The verdict goes in the call's
+  note (a note of yours is kept; exported with the calls): *confirmed* when the ratio goes the call's way by half a copy
+  or more (log2 −0.42 for a loss, +0.32 for a gain; a male's X: −1 / +0.58), *not confirmed*, or *low mappability*
+  (under half of the reads inside map uniquely). Cost: a BAI reads its 16 kb tile at least, about 15 MB per call and
+  sample at 60× (11 s for a call of a 60× and a 300× BAM from a URL). It tells whether the difference is in the reads,
+  not whether it is pathogenic or polymorphic.
 - **From the index alone**, no read decoded, the method of indexcov (Pedersen BS et al., *GigaScience* 2017;6:1-6): a
   BAI's linear index gives the file offset of the first read of each 16 kb window, so the compressed bytes of each
   window's reads; a CRAI lists the slices, which hold a fixed number of reads (10,000 by default), so the slices per bp
@@ -435,8 +448,8 @@ probes-only patient `<sample> · depth` (above): ISCN, ClinGen, DGV, classificat
 - **Left out**: the bands `acen`, `gvar` and `stalk` of the UCSC cytobands (centromeres, heterochromatin, acrocentric
   arms), the PARs, bins without reads (without a reference: a gap cannot be told from a homozygous deletion), bins
   where the reference has none. A bin without reads inside a covered stretch, against a reference, is taken as −4.
-- **Limits**: an estimate. One-copy changes over 3 bins or more are seen (about 50 kb on one chromosome, 300 kb over the
-  genome); duplicated, pericentromeric and subtelomeric stretches move with mapping and need a reference sample;
+- **Limits**: an estimate. One-copy changes over 5 bins or more are seen (about 80 kb on one chromosome, 500 kb over the
+  genome); a CNV lying within a segmental duplication is left out with the mask (keep them to see it);
   lymphoblastoid lines show their immunoglobulin and T-cell receptor loci (2p11.2, 14q11.2, 14q32.33, 22q11.22). An
   RNA-seq sample's depth is expression, not copy number. Calls to confirm by the reads in the viewer, or another method.
 

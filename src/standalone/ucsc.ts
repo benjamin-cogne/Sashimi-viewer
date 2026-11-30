@@ -553,6 +553,20 @@ export async function getCytobands(build: GenomeBuild, chrom: string, length: nu
     .filter(b => b.name && Number.isFinite(b.start) && b.end > b.start).sort((a, b) => a.start - b.start);
 }
 
+/**
+ * The stretches where read depth says little of the copies, over a chromosome (0-based half-open, sorted): the
+ * segmental duplications (genomicSuperDups: 1 kb or more at 90 % identity or more, Bailey JA et al., Science 2002) and
+ * the ENCODE blacklist (encBlacklist: Amemiya HM et al., Sci Rep 2019; the DAC "excludable" regions on GRCh37).
+ */
+export async function getDifficultRegions(build: GenomeBuild, chrom: string, length: number): Promise<{ segdup: { start: number; end: number }[]; blacklist: { start: number; end: number }[] }> {
+  const iv = (items: any[]) => items.map(it => ({ start: Number(it.chromStart), end: Number(it.chromEnd) })).filter(x => Number.isFinite(x.start) && x.end > x.start).sort((a, b) => a.start - b.start);
+  const [sd, bl] = await Promise.all([
+    trackWindow(build, 'genomicSuperDups', chrom, 0, length),
+    trackWindow(build, 'encBlacklist', chrom, 0, length).catch(() => trackWindow(build, 'wgEncodeDacMapabilityConsensusExcludable', chrom, 0, length)).catch(() => []),
+  ]);
+  return { segdup: iv(sd), blacklist: iv(bl) };
+}
+
 /** The DGV Gold Standard CNV regions (track dgvGold) overlapping a 0-based half-open window, as the API gives them. */
 export async function getDgvGold(build: GenomeBuild, chrom: string, start: number, end: number): Promise<Record<string, unknown>[]> {
   return trackWindow(build, 'dgvGold', chrom, start, end);

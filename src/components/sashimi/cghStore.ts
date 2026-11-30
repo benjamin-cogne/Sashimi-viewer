@@ -195,7 +195,11 @@ const bump = (k: string) => probeGen.set(k, (probeGen.get(k) ?? 0) + 1);
 // a reading in flight is forgotten too: a later `probesAsync` reads the new bytes instead of waiting for the old ones
 const dropProbes = (keys: string[]) => { for (const k of keys) { probeBytes.delete(k); probeSpec.delete(k); probeRead.delete(k); probeParsing.delete(k); bump(k); } callsQueue = callsQueue.filter(k => !keys.includes(k)); };
 /** what a patient's probe calls depend on: the settings and the sex (chrY read for a male only) */
-const callsKey = (k: string) => `${state.sex[k] ?? ''}|${state.probeOpts.minProbes}|${state.probeOpts.minLr}|${state.probeOpts.t}`;
+/** a patient's own detection settings over the page's (a depth scan's: more bins and a larger log ratio than an array's) */
+const optsOver = new Map<string, Partial<SegOpts>>();
+/** the detection settings of a patient: the page's, with its own over them */
+export const probeOptsOf = (k: string): SegOpts => ({ ...state.probeOpts, ...(optsOver.get(k) ?? {}) });
+const callsKey = (k: string) => { const o = probeOptsOf(k); return `${state.sex[k] ?? ''}|${o.minProbes}|${o.minLr}|${o.t}`; };
 let callsQueue: string[] = [], callsBusy = false;
 /** the worker computing the probe calls (cghSegWorker.ts); null: none could be made, they are computed on the page */
 let segWorker: Worker | null | undefined, segReq = 0;
@@ -259,7 +263,7 @@ async function nextCalls() {
   try {
     const pr = await probesAsync(k), key = callsKey(k), gen = probeGen.get(k);
     if (pr && state.probeCalls[k]?.key !== key) {
-      const r = await detectOff(pr, state.probeOpts, state.sex[k] === 'male');
+      const r = await detectOff(pr, probeOptsOf(k), state.sex[k] === 'male');
       // kept only when the settings, sex and probes are still those it was computed for (else asked again)
       if (callsKey(k) === key && probeGen.get(k) === gen && cgh.hasProbes(k)) { const probeErrors = { ...state.probeErrors }; delete probeErrors[k]; set({ probeCalls: { ...state.probeCalls, [k]: { ...r, key } }, probeErrors }); applyProbeOnly(k); }
       else if (cgh.hasProbes(k) && !callsQueue.includes(k)) callsQueue.push(k);
@@ -466,7 +470,8 @@ export const cgh = {
    * question of a file dropped: it replaces the patient of the same name added before (a scan run again), its sex set,
    * the page opened on it.
    */
-  addComputed(p: { name: string; sample: string; build: GenomeBuild; text: string; sex: CghSex | null; meta?: [string, string][]; /** the chromosome to open in the whole-genome panel (a scan of one) */ chrom?: string }) {
+  addComputed(p: { name: string; sample: string; build: GenomeBuild; text: string; sex: CghSex | null; meta?: [string, string][]; /** the chromosome to open in the whole-genome panel (a scan of one) */ chrom?: string;
+    /** its own detection settings over the page's */ opts?: Partial<SegOpts>; /** the array-CGH page opened on it (default); false: shown elsewhere (the viewer) */ open?: boolean }): string {
     const bytes = new TextEncoder().encode(p.text), headerRow = p.text.split('\n').findIndex(l => l && l[0] !== '#');
     const spec: ProbeSpec = { delim: '\t', headerRow, chrom: 0, start: 1, end: 2, name: 3, lr: 5, sample: p.sample, zeroBased: true, build: p.build, layout: 'read depth' };
     for (const f of state.files.filter(x => isProbeOnly(x) && x.name === p.name)) for (const x of f.samples) cgh.remove(x.key);
@@ -475,11 +480,13 @@ export const cgh = {
     const key = po.samples[0].key, sex = { ...state.sex };
     if (p.sex) sex[key] = p.sex; else delete sex[key];
     const probeCalls = { ...state.probeCalls }; delete probeCalls[key];
-    set({ files: [...state.files, po], sample: key, sex, probeCalls, shown: null, open: true, leaving: false });
+    if (p.opts) optsOver.set(key, p.opts); else optsOver.delete(key);
+    set({ files: [...state.files, po], sample: key, sex, probeCalls, shown: null, ...(p.open === false ? {} : { open: true, leaving: false }) });
     cgh.runProbeCalls([key]);
     // the chromosome opened: by the panel shown (its event), or by the panel when it mounts (takeChrom)
     focusChrom = p.chrom ?? null;
     if (p.chrom) setTimeout(() => window.dispatchEvent(new CustomEvent('cgh-chrom', { detail: p.chrom })), 0);
+    return key;
   },
   /** the chromosome a scan asked to open, once */
   takeChrom() { const c = focusChrom; focusChrom = null; return c; },

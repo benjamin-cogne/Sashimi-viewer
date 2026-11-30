@@ -26,7 +26,7 @@ import { humanBuild } from './ensembl';
 import type { Annotation, TrackData } from './annotation';
 import { canonicalContig, resolveContig } from '../components/sashimi/geometry';
 import { assemblyOfHeader, chromLength, type AssemblyCall } from './assembly';
-import { getAllTranscripts, getProteinDomains, getReference, getRegionGenes, getTranscript, getRegionTranscripts, getDosageScores, getCytobands, getDgvGold, getClinvar } from './ucsc';
+import { getAllTranscripts, getProteinDomains, getReference, getRegionGenes, getTranscript, getRegionTranscripts, getDosageScores, getCytobands, getDgvGold, getClinvar, getDifficultRegions } from './ucsc';
 import { parseDgvItem, type PopulationSv } from '../components/sashimi/svPopulation';
 import { getConstraint } from './gnomad';
 import type { SvTranscript, DosageScore, Constraint } from '../components/sashimi/svGenes';
@@ -1103,6 +1103,11 @@ export class LocalDataSource implements SashimiDataSource {
       getConstraint(build, symbols, { chrom, start, end }).then(c => { notes.push(c.source); return c.values as Map<string, Constraint>; }).catch(e => { notes.push(`gnomAD constraint unavailable (${e?.message || e})`); return new Map<string, Constraint>(); }),
     ]);
     return { dosage, constraint, notes };
+  }
+  /** segmental duplications and blacklisted stretches of a chromosome (UCSC; the depth scan's mask); empty off the human builds */
+  async getDifficultRegions(chrom: string) {
+    const b = humanBuild(this.reference.build);
+    return b ? getDifficultRegions(b, chrom, chromLength(b, chrom) ?? 300_000_000) : { segdup: [], blacklist: [] };
   }
   async getCytobands(chrom: string) {
     const b = humanBuild(this.reference.build);

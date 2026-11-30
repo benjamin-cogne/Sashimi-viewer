@@ -1,12 +1,12 @@
 /**
  * The CNV screen button of the viewer's toolbar: a sample's read depth along the chromosome of the view, or along every primary
- * chromosome, from its index alone (LocalDataSource.indexDepth, depthScan.ts), segmented and called (CBS), shown in the
- * viewer (CnvScanPanel.tsx); from there also on the array-CGH page as a probes-only patient (ISCN, ClinGen, export).
+ * chromosome, from its index alone (LocalDataSource.indexDepth, depthScan.ts), made a probes-only patient of the
+ * array-CGH store (calls by its CBS, annotation, ISCN, classification) and shown in the viewer (CnvScanPanel.tsx).
  */
 import { useRef, useState } from 'react';
 import { Icon, Popover } from '../components/sashimi/controls';
 import { cgh } from '../components/sashimi/cghStore';
-import { depthProfile, scanCalls, scanTable, sexOfDepth, type Band, type DepthBins, type ScanCall, type ScanResult, type ScanSex } from '../components/sashimi/depthScan';
+import { depthProfile, scanOpts, scanTable, sexOfDepth, type Band, type DepthBins, type ScanSex } from '../components/sashimi/depthScan';
 import type { GenomeBuild } from './ensembl';
 import type { LocalDataSource, LocalSample } from './localSource';
 
@@ -16,27 +16,27 @@ const BIN_GENOME = 6 * 16384, BIN_CHROM = 16384;
 const canon = (c: string) => { const b = c.replace(/^chr/i, '').toUpperCase(); return `chr${b === 'MT' ? 'M' : b}`; };
 const kb = (n: number) => `${(n / 1000).toFixed(n < 100_000 ? 1 : 0)} kb`;
 
-/** a scan done: what the viewer's panel draws */
+/** a scan done: a probes-only patient of the array-CGH store (cghKey), shown in the viewer (CnvScanPanel.tsx) */
 export interface CnvScan {
-  key: number; sample: LocalSample; refs: LocalSample[]; build: GenomeBuild; sex: ScanSex;
+  /** its patient on the array-CGH store */
+  cghKey: string;
+  sample: LocalSample; refs: LocalSample[]; build: GenomeBuild; sex: ScanSex;
   /** the chromosome scanned alone, else the whole genome */
   chrom: string | null;
-  bin: number; result: ScanResult; calls: ScanCall[]; segs: Map<string, { start: number; end: number; mean: number }[]>;
-  bands: Map<string, Band[]>;
-  /** how it was made, line by line (the panel's header, the table's `#` lines) */
-  about: { src: string; norm: string; sex: string };
-  /** the same bins on the array-CGH page, as a probes-only patient */
-  toCgh: () => void;
+  bin: number; bands: Map<string, Band[]>; difficult: Map<string, { start: number; end: number }[]>;
+  /** chromosome lengths covered by the bins */
+  lengths: Map<string, number>;
+  /** how it was made (the panel's header) */
+  about: { src: string; norm: string; sex: string; bins: number; masked: number; hard: number; noise: number; minProbes: number; minLr: number };
 }
 
-export function DepthScanButton({ ds, samples, build, chromOfView, onResult, onCghShown }: {
+
+export function DepthScanButton({ ds, samples, build, chromOfView, onResult }: {
   ds: LocalDataSource; samples: LocalSample[]; build: GenomeBuild;
   /** the chromosome of the view shown (read when the panel opens) */
   chromOfView: () => string | null;
-  /** a scan done: drawn in the viewer */
+  /** a scan done: shown in the viewer */
   onResult: (s: CnvScan) => void;
-  /** a scan put on the array-CGH page: show the page */
-  onCghShown: () => void;
 }) {
   const usable = samples.filter(s => (s.kind === 'bam' || s.kind === 'cram') && !s.embedded && !s.pending);
   const [open, setOpen] = useState(false);
@@ -45,6 +45,7 @@ export function DepthScanButton({ ds, samples, build, chromOfView, onResult, onC
   /** 'own': the sample's autosomal median; 'others': the median of every other sample; else one sample's id */
   const [norm, setNorm] = useState<string>('own');
   const [sexPick, setSexPick] = useState<'auto' | ScanSex>('auto');
+  const [maskHard, setMaskHard] = useState(true);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const abort = useRef<AbortController | null>(null);
@@ -70,37 +71,39 @@ export function DepthScanButton({ ds, samples, build, chromOfView, onResult, onC
       // one bin size for all (a CRAM's bins are at least twice its slices): the others read again at the largest
       const B = Math.max(...all.map(d => d.bin));
       all = await Promise.all(all.map((d, i) => (d.bin === B ? d : read([sample, ...refsOf][i], B))));
-      setBusy('reading the cytobands…');
-      const bands = new Map<string, Band[]>();
-      await Promise.all(all[0].chroms.map(async c => { try { bands.set(c.chrom, (await ds.getCytobands(c.chrom)) ?? []); } catch { /* offline: nothing masked but the PARs */ } }));
+      setBusy(maskHard ? 'reading the cytobands, segmental duplications, blacklist…' : 'reading the cytobands…');
+      const bands = new Map<string, Band[]>(), difficult = new Map<string, { start: number; end: number }[]>();
+      let hardFailed = false;
+      await Promise.all(all[0].chroms.map(async c => {
+        try { bands.set(c.chrom, (await ds.getCytobands(c.chrom)) ?? []); } catch { /* offline: nothing masked but the PARs */ }
+        if (maskHard) try { const h = await ds.getDifficultRegions(c.chrom); difficult.set(c.chrom, [...h.segdup, ...h.blacklist]); } catch { hardFailed = true; }
+      }));
       if (ac.signal.aborted) return;
       const guess = all.map(d => sexOfDepth(d, build));
       const sex = sexPick === 'auto' ? guess[0].sex : sexPick;
-      const r = depthProfile(all[0], { build, sex, bands, refs: all.slice(1).map((d, i) => ({ d, sex: guess[i + 1].sex })), only: sc === 'chrom' ? [chrom!] : undefined });
+      const r = depthProfile(all[0], { build, sex, bands, difficult, refs: all.slice(1).map((d, i) => ({ d, sex: guess[i + 1].sex })), only: sc === 'chrom' ? [chrom!] : undefined });
       if (!r.rows.some(x => Number.isFinite(x.lr))) throw new Error(`${sample.name}: no read in the index${sc === 'chrom' ? ` on ${chrom}` : ''}`);
       const normText = !refsOf.length ? 'the sample\'s own autosomal median' : refsOf.length === 1 ? `${refsOf[0].name} (same bins)` : `the median of ${refsOf.map(s => s.name).join(', ')}`;
-      const src = all[0] && sample.kind === 'cram' ? 'CRAI slices' : 'BAI linear index';
+      const src = sample.kind === 'cram' ? 'CRAI slices' : 'BAI linear index';
       const sexText = `${sex}${sexPick === 'auto' ? ` (from the depth: X ${guess[0].x.toFixed(2)}, Y ${guess[0].y.toFixed(2)} of the autosomes)` : ' (chosen)'}`;
+      const o = scanOpts(refsOf.length > 0);
+      const hardText = maskHard ? (hardFailed ? 'segmental duplications / blacklist not read (offline): not left out' : `${r.difficult} bins half in segmental duplications or the ENCODE blacklist left out`) : 'segmental duplications and blacklist kept';
       const lines = [
         `Read depth from the index of ${sample.file.name} (${src}), not from the reads`,
-        `Region: ${sc === 'chrom' ? chrom : 'chr1-22, X, Y'}; bins of ${B} bp (${r.n} bins, ${r.masked} left out: centromeres, heterochromatin, PARs, no reads)`,
+        `Region: ${sc === 'chrom' ? chrom : 'chr1-22, X, Y'}; bins of ${B} bp (${r.n} bins, ${r.masked} left out: centromeres, heterochromatin, PARs, no reads; ${hardText})`,
         `Normalised by: ${normText}; log2 of the depth ratio, centred on the autosomes; sex ${sexText}`,
+        `Calls: CBS, ${o.minProbes} bins or more, |mean log2| ${o.minLr} or more`,
       ];
-      const text = scanTable(r, { sample: `${sample.name} · depth`, build, lines });
-      setBusy('calling…');
-      await new Promise(res => setTimeout(res, 0));
-      const { calls, segs } = scanCalls(r, build, sex);
-      onResult({
-        key: Date.now(), sample, refs: refsOf, build, sex, chrom: sc === 'chrom' ? chrom : null, bin: B, result: r, calls, segs, bands,
-        about: { src, norm: normText, sex: sexText },
-        toCgh: () => {
-          cgh.addComputed({
-            name: `${sample.name}.depth-scan.tsv`, sample: `${sample.name} · depth`, build, text, sex, chrom: sc === 'chrom' ? chrom! : undefined,
-            meta: [['Read depth from', `${sample.file.name} (${src})`], ['Region', sc === 'chrom' ? chrom! : 'chr1-22, X, Y'], ['Bins', `${kb(B)} (${r.n}; ${r.masked} left out)`], ['Normalised by', normText], ['Sex', sexText], ['Noise per bin (log2)', r.noise.toFixed(3)]],
-          });
-          onCghShown();
-        },
+      const name = `${sample.name} · depth`;
+      const text = scanTable(r, { sample: name, build, lines });
+      const cghKey = cgh.addComputed({
+        name: `${sample.name}.depth-scan.tsv`, sample: name, build, text, sex, open: false, opts: o, chrom: sc === 'chrom' ? chrom! : undefined,
+        meta: [['Read depth from', `${sample.file.name} (${src})`], ['Region', sc === 'chrom' ? chrom! : 'chr1-22, X, Y'], ['Bins', `${kb(B)} (${r.n}; ${r.masked} left out)`], ['Difficult regions', hardText], ['Normalised by', normText], ['Sex', sexText], ['Noise per bin (log2)', r.noise.toFixed(3)], ['Calls', `CBS, >= ${o.minProbes} bins, |log2| >= ${o.minLr}`]],
       });
+      const lengths = new Map<string, number>();
+      for (const x of r.rows) lengths.set(x.chrom, Math.max(lengths.get(x.chrom) ?? 0, x.end));
+      onResult({ cghKey, sample, refs: refsOf, build, sex, chrom: sc === 'chrom' ? chrom : null, bin: B, bands, difficult, lengths,
+        about: { src, norm: normText, sex: sexText, bins: r.n, masked: r.masked, hard: r.difficult, noise: r.noise, ...o } });
       setBusy(null); setOpen(false);
     } catch (e) {
       if (ac.signal.aborted) return;
@@ -153,9 +156,13 @@ export function DepthScanButton({ ds, samples, build, chromOfView, onResult, onC
             <option value="auto">from the depth of chrX</option><option value="female">female</option><option value="male">male</option>
           </select>
         </label>
+        <label className="flex items-start gap-2 text-[12px]" title="Bins half covered or more by segmental duplications (UCSC genomicSuperDups: 1 kb or more at 90 % identity or more) or the ENCODE blacklist are left out: reads map there ambiguously, and their depth follows the copies of the paralogues, the main source of false calls. A CNV of the unique sequence between duplications (22q11.2 between its LCRs) is still seen">
+          <input type="checkbox" checked={maskHard} onChange={e => setMaskHard(e.target.checked)} className="mt-0.5" aria-label="Leave out difficult regions" />
+          <span>Leave out segmental duplications and the ENCODE blacklist <span className="text-slate-400">(UCSC)</span></span>
+        </label>
         <div className="text-[11px] text-slate-500 leading-snug">
           An estimate from the index: the bytes of the reads in each bin (BAI, indexcov's method) or the CRAM slices of a fixed number of reads per bp (CRAI). No read is decoded, so a 30× genome takes seconds, even from a URL.
-          A gain or loss of one copy over 3 bins or more is seen; repeats and segmental duplications can mislead. The plot and its calls open above the tracks; each call can be checked with its reads (mapping quality), and the scan sent to the array-CGH page.
+          Calls need 5 bins and |log2| 0.3 with a reference sample (0.4 without). They open above the tracks in the array-CGH view (annotation, ISCN, classification); a click on a call opens it in the viewer, and each call can be checked with its reads (mapping quality).
         </div>
         {error && <div className="text-[11.5px] text-red-600" role="alert">{error}</div>}
         <div className="flex items-center justify-end gap-2">
