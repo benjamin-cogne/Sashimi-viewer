@@ -736,7 +736,10 @@ Lift-over uses Ensembl's assembly map; only the window's coordinates are sent. G
 It is set by itself when the FASTA's sequences (or, without a FASTA, the BAM headers', or the ##FASTA section of a
 GFF3) match no human build, unless they look like a stretch cut from one (every name a human chromosome's, none a whole
 chromosome over 10 Mb: a `chr1` of 40 kb stays GRCh38, a mouse's `chr1` of 195 Mb or a fly's `chr2L` set Custom); a file
-whose header names a human build added later sets that build back.
+whose header names a human build added later sets that build back. Files named the NCBI way (RefSeq
+GCF_000001405: `NC_000001.11` … `NC_000024.10`, `NC_012920.1`) are human: the accession's version gives the build
+(`.11` for chr1 is GRCh38, `.10` GRCh37), and `chr1`, `1` or `NC_000001.11` typed reads the same sequence; mates and
+split reads elsewhere are named `chrN`.
 - The **FASTA** (`.fa` + `.fai`, bgzipped with `.gzi`) gives the bases (mismatches, CRAM decoding, splice motifs) and
   the sequence names. Coordinates are typed on them as written there: `NC_045512.2:100-2,000`, `contig_1:5,000`, or a
   sequence name alone for its first megabase.

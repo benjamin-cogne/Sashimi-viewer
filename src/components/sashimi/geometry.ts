@@ -671,14 +671,34 @@ export function niceMax(v: number, floor = 10): number {
 /** A contig name matched to a reference's names: exact, `chr` added or dropped, M / MT, then ignoring case. */
 export function resolveContig(names: readonly string[], query: string): string | null {
   if (names.includes(query)) return query;
-  const bare = query.replace(/^chr/i, '');
+  // an NCBI accession asked for (NC_000017.11): as its chromosome (chr17 / 17) in a file named the UCSC / Ensembl way
+  const asked = ncChrom(query) ?? query;
+  const bare = asked.replace(/^chr/i, '');
   const mito = /^(M|MT)$/i.test(bare);
   const cands = [bare, `chr${bare}`, ...(mito ? ['MT', 'chrM', 'M', 'chrMT'] : [])];
   for (const c of cands) if (names.includes(c)) return c;
   const low = new Map(names.map(n => [n.toLowerCase(), n]));
   for (const c of [query, ...cands]) { const n = low.get(c.toLowerCase()); if (n) return n; }
+  // a file named the NCBI way (RefSeq FASTA GCF_000001405.40: NC_000001.11 …): a chromosome asked for as chr1 / 1
+  const want = `chr${mito ? 'M' : bare.toUpperCase()}`;
+  if (/^chr([1-9]|1\d|2[0-2]|X|Y|M)$/.test(want)) for (const n of names) if (ncChrom(n) === want) return n;
   return null;
 }
+
+/**
+ * The human chromosome an NCBI RefSeq accession names (`NC_000017.11` → `chr17`, `NC_000023.*` → `chrX`,
+ * `NC_000024.*` → `chrY`, `NC_012920.1` → `chrM`; GRCh38 and GRCh37 alike, the version tells the build), else null.
+ * NC_000001 to NC_000024 are Homo sapiens' chromosomes (other organisms have other numbers).
+ */
+export function ncChrom(name: string): string | null {
+  const m = /^NC_0*(\d+)\.\d+$/i.exec(name.trim());
+  if (!m) return null;
+  if (/^NC_012920\./i.test(name.trim())) return 'chrM';
+  const n = Number(m[1]);
+  return n >= 1 && n <= 22 ? `chr${n}` : n === 23 ? 'chrX' : n === 24 ? 'chrY' : null;
+}
+/** a file's sequence name as the viewer names it: a human chromosome's NCBI accession as `chrN`, any other name as it is */
+export const canonicalContig = (name: string) => ncChrom(name) ?? name;
 
 /** A contig of a custom genome, for the locus box. */
 export interface Contig { name: string; length: number }

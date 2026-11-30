@@ -24,7 +24,7 @@ import { fileKind, type ProviderHost, type SampleKind, type SampleProvider } fro
 import type { GenomeBuild, Assembly } from './ensembl';
 import { humanBuild } from './ensembl';
 import type { Annotation, TrackData } from './annotation';
-import { resolveContig } from '../components/sashimi/geometry';
+import { canonicalContig, resolveContig } from '../components/sashimi/geometry';
 import { assemblyOfHeader, chromLength, type AssemblyCall } from './assembly';
 import { getAllTranscripts, getProteinDomains, getReference, getRegionGenes, getTranscript, getRegionTranscripts, getDosageScores, getCytobands, getDgvGold, getClinvar } from './ucsc';
 import { parseDgvItem, type PopulationSv } from '../components/sashimi/svPopulation';
@@ -199,8 +199,10 @@ const haplotag = (get: (tag: string) => unknown): { hp?: number; ps?: number; pc
   return { hp, ...(ps != null ? { ps } : {}), ...(pc != null ? { pc } : {}) };
 };
 const mateFields = (chromOf: (id: number) => string, mateId: number, matePos: number, tlen: number, sa: unknown) => ({
-  tlen, mateChrom: mateId >= 0 ? chromOf(mateId) : '', matePos: mateId >= 0 ? matePos : undefined, sa: typeof sa === 'string' ? sa : null,
+  tlen, mateChrom: mateId >= 0 ? canonicalContig(chromOf(mateId)) : '', matePos: mateId >= 0 ? matePos : undefined, sa: typeof sa === 'string' ? canonicalSa(sa) : null,
 });
+/** an SA tag's sequence names as the viewer names them (NC_000005.10,… → chr5,…) */
+const canonicalSa = (sa: string) => (sa.includes('NC_') ? sa.split(';').map(e => { const k = e.indexOf(','); return k > 0 ? canonicalContig(e.slice(0, k)) + e.slice(k) : e; }).join(';') : sa);
 /** A CIGAR with a soft clip of RESCUE_MIN_CLIP bases or more: the light structural scan decodes this record's sequence (split reads' too) so the clip can be placed by realignment or rescued at a known breakpoint. */
 const CLIP_RE = new RegExp(`(?:^|[A-Z=])(\\d+)S`, 'g');
 const bigClip = (cigar: string) => { CLIP_RE.lastIndex = 0; let m: RegExpExecArray | null; while ((m = CLIP_RE.exec(cigar))) if (parseInt(m[1]) >= RESCUE_MIN_CLIP) return true; return false; };
@@ -529,7 +531,8 @@ export class LocalDataSource implements SashimiDataSource {
     }
     const build = humanBuild(this.reference.build);
     if (!build) { this.lastReferenceSource = null; return null; }
-    const s = await getReference(build, chrom, Math.max(0, start), end);
+    // a CRAM of a file named the NCBI way asks for NC_000001.11: the APIs know chr1
+    const s = await getReference(build, canonicalContig(chrom), Math.max(0, start), end);
     this.lastReferenceSource = s == null ? null : 'ensembl';
     return s;
   }

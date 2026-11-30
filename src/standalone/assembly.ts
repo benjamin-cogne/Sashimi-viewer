@@ -7,6 +7,8 @@
  * Lengths: Genome Reference Consortium assembly reports (GCA_000001405.15 for GRCh38, GCA_000001405.1 for GRCh37).
  */
 import type { GenomeBuild } from './ensembl';
+import { ncChrom } from '../components/sashimi/geometry';
+import { buildOfNc } from '../components/sashimi/knownVariants';
 
 const GRCH38 = [248956422, 242193529, 198295559, 190214555, 181538259, 170805979, 159345973, 145138636, 138394717, 133797422, 135086622, 133275309,
   114364328, 107043718, 101991189, 90338345, 83257441, 80373285, 58617616, 64444167, 46709983, 50818468, 156040895, 57227415];
@@ -47,7 +49,10 @@ export function assemblyOfHeader(text: string, lengths?: { name: string; length:
   if (/grch38|hg38/i.test(as)) return { build: 'GRCh38', note: `the header names the assembly ${as}` };
   if (/grch37|hg19|b37|hs37/i.test(as)) return { build: 'GRCh37', note: `the header names the assembly ${as}` };
   for (const s of seqs) {
-    const i = NAMES.indexOf(s.name.replace(/^chr/i, '').toUpperCase());
+    // NCBI names (NC_000001.11): the accession's version says the build (GRCh38 .11, GRCh37 .10 for chr1), the length too
+    const nc = buildOfNc(s.name);
+    if (nc) return { build: nc, note: `${s.name} is ${ncChrom(s.name)} of ${nc}` };
+    const i = NAMES.indexOf((ncChrom(s.name) ?? s.name).replace(/^chr/i, '').toUpperCase());
     if (i < 0) continue;
     const len = s.length.toLocaleString('en-US');
     if (GRCH38[i] === s.length) return { build: 'GRCh38', note: `${s.name} is ${len} bp: GRCh38` };
