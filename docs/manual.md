@@ -403,11 +403,14 @@ not carried over (Cancel to export them first).
 **CNV screen** (button of the viewer's toolbar, beside *Basket*, GRCh38 / GRCh37). The read depth of a BAM or CRAM
 sample along the chromosome of the view, or along chr1–22, X and Y, made into an array: one "probe" per bin, its log
 ratio log2 of the sample's depth over the expected depth. The scan is a probes-only patient of the Array-CGH page,
-`<sample> · depth` (above), and its array-CGH view opens in the viewer, above the tracks: the whole-genome and
-chromosome probe plots (a scan of one chromosome opens on it), the patient's tab, the calls' table with their band,
-copies, ISCN, genes, dosage, DGV, PanelApp, priority and classification, the call's detail under its row. A click on a
-call (its bar or its row) opens it in the viewer instead of the SV browser's window. *Array-CGH page ›* opens the page
-itself (export, CNV groups, the lab's benign list); a scan run again replaces the patient.
+`<sample> · depth` (above), and its array-CGH view opens as a view of its own: a **CNV screen · <sample>** tab after
+the views' tabs, shown in place of the viewer. It holds the whole-genome and chromosome probe plots (a scan of one
+chromosome opens on it), the patient's tab, the calls' table with their band, copies, ISCN, genes, dosage, DGV,
+PanelApp, priority and classification, the call's detail under its row. A click on a call (its bar or its row) goes
+back to the view the scan was made from, moved to the call; *← <view>* goes back to it as it was left, and the CNV
+screen's tab comes back to the scan without running it again (the viewer stays as it was behind it). Opening another
+view shows it; × on the tab closes the CNV screen. *Array-CGH page ›* opens the page itself (export, CNV groups, the
+lab's benign list); a scan run again replaces the patient.
 - **Specificity.** Two things keep the false calls of read depth away, both measured on GIAB HG002 (60×, whole genome):
   - *Leave out segmental duplications and the ENCODE blacklist* (on by default): a bin half covered or more by the
     UCSC `genomicSuperDups` track (1 kb or more at 90 % identity, Bailey JA et al., *Science* 2002) or `encBlacklist`

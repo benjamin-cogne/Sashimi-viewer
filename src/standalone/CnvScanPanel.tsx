@@ -1,8 +1,8 @@
 /**
- * The CNV screen in the viewer, above the tracks: the array-CGH view of the scan's probes-only patient (its tab, the
+ * The CNV screen, a tab of its own beside the views (main.tsx), shown in place of the viewer: the array-CGH view of the scan's probes-only patient (its tab, the
  * calls' table with their annotation, band, copies, ISCN and classification, the whole-genome and chromosome plots),
- * the array-CGH page's own components (CghFrame, CghGenomePanel), where a call clicked opens in the viewer instead of
- * the SV browser. Each call can be checked with its reads (judgeCall: the reads of mapping quality 20 or more inside
+ * the array-CGH page's own components (CghFrame, CghGenomePanel), where a call clicked opens in the view the scan was
+ * made from, instead of the SV browser. Each call can be checked with its reads (judgeCall: the reads of mapping quality 20 or more inside
  * it against its flanks, over the same in the reference samples), the check the index cannot make; the verdict is
  * written in the call's note (kept with the classification and exported).
  */
@@ -25,8 +25,10 @@ const size = (bp: number) => (bp >= 1e6 ? `${(bp / 1e6).toFixed(2)} Mb` : `${(bp
 export const checkNote = (r: CallCheck, withRef: boolean) =>
   `${NOTE} ${r.verdict}${Number.isFinite(r.lrHq) ? ` (log2 ${r.lrHq > 0 ? '+' : ''}${r.lrHq.toFixed(2)} inside / flanks${withRef ? ' vs reference' : ''}; ${Math.round(r.hqInside * 100)} % of reads unique)` : ''}`;
 
-export function CnvScanPanel({ scan, ds, goTo, onClose, onFullPage, loadersFor }: {
+export function CnvScanPanel({ scan, ds, goTo, onClose, onFullPage, loadersFor, from, onBack }: {
   scan: CnvScan; ds: LocalDataSource;
+  /** the view the scan was made from (its tab's label; null: closed since), and the way back to it */
+  from: string | null; onBack: () => void;
   goTo: (l: Locus, pad?: number) => void; onClose: () => void;
   /** the array-CGH page itself (export, groups, lab benign list) */
   onFullPage: () => void;
@@ -80,7 +82,7 @@ export function CnvScanPanel({ scan, ds, goTo, onClose, onFullPage, loadersFor }
   const btn = 'inline-flex items-center gap-1 h-[26px] px-2 rounded-[6px] border border-slate-200 bg-white text-[12px] text-slate-700 hover:bg-slate-50 disabled:opacity-40';
 
   return (
-    <div className="mx-5 mb-3 rounded-lg border border-slate-200 bg-slate-50/60 pb-2" data-cnv-panel>
+    <div className="mx-3 mb-3 rounded-lg border border-slate-200 bg-slate-50/60 pb-2" data-cnv-panel>
       <div className="flex flex-wrap items-center gap-2 px-3 pt-2 pb-1 text-[12px]">
         <span className="font-semibold text-slate-900">CNV screen · {scan.sample.name}</span>
         <span className="text-slate-500" title={`Read depth from ${a.src}; normalised by ${a.norm}; sex ${a.sex}; ${a.bins} bins of ${size(scan.bin)}, ${a.masked} left out (centromeres, heterochromatin, PARs, no reads${a.hard ? `, ${a.hard} in segmental duplications or the blacklist` : ''}); calls: CBS, ${a.minProbes} bins or more, |log2| ${a.minLr} or more`}>
@@ -90,13 +92,14 @@ export function CnvScanPanel({ scan, ds, goTo, onClose, onFullPage, loadersFor }
           {failed.length > 0 && <> · <span className="text-red-600" title={failed.join('\n')}>{failed.length} not read</span></>}
         </span>
         <span className="ml-auto flex flex-wrap items-center gap-1.5">
+          <button className={btn} onClick={onBack} data-cnv-back title={from ? `Back to the view ${from}, as it was left (a click on a call goes there too, at the call)` : 'Back to the viewer'}>← {from ?? 'viewer'}</button>
           {checking
             ? <button className={btn} onClick={() => { abort.current?.abort(); setChecking(null); }} title="Stop the check">checking {checking.done}/{checking.n} · stop</button>
             : <button className={btn} onClick={() => void check()} disabled={busy || !unchecked.length} data-cnv-check
                 title={`Check each call with its reads: the reads of mapping quality ${CHECK_MAPQ} or more in 8 windows of 2 kb inside it against 4 on each side${scan.refs.length ? `, over the same in ${scan.refs.map(x => x.name).join(', ')}` : ''} (the index counts every read, multi-mapping ones too). The verdict goes in the call's note (a note of yours is kept). Seconds per call from disk; about 15 MB per call and sample of a 60× BAM from a URL`}>
                 <Icon name="reads" size={13} />Check with reads (MAPQ ≥ {CHECK_MAPQ})</button>}
           <button className={btn} onClick={onFullPage} title="The array-CGH page: the same patient, with export, CNV groups, the lab's benign list, the SV browser's call window">Array-CGH page ›</button>
-          <button className="w-[26px] h-[26px] grid place-items-center rounded-[6px] text-slate-500 hover:bg-slate-100" onClick={() => { abort.current?.abort(); onClose(); }} title="Close the CNV screen (the patient stays on the array-CGH page)" aria-label="Close the CNV screen"><Icon name="x" size={14} /></button>
+          <button className="w-[26px] h-[26px] grid place-items-center rounded-[6px] text-slate-500 hover:bg-slate-100" onClick={() => { abort.current?.abort(); onClose(); }} title="Close the CNV screen (its patient stays on the array-CGH page)" aria-label="Close this CNV screen"><Icon name="x" size={14} /></button>
         </span>
       </div>
       <div className="text-slate-900 [&_.mx-4]:mx-2" data-cnv-cgh>
