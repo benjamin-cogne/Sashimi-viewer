@@ -15,6 +15,7 @@ import { readsWindowOf } from '../components/sashimi/datasource';
 import { buildSession, defaultSessionName, matchSession, parseSession, viewerSettingsOf, type SessionFile } from './session';
 import { FOLDER_MAX_FILES, fileInFolder, filesFromDrop, filesFromFolderInput, filesInFolder, hasFileSystemAccess, permitted, pickFiles, pickFolder, recallFile, recallFolder, rememberFiles, rememberFolder, type FSDirHandle, type FSHandle, type PathedFile } from './handles';
 import { LocalDataSource, METHYL_MAX_BP, type LocalSample } from './localSource';
+import { DepthScanButton } from './DepthScan';
 import { READS_PHASE_CAP } from './readsWindow';
 import { exportedCall, thresholdAt, type MethylWindow } from './methylation';
 import { fileKindOf, kindExtensions, kindLabel, type SampleKind } from './fileKinds';
@@ -1401,6 +1402,7 @@ function App() {
             </div>
           )}
           {searchForm}
+          {build !== 'custom' && <DepthScanButton ds={ds} samples={samples} build={build} chromOfView={() => viewerStateRef.current?.view.chrom ?? shown?.chrom ?? null} onShown={() => setSvBrowser(true)} />}
           <div className="flex items-center gap-2 ml-auto shrink-0">
             {!panelHidden && <>
               {/* a session file (JSON) records the files by name, the samples, the FASTA, the views and every option: saved and loaded with one button each */}

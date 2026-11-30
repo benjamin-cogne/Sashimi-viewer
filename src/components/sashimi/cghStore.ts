@@ -6,6 +6,7 @@
 import { useSyncExternalStore } from 'react';
 import { unzipSync } from 'fflate';
 import { parseCghFile, aberrationHeader, leafOf, toClass, type CghFile, type CghCnv, type CghSex } from './cghIntervals';
+import type { GenomeBuild } from '../../standalone/ensembl';
 import { NeedsMapping, findMap, splitRecords, type MapSpec } from './cghMapping';
 import { decodeText, gunzip, isGzip, isOle, isZip, xlsxText, OLE_MESSAGE } from './cghFormats';
 import { isVcf, parseVcf } from './cghVcf';
@@ -316,6 +317,8 @@ const exportedOf = (keys: string[]) => { const dirtyKeys = { ...state.dirtyKeys 
 
 /** whether the page holds something open beyond its base view (a call drawn, the whole genome expanded): told by the page */
 let viewBusy: () => boolean = () => false;
+/** the chromosome the whole-genome panel opens with (addComputed) */
+let focusChrom: string | null = null;
 
 export const cgh = {
   get: () => state,
@@ -457,6 +460,29 @@ export const cgh = {
     // probes given to patients already listed: their probe calls now (the list's effect runs only when the files change)
     cgh.runProbeCalls(stale.filter(k => state.files.some(f => f.samples.some(x => x.key === k)) || next.files.some(f => isProbeOnly(f) && f.samples.some(x => x.key === k))));
   },
+  /**
+   * Probe log ratios made by the page itself (a read-depth scan, depthScan.ts): a CNVkit-like table (`#` lines, then
+   * chromosome, start, end, gene, depth, log2; 0-based starts), added at once as a probes-only patient, without the
+   * question of a file dropped: it replaces the patient of the same name added before (a scan run again), its sex set,
+   * the page opened on it.
+   */
+  addComputed(p: { name: string; sample: string; build: GenomeBuild; text: string; sex: CghSex | null; meta?: [string, string][]; /** the chromosome to open in the whole-genome panel (a scan of one) */ chrom?: string }) {
+    const bytes = new TextEncoder().encode(p.text), headerRow = p.text.split('\n').findIndex(l => l && l[0] !== '#');
+    const spec: ProbeSpec = { delim: '\t', headerRow, chrom: 0, start: 1, end: 2, name: 3, lr: 5, sample: p.sample, zeroBased: true, build: p.build, layout: 'read depth' };
+    for (const f of state.files.filter(x => isProbeOnly(x) && x.name === p.name)) for (const x of f.samples) cgh.remove(x.key);
+    const po = probeOnlyOf({ name: p.name, sample: p.sample, bytes, spec });
+    po.meta = [...po.meta, ...(p.meta ?? [])];
+    const key = po.samples[0].key, sex = { ...state.sex };
+    if (p.sex) sex[key] = p.sex; else delete sex[key];
+    const probeCalls = { ...state.probeCalls }; delete probeCalls[key];
+    set({ files: [...state.files, po], sample: key, sex, probeCalls, shown: null, open: true, leaving: false });
+    cgh.runProbeCalls([key]);
+    // the chromosome opened: by the panel shown (its event), or by the panel when it mounts (takeChrom)
+    focusChrom = p.chrom ?? null;
+    if (p.chrom) setTimeout(() => window.dispatchEvent(new CustomEvent('cgh-chrom', { detail: p.chrom })), 0);
+  },
+  /** the chromosome a scan asked to open, once */
+  takeChrom() { const c = focusChrom; focusChrom = null; return c; },
   /** the table at the head of the queue read with the columns chosen (null: skipped, or kept as it was) */
   mapped(file: CghFile | null) {
     const [head, ...toMap] = state.toMap;

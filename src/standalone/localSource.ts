@@ -36,6 +36,9 @@ import { getGtexProfile, getGtexTissues } from './gtex';
 export interface LocalSample { id: number; name: string; /** 'bam', 'cram', or a registered file kind (fileKinds.ts) */ kind: SampleKind; /** a file of this computer, or a file at a URL (remote.ts) */ file: SampleFile; index: SampleFile; /** paths relative to the run folder, when the files came from one */ path?: string; indexPath?: string; /** a sample of an exported page: no file, its regions are embedded in the page */ embedded?: boolean; /** RNA-seq or genomic DNA, and how that was decided */ lib?: LibraryEvidence; /** the file is being opened (header and index read) */ pending?: boolean; /** the build it was aligned on, from its header (assembly.ts); null: not told */ asm?: AssemblyCall | null }
 export interface ReferenceChoice { build: Assembly; fasta?: { fa: SampleFile; fai: SampleFile; gzi?: SampleFile } }
 
+/** a sample's read depth from its index (LocalDataSource.indexDepth): per primary chromosome (chr1…chrY), bytes per bp of bins of `bin` bp from 0 */
+export interface IndexDepth { bin: number; source: 'BAI' | 'CRAI'; chroms: { chrom: string; v: Float64Array }[] }
+
 type Opened =
   | { kind: 'bam'; bam: BamFile; refNames: string[]; header: string }
   | { kind: 'cram'; cram: IndexedCramFile; refNames: string[]; header: string };
@@ -598,6 +601,60 @@ export class LocalDataSource implements SashimiDataSource {
       })().catch(e => { this.opened.delete(id); throw e; }));
     }
     return this.opened.get(id)!;
+  }
+
+  /**
+   * Read depth along the primary chromosomes from the index alone, no read decoded (indexcov's estimate, Pedersen BS
+   * et al., GigaScience 2017;6:1-6): the compressed bytes of the reads of each stretch, per bp. BAI: the linear index
+   * gives the file offset of the first read of each 16 kb window, so the bytes between two windows are its reads'.
+   * Values: bytes per bp (BAI), slices per bp (CRAI): only ratios between bins of a file are used.
+   * CRAI: slices hold a fixed number of reads (10,000 by samtools / htsjdk default), so the slices per bp are the depth;
+   * their bytes are not used (they follow the bases' and qualities' compressibility: on NA12878, 30x, the noise per
+   * 98 kb bin is 0.16 log2 by bytes against 0.02 by slices, and GC-rich stretches read +0.3 by bytes). Bins are multiples of
+   * 16,384 bp; a CRAM's are at least twice its median slice span (a bin of a smaller slice would share its bytes with
+   * the next one, and the noise taken from consecutive bins would be underestimated). CSI has no linear index: null.
+   */
+  async indexDepth(id: number, bin: number, signal?: AbortSignal): Promise<IndexDepth | null> {
+    const s = this.samples.get(id);
+    if (!s || (s.kind !== 'bam' && s.kind !== 'cram')) return null;
+    const o = await this.open(id);
+    throwIfAborted(signal);
+    const W = 16384, mains = [...Array.from({ length: 22 }, (_, i) => `chr${i + 1}`), 'chrX', 'chrY'];
+    const out: IndexDepth = { bin: Math.max(W, Math.round(bin / W) * W), source: o.kind === 'bam' ? 'BAI' : 'CRAI', chroms: [] };
+    if (o.kind === 'bam') {
+      const idx = o.bam.index;
+      if (!idx) return null;
+      // the linear index itself (BAI only): indexCov would scale it by the read count of the pseudo-bin, absent from some indexes
+      const parsed = (await idx.parse({ signal })) as { indices: (r: number) => { linearBlockPositions?: Float64Array } | undefined };
+      for (const chrom of mains) {
+        const name = resolveName(o.refNames, chrom); if (!name) continue;
+        const lin = parsed.indices(o.refNames.indexOf(name))?.linearBlockPositions;
+        if (!lin || lin.length < 2) continue;
+        const n = lin.length - 1, k = out.bin / W, v = new Float64Array(Math.ceil(n / k));
+        for (let i = 0; i < n; i++) v[Math.floor(i / k)] += Math.max(0, lin[i + 1] - lin[i]);
+        for (let b = 0; b < v.length; b++) v[b] /= Math.min(out.bin, n * W - b * out.bin);
+        out.chroms.push({ chrom, v });
+      }
+      // every chromosome empty: a CSI index (no linear index), or a file without reads
+      return out.chroms.length ? out : null;
+    }
+    const all = await (o.cram as unknown as { index: CraiIndex }).index.getIndex({ signal });
+    const ids = mains.map(chrom => { const name = resolveName(o.refNames, chrom); return { chrom, sl: name ? all[o.refNames.indexOf(name)] ?? [] : [] }; }).filter(x => x.sl.length);
+    const spans = ids.flatMap(x => x.sl.map(z => z.span)).sort((a, b) => a - b);
+    if (spans.length) out.bin = Math.max(out.bin, Math.ceil((2 * spans[spans.length >> 1]) / W) * W);
+    for (const { chrom, sl } of ids) {
+      const endAt = Math.max(...sl.map(z => z.start + z.span)), v = new Float64Array(Math.ceil(endAt / out.bin));
+      for (const z of sl) {
+        if (z.span <= 0) continue;
+        for (let b = Math.floor(z.start / out.bin); b * out.bin < z.start + z.span; b++) {
+          const ov = Math.min(z.start + z.span, (b + 1) * out.bin) - Math.max(z.start, b * out.bin);
+          if (ov > 0) v[b] += ov / z.span;
+        }
+      }
+      for (let b = 0; b < v.length; b++) v[b] /= Math.min(out.bin, endAt - b * out.bin);
+      out.chroms.push({ chrom, v });
+    }
+    return out.chroms.length ? out : null;
   }
 
   /** Compressed bytes per record of a file, from its last scan (a size estimate before anything is decoded). */

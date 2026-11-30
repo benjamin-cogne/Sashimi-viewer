@@ -400,6 +400,34 @@ ISCN, Classification, Comment; the UCSC bands are read for every call before wri
 patient when its question is accepted: the question says so, and that the classes and notes given to the probe calls are
 not carried over (Cancel to export them first).
 
+**Depth scan** (button beside the search box, GRCh38 / GRCh37). The read depth of a BAM or CRAM sample along the
+chromosome of the view, or along chr1–22, X and Y, made into an array: one "probe" per bin, its log ratio log2 of the
+sample's depth over the expected depth. It opens on the Array-CGH page as a probes-only patient, `<sample> · depth`
+(above), with the whole-genome and chromosome plots, the probe calls, copies, ISCN and annotation; a scan of one
+chromosome opens on that chromosome. A scan run again replaces the patient.
+- **From the index alone**, no read decoded, the method of indexcov (Pedersen BS et al., *GigaScience* 2017;6:1-6): a
+  BAI's linear index gives the file offset of the first read of each 16 kb window, so the compressed bytes of each
+  window's reads; a CRAI lists the slices, which hold a fixed number of reads (10,000 by default), so the slices per bp
+  are the depth (their bytes follow how well the bases and qualities compress: on a 30× CRAM, a noise of 0.16 log2 per
+  98 kb bin by bytes against 0.02 by slices). A 30× or 60× genome takes about 2 s, from disk or from a URL. A CSI index
+  has no linear index: index the BAM as `.bai` (`samtools index -b`).
+- **Bins**: 16 kb on one chromosome, 98 kb over the genome (about 31,000), for a BAM; a CRAM's are at least twice its median
+  slice span (about 100 kb at 30×), as a bin smaller than a slice shares its reads with the next one.
+- **Normalise**: by the sample's own autosomal median, or by another loaded sample at the same bins, or the median of
+  all the others. Samples of the same protocol cancel the waves of GC content and mappability and the segmental
+  duplications, as the reference of a CNV caller does (CNVkit, Talevich E et al. *PLoS Comput Biol* 2016). On GIAB
+  HG002 (60×) against HG001: 21 calls, against 76 on its own median.
+- **Sex**: from the depth of chrX against the autosomes (under 0.75: one X), or chosen. A male's X and Y outside the PARs
+  are doubled, so that a normal male X lies at 0 as with a sex-matched array reference, and the copies read one copy as
+  normal. chrY is compared with male references only (none: the sample's own median), and left out for a female.
+- **Left out**: the bands `acen`, `gvar` and `stalk` of the UCSC cytobands (centromeres, heterochromatin, acrocentric
+  arms), the PARs, bins without reads (without a reference: a gap cannot be told from a homozygous deletion), bins
+  where the reference has none. A bin without reads inside a covered stretch, against a reference, is taken as −4.
+- **Limits**: an estimate. One-copy changes over 3 bins or more are seen (about 50 kb on one chromosome, 300 kb over the
+  genome); duplicated, pericentromeric and subtelomeric stretches move with mapping and need a reference sample;
+  lymphoblastoid lines show their immunoglobulin and T-cell receptor loci (2p11.2, 14q11.2, 14q32.33, 22q11.22). An
+  RNA-seq sample's depth is expression, not copy number. Calls to confirm by the reads in the viewer, or another method.
+
 **Whole genome.** Under the table, where the call's window stands, the *Whole genome* panel shows one patient (the tab's;
 in *All patients* a patient list in the panel): chromosomes 1-22, X, Y, sizes from their GRCh37 lengths, every probe
 drawn as one mark per pixel cell (same colours as the probe panel, the log-ratio range of the probe panel, a probe beyond

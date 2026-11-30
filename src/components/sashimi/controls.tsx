@@ -15,6 +15,7 @@ import { useEffect, useRef, useState } from 'react';
 
 const ICON_PATHS: Record<string, string> = {
   search: 'M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM20 20l-3.5-3.5',
+  depth: 'M3 20h18M5 20v-6M9 20V8M13 20v-9M17 20V5M21 20v-4',
   plus: 'M12 5v14M5 12h14',
   edit: 'M4 20h4L19 9l-4-4L4 16v4zM14 6l4 4',
   video: 'M3 7a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7zM17 10l4-2.5v9L17 14',
