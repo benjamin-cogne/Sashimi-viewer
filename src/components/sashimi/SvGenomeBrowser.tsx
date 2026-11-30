@@ -1031,6 +1031,8 @@ export default function SvGenomeBrowser({ rec: eventRec, chrom, window: eventWin
     return m;
   })();
   const clinSvAll = clinSvForce === 'all' || clinSvStack <= CLIN_SV_STACK_MAX;
+  /** too many SVs over one point for lanes: summed up, with a button to list them all (under the track name) */
+  const clinSvSummable = clinSvInView.length > 0 && clinSvStack > CLIN_SV_STACK_MAX;
   const clinAgg = (() => {
     if (!clinSvShown || clinSvAll || !clinSvInView.length) return null;
     const n = Math.ceil(PW / CLIN_AGG_BIN), d = { loss: new Int32Array(n + 1), gain: new Int32Array(n + 1), other: new Int32Array(n + 1) };
@@ -1401,12 +1403,12 @@ export default function SvGenomeBrowser({ rec: eventRec, chrom, window: eventWin
         <text x={14} y={yRefGenes + 25} fontSize={9.5}>{lod === 'density' ? 'density' : lod === 'bars' || mode === 'mane' ? 'MANE Select' : 'all NM_'}</text>
         {view.loading && <text x={14} y={yRefGenes + 38} fontSize={9} fill={C.faint}>loading…</text>}
         {yDgv >= 0 && <text x={14} y={yDgv + 8} fontWeight={600} fill={C.text}>DGV Gold<title>DGV Gold Standard: copy-number variants of the general population (curated, found in two studies and two samples at least)</title></text>}
-        {yClinSv >= 0 && clinSvInView.length > 0 && clinSvStack > CLIN_SV_STACK_MAX && <text x={14} y={yClinSv + 20} fontSize={9.5} fill={C.accent} style={{ cursor: 'pointer' }}
+        {yClinSv >= 0 && clinSvSummable && <text x={14} y={yClinSv + 20} fontSize={9.5} fill={C.accent} style={{ cursor: 'pointer' }}
           onClick={e => { e.stopPropagation(); const v = clinSvForce === 'all' ? 'auto' : 'all'; setClinSvForce(v); store.set('sashimi.svClinvarSvMode', v); }}>
           {clinSvAll ? `▾ summary` : `▸ all SVs (${clinSvInView.length})`}<title>{clinSvAll ? `Sum the SVs up (up to ${clinSvStack} lie over one point): how many cover each point (losses above, gains below), the ones matching the event as bars` : 'Every ClinVar SV in view, one bar each'}</title></text>}
-        {yClinSv >= 0 && clinSvHidden > 0 && <text x={14} y={yClinSv + 20 + (clinSvInView.length > 0 && clinSvStack > CLIN_SV_STACK_MAX ? 12 : 0)} fontSize={9.5} fill={C.lost}>+{clinSvHidden} SV not drawn<tspan x={14} dy={11}>(zoom in)</tspan><title>{`${clinSvHidden} ClinVar SVs find no free lane among the ${CLIN_SV_MAX_LANES} at their place: zoom in to see them`}</title></text>}
+        {yClinSv >= 0 && clinSvHidden > 0 && <text x={14} y={yClinSv + 20 + (clinSvSummable ? 12 : 0)} fontSize={9.5} fill={C.lost}>+{clinSvHidden} SV not drawn<tspan x={14} dy={11}>(zoom in)</tspan><title>{`${clinSvHidden} ClinVar SVs find no free lane among the ${CLIN_SV_MAX_LANES} at their place: zoom in to see them`}</title></text>}
         {yClinSv >= 0 && <text x={14} y={yClinSv + 8} fontWeight={600} fill={C.text}>ClinVar SV<title>ClinVar variants of 50 bp or more classified pathogenic or likely pathogenic (UCSC track clinvarCnv)</title></text>}
-        {yClinSv >= 0 && cnv.length > 0 && <text x={14} y={yClinSv + 20 + (clinSvInView.length > 0 && clinSvStack > CLIN_SV_STACK_MAX ? 12 : 0) + (clinSvHidden > 0 ? 23 : 0)} fontSize={9.5} fill={C.accent} style={{ cursor: 'pointer' }}
+        {yClinSv >= 0 && cnv.length > 0 && <text x={14} y={yClinSv + 20 + (clinSvSummable ? 12 : 0) + (clinSvHidden > 0 ? 23 : 0)} fontSize={9.5} fill={C.accent} style={{ cursor: 'pointer' }}
           onClick={e => { e.stopPropagation(); const v = !clinSvMatchOnly; setClinSvMatchOnly(v); store.set('sashimi.svClinvarSvMatch', v); }}>
           {clinSvMatchOnly ? `matching (${clinSvList.length}/${clinSvView.list.length})` : '▸ matching only'}<title>{clinSvMatchOnly
             ? `Only the ClinVar SVs that are the same event as a loss or gain of the rebuilt chromosome: same type (a loss for a loss, a gain for a gain) and a reciprocal overlap of ${Math.round(RO_MATCH * 100)} % or more (the shared part is at least ${Math.round(RO_MATCH * 100)} % of each). Click to show every pathogenic / likely pathogenic ClinVar SV of the view.`

@@ -394,7 +394,7 @@ export class LocalDataSource implements SashimiDataSource {
       try {
         const fai = this.reference.fasta.fai;
         // a .fai of this computer, or at a URL (read whole: a few kB)
-        const text = new TextDecoder().decode(await readBytes(fai, 0, fai.size));
+        const text = new TextDecoder().decode(await readBytes(fai, 0, Number.isFinite(fai.size) ? fai.size : 16 * 1024 * 1024));
         for (const line of text.split('\n')) { const c = line.split('\t'); if (c.length >= 2) add(c[0], +c[1]); }
       } catch { /* unreadable index: the samples' headers */ }
     }
