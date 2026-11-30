@@ -231,6 +231,8 @@ export function Popover({ button, children, width = 320, title, open: openProp, 
   const set = (v: boolean) => { setOwn(v); onOpenChange?.(v); };
   const ref = useRef<HTMLSpanElement>(null);
   const [right, setRight] = useState(false);
+  /** the room the panel has in the window: under the button, or over it when there is more there; it scrolls inside past it */
+  const [room, setRoom] = useState<{ up: boolean; max: number }>({ up: false, max: 10000 });
   useEffect(() => {
     if (!open) return;
     const down = (e: MouseEvent) => { if (ref.current && !ref.current.contains(e.target as Node)) set(false); };
@@ -241,13 +243,19 @@ export function Popover({ button, children, width = 320, title, open: openProp, 
   return (
     <span ref={ref} className="relative inline-flex">
       <button type="button" title={title} aria-haspopup="true" aria-expanded={open} aria-label={label}
-        onClick={e => { const r = e.currentTarget.getBoundingClientRect(); setRight(r.left + width + 16 > window.innerWidth); set(!open); }}
+        onClick={e => {
+          const r = e.currentTarget.getBoundingClientRect(), below = window.innerHeight - r.bottom - 16, above = r.top - 16;
+          setRight(r.left + width + 16 > window.innerWidth);
+          // over the button only when the room under it is short and there is more over it
+          setRoom(below < 320 && above > below ? { up: true, max: Math.max(160, above - 8) } : { up: false, max: Math.max(160, below - 8) });
+          set(!open);
+        }}
         className={buttonClass ?? `inline-flex items-center gap-1.5 h-[30px] px-2.5 rounded-[6px] border text-[12.5px] font-medium whitespace-nowrap transition-colors ${open ? 'bg-accent-50 border-accent-200 text-accent-600' : 'bg-white border-slate-200 text-slate-700 hover:border-slate-300 hover:bg-slate-50'}`}>
         {button}
       </button>
       {open && (
-        <div role="dialog" className={`absolute top-full mt-2 ${right ? 'right-0' : 'left-0'} z-30 bg-white border border-slate-200 rounded-[11px] ${flush ? 'overflow-hidden' : 'p-2'} shadow-[0_18px_40px_-12px_rgba(15,23,42,.28),0_2px_6px_rgba(15,23,42,.08)] text-left`}
-          style={{ width }}>
+        <div role="dialog" className={`absolute ${room.up ? 'bottom-full mb-2' : 'top-full mt-2'} ${right ? 'right-0' : 'left-0'} z-30 bg-white border border-slate-200 rounded-[11px] ${flush ? 'overflow-hidden' : 'p-2 overflow-y-auto'} shadow-[0_18px_40px_-12px_rgba(15,23,42,.28),0_2px_6px_rgba(15,23,42,.08)] text-left`}
+          style={{ width, maxHeight: flush ? undefined : room.max }}>
           {typeof children === 'function' ? children(() => set(false)) : children}
         </div>
       )}

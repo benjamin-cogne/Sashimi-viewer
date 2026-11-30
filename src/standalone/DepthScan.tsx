@@ -250,11 +250,14 @@ export function DepthScanButton({ ds, samples, build, chromOfView, onResult }: {
           {source === 'index' ? <>An estimate from the index: the bytes of the reads in each bin (BAI, indexcov's method) or the CRAM slices of a fixed number of reads per bp (CRAI). No read is decoded, so a 30× genome takes seconds, even from a URL.</> : <>Every read is decoded and counted: exact depth for shallow sequencing. The whole genome is counted (the level of a chromosome shown alone, and the sex, come from the others).</>}
           Calls need 5 bins and |log2| 0.3 with a reference sample (0.4 without). They open above the tracks in the array-CGH view (annotation, ISCN, classification); a click on a call opens it in the viewer, and each call can be checked with its reads (mapping quality).
         </div>
+        {/* the error, the progress and the button stay in sight at the panel's foot when it scrolls */}
+        <div className="sticky -bottom-2 -mx-2 -mb-2 px-2 pb-2 pt-1.5 bg-white border-t border-slate-100 space-y-1.5" data-depth-scan-foot>
         {error && <div className="text-[11.5px] text-red-600" role="alert">{error}</div>}
         <div className="flex items-center justify-end gap-2">
           {busy && <span className="text-[11px] text-slate-500">{busy}</span>}
           <button type="button" onClick={() => void run()} disabled={!!busy || (source === 'reads' && estimate?.key === estKey && estimate.bytes > READS_MAX_BYTES)}
             className="h-7 px-3 rounded-lg text-xs font-semibold bg-accent-600 text-white hover:bg-accent-700 disabled:opacity-40" data-depth-scan-run>Scan</button>
+        </div>
         </div>
       </div>
     </Popover>
