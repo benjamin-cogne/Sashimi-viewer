@@ -3,10 +3,10 @@
  * chromosome, from its index alone (LocalDataSource.indexDepth, depthScan.ts), made a probes-only patient of the
  * array-CGH store (calls by its CBS, annotation, ISCN, classification) and shown in the viewer (CnvScanPanel.tsx).
  */
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Icon, Popover } from '../components/sashimi/controls';
 import { cgh } from '../components/sashimi/cghStore';
-import { depthProfile, scanOpts, scanTable, sexOfDepth, type Band, type ScanSex } from '../components/sashimi/depthScan';
+import { depthProfile, scanOpts, scanTable, sexOfDepth, type Band, type DepthBins, type ScanSex } from '../components/sashimi/depthScan';
 import type { GenomeBuild } from './ensembl';
 import type { IndexDepth, LocalDataSource, LocalSample } from './localSource';
 import { isRemote } from './remote';
@@ -16,6 +16,9 @@ const MAIN = /^chr([1-9]|1\d|2[0-2]|X|Y)$/;
 const BIN_GENOME = 6 * 16384, BIN_CHROM = 16384;
 const canon = (c: string) => { const b = c.replace(/^chr/i, '').toUpperCase(); return `chr${b === 'MT' ? 'M' : b}`; };
 const AUTO_KEY = 'sashimi.cnvAutoCheck';
+/** the reads scan: past this many bytes of reads to decode it is not shallow sequencing (the index scan reads a 30× genome in seconds) */
+const READS_MAX_BYTES = 4e9;
+const gb = (b: number) => (b >= 1e9 ? `${(b / 1e9).toFixed(1)} GB` : `${Math.max(1, Math.round(b / 1e6))} MB`);
 const kb = (n: number) => `${(n / 1000).toFixed(n < 100_000 ? 1 : 0)} kb`;
 
 /** a scan done: a probes-only patient of the array-CGH store (cghKey), shown in the viewer (CnvScanPanel.tsx) */
@@ -32,6 +35,8 @@ export interface CnvScan {
   about: { src: string; norm: string; sex: string; bins: number; masked: number; hard: number; noise: number; minProbes: number; minLr: number };
   /** the read check run by itself once the calls are made (asked with a reference sample) */
   autoCheck: boolean;
+  /** the depth from the index, or from the reads counted (shallow sequencing: no read check, its counts are the reads') */
+  source: 'index' | 'reads'; minMapq: number;
   /** what a window of the read check costs per file, the sample's first then the references' (from their index), and whether it comes from a URL */
   cost: { name: string; remote: boolean; windowBytes: number }[];
 }
@@ -58,47 +63,85 @@ export function DepthScanButton({ ds, samples, build, chromOfView, onResult }: {
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const abort = useRef<AbortController | null>(null);
-  if (!usable.length) return null;
+  /** the depth from the index (seconds), or from the reads themselves, counted in bins of `binKb` (shallow sequencing) */
+  const [source, setSource] = useState<'index' | 'reads'>('index');
+  const [binKb, setBinKb] = useState(100);
+  const [minMapq, setMinMapq] = useState(20);
+  /** what the reads scan would decode, by the indexes */
+  const [estimate, setEstimate] = useState<{ key: string; bytes: number } | null>(null);
   const chrom = (() => { const c = chromOfView(); return c && MAIN.test(canon(c)) ? canon(c) : null; })();
   const sample = usable.find(s => s.id === id) ?? usable.find(s => s.lib?.type === 'dna') ?? usable[0];
-  const others = usable.filter(s => s.id !== sample.id);
+  const others = usable.filter(s => s.id !== sample?.id);
   const sc = scope === 'chrom' && !chrom ? 'genome' : scope;
+  const refsOf = norm === 'own' ? [] : norm === 'others' ? others : others.filter(s => String(s.id) === norm);
+  const estKey = sample ? [sample, ...refsOf].map(s => s.id).join(',') : '';
+  useEffect(() => {
+    if (!open || source !== 'reads' || !sample || estimate?.key === estKey) return;
+    let off = false;
+    void Promise.all([sample, ...refsOf].map(s => ds.indexDepth(s.id, BIN_GENOME))).then(ds2 => {
+      if (off) return;
+      // the whole genome is counted, whatever is shown
+      const bytes = ds2.reduce((t, d) => t + (d ? [...d.bytes.values()].reduce((u, b) => u + b, 0) : 0), 0);
+      setEstimate({ key: estKey, bytes });
+    }).catch(() => { /* said when scanning */ });
+    return () => { off = true; };
+  }, [open, source, estKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (!usable.length || !sample) return null;
 
   const run = async () => {
     abort.current?.abort();
     const ac = new AbortController(); abort.current = ac;
     setError(null); setBusy('reading the index…');
     try {
-      const refsOf = norm === 'own' ? [] : norm === 'others' ? others : others.filter(s => String(s.id) === norm);
       const want = sc === 'chrom' ? BIN_CHROM : BIN_GENOME;
       const read = async (s: LocalSample, bin: number): Promise<IndexDepth> => {
         const d = await ds.indexDepth(s.id, bin, ac.signal);
         if (!d) throw new Error(`${s.name}: its index gives no depth${s.kind === 'bam' ? ' (a .csi index has no linear index: index the BAM as .bai, samtools index -b)' : ''}`);
         return d;
       };
+      // the index first in both cases: the reads scan takes from it the sex, the cost, and the level of a chromosome scanned alone
       let all = await Promise.all([sample, ...refsOf].map(s => read(s, want)));
       // one bin size for all (a CRAM's bins are at least twice its slices): the others read again at the largest
-      const B = Math.max(...all.map(d => d.bin));
+      let B = Math.max(...all.map(d => d.bin));
       all = await Promise.all(all.map((d, i) => (d.bin === B ? d : read([sample, ...refsOf][i], B))));
+      // the reads scan counts the whole genome even for one chromosome shown: its level and the sex come from the other
+      // chromosomes' reads (the index of a shallow genome cannot tell them: a BGZF block spans hundreds of kb at 0.1×)
+      const chroms = source === 'reads' ? all[0].chroms.map(c => c.chrom) : sc === 'chrom' ? [chrom!] : all[0].chroms.map(c => c.chrom);
+      let bins: DepthBins[] = all, readsText = '';
+      if (source === 'reads') {
+        const bytes = all.reduce((t, d) => t + chroms.reduce((u, c) => u + (d.bytes.get(c) ?? 0), 0), 0);
+        if (bytes > READS_MAX_BYTES) throw new Error(`${gb(bytes)} of reads to decode: not shallow sequencing (0.1–2×). The index scan reads this depth in seconds`);
+        B = Math.max(1000, Math.round(binKb * 1000));
+        const t0 = performance.now(), counted: number[] = [];
+        bins = [];
+        for (const [i, s] of [sample, ...refsOf].entries()) {
+          const r = await ds.readDepth(s.id, chroms, B, minMapq, { signal: ac.signal, bytes: all[i].bytes,
+            onProgress: (f, c) => setBusy(`reading the reads of ${s.name}… ${Math.round(f * 100)} % (${c})`) });
+          bins.push(r); counted.push(r.reads);
+        }
+        readsText = `${counted.map((n, i) => `${[sample, ...refsOf][i].name} ${n.toLocaleString('en-US')}`).join(', ')} reads of MAPQ >= ${minMapq} counted in ${((performance.now() - t0) / 1000).toFixed(0)} s`;
+      }
       setBusy(maskHard ? 'reading the cytobands, segmental duplications, blacklist…' : 'reading the cytobands…');
       const bands = new Map<string, Band[]>(), difficult = new Map<string, { start: number; end: number }[]>();
       let hardFailed = false;
-      await Promise.all(all[0].chroms.map(async c => {
+      await Promise.all(bins[0].chroms.map(async c => {
         try { bands.set(c.chrom, (await ds.getCytobands(c.chrom)) ?? []); } catch { /* offline: nothing masked but the PARs */ }
         if (maskHard) try { const h = await ds.getDifficultRegions(c.chrom); difficult.set(c.chrom, [...h.segdup, ...h.blacklist]); } catch { hardFailed = true; }
       }));
       if (ac.signal.aborted) return;
-      const guess = all.map(d => sexOfDepth(d, build));
+      // the sex from the depth of chrX over the autosomes (the reads' counts for a reads scan)
+      const guess = bins.map(d => sexOfDepth(d, build));
       const sex = sexPick === 'auto' ? guess[0].sex : sexPick;
-      const r = depthProfile(all[0], { build, sex, bands, difficult, refs: all.slice(1).map((d, i) => ({ d, sex: guess[i + 1].sex })), only: sc === 'chrom' ? [chrom!] : undefined });
-      if (!r.rows.some(x => Number.isFinite(x.lr))) throw new Error(`${sample.name}: no read in the index${sc === 'chrom' ? ` on ${chrom}` : ''}`);
+      const refSex = (i: number) => guess[i + 1].sex;
+      const r = depthProfile(bins[0], { build, sex, bands, difficult, refs: bins.slice(1).map((d, i) => ({ d, sex: refSex(i) })), only: sc === 'chrom' ? [chrom!] : undefined });
+      if (!r.rows.some(x => Number.isFinite(x.lr))) throw new Error(`${sample.name}: no read ${source === 'reads' ? `of MAPQ ${minMapq} or more` : 'in the index'}${sc === 'chrom' ? ` on ${chrom}` : ''}`);
       const normText = !refsOf.length ? 'the sample\'s own autosomal median' : refsOf.length === 1 ? `${refsOf[0].name} (same bins)` : `the median of ${refsOf.map(s => s.name).join(', ')}`;
-      const src = sample.kind === 'cram' ? 'CRAI slices' : 'BAI linear index';
+      const src = source === 'reads' ? `reads of MAPQ ≥ ${minMapq}, counted (shallow sequencing)` : sample.kind === 'cram' ? 'CRAI slices' : 'BAI linear index';
       const sexText = `${sex}${sexPick === 'auto' ? ` (from the depth: X ${guess[0].x.toFixed(2)}, Y ${guess[0].y.toFixed(2)} of the autosomes)` : ' (chosen)'}`;
       const o = scanOpts(refsOf.length > 0);
       const hardText = maskHard ? (hardFailed ? 'segmental duplications / blacklist not read (offline): not left out' : `${r.difficult} bins half in segmental duplications or the ENCODE blacklist left out`) : 'segmental duplications and blacklist kept';
       const lines = [
-        `Read depth from the index of ${sample.file.name} (${src}), not from the reads`,
+        source === 'reads' ? `Read depth from the reads of ${sample.file.name}: ${readsText}; each read counted where it starts (primary alignments; duplicates, QC failures, supplementary records left out)${sc === 'chrom' ? '; the whole genome counted, its autosomes the level of the chromosome shown' : ''}` : `Read depth from the index of ${sample.file.name} (${src}), not from the reads`,
         `Region: ${sc === 'chrom' ? chrom : 'chr1-22, X, Y'}; bins of ${B} bp (${r.n} bins, ${r.masked} left out: centromeres, heterochromatin, PARs, no reads; ${hardText})`,
         `Normalised by: ${normText}; log2 of the depth ratio, centred on the autosomes; sex ${sexText}`,
         `Calls: CBS, ${o.minProbes} bins or more, |mean log2| ${o.minLr} or more`,
@@ -113,7 +156,8 @@ export function DepthScanButton({ ds, samples, build, chromOfView, onResult }: {
       for (const x of r.rows) lengths.set(x.chrom, Math.max(lengths.get(x.chrom) ?? 0, x.end));
       onResult({ cghKey, sample, refs: refsOf, build, sex, chrom: sc === 'chrom' ? chrom : null, bin: B, bands, difficult, lengths,
         about: { src, norm: normText, sex: sexText, bins: r.n, masked: r.masked, hard: r.difficult, noise: r.noise, ...o },
-        autoCheck: autoCheck && refsOf.length > 0,
+        // the reads scan counted the reads already (MAPQ filtered); its windows of a shallow genome hold a read or two
+        autoCheck: autoCheck && refsOf.length > 0 && source === 'index', source, minMapq,
         cost: [sample, ...refsOf].map((x, i) => ({ name: x.name, remote: isRemote(x.file), windowBytes: all[i].windowBytes })) });
       setBusy(null); setOpen(false);
     } catch (e) {
@@ -135,7 +179,7 @@ export function DepthScanButton({ ds, samples, build, chromOfView, onResult }: {
       buttonClass="inline-flex items-center gap-1.5 h-[30px] px-2.5 rounded-[6px] border border-slate-200 bg-white text-[12.5px] font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
       button={<><Icon name="depth" size={15} />CNV screen</>}>
       <div className="space-y-2.5 text-[12px] text-slate-700" data-depth-scan>
-        <div className="font-semibold text-slate-900">Read depth along the genome, from the index</div>
+        <div className="font-semibold text-slate-900">Read depth along the genome</div>
         <label className="flex items-center gap-2">
           <span className="w-16 text-slate-500">Sample</span>
           <select value={sample.id} onChange={e => { setId(Number(e.target.value)); setNorm('own'); }} aria-label="Sample to scan"
@@ -146,8 +190,35 @@ export function DepthScanButton({ ds, samples, build, chromOfView, onResult }: {
         {sample.lib?.type === 'rna' && <div className="text-[11px] text-amber-700">An RNA-seq sample: its depth is expression, not copy number.</div>}
         <div>
           <div className="text-slate-500 mb-0.5">Region</div>
-          {choice(sc === 'chrom', <>This chromosome{chrom ? <> · <b>{chrom}</b></> : ' (no view open)'} <span className="text-slate-400">bins of 16 kb</span></>, 'The chromosome of the view, in bins of 16 kb (BAM; a CRAM\'s follow its slices); the depth is normalised over the whole genome all the same', () => setScope('chrom'), !chrom)}
-          {choice(sc === 'genome', <>All main chromosomes · chr1–22, X, Y <span className="text-slate-400">bins of ~100 kb</span></>, 'Every primary chromosome, in bins of 98 kb (about 30,000 bins): the whole-genome view of the array-CGH page', () => setScope('genome'))}
+          {choice(sc === 'chrom', <>This chromosome{chrom ? <> · <b>{chrom}</b></> : ' (no view open)'} <span className="text-slate-400">{source === 'reads' ? `bins of ${binKb} kb` : 'bins of 16 kb'}</span></>, 'The chromosome of the view, in bins of 16 kb (BAM; a CRAM\'s follow its slices); the depth is normalised over the whole genome all the same', () => setScope('chrom'), !chrom)}
+          {choice(sc === 'genome', <>All main chromosomes · chr1–22, X, Y <span className="text-slate-400">{source === 'reads' ? `bins of ${binKb} kb` : 'bins of ~100 kb'}</span></>, 'Every primary chromosome, in bins of 98 kb (about 30,000 bins): the whole-genome view of the array-CGH page', () => setScope('genome'))}
+        </div>
+        <div>
+          <div className="text-slate-500 mb-0.5">Depth from</div>
+          {choice(source === 'index', <>The index <span className="text-slate-400">seconds, any depth</span></>, 'The bytes of the reads in each bin (BAI) or the CRAM slices per bp (CRAI): no read decoded, a 30× genome in seconds, even from a URL; multi-mapping reads counted too', () => setSource('index'))}
+          {choice(source === 'reads', <>The reads, counted <span className="text-slate-400">shallow sequencing (0.1–2×)</span></>, 'Every read decoded and counted where it starts, in bins of the size given, with a mapping quality of the value given or more (duplicates, QC failures, secondary and supplementary records left out), as QDNAseq does for low-pass genomes: exact counts, independent bins, any bin size. Reads everything: for shallow sequencing, not a 30× genome', () => setSource('reads'))}
+          {source === 'reads' && (
+            <div className="ml-6 mt-1 space-y-1">
+              <div className="flex items-center gap-3">
+                <label className="flex items-center gap-1.5" title="The bins' size: reads counted in each (QDNAseq uses 15 to 1,000 kb; at 0.1×, 100 kb holds about 70 reads). Smaller bins see smaller events but are noisier">
+                  <span className="text-slate-500">bins</span>
+                  <input type="number" min={1} max={10000} step={1} value={binKb} onChange={e => setBinKb(Math.max(1, Math.min(10000, Math.round(Number(e.target.value) || 1))))} aria-label="Bin size in kb"
+                    className="w-16 border border-slate-200 rounded-md px-1.5 py-0.5 bg-white text-[12px] tabular-nums" />
+                  <span className="text-slate-500">kb</span>
+                </label>
+                <label className="flex items-center gap-1.5" title="Reads under this mapping quality are not counted (0: every read; 20: reads placed with confidence, multi-mapping ones left out)">
+                  <span className="text-slate-500">MAPQ ≥</span>
+                  <input type="number" min={0} max={60} step={1} value={minMapq} onChange={e => setMinMapq(Math.max(0, Math.min(60, Math.round(Number(e.target.value) || 0))))} aria-label="Minimum mapping quality"
+                    className="w-12 border border-slate-200 rounded-md px-1.5 py-0.5 bg-white text-[12px] tabular-nums" />
+                </label>
+              </div>
+              <div className={`text-[11px] ${estimate?.key === estKey && estimate.bytes > READS_MAX_BYTES ? 'text-red-600' : 'text-slate-500'}`} data-reads-estimate>
+                {estimate?.key !== estKey ? 'reading the index for the cost…'
+                  : estimate.bytes > READS_MAX_BYTES ? `${gb(estimate.bytes)} of reads: not shallow sequencing; use the index`
+                  : `${gb(estimate.bytes)} of reads to decode${refsOf.length ? ` (with ${refsOf.map(x => x.name).join(', ')})` : ''}${[sample, ...refsOf].some(x => isRemote(x.file)) ? ', from URLs' : ''}`}
+              </div>
+            </div>
+          )}
         </div>
         <label className="flex items-center gap-2">
           <span className="w-16 text-slate-500">Normalise</span>
@@ -176,13 +247,13 @@ export function DepthScanButton({ ds, samples, build, chromOfView, onResult }: {
           <span className={norm === 'own' ? 'text-slate-400' : ''}>Check the calls with their reads when done <span className="text-slate-400">(with a reference sample)</span></span>
         </label>
         <div className="text-[11px] text-slate-500 leading-snug">
-          An estimate from the index: the bytes of the reads in each bin (BAI, indexcov's method) or the CRAM slices of a fixed number of reads per bp (CRAI). No read is decoded, so a 30× genome takes seconds, even from a URL.
+          {source === 'index' ? <>An estimate from the index: the bytes of the reads in each bin (BAI, indexcov's method) or the CRAM slices of a fixed number of reads per bp (CRAI). No read is decoded, so a 30× genome takes seconds, even from a URL.</> : <>Every read is decoded and counted: exact depth for shallow sequencing. The whole genome is counted (the level of a chromosome shown alone, and the sex, come from the others).</>}
           Calls need 5 bins and |log2| 0.3 with a reference sample (0.4 without). They open above the tracks in the array-CGH view (annotation, ISCN, classification); a click on a call opens it in the viewer, and each call can be checked with its reads (mapping quality).
         </div>
         {error && <div className="text-[11.5px] text-red-600" role="alert">{error}</div>}
         <div className="flex items-center justify-end gap-2">
           {busy && <span className="text-[11px] text-slate-500">{busy}</span>}
-          <button type="button" onClick={() => void run()} disabled={!!busy}
+          <button type="button" onClick={() => void run()} disabled={!!busy || (source === 'reads' && estimate?.key === estKey && estimate.bytes > READS_MAX_BYTES)}
             className="h-7 px-3 rounded-lg text-xs font-semibold bg-accent-600 text-white hover:bg-accent-700 disabled:opacity-40" data-depth-scan-run>Scan</button>
         </div>
       </div>

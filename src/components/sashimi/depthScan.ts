@@ -110,6 +110,8 @@ export function depthProfile(d: DepthBins, o: ScanOpts): ScanResult {
   // chrY against male references only (a female's chrY is reads of X-transposed and repeated stretches, not a copy); none: the sample's own median
   const refs = sameBin.map(r => diploid(r.d, r.sex)), refsY = sameBin.filter(r => r.sex === 'male').map(r => diploid(r.d, r.sex));
   const raw: ScanRow[] = [];
+  /** the log ratios of every autosomal bin, shown or not: the centre (a chromosome shown alone keeps its level, a trisomy +0.58) */
+  const autoLr: number[] = [];
   let masked = 0;
   for (const c of d.chroms) {
     const v = own.get(c.chrom)!, keep = !o.only || o.only.includes(c.chrom), rs = c.chrom === 'chrY' ? refsY : refs;
@@ -125,13 +127,14 @@ export function depthProfile(d: DepthBins, o: ScanOpts): ScanResult {
           if (r > 0.1) lr = v[b] > 0 ? Math.log2(v[b] / r) : LR_FLOOR;
         } else if (v[b] > 0) lr = Math.log2(v[b]);
       }
+      if (isAutosome(c.chrom) && Number.isFinite(lr) && lr > LR_FLOOR) autoLr.push(lr);
       if (!keep) continue;
       if (Number.isNaN(lr)) masked++;
       raw.push({ chrom: c.chrom, start: s, end: Math.min(e, s + B), depth: v[b], lr });
     }
   }
   // centred on the autosomes (a reference of another depth, or a sample whose autosomes are not all at two copies)
-  const shift = median(raw.filter(r => isAutosome(r.chrom) && Number.isFinite(r.lr) && r.lr > LR_FLOOR).map(r => r.lr)) || 0;
+  const shift = median(autoLr) || 0;
   const rows = raw.map(r => ({ ...r, lr: Number.isFinite(r.lr) ? Math.max(LR_FLOOR, r.lr - shift) : NaN }));
   const diffs: number[] = [];
   for (let i = 1; i < rows.length; i++) if (rows[i].chrom === rows[i - 1].chrom && Number.isFinite(rows[i].lr) && Number.isFinite(rows[i - 1].lr)) diffs.push(Math.abs(rows[i].lr - rows[i - 1].lr));

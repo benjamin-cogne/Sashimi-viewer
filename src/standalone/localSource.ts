@@ -41,6 +41,8 @@ export interface IndexDepth {
   bin: number; source: 'BAI' | 'CRAI'; chroms: { chrom: string; v: Float64Array }[];
   /** the bytes a read of a few kb costs, by the index: a BAI's 16 kb tile at the median bytes per bp plus a BGZF block; a CRAM's median slice (the read check's estimate) */
   windowBytes: number;
+  /** the compressed bytes of each chromosome's reads, by the index (what reading them all costs: the shallow-sequencing scan) */
+  bytes: Map<string, number>;
 }
 
 type Opened =
@@ -627,7 +629,7 @@ export class LocalDataSource implements SashimiDataSource {
     const o = await this.open(id);
     throwIfAborted(signal);
     const W = 16384, mains = [...Array.from({ length: 22 }, (_, i) => `chr${i + 1}`), 'chrX', 'chrY'];
-    const out: IndexDepth = { bin: Math.max(W, Math.round(bin / W) * W), source: o.kind === 'bam' ? 'BAI' : 'CRAI', chroms: [], windowBytes: 0 };
+    const out: IndexDepth = { bin: Math.max(W, Math.round(bin / W) * W), source: o.kind === 'bam' ? 'BAI' : 'CRAI', chroms: [], windowBytes: 0, bytes: new Map() };
     const median = (a: number[]) => { const x = a.filter(v => v > 0).sort((p, q) => p - q); return x.length ? x[x.length >> 1] : 0; };
     if (o.kind === 'bam') {
       const idx = o.bam.index;
@@ -640,6 +642,7 @@ export class LocalDataSource implements SashimiDataSource {
         if (!lin || lin.length < 2) continue;
         const n = lin.length - 1, k = out.bin / W, v = new Float64Array(Math.ceil(n / k));
         for (let i = 0; i < n; i++) v[Math.floor(i / k)] += Math.max(0, lin[i + 1] - lin[i]);
+        out.bytes.set(chrom, Math.max(0, lin[n] - lin[0]));
         for (let b = 0; b < v.length; b++) v[b] /= Math.min(out.bin, n * W - b * out.bin);
         out.chroms.push({ chrom, v });
       }
@@ -653,6 +656,7 @@ export class LocalDataSource implements SashimiDataSource {
     const spans = ids.flatMap(x => x.sl.map(z => z.span)).sort((a, b) => a - b);
     if (spans.length) out.bin = Math.max(out.bin, Math.ceil((2 * spans[spans.length >> 1]) / W) * W);
     for (const { chrom, sl } of ids) {
+      out.bytes.set(chrom, sl.reduce((t, z) => t + z.sliceBytes, 0));
       const endAt = Math.max(...sl.map(z => z.start + z.span)), v = new Float64Array(Math.ceil(endAt / out.bin));
       for (const z of sl) {
         if (z.span <= 0) continue;
@@ -667,6 +671,50 @@ export class LocalDataSource implements SashimiDataSource {
     // a window of 2 kb decodes its slice whole (now and then two)
     out.windowBytes = median(ids.flatMap(x => x.sl.map(z => z.sliceBytes))) * 1.2;
     return out.chroms.length ? out : null;
+  }
+
+  /**
+   * Read depth from the reads themselves, for shallow (low-pass) sequencing: the reads starting in each bin of `bin` bp
+   * along each chromosome asked, primary alignments with a mapping quality of `minMapq` or more, duplicates, QC failures
+   * and supplementary records left out (as QDNAseq counts, Scheinin I et al., Genome Res 2014). Every read is decoded:
+   * the chromosome is read in stretches of about 16 MB of the file (by its index, `bytesPerBp`), `onProgress` told the
+   * share done. Values: reads per bp of each bin (only ratios between bins are used, as indexDepth's).
+   */
+  async readDepth(id: number, chroms: string[], bin: number, minMapq: number, opts: { signal?: AbortSignal; bytes?: Map<string, number>; onProgress?: (done: number, chrom: string) => void } = {}): Promise<{ bin: number; chroms: { chrom: string; v: Float64Array }[]; reads: number }> {
+    const s = this.samples.get(id);
+    if (!s || (s.kind !== 'bam' && s.kind !== 'cram')) throw new Error('the reads of a BAM or CRAM file only');
+    const build = humanBuild(this.reference.build);
+    const total = chroms.reduce((t, c) => t + (opts.bytes?.get(c) ?? 1), 0);
+    const out: { bin: number; chroms: { chrom: string; v: Float64Array }[]; reads: number } = { bin, chroms: [], reads: 0 };
+    let done = 0;
+    for (const chrom of chroms) {
+      const loc = await this.locate(id, chrom);
+      const len = build ? chromLength(build, chrom) : null;
+      if (!loc || !len) continue;
+      const view: RecordView<any> = loc.o.kind === 'bam' ? BAM_VIEW : CRAM_VIEW;
+      const counts = new Float64Array(Math.ceil(len / bin)), chromBytes = opts.bytes?.get(chrom) ?? 1;
+      // stretches of about 16 MB of the file: a 0.1× genome reads a chromosome at once, a 30× one 1.5 Mb at a time
+      const step = Math.max(100_000, Math.min(len, Math.round(16e6 / Math.max(1e-9, chromBytes / len))));
+      for (let a = 0; a < len; a += step) {
+        throwIfAborted(opts.signal);
+        const b = Math.min(len, a + step);
+        const recs: any[] = loc.o.kind === 'bam'
+          ? await loc.o.bam.getRecordsForRange(loc.name, a, b, { signal: opts.signal })
+          : await loc.o.cram.getRecordsForRange(loc.seqId, a, b, { signal: opts.signal });
+        for (const r of recs) {
+          const st = view.start(r), fl = view.flags(r);
+          // each read once: where it starts (a read starting before the stretch was counted with the one before)
+          if (st < a || st >= b || !keepFlags(fl) || (fl & 0x800) || view.mapq(r) < minMapq) continue;
+          counts[Math.floor(st / bin)]++; out.reads++;
+        }
+        done += (chromBytes * (b - a)) / len;
+        opts.onProgress?.(done / total, chrom);
+        await new Promise(res => setTimeout(res, 0));   // the page breathes between stretches
+      }
+      for (let k = 0; k < counts.length; k++) counts[k] /= Math.min(bin, len - k * bin);
+      out.chroms.push({ chrom, v: counts });
+    }
+    return out;
   }
 
   /**

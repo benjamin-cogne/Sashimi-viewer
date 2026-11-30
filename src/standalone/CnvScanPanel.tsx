@@ -114,7 +114,9 @@ export function CnvScanPanel({ scan, ds, goTo, onClose, onFullPage, loadersFor, 
         </span>
         <span className="ml-auto flex flex-wrap items-center gap-1.5">
           <button className={btn} onClick={onBack} data-cnv-back title={from ? `Back to the view ${from}, as it was left (a click on a call goes there too, at the call)` : 'Back to the viewer'}>← {from ?? 'viewer'}</button>
-          {checking
+          {scan.source === 'reads'
+            ? <span className="text-[11px] text-slate-500" title="The depth was counted from the reads themselves, with their mapping quality: no read check to make (its 2 kb windows of a shallow genome would hold a read or two)">reads counted, MAPQ ≥ {scan.minMapq}</span>
+            : checking
             ? <button className={btn} onClick={() => { abort.current?.abort(); setChecking(null); }} title="Stop the check">checking {checking.done}/{checking.n} · stop</button>
             : <button className={btn} onClick={() => void check()} disabled={busy || !unchecked.length} data-cnv-check
                 title={`Check each call with its reads: the reads of mapping quality ${CHECK_MAPQ} or more in 8 windows of 2 kb inside it against 4 on each side${scan.refs.length ? `, over the same in ${scan.refs.map(x => x.name).join(', ')}` : ''} (the index counts every read, multi-mapping ones too). Confirmed when the change reaches half a copy and stands 3 standard errors from none (the windows' spread). The verdict goes in the call's note (a note of yours is kept). Seconds per call from disk${remotePerCall ? `; from URLs about ${mb(remotePerCall)} per call (${scan.cost.filter(x => x.remote).map(x => `${x.name} ${mb(x.windowBytes * WINDOWS)}`).join(', ')}), ${mb(remoteCost)} for the ${unchecked.length} calls left` : ''}`}>

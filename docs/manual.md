@@ -452,6 +452,22 @@ lab's benign list); a scan run again replaces the patient.
   - *Cost*: about 15 MB per call and sample at 60× from a URL (39 calls: 210 s and 705 MB), 0.4 s per call once read
     (the speed of a local file). It tells whether the difference is in the reads, not whether it is pathogenic or
     polymorphic.
+- **Depth from the reads (shallow sequencing).** *Depth from: The reads, counted* decodes every read and counts it
+  where it starts, in bins of the size given (*bins … kb*, 1 to 10,000 kb; 100 kb by default), with a mapping quality
+  of the value given or more (*MAPQ ≥*, 20 by default); duplicates, QC failures, secondary and supplementary records
+  are left out, as QDNAseq counts low-pass genomes (Scheinin I et al., *Genome Res* 2014;24:2022-32). Exact counts and
+  independent bins of any size, for 0.1–2× genomes (NIPT-like or CNV-seq libraries), whose index says little: a BGZF
+  block holds hundreds of kb of reads at 0.1×.
+  - The whole genome is counted even when one chromosome is shown: the other chromosomes give its level (a trisomy
+    stays at +0.58) and the sex. The cost, from the indexes, is shown before scanning (*n MB of reads to decode*);
+    past 4 GB it is not shallow sequencing and the index scan is the way.
+  - Normalisation, masks, calls and the array-CGH view are the index scan's. The read check is not offered: the
+    counts are the reads' already, with their mapping quality.
+  - Measured on two simulated 0.1× GRCh38 genomes (2 million reads each, 5 % of MAPQ 0): a male patient with a trisomy
+    21, a 22q11.2 deletion (2.55 Mb) and a 7q11.23 duplication (1.42 Mb), and a female reference. In 100 kb bins, on
+    its own median: the three found (log2 +0.58, −1.04, +0.51), nothing else; against the reference (noise 0.26
+    instead of 0.18, two samples' counts): trisomy and deletion found, the duplication not. chr21 alone in 50 kb bins:
+    the trisomy (+0.55); chr22 alone in 20 kb bins: the deletion (−1.18). 4–5 s for both genomes.
 - **From the index alone**, no read decoded, the method of indexcov (Pedersen BS et al., *GigaScience* 2017;6:1-6): a
   BAI's linear index gives the file offset of the first read of each 16 kb window, so the compressed bytes of each
   window's reads; a CRAI lists the slices, which hold a fixed number of reads (10,000 by default), so the slices per bp
