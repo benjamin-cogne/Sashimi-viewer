@@ -89,6 +89,7 @@ export function CnvScanPanel({ scan, ds, goTo, onClose, onFullPage, loadersFor, 
           {scan.chrom ?? 'chr1–22, X, Y'} · {size(scan.bin)} bins · vs {scan.refs.length ? scan.refs.map(x => x.name).join(', ') : 'own median'} · {scan.sex} · noise {a.noise.toFixed(3)}{a.hard ? ` · ${a.hard} difficult bins out` : ''} · ≥{a.minProbes} bins, |log2| ≥{a.minLr} ·{' '}
           <b className="text-slate-700">{busy ? 'calling…' : `${calls.length} call${calls.length === 1 ? '' : 's'}`}</b>
           {verdicts.length > 0 && <> · <span className="text-emerald-700">{confirmed} confirmed by reads</span> / {verdicts.length} checked</>}
+          {verdicts.length > 0 && !scan.refs.length && <> · <span className="text-amber-700" title="Without a reference sample, the check compares the call with its own flanks in the same sample: it tells that the reads of good mapping quality show the same depth change as the index (not an artefact of compression or of multi-mapping reads), not that the copies changed. In segmental duplications and pericentromeric stretches the depth itself differs from the flanks in every sample. Scan against another sample of the same protocol for a check that stands on its own">no reference: confirms the depth, not the copies</span></>}
           {failed.length > 0 && <> · <span className="text-red-600" title={failed.join('\n')}>{failed.length} not read</span></>}
         </span>
         <span className="ml-auto flex flex-wrap items-center gap-1.5">

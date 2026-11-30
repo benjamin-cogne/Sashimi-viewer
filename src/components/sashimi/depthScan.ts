@@ -195,6 +195,9 @@ export function judgeCall(kind: 'gain' | 'loss', hemi: boolean, inside: Counts, 
   const own = Math.log2(Math.max(inHq, 0.5) / inside.length / (flHq / flanks.length));
   const lrHq = ref ? own - Math.log2(rIn / ref.inside.length / (rFl / ref.flanks.length)) : own;
   const base = hemi ? 1 : 2, half = kind === 'loss' ? Math.log2((base - 0.5) / base) : Math.log2((base + 0.5) / base);
-  const verdict: CheckVerdict = inAll > 20 && hqInside < 0.5 ? 'low mappability' : (kind === 'loss' ? lrHq <= half : lrHq >= half) ? 'confirmed' : 'not confirmed';
+  // no read inside without a reference: a gap of the assembly or heterochromatin as much as a homozygous deletion
+  if (!inAll && !ref) return { verdict: 'no reads', lrHq: NaN, hqInside, hqFlanks, reads: flAll };
+  // few reads inside, mostly ambiguous ones, is low mappability too (heterochromatin: 3 reads, none unique, read as −9.8)
+  const verdict: CheckVerdict = inAll > 0 && hqInside < 0.5 ? 'low mappability' : (kind === 'loss' ? lrHq <= half : lrHq >= half) ? 'confirmed' : 'not confirmed';
   return { verdict, lrHq, hqInside, hqFlanks, reads: inAll + flAll };
 }

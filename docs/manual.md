@@ -432,7 +432,17 @@ lab's benign list); a scan run again replaces the patient.
   or more (log2 −0.42 for a loss, +0.32 for a gain; a male's X: −1 / +0.58), *not confirmed*, or *low mappability*
   (under half of the reads inside map uniquely). Cost: a BAI reads its 16 kb tile at least, about 15 MB per call and
   sample at 60× (11 s for a call of a 60× and a 300× BAM from a URL). It tells whether the difference is in the reads,
-  not whether it is pathogenic or polymorphic.
+  not whether it is pathogenic or polymorphic. No read inside a call without a reference is *no reads* (a gap or
+  heterochromatin as much as a homozygous deletion); a few reads inside, mostly ambiguous, *low mappability*.
+  - *Measured* (GIAB HG002, 60×; HG001, 300×). On 29 stretches of 500 kb of unique sequence, the check's log ratio
+    has a standard deviation of 0.106 alone and 0.045 against HG001; none reached the thresholds (alone they stand at
+    3 and 4 standard deviations, a one-copy loss 5.5 beyond; against a reference 7 and 9, a loss 13 beyond).
+  - *Without a reference the check is not independent of the scan*: it compares the call with its flanks in the same
+    sample, so a stretch whose depth differs from its flanks in every genome (segmental duplications, pericentromeric
+    repeats) is "confirmed" too: 30 of HG002's 39 calls on its own median without the mask, nearly all such stretches.
+    It then tells that the depth change is in the reads of good mapping quality (not an artefact of the index), and the
+    panel says so. Against a reference sample the flanks' differences cancel.
+  - *Cost*: 39 calls, a 60× BAM: 210 s and 705 MB from a URL, 15 s once read (the speed of a local file).
 - **From the index alone**, no read decoded, the method of indexcov (Pedersen BS et al., *GigaScience* 2017;6:1-6): a
   BAI's linear index gives the file offset of the first read of each 16 kb window, so the compressed bytes of each
   window's reads; a CRAI lists the slices, which hold a fixed number of reads (10,000 by default), so the slices per bp
