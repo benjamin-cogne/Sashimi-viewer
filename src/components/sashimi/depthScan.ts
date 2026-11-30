@@ -9,6 +9,8 @@
  */
 import type { GenomeBuild } from '../../standalone/ensembl';
 import { parOf } from './cghMosaic';
+import { detect, SEG_DEFAULTS, type ProbeEvent } from './cghSegment';
+import type { CghProbeChrom } from './cghProbes';
 
 /** a sample's depth per bin: bytes per bp (any unit: only ratios are used) */
 export interface DepthBins { bin: number; chroms: { chrom: string; v: Float64Array }[] }
@@ -124,4 +126,77 @@ export function scanTable(r: ScanResult, head: { sample: string; build: GenomeBu
   const out = [...head.lines.map(l => `# ${l}`), `# Sample: ${head.sample}`, `# Build: ${head.build === 'GRCh38' ? 'hg38' : 'hg19'}`, 'chromosome\tstart\tend\tgene\tdepth\tlog2'];
   for (const x of r.rows) out.push(`${x.chrom}\t${x.start}\t${x.end}\t-\t${Number.isFinite(x.depth) ? x.depth.toFixed(4) : 'NA'}\t${Number.isFinite(x.lr) ? x.lr.toFixed(4) : 'NA'}`);
   return out.join('\n') + '\n';
+}
+
+// ---- calls, and their check with the reads ----
+
+
+export interface ScanCall extends ProbeEvent { copies: number; hemi: boolean }
+
+/** a male's X / Y outside the PARs: one copy is normal */
+export const isHemi = (chrom: string, pos: number, sex: ScanSex, build: GenomeBuild) =>
+  sex === 'male' && (chrom === 'chrX' || chrom === 'chrY') && !(parOf(build)[chrom] ?? []).some(([a, b]) => pos >= a && pos <= b);
+
+/** the copies a mean log ratio stands for: n with log2(n / normal) nearest (x0 below −1.5, as on the array-CGH page) */
+export function copiesOfLr(lr: number, hemi: boolean): number {
+  const base = hemi ? 1 : 2;
+  if (lr < -1.5) return 0;
+  const n = Math.round(base * 2 ** lr);
+  return lr < 0 ? Math.min(base - 1, Math.max(hemi ? 0 : 1, n)) : Math.max(base + 1, n);
+}
+
+/** the bins as probes, segmented and called by the array-CGH page's CBS (cghSegment.ts), with their copies */
+export function scanCalls(r: ScanResult, build: GenomeBuild, sex: ScanSex): { calls: ScanCall[]; segs: Map<string, { start: number; end: number; mean: number }[]>; sigma: number } {
+  const byChrom = new Map<string, CghProbeChrom>();
+  for (const c of [...new Set(r.rows.map(x => x.chrom))]) {
+    const rs = r.rows.filter(x => x.chrom === c);
+    byChrom.set(c, { start: Uint32Array.from(rs, x => x.start + 1), end: Uint32Array.from(rs, x => x.end), lr: Float32Array.from(rs, x => x.lr), name: rs.map(() => '') });
+  }
+  const pc = detect({ sample: '', build, n: r.rows.length, byChrom, dlrs: null }, SEG_DEFAULTS, sex === 'male');
+  const calls = pc.events.map(e => { const hemi = isHemi(e.chrom, (e.start + e.end) / 2, sex, build); return { ...e, hemi, copies: copiesOfLr(e.mean, hemi) }; });
+  return { calls, segs: new Map([...pc.segs].map(([c, s]) => [c, s.map(x => ({ start: x.start, end: x.end, mean: x.mean }))])), sigma: pc.sigma };
+}
+
+/** windows read per call: inside it, and on each side of it */
+export const CHECK_IN = 8, CHECK_FLANK = 4, CHECK_BP = 2000, CHECK_MAPQ = 20;
+/**
+ * Where a call is checked with the reads: CHECK_IN windows of CHECK_BP spread over it, and CHECK_FLANK on each side,
+ * spread over a flank as long as half the call (100 kb to 2 Mb), a call's length away at most, kept out of masked bins.
+ */
+export function checkWindows(c: { chrom: string; start: number; end: number }, chromEnd: number, masked: (s: number, e: number) => boolean) {
+  const len = c.end - c.start + 1, spread = (a: number, b: number, n: number) => {
+    const out: { start: number; end: number }[] = [];
+    if (b - a < CHECK_BP) return out;
+    for (let k = 0; k < n; k++) { const s = Math.round(a + ((b - a - CHECK_BP) * (k + 0.5)) / n); if (!masked(s, s + CHECK_BP)) out.push({ start: s, end: s + CHECK_BP }); }
+    return out;
+  };
+  const fl = Math.min(2_000_000, Math.max(100_000, len / 2)), gap = Math.min(len, 50_000);
+  const inside = spread(c.start - 1, c.end, Math.min(CHECK_IN, Math.max(2, Math.floor(len / CHECK_BP))));
+  const left = spread(Math.max(0, c.start - 1 - gap - fl), Math.max(0, c.start - 1 - gap), CHECK_FLANK);
+  const right = spread(Math.min(chromEnd, c.end + gap), Math.min(chromEnd, c.end + gap + fl), CHECK_FLANK);
+  return { inside, flanks: [...left, ...right] };
+}
+
+export type CheckVerdict = 'confirmed' | 'not confirmed' | 'low mappability' | 'no reads';
+export interface CallCheck { verdict: CheckVerdict; /** log2 of the reads of MAPQ ≥ CHECK_MAPQ inside over the flanks */ lrHq: number; /** share of the reads inside with MAPQ ≥ CHECK_MAPQ */ hqInside: number; hqFlanks: number; reads: number }
+/**
+ * A call judged by its reads: the reads of good mapping quality (MAPQ ≥ 20) inside it over those of its flanks, per
+ * window, as a log ratio; with reference samples, over the same ratio in them (inside and flanks differ in GC content,
+ * mappability, duplications: a reference of the same protocol cancels that, as in the scan). Low mappability when
+ * under half the reads inside map uniquely: the depth there is multi-mapping reads, whatever the copies. Confirmed when
+ * the ratio goes the call's way by at least half a copy's log ratio (a one-copy loss −1, a gain +0.58: half is −0.42 /
+ * +0.32; a male's X loss −∞, gain +1: −1 / +0.58).
+ */
+type Counts = { all: number; hq: number }[];
+export function judgeCall(kind: 'gain' | 'loss', hemi: boolean, inside: Counts, flanks: Counts, ref?: { inside: Counts; flanks: Counts }): CallCheck {
+  const sum = (a: Counts, k: 'all' | 'hq') => a.reduce((s, x) => s + x[k], 0);
+  const inAll = sum(inside, 'all'), inHq = sum(inside, 'hq'), flAll = sum(flanks, 'all'), flHq = sum(flanks, 'hq');
+  const hqInside = inAll ? inHq / inAll : 0, hqFlanks = flAll ? flHq / flAll : 0;
+  const rIn = ref ? sum(ref.inside, 'hq') : 0, rFl = ref ? sum(ref.flanks, 'hq') : 0;
+  if (!inside.length || !flanks.length || !flHq || (ref && (!rIn || !rFl))) return { verdict: 'no reads', lrHq: NaN, hqInside, hqFlanks, reads: inAll + flAll };
+  const own = Math.log2(Math.max(inHq, 0.5) / inside.length / (flHq / flanks.length));
+  const lrHq = ref ? own - Math.log2(rIn / ref.inside.length / (rFl / ref.flanks.length)) : own;
+  const base = hemi ? 1 : 2, half = kind === 'loss' ? Math.log2((base - 0.5) / base) : Math.log2((base + 0.5) / base);
+  const verdict: CheckVerdict = inAll > 20 && hqInside < 0.5 ? 'low mappability' : (kind === 'loss' ? lrHq <= half : lrHq >= half) ? 'confirmed' : 'not confirmed';
+  return { verdict, lrHq, hqInside, hqFlanks, reads: inAll + flAll };
 }

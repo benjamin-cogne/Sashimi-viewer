@@ -15,7 +15,8 @@ import { readsWindowOf } from '../components/sashimi/datasource';
 import { buildSession, defaultSessionName, matchSession, parseSession, viewerSettingsOf, type SessionFile } from './session';
 import { FOLDER_MAX_FILES, fileInFolder, filesFromDrop, filesFromFolderInput, filesInFolder, hasFileSystemAccess, permitted, pickFiles, pickFolder, recallFile, recallFolder, rememberFiles, rememberFolder, type FSDirHandle, type FSHandle, type PathedFile } from './handles';
 import { LocalDataSource, METHYL_MAX_BP, type LocalSample } from './localSource';
-import { DepthScanButton } from './DepthScan';
+import { DepthScanButton, type CnvScan } from './DepthScan';
+import { CnvScanPanel } from './CnvScanPanel';
 import { READS_PHASE_CAP } from './readsWindow';
 import { exportedCall, thresholdAt, type MethylWindow } from './methylation';
 import { fileKindOf, kindExtensions, kindLabel, type SampleKind } from './fileKinds';
@@ -303,6 +304,8 @@ function App() {
   const [recording, setRecording] = useState(false);
   /** the SV browser (a rearrangement typed as HGVS or ISCN) and the gene loaders it uses */
   const [svBrowser, setSvBrowser] = useState(!!SV_LINK || !!PAGE_LINK);
+  /** the CNV screen's last scan, drawn in the viewer above the tracks (DepthScan.tsx, CnvScanPanel.tsx) */
+  const [cnvScan, setCnvScan] = useState<CnvScan | null>(null);
   /** the search the SV browser opens with (a link), and a key to open it afresh when another link comes */
   const [svInit, setSvInit] = useState<{ text: string; build?: GenomeBuild; key: number } | null>(() => (SV_LINK ? { ...SV_LINK, key: 0 } : null));
   // a link pasted in the address bar while the page is open
@@ -1572,7 +1575,8 @@ function App() {
         <div className="p-4"><div className="bg-white border border-slate-200 rounded-[11px] overflow-hidden shadow-[0_1px_2px_rgba(15,23,42,.06)]">
           <SashimiViewer key={viewerKey} geneName={shown!.geneName} geneId={shown!.geneId} chrom={shown!.chrom} geneStart={shown!.start} geneEnd={shown!.end}
             sampleId={samples[0]?.id ?? 0} sampleName={samples[0]?.name ?? ''} runId={0} darkMode={false} onClose={() => { if (activeId != null) closeTab(activeId); }} embedded dataSource={ds}
-            toolbarExtra={build !== 'custom' ? <DepthScanButton ds={ds} samples={samples} build={build} chromOfView={() => viewerStateRef.current?.view.chrom ?? shown?.chrom ?? null} onShown={() => setSvBrowser(true)} /> : undefined} allowPrimarySwitch onPrimaryChange={makePrimary} initialView={shown!.view} initialMark={shown!.mark} initialReads={shown!.reads} sampleNames={sampleNames} knownVariantsVersion={knownSeq.current} sampleTypes={sampleTypes} onLibraryEvidence={onLibraryEvidence} sampleStrands={sampleStrands} onStrandEvidence={onStrandEvidence} liftover={liftover} build={build}
+            toolbarExtra={build !== 'custom' ? <DepthScanButton ds={ds} samples={samples} build={build} chromOfView={() => viewerStateRef.current?.view.chrom ?? shown?.chrom ?? null} onResult={setCnvScan} onCghShown={() => setSvBrowser(true)} /> : undefined}
+            panelExtra={cnvScan && build !== 'custom' && samples.some(s => s.id === cnvScan.sample.id) ? api => <CnvScanPanel scan={cnvScan} ds={ds} view={api.view} goTo={api.goTo} onClose={() => setCnvScan(null)} /> : undefined} allowPrimarySwitch onPrimaryChange={makePrimary} initialView={shown!.view} initialMark={shown!.mark} initialReads={shown!.reads} sampleNames={sampleNames} knownVariantsVersion={knownSeq.current} sampleTypes={sampleTypes} onLibraryEvidence={onLibraryEvidence} sampleStrands={sampleStrands} onStrandEvidence={onStrandEvidence} liftover={liftover} build={build}
             initialSettings={viewerInit} onStateChange={s => { viewerStateRef.current = s; pendingSettingsRef.current = undefined; }} />
         </div></div>
       )}

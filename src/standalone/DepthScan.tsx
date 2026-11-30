@@ -1,12 +1,12 @@
 /**
  * The CNV screen button of the viewer's toolbar: a sample's read depth along the chromosome of the view, or along every primary
- * chromosome, from its index alone (LocalDataSource.indexDepth, depthScan.ts), shown on the array-CGH page as a probes-only
- * patient: the whole-genome and per-chromosome probe plots, the calls (CBS), the ISCN, ClinGen, as for an array.
+ * chromosome, from its index alone (LocalDataSource.indexDepth, depthScan.ts), segmented and called (CBS), shown in the
+ * viewer (CnvScanPanel.tsx); from there also on the array-CGH page as a probes-only patient (ISCN, ClinGen, export).
  */
 import { useRef, useState } from 'react';
 import { Icon, Popover } from '../components/sashimi/controls';
 import { cgh } from '../components/sashimi/cghStore';
-import { depthProfile, scanTable, sexOfDepth, type Band, type DepthBins, type ScanSex } from '../components/sashimi/depthScan';
+import { depthProfile, scanCalls, scanTable, sexOfDepth, type Band, type DepthBins, type ScanCall, type ScanResult, type ScanSex } from '../components/sashimi/depthScan';
 import type { GenomeBuild } from './ensembl';
 import type { LocalDataSource, LocalSample } from './localSource';
 
@@ -16,12 +16,27 @@ const BIN_GENOME = 6 * 16384, BIN_CHROM = 16384;
 const canon = (c: string) => { const b = c.replace(/^chr/i, '').toUpperCase(); return `chr${b === 'MT' ? 'M' : b}`; };
 const kb = (n: number) => `${(n / 1000).toFixed(n < 100_000 ? 1 : 0)} kb`;
 
-export function DepthScanButton({ ds, samples, build, chromOfView, onShown }: {
+/** a scan done: what the viewer's panel draws */
+export interface CnvScan {
+  key: number; sample: LocalSample; refs: LocalSample[]; build: GenomeBuild; sex: ScanSex;
+  /** the chromosome scanned alone, else the whole genome */
+  chrom: string | null;
+  bin: number; result: ScanResult; calls: ScanCall[]; segs: Map<string, { start: number; end: number; mean: number }[]>;
+  bands: Map<string, Band[]>;
+  /** how it was made, line by line (the panel's header, the table's `#` lines) */
+  about: { src: string; norm: string; sex: string };
+  /** the same bins on the array-CGH page, as a probes-only patient */
+  toCgh: () => void;
+}
+
+export function DepthScanButton({ ds, samples, build, chromOfView, onResult, onCghShown }: {
   ds: LocalDataSource; samples: LocalSample[]; build: GenomeBuild;
   /** the chromosome of the view shown (read when the panel opens) */
   chromOfView: () => string | null;
-  /** the scan is on the array-CGH page: show it */
-  onShown: () => void;
+  /** a scan done: drawn in the viewer */
+  onResult: (s: CnvScan) => void;
+  /** a scan put on the array-CGH page: show the page */
+  onCghShown: () => void;
 }) {
   const usable = samples.filter(s => (s.kind === 'bam' || s.kind === 'cram') && !s.embedded && !s.pending);
   const [open, setOpen] = useState(false);
@@ -72,11 +87,21 @@ export function DepthScanButton({ ds, samples, build, chromOfView, onShown }: {
         `Normalised by: ${normText}; log2 of the depth ratio, centred on the autosomes; sex ${sexText}`,
       ];
       const text = scanTable(r, { sample: `${sample.name} · depth`, build, lines });
-      cgh.addComputed({
-        name: `${sample.name}.depth-scan.tsv`, sample: `${sample.name} · depth`, build, text, sex, chrom: sc === 'chrom' ? chrom! : undefined,
-        meta: [['Read depth from', `${sample.file.name} (${src})`], ['Region', sc === 'chrom' ? chrom! : 'chr1-22, X, Y'], ['Bins', `${kb(B)} (${r.n}; ${r.masked} left out)`], ['Normalised by', normText], ['Sex', sexText], ['Noise per bin (log2)', r.noise.toFixed(3)]],
+      setBusy('calling…');
+      await new Promise(res => setTimeout(res, 0));
+      const { calls, segs } = scanCalls(r, build, sex);
+      onResult({
+        key: Date.now(), sample, refs: refsOf, build, sex, chrom: sc === 'chrom' ? chrom : null, bin: B, result: r, calls, segs, bands,
+        about: { src, norm: normText, sex: sexText },
+        toCgh: () => {
+          cgh.addComputed({
+            name: `${sample.name}.depth-scan.tsv`, sample: `${sample.name} · depth`, build, text, sex, chrom: sc === 'chrom' ? chrom! : undefined,
+            meta: [['Read depth from', `${sample.file.name} (${src})`], ['Region', sc === 'chrom' ? chrom! : 'chr1-22, X, Y'], ['Bins', `${kb(B)} (${r.n}; ${r.masked} left out)`], ['Normalised by', normText], ['Sex', sexText], ['Noise per bin (log2)', r.noise.toFixed(3)]],
+          });
+          onCghShown();
+        },
       });
-      setBusy(null); setOpen(false); onShown();
+      setBusy(null); setOpen(false);
     } catch (e) {
       if (ac.signal.aborted) return;
       setBusy(null); setError((e as Error).message);
@@ -130,7 +155,7 @@ export function DepthScanButton({ ds, samples, build, chromOfView, onShown }: {
         </label>
         <div className="text-[11px] text-slate-500 leading-snug">
           An estimate from the index: the bytes of the reads in each bin (BAI, indexcov's method) or the CRAM slices of a fixed number of reads per bp (CRAI). No read is decoded, so a 30× genome takes seconds, even from a URL.
-          A gain or loss of one copy over 3 bins or more is seen; repeats and segmental duplications can mislead. The calls open on the array-CGH page, as a probes-only patient.
+          A gain or loss of one copy over 3 bins or more is seen; repeats and segmental duplications can mislead. The plot and its calls open above the tracks; each call can be checked with its reads (mapping quality), and the scan sent to the array-CGH page.
         </div>
         {error && <div className="text-[11.5px] text-red-600" role="alert">{error}</div>}
         <div className="flex items-center justify-end gap-2">

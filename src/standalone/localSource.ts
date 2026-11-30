@@ -657,6 +657,32 @@ export class LocalDataSource implements SashimiDataSource {
     return out.chroms.length ? out : null;
   }
 
+  /**
+   * Reads starting in each window (0-based half-open), counted in all and with a mapping quality of `minMapq` or more:
+   * primary alignments, duplicates, QC failures and supplementary records left out (keepFlags). For checking a
+   * depth-scan call against its flanks with the reads themselves (a few kb per window: the index gives no MAPQ).
+   */
+  async mapqCounts(id: number, chrom: string, windows: { start: number; end: number }[], minMapq: number, signal?: AbortSignal): Promise<{ all: number; hq: number }[]> {
+    const loc = await this.locate(id, chrom);
+    if (!loc) return windows.map(() => ({ all: 0, hq: 0 }));
+    const view: RecordView<any> = loc.o.kind === 'bam' ? BAM_VIEW : CRAM_VIEW;
+    const out: { all: number; hq: number }[] = [];
+    for (const w of windows) {
+      throwIfAborted(signal);
+      const recs: any[] = loc.o.kind === 'bam'
+        ? await loc.o.bam.getRecordsForRange(loc.name, w.start, w.end, { signal })
+        : await loc.o.cram.getRecordsForRange(loc.seqId, w.start, w.end, { signal });
+      let all = 0, hq = 0;
+      for (const r of recs) {
+        const st = view.start(r);
+        if (st < w.start || st >= w.end || !keepFlags(view.flags(r)) || (view.flags(r) & 0x800)) continue;
+        all++; if (view.mapq(r) >= minMapq) hq++;
+      }
+      out.push({ all, hq });
+    }
+    return out;
+  }
+
   /** Compressed bytes per record of a file, from its last scan (a size estimate before anything is decoded). */
   private bytesPerRead = new Map<number, number>();
 

@@ -54,6 +54,8 @@ import { sumCoverage, poolJunctions, poolSpanning, poolStructural, aggregateJunc
 interface SashimiViewerProps {
   /** tools the page adds to the viewer's toolbar, before the basket (the CNV screen of the standalone page) */
   toolbarExtra?: React.ReactNode;
+  /** a panel the page adds under the toolbar, above the tracks, given the viewer's window and a way to move it (the CNV screen's plot) */
+  panelExtra?: (api: { view: { chrom: string; start: number; end: number }; goTo: (locus: { chrom: string; start: number; end: number }, pad?: number) => void }) => React.ReactNode;
   geneName: string;
   geneId?: string;
   chrom: string;
@@ -1231,7 +1233,7 @@ function renderFrameGlyph(cx: number, cy: number, f: FrameInfo, key: string): JS
 
 export default function SashimiViewer({
   geneName, geneId, chrom, geneStart, geneEnd, sampleId, sampleName, runId, onClose, embedded, onSnapshot,
-  dataSource, toolbarExtra, hideSamplePicker, allowPrimarySwitch, onPrimaryChange, initialView, initialMark, initialReads, sampleNames, knownVariantsVersion, sampleTypes, sampleStrands, onStrandEvidence, onLibraryEvidence, initialSettings, onStateChange, svHints = true, liftover = null, build = 'GRCh38',
+  dataSource, toolbarExtra, panelExtra, hideSamplePicker, allowPrimarySwitch, onPrimaryChange, initialView, initialMark, initialReads, sampleNames, knownVariantsVersion, sampleTypes, sampleStrands, onStrandEvidence, onLibraryEvidence, initialSettings, onStateChange, svHints = true, liftover = null, build = 'GRCh38',
 }: SashimiViewerProps) {
   const init = initialSettings ?? {};
   // the ruler grows by a line when the other build's coordinates are shown
@@ -7350,6 +7352,7 @@ export default function SashimiViewer({
           </div>
         </div>
 
+        {panelExtra?.({ view: { chrom: currentChrom, start: viewStart + 1, end: viewEnd }, goTo: (l, pad) => { void goToLocus(l, pad).catch(e => setSearchError(String((e as Error)?.message || e))); } })}
         {/* The toolbar: ARCS (or STRUCTURE on DNA), SHOW, LAYERS (DNA), DEPTH, and the read filters */}
         <div className="px-5 pb-3"><Bar>
           {anyRna && (

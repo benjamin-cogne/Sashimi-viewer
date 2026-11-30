@@ -400,11 +400,23 @@ ISCN, Classification, Comment; the UCSC bands are read for every call before wri
 patient when its question is accepted: the question says so, and that the classes and notes given to the probe calls are
 not carried over (Cancel to export them first).
 
-**CNV screen** (button of the viewer's toolbar, beside *Basket*, GRCh38 / GRCh37). The read depth of a BAM or CRAM sample along the
-chromosome of the view, or along chr1–22, X and Y, made into an array: one "probe" per bin, its log ratio log2 of the
-sample's depth over the expected depth. It opens on the Array-CGH page as a probes-only patient, `<sample> · depth`
-(above), with the whole-genome and chromosome plots, the probe calls, copies, ISCN and annotation; a scan of one
-chromosome opens on that chromosome. A scan run again replaces the patient.
+**CNV screen** (button of the viewer's toolbar, beside *Basket*, GRCh38 / GRCh37). The read depth of a BAM or CRAM
+sample along the chromosome of the view, or along chr1–22, X and Y, made into an array: one "probe" per bin, its log
+ratio log2 of the sample's depth over the expected depth, segmented and called by the array-CGH page's CBS. The plot
+opens in the viewer, above the tracks: dots per bin (black within ±0.2, red above, green below), the segments, the
+calls as bars (loss red, gain blue), the cytobands of a chromosome, and the viewer's window in teal. A click on a call
+(bar or row of the table under the plot) opens it in the viewer; on the genome, a click on a chromosome opens it in the
+plot, and on a chromosome a click opens that place in the viewer. *Array-CGH page ›* sends the same bins there as a
+probes-only patient `<sample> · depth` (above): ISCN, ClinGen, DGV, classification, export.
+- **Check with reads (MAPQ ≥ 20).** The index counts every read, multi-mapping ones too, and knows no mapping quality.
+  The check reads each call's own reads: 8 windows of 2 kb inside it and 4 on each side (in a flank half as long as the
+  call, 100 kb to 2 Mb, out of masked bands), counting the reads of MAPQ 20 or more; with a reference sample, the same
+  windows in it, so that the ratio inside / flanks is compared with the reference's (the flanks of a duplicated stretch
+  differ from it in mappability and GC content). *confirmed*: the ratio goes the call's way by half a copy or more
+  (log2 −0.42 for a loss, +0.32 for a gain; a male's X: −1 / +0.58); *not confirmed*; *low mappability*: under half of
+  the reads inside map uniquely. *confirmed only* hides the rest. Cost: a few windows per call, but a BAI reads its
+  16 kb tile at least, about 15 MB per call and sample at 60× (2 min for 26 calls of a 60× BAM from a URL; seconds from
+  disk). It tells whether the difference is in the reads, not whether it is pathogenic or polymorphic.
 - **From the index alone**, no read decoded, the method of indexcov (Pedersen BS et al., *GigaScience* 2017;6:1-6): a
   BAI's linear index gives the file offset of the first read of each 16 kb window, so the compressed bytes of each
   window's reads; a CRAI lists the slices, which hold a fixed number of reads (10,000 by default), so the slices per bp
