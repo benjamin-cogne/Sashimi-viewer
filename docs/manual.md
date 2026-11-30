@@ -38,6 +38,24 @@ validation and references, are in [Methods and validation](algorithms.md).
 `.fai`, or `.fa.gz` + `.gzi`) in the same drop; without one, bases come from the UCSC/Ensembl APIs. Unmapped,
 secondary, QC-fail and duplicate reads are left out, as by `samtools`; see [Filters](#filters).
 
+### Files from a URL
+
+**+ Add › From URL…** opens BAM and CRAM files that sit on a web server, without downloading them: one URL
+per line, followed on the same line by the URL of its index when it is not beside the file (otherwise `x.bam.bai` or
+`x.bai`, `x.cram.crai` or `x.crai` are tried there). Only the header, the index and the regions looked at are fetched,
+by HTTP Range requests (128 kB blocks, 32 MB kept per file).
+- The server must answer Range requests (`206 Partial Content`; nginx, Apache, IIS and S3 do for static files) and not
+  compress the file on the fly.
+- A page opened from disk, or from another server, needs CORS from the files' server: `Access-Control-Allow-Origin`, and
+  `Range` in `Access-Control-Allow-Headers`. The viewer put on the same server as the data needs none, and that
+  server's login keeps working.
+- `Content-Range` in `Access-Control-Expose-Headers` is optional: without it the size comes from a `HEAD`, or stays
+  unknown, which BAM and CRAM do not need.
+- Each URL is checked before it is added, and a failure is said for that line: not found, access denied, Range
+  ignored, compressed on the fly, or why the server could not be reached (CORS, mixed http / https, server down).
+- Sessions record such samples by their URL and reopen them by themselves. Deep links open them too: `bam=`, `cram=`,
+  `file=` (see [Variants of interest and deep links](#variants-of-interest-and-deep-links)).
+
 **Chips.** The badge says **RNA**, **DNA** or **?** (treated as RNA), read from the aligner in the header (`@PG`,
 including DRAGEN and Oxford Nanopore basecalling models), else from the reads of the first multi-exon gene (≥ 2 %
 spliced: RNA; < 0.2 %: DNA). RNA chips add the strandedness, **REV** (dUTP), **FWD** (QuantSeq FWD, ONT direct RNA),
@@ -598,6 +616,17 @@ https://benjamin-cogne.github.io/Sashimi-viewer/#variant=NC_000017.11:g.43094464
 | `gene` | Symbol used only when no RefSeq gene covers the window | from the position |
 | `build` | `GRCh38` / `GRCh37` (`hg38` / `hg19`), when no accession says it | GRCh38 |
 | `reads` | `1` opens with the reads track on | off |
+| `bam`, `cram`, `file` | A file at a URL, read by Range requests (see [Files from a URL](#files-from-a-url)); repeat for several, the first is the primary sample. Relative to the page's address (`bam=data/P1.bam`). Percent-encode a URL that has its own `?…&…` (a pre-signed link) | none |
+| `index` | The index of each file, in the same order, when it is not beside it | `x.bam.bai`, `x.bai` |
+| `name` | The sample name of each file, in the same order | the file name |
+
+Files on the page's own server open at once; files on another server open after the user clicks **Open the files** in a
+notice naming that server, so a link cannot show another server's data as the patient's unnoticed. A link with
+files and no `variant` or `locus` only loads them. With the viewer hosted beside the data:
+
+```
+https://ngs.lab/sashimi-viewer.html#variant=chr17:g.43094464G>A&bam=run42/P1.bam&name=P1&bam=run42/mother.bam&name=Mother
+```
 
 Template: `href="…/#variant={{ hg38_g_hgvs | urlencode }}&label={{ c_hgvs | urlencode }}&pad=100"`. A GRCh37
 laboratory sends the hg19 accession or `build=GRCh37`; deep-intronic variants need a larger `pad` or a `locus`.

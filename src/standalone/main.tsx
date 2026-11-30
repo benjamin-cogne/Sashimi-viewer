@@ -26,10 +26,11 @@ import { assemblyOfHeader } from './assembly';
 import { liftRange, liftSegments } from './liftover';
 import { parseCdna, parseExonQuery, parseLocus, toTxModel } from '../components/sashimi/geometry';
 import { attachVariantWorker } from './variantClient';
+import { findIndexUrl, isRemote, probeUrl, sameSource, sizeLabel, type SampleFile } from './remote';
 import type { KnownVariant, LibraryEvidence, LibraryStrand, LibraryType, SampleCoverage, StrandEvidence } from '../components/sashimi/types';
 import { breakpointsOf } from './alignments';
 import { safeFileName, serializePlotSvg, stackSvgs } from '../components/sashimi/svgExport';
-import { describeLink, parseLink, variantOfInterest, parseSvLink, parsePageLink } from './link';
+import { describeLink, parseLink, parseLinkFiles, variantOfInterest, parseSvLink, parsePageLink, type LinkFile } from './link';
 import { cgh } from '../components/sashimi/cghStore';
 import { Icon, MenuItem, Popover, Segmented } from '../components/sashimi/controls';
 import ContactLink from '../components/ContactLink';
@@ -56,6 +57,10 @@ const LINK = parseLink(window.location.hash, window.location.search);
 const SV_LINK = parseSvLink(window.location.hash, window.location.search);
 /** a link straight to the SV browser (#sv) or its array-CGH page (#cgh) */
 const PAGE_LINK = parsePageLink(window.location.hash, window.location.search);
+/** alignment files named by the link (bam=, cram=, file=), opened from their URLs */
+const LINK_FILES = parseLinkFiles(window.location.hash, window.location.search);
+/** a link file as the user knows it: its name, else the last part of its path */
+const linkFileName = (f: LinkFile) => f.name || f.url.replace(/[?#].*$/, '').split('/').pop() || f.url;
 const LINK_TEXT = LINK ? `${LINK.mark.chrom}:${LINK.mark.start.toLocaleString('en-US')}${LINK.mark.end > LINK.mark.start ? `-${LINK.mark.end.toLocaleString('en-US')}` : ''}` : '';
 
 /** The data an exported page carries (null for the normal viewer). */
@@ -113,7 +118,7 @@ const EXPORT_REFERENCE_MAX_BP = 5_000_000;
 const EXPORT_ANN_MAX_ITEMS = 20_000;
 
 /** Pair alignment files with their indexes by name (case-insensitive, Windows tools often shout): x.bam + x.bam.bai or x.bai. */
-type PairedSample = { name: string; kind: SampleKind; file: File; index: File; path?: string; indexPath?: string };
+type PairedSample = { name: string; kind: SampleKind; file: SampleFile; index: SampleFile; path?: string; indexPath?: string };
 /**
  * Names for samples being added, none taken by another sample (sessions, groups and exports refer to samples by
  * name): a file's name without its extension, and where two files share it (STAR writes Aligned.sortedByCoord.out.bam
@@ -142,8 +147,9 @@ function uniqueSampleNames(adding: { name: string; path?: string }[], taken: Ite
   return out;
 }
 /** A sample already loaded: the same relative path, or without paths the same file name, size and index. */
-const sameSample = (a: { file: File; index: File; path?: string }, b: { file: File; index: File; path?: string }) =>
-  a.path && b.path ? a.path === b.path : a.file.name === b.file.name && a.file.size === b.file.size && a.index.name === b.index.name;
+const sameSample = (a: { file: SampleFile; index: SampleFile; path?: string }, b: { file: SampleFile; index: SampleFile; path?: string }) =>
+  isRemote(a.file) || isRemote(b.file) ? sameSource(a.file, b.file)
+    : a.path && b.path ? a.path === b.path : a.file.name === b.file.name && a.file.size === b.file.size && a.index.name === b.index.name;
 
 /** Pairs alignments with their index (same directory when the files carry relative paths) and finds the reference FASTA. */
 /** A reference FASTA with its index (and the .gzi of a bgzipped one), and their paths in the run folder when known. */
@@ -239,6 +245,10 @@ function App() {
   const annotationsRef = useRef(annotations);
   const [annotInfo, setAnnotInfo] = useState<AnnotationFileInfo[]>([]);
   const [annotLoading, setAnnotLoading] = useState(false);
+  /** the "From URL…" form of the Add menu is open, and what is typed in it */
+  const [urlForm, setUrlForm] = useState(false);
+  const [urlText, setUrlText] = useState('');
+  const [urlErrors, setUrlErrors] = useState<string[]>([]);
   const [notes, setNotes] = useState<string[]>([]);
   /** What the page is doing with a folder or files that were just given, before their chips exist (listing a folder, reading a drop, reopening a session's folder). */
   const [intake, setIntake] = useState<string | null>(null);
@@ -380,6 +390,26 @@ function App() {
   }, [ds]);
   const removeAnnotation = useCallback((name: string) => { void applyAnnotations(annotationsRef.current.filter(a => a.file.name !== name)); }, [applyAnnotations]);
 
+  /** Samples paired with their index (files of this computer or URLs) join the list and start opening. */
+  const admit = useCallback((paired: PairedSample[]) => {
+    // a file already loaded is not added again (a session reopening its files while they arrive by another way)
+    const have = samplesRef.current;
+    const found = paired.filter(s => !have.some(x => !x.embedded && sameSample(x, s)));
+    const names = uniqueSampleNames(found, have.map(x => x.name));
+    const added: LocalSample[] = found.map((s, i) => ({ id: nextId.current++, ...s, name: names[i], pending: true }));
+    for (const s of added) ds.addSample(s);
+    if (added.length) { samplesRef.current = [...have, ...added]; setSamples(prev => [...prev, ...added]); }
+    // library type from the header (the aligner); the reads of the first gene opened confirm or correct it. The chip pulses until the file is open.
+    for (const s of added) {
+      const settle = (ev: LibraryEvidence | null) => setSamples(prev => prev.map(x => (x.id === s.id ? { ...x, pending: false, lib: ev && x.lib?.source !== 'user' && (!x.lib || x.lib.source === 'none') ? { ...ev, strand: x.lib?.strand } : x.lib } : x)));
+      if (ds.getLibraryType) ds.getLibraryType(s.id).then(settle).catch(() => settle(null));
+      else settle(null);
+      // the build it was aligned on, from the chromosome lengths in its header
+      ds.getAssembly?.(s.id).then(asm => setSamples(prev => prev.map(x => (x.id === s.id ? { ...x, asm } : x)))).catch(() => {});
+    }
+    return added;
+  }, [ds]);
+
   const addFiles = useCallback((list: FileList | File[] | PathedFile[], opts: { bedFromFolder?: boolean } = {}) => {
     const files = Array.from(list as ArrayLike<File | PathedFile>);
     const { samples: paired, unmatched, fasta: fa, fastaMissing, annotations: annots, annotationIndexes } = pairFiles(files);
@@ -398,26 +428,56 @@ function App() {
       const now = annotationsRef.current.filter(a => !newAnnots.some(b => b.file.name === a.file.name));
       void applyAnnotations([...now, ...newAnnots]);
     }
-    // a file already loaded is not added again (a session reopening its files while they arrive by another way)
-    const have = samplesRef.current;
-    const found = paired.filter(s => !have.some(x => !x.embedded && sameSample(x, s)));
-    const names = uniqueSampleNames(found, have.map(x => x.name));
-    const added: LocalSample[] = found.map((s, i) => ({ id: nextId.current++, ...s, name: names[i], pending: true }));
-    for (const s of added) ds.addSample(s);
-    if (added.length) { samplesRef.current = [...have, ...added]; setSamples(prev => [...prev, ...added]); }
-    // library type from the header (the aligner); the reads of the first gene opened confirm or correct it. The chip pulses until the file is open.
-    for (const s of added) {
-      const settle = (ev: LibraryEvidence | null) => setSamples(prev => prev.map(x => (x.id === s.id ? { ...x, pending: false, lib: ev && x.lib?.source !== 'user' && (!x.lib || x.lib.source === 'none') ? { ...ev, strand: x.lib?.strand } : x.lib } : x)));
-      if (ds.getLibraryType) ds.getLibraryType(s.id).then(settle).catch(() => settle(null));
-      else settle(null);
-      // the build it was aligned on, from the chromosome lengths in its header
-      ds.getAssembly?.(s.id).then(asm => setSamples(prev => prev.map(x => (x.id === s.id ? { ...x, asm } : x)))).catch(() => {});
-    }
+    admit(paired);
     if (unmatched.length) msgs.push(`No index found for ${unmatched.join(', ')} (add the .bai / .crai file together with it)`);
     if (fa) { setFasta(fa); ds.setReference({ build, fasta: fa }); msgs.push(`Reference FASTA: ${fa.fa.name}`); }
     if (fastaMissing) msgs.push(`${fastaMissing} needs its .fai index${fastaMissing.toLowerCase().endsWith('.gz') ? ' and .gzi' : ''}`);
     setNotes(msgs);
-  }, [ds, build, applyAnnotations]);
+  }, [ds, build, admit, applyAnnotations]);
+
+  /**
+   * Alignment files at URLs (remote.ts), each with its index URL and sample name when given; without an index URL the
+   * index is looked for beside the file (x.bam.bai, x.bai; x.cram.crai, x.crai). Each URL is checked (Range support,
+   * CORS, size) before the sample is added; what fails is said, file by file.
+   */
+  const addUrlItems = useCallback(async (items: LinkFile[]): Promise<{ added: number; msgs: string[]; failed: LinkFile[] }> => {
+    if (!items.length) return { added: 0, msgs: [], failed: [] };
+    setIntake(`Checking ${items.length === 1 ? 'the URL' : `${items.length} URLs`}…`);
+    try {
+      // checked side by side, added in the order given (the first is the primary sample)
+      const results = await Promise.all(items.map(async (it): Promise<PairedSample | Error> => {
+        try {
+          const file = await probeUrl(it.url);
+          const k = fileKindOf(file.name);
+          const align = ALIGN_EXT.exec(file.name);
+          if (!k && !align) throw new Error(`${file.name}: not a BAM or CRAM file${kindExtensions().length ? ` (nor ${kindExtensions().join(', ')})` : ''}`);
+          const ext = k ? k.extensions.find(e => file.name.toLowerCase().endsWith(e))! : align![0];
+          const stem = file.name.slice(0, file.name.length - ext.length);
+          const kind: SampleKind = k ? k.id : ext.toLowerCase() === '.cram' ? 'cram' : 'bam';
+          const suffixes = k ? k.index : [kind === 'cram' ? '.crai' : '.bai'];
+          const index = it.index ? await probeUrl(it.index)
+            : !suffixes ? file   // a registered kind that indexes itself
+            : await findIndexUrl(file, suffixes, new RegExp(`${ext.replace('.', '\\.')}$`, 'i'));
+          if (!index) throw new Error(`${file.name}: no index found beside it (${suffixes!.map(x => `${file.name}${x}`).join(', ')} or ${suffixes!.map(x => `${stem}${x}`).join(', ')}): give its URL after the file's`);
+          return { name: it.name || stem, kind, file, index };
+        } catch (e: any) { return e instanceof Error ? e : new Error(String(e)); }
+      }));
+      const paired = results.filter((r): r is PairedSample => !(r instanceof Error));
+      const msgs = results.filter((r): r is Error => r instanceof Error).map(e => e.message);
+      const failed = items.filter((_, i) => results[i] instanceof Error);
+      const added = admit(paired);
+      const again = paired.length - added.length;
+      if (again) msgs.push(`${again === 1 ? 'One URL is' : `${again} URLs are`} already in the list`);
+      setNotes(msgs);
+      return { added: added.length, msgs, failed };
+    } finally { setIntake(null); }
+  }, [admit]);
+  /** The lines of the "From URL…" box: a file URL, then its index URL when it is not beside the file. */
+  const addUrls = useCallback(async (text: string): Promise<{ added: number; msgs: string[]; failed: string[] }> => {
+    const items = text.split(/\n/).map(l => l.trim()).filter(l => l && !l.startsWith('#')).map(l => { const [url, index] = l.split(/\s+/); return { url, index }; });
+    const r = await addUrlItems(items);
+    return { ...r, failed: r.failed.map(f => (f.index ? `${f.url} ${f.index}` : f.url)) };
+  }, [addUrlItems]);
 
   /** A folder given through the Chromium picker or the folder input, or dropped: its files carry relative paths. */
   const addFolder = useCallback((name: string | null, handle: FSDirHandle | null, files: PathedFile[]) => {
@@ -668,6 +728,23 @@ function App() {
   useEffect(() => {
     if (LINK && !autoOpened.current) { autoOpened.current = true; openLink(); }
   }, [openLink]);
+
+  /**
+   * The files a link names: opened at once from the page's own server; from another server only once the user agrees,
+   * since a link could otherwise show that server's data as theirs. The question names the servers.
+   */
+  const [linkAsk, setLinkAsk] = useState<{ files: LinkFile[]; hosts: string[]; /** the files from those servers */ foreign: LinkFile[] } | null>(null);
+  const linkFilesTaken = useRef(false);
+  useEffect(() => {
+    if (EMBEDDED || !LINK_FILES.length || linkFilesTaken.current) return;
+    linkFilesTaken.current = true;
+    const here = /^https?:$/.test(location.protocol) ? location.origin : null;
+    const originOf = (u: string) => { try { return new URL(u, location.href).origin; } catch { return u; } };
+    const elsewhere = (f: LinkFile) => [f.url, f.index].filter((u): u is string => !!u).map(originOf).filter(o => o !== here);
+    const hosts = [...new Set(LINK_FILES.flatMap(elsewhere))];
+    if (hosts.length) setLinkAsk({ files: LINK_FILES, hosts, foreign: LINK_FILES.filter(f => elsewhere(f).length) });
+    else void addUrlItems(LINK_FILES);
+  }, [addUrlItems]);
 
   /**
    * A search's result: its tab when one was opened for the same gene (or the same locus) already, switched to rather than
@@ -1122,11 +1199,14 @@ function App() {
       buildChosen.current = true;
       if (session.build !== build) { setBuild(session.build); ds.setReference({ build: session.build, fasta: fastaRef.current }); setLiftTo(null); }
       setPendingSession({ file: session, name: file.name });
+      // the samples read from URLs are opened again from them, then the files of this computer are looked for
+      const remote = matchSession(session, samplesRef.current).missing.filter(m => m.url);
+      if (remote.length) await addUrls(remote.map(m => (m.indexUrl ? `${m.url} ${m.indexUrl}` : m.url)).join('\n'));
       void reopenSession(session, true);
     } catch (e: any) {
       setError(`Could not load the session ${file.name}: ${e.message}`);
     }
-  }, [build, ds, fasta, reopenSession]);
+  }, [build, ds, fasta, reopenSession, addUrls]);
 
   // An exported page opens its views at once (its samples are embedded)
   const embeddedOpened = useRef(false);
@@ -1225,7 +1305,7 @@ function App() {
             <div className="flex flex-wrap items-center gap-1.5 min-w-0" aria-label="Samples">
               {samples.map((s, i) => (
                 <span key={s.id} className={`group inline-flex items-center gap-1.5 h-7 pl-2 pr-1.5 rounded-full text-[12.5px] border whitespace-nowrap ${i === 0 ? 'bg-accent-50 border-accent-200 text-slate-900' : 'bg-bar-ctrl border-bar-line text-bar-text hover:border-accent-300 cursor-pointer'}`}
-                  title={`${s.file.name} · ${s.embedded ? 'data embedded in this exported page' : `${(s.file.size / 1e9).toFixed(2)} GB`} · ${kindLabel(s.kind)}${s.asm ? ` · ${s.asm.note}` : ''}${i === 0 ? ' · primary sample' : ' · click to make it the primary sample'} · double-click to rename`}
+                  title={`${s.file.name} · ${s.embedded ? 'data embedded in this exported page' : `${sizeLabel(s.file.size)}${isRemote(s.file) ? ` at ${s.file.url.replace(/[?#].*$/, '')}` : ''}`} · ${kindLabel(s.kind)}${s.asm ? ` · ${s.asm.note}` : ''}${i === 0 ? ' · primary sample' : ' · click to make it the primary sample'} · double-click to rename`}
                   onClick={() => { if (i !== 0 && renaming?.id !== s.id) makePrimary(s.id); }}
                   onDoubleClick={e => { e.stopPropagation(); setRenaming({ id: s.id, value: s.name }); }}>
                   {i === 0 && <span className="text-accent-600" title="primary sample"><Icon name="star" size={13} /></span>}
@@ -1279,7 +1359,26 @@ function App() {
                       title="Choose the run folder: every BAM/CRAM (with its index) and FASTA inside it is listed, without being read, and sessions record the files by their path inside this folder. Chrome and Edge remember the folder so a session reopens it after one click. Nothing is uploaded: if the browser's dialog says so, that is its own wording for letting this page read the files." />
                     <MenuItem icon="file" label="Files…" hint="BAM/CRAM with their .bai/.crai, a FASTA with its .fai (and .gzi), gene models (GFF3, GTF, BED; a large one bgzipped with its .tbi)" onClick={() => { close(); void chooseFiles(); }}
                       title="Add individual files: BAM/CRAM with their .bai/.crai, a FASTA with its .fai (and .gzi)" />
-                    <div className="mx-2.5 mt-1 pt-2 pb-1 border-t border-slate-100 text-[11.5px] text-slate-500">Or drop files, a folder or a session anywhere on the page. They stay on this computer.</div>
+                    {!urlForm ? (
+                      <MenuItem icon="globe" label="From URL…" hint="BAM/CRAM on a web server, read in parts: nothing is downloaded whole" onClick={() => setUrlForm(true)}
+                        title="Add alignment files from a web server (http/https): only the header, the index and the regions shown are fetched, with HTTP Range requests. The server must allow this page (CORS) unless the page is served from the same server." />
+                    ) : (
+                      <form className="mx-1 my-1 p-1.5 rounded-lg bg-slate-50 border border-slate-200 space-y-1.5"
+                        onSubmit={e => { e.preventDefault(); const text = urlText; setUrlErrors([]); void addUrls(text).then(r => { if (!r.msgs.length) { setUrlText(''); setUrlForm(false); close(); } else { setUrlText(r.failed.join('\n')); setUrlErrors(r.msgs); } }); }}>
+                        <label className="block text-[11.5px] text-slate-500">One BAM/CRAM URL per line (its index URL after it, on the same line, if it is not beside it)
+                          <textarea value={urlText} onChange={e => setUrlText(e.target.value)} rows={3} spellCheck={false} autoFocus aria-label="Alignment file URLs"
+                            placeholder="https://server/run42/patient1.bam"
+                            onKeyDown={e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); (e.currentTarget.form as HTMLFormElement).requestSubmit(); } }}
+                            className="mt-1 w-full border border-slate-200 rounded-md px-2 py-1.5 text-[11.5px] bg-white font-mono text-slate-800 outline-none focus:border-accent-300 resize-y" />
+                        </label>
+                        {urlErrors.length > 0 && <ul className="text-[11px] text-red-700 space-y-0.5 max-h-40 overflow-auto" role="alert">{urlErrors.map((m, i) => <li key={i}>{m}</li>)}</ul>}
+                        <div className="flex gap-1.5">
+                          <button type="submit" disabled={!urlText.trim() || !!intake} className="flex-1 inline-flex justify-center items-center gap-1.5 h-7 rounded-md text-xs font-medium bg-accent-600 text-white hover:bg-accent-700 disabled:opacity-40"><Icon name="plus" size={13} />Add</button>
+                          <button type="button" onClick={() => { setUrlForm(false); setUrlErrors([]); }} className="px-2.5 h-7 rounded-md text-xs border border-slate-200 bg-white text-slate-600 hover:bg-slate-100">Cancel</button>
+                        </div>
+                      </form>
+                    )}
+                    <div className="mx-2.5 mt-1 pt-2 pb-1 border-t border-slate-100 text-[11.5px] text-slate-500">Or drop files, a folder or a session anywhere on the page. Files of this computer stay on it.</div>
                   </>
                 )}
               </Popover>
@@ -1420,6 +1519,15 @@ function App() {
         <div className="mx-5 mt-2 px-3 py-2 text-xs rounded-lg border border-emerald-200 bg-emerald-50 text-emerald-900">
           <b>Exported viewer</b> ({VERSION_SHORT}) · {EMBEDDED.views.length} view{EMBEDDED.views.length === 1 ? '' : 's'} and {EMBEDDED.samples.length} sample{EMBEDDED.samples.length === 1 ? '' : 's'} embedded{EMBEDDED.saved ? ` on ${EMBEDDED.saved.slice(0, 10)}` : ''}: coverage, junctions and retention counts of each view's window are in this file, the alignment files are not needed for them.
           Other genes, the reads track and exon depths need the original BAM/CRAM files (add them with the buttons above){EMBEDDED.build === 'custom' ? '; other genes of this custom genome need its annotation files' : '; gene lookups, common SNPs and GTEx use the network when it is available'}.
+        </div>
+      )}
+      {linkAsk && (
+        <div className="mx-5 mt-2 px-3 py-2 text-xs rounded-lg border border-amber-200 bg-amber-50 text-amber-900 flex flex-wrap items-center gap-2" role="alert">
+          <span className="flex-1 min-w-[240px]">
+            This link asks to open {linkAsk.foreign.length === 1 ? 'a file' : `${linkAsk.foreign.length} files`} from {linkAsk.hosts.map((h, i) => <span key={h}>{i ? ', ' : ''}<b className="font-mono">{h}</b></span>)}: {linkAsk.foreign.map(linkFileName).join(', ')}{linkAsk.files.length > linkAsk.foreign.length ? `, with ${linkAsk.files.length - linkAsk.foreign.length === 1 ? 'one' : linkAsk.files.length - linkAsk.foreign.length} from this page's server` : ''}. Open {linkAsk.files.length === 1 ? 'it' : 'them'} only if you trust {linkAsk.hosts.length === 1 ? 'that server' : 'those servers'}.
+          </span>
+          <button onClick={() => { const f = linkAsk.files; setLinkAsk(null); void addUrlItems(f); }} className="px-2.5 h-7 rounded-md font-medium bg-accent-600 text-white hover:bg-accent-700">Open the files</button>
+          <button onClick={() => setLinkAsk(null)} className="px-2.5 h-7 rounded-md border border-amber-300 bg-white hover:bg-amber-100">Ignore</button>
         </div>
       )}
       {(notes.length > 0 || error || (opened && !samples.length)) && (
