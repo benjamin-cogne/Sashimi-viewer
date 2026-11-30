@@ -6,14 +6,16 @@
 import { useRef, useState } from 'react';
 import { Icon, Popover } from '../components/sashimi/controls';
 import { cgh } from '../components/sashimi/cghStore';
-import { depthProfile, scanOpts, scanTable, sexOfDepth, type Band, type DepthBins, type ScanSex } from '../components/sashimi/depthScan';
+import { depthProfile, scanOpts, scanTable, sexOfDepth, type Band, type ScanSex } from '../components/sashimi/depthScan';
 import type { GenomeBuild } from './ensembl';
-import type { LocalDataSource, LocalSample } from './localSource';
+import type { IndexDepth, LocalDataSource, LocalSample } from './localSource';
+import { isRemote } from './remote';
 
 const MAIN = /^chr([1-9]|1\d|2[0-2]|X|Y)$/;
 /** bins asked for: about 100 kb over the genome (30,000 "probes", a 60k array's spacing), 16 kb on one chromosome */
 const BIN_GENOME = 6 * 16384, BIN_CHROM = 16384;
 const canon = (c: string) => { const b = c.replace(/^chr/i, '').toUpperCase(); return `chr${b === 'MT' ? 'M' : b}`; };
+const AUTO_KEY = 'sashimi.cnvAutoCheck';
 const kb = (n: number) => `${(n / 1000).toFixed(n < 100_000 ? 1 : 0)} kb`;
 
 /** a scan done: a probes-only patient of the array-CGH store (cghKey), shown in the viewer (CnvScanPanel.tsx) */
@@ -28,6 +30,10 @@ export interface CnvScan {
   lengths: Map<string, number>;
   /** how it was made (the panel's header) */
   about: { src: string; norm: string; sex: string; bins: number; masked: number; hard: number; noise: number; minProbes: number; minLr: number };
+  /** the read check run by itself once the calls are made (asked with a reference sample) */
+  autoCheck: boolean;
+  /** what a window of the read check costs per file, the sample's first then the references' (from their index), and whether it comes from a URL */
+  cost: { name: string; remote: boolean; windowBytes: number }[];
 }
 
 
@@ -46,6 +52,9 @@ export function DepthScanButton({ ds, samples, build, chromOfView, onResult }: {
   const [norm, setNorm] = useState<string>('own');
   const [sexPick, setSexPick] = useState<'auto' | ScanSex>('auto');
   const [maskHard, setMaskHard] = useState(true);
+  /** the read check run by itself after a scan against a reference (remembered in this browser) */
+  const [autoCheck, setAutoCheckState] = useState(() => { try { return localStorage.getItem(AUTO_KEY) !== '0'; } catch { return true; } });
+  const setAutoCheck = (v: boolean) => { setAutoCheckState(v); try { localStorage.setItem(AUTO_KEY, v ? '1' : '0'); } catch { /* storage blocked */ } };
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const abort = useRef<AbortController | null>(null);
@@ -62,7 +71,7 @@ export function DepthScanButton({ ds, samples, build, chromOfView, onResult }: {
     try {
       const refsOf = norm === 'own' ? [] : norm === 'others' ? others : others.filter(s => String(s.id) === norm);
       const want = sc === 'chrom' ? BIN_CHROM : BIN_GENOME;
-      const read = async (s: LocalSample, bin: number): Promise<DepthBins> => {
+      const read = async (s: LocalSample, bin: number): Promise<IndexDepth> => {
         const d = await ds.indexDepth(s.id, bin, ac.signal);
         if (!d) throw new Error(`${s.name}: its index gives no depth${s.kind === 'bam' ? ' (a .csi index has no linear index: index the BAM as .bai, samtools index -b)' : ''}`);
         return d;
@@ -103,7 +112,9 @@ export function DepthScanButton({ ds, samples, build, chromOfView, onResult }: {
       const lengths = new Map<string, number>();
       for (const x of r.rows) lengths.set(x.chrom, Math.max(lengths.get(x.chrom) ?? 0, x.end));
       onResult({ cghKey, sample, refs: refsOf, build, sex, chrom: sc === 'chrom' ? chrom : null, bin: B, bands, difficult, lengths,
-        about: { src, norm: normText, sex: sexText, bins: r.n, masked: r.masked, hard: r.difficult, noise: r.noise, ...o } });
+        about: { src, norm: normText, sex: sexText, bins: r.n, masked: r.masked, hard: r.difficult, noise: r.noise, ...o },
+        autoCheck: autoCheck && refsOf.length > 0,
+        cost: [sample, ...refsOf].map((x, i) => ({ name: x.name, remote: isRemote(x.file), windowBytes: all[i].windowBytes })) });
       setBusy(null); setOpen(false);
     } catch (e) {
       if (ac.signal.aborted) return;
@@ -159,6 +170,10 @@ export function DepthScanButton({ ds, samples, build, chromOfView, onResult }: {
         <label className="flex items-start gap-2 text-[12px]" title="Bins half covered or more by segmental duplications (UCSC genomicSuperDups: 1 kb or more at 90 % identity or more) or the ENCODE blacklist are left out: reads map there ambiguously, and their depth follows the copies of the paralogues, the main source of false calls. A CNV of the unique sequence between duplications (22q11.2 between its LCRs) is still seen">
           <input type="checkbox" checked={maskHard} onChange={e => setMaskHard(e.target.checked)} className="mt-0.5" aria-label="Leave out difficult regions" />
           <span>Leave out segmental duplications and the ENCODE blacklist <span className="text-slate-400">(UCSC)</span></span>
+        </label>
+        <label className="flex items-start gap-2 text-[12px]" title="Once the calls are made, each is checked with its reads (MAPQ 20 or more, inside against its flanks, over the reference sample's): its verdict and z-score go in its note. Only against a reference sample, where the check stands on its own; at once for files of this computer, from URLs when it costs 300 MB or less (else the button gives the cost)">
+          <input type="checkbox" checked={autoCheck} onChange={e => setAutoCheck(e.target.checked)} className="mt-0.5" aria-label="Check the calls with their reads" />
+          <span className={norm === 'own' ? 'text-slate-400' : ''}>Check the calls with their reads when done <span className="text-slate-400">(with a reference sample)</span></span>
         </label>
         <div className="text-[11px] text-slate-500 leading-snug">
           An estimate from the index: the bytes of the reads in each bin (BAI, indexcov's method) or the CRAM slices of a fixed number of reads per bp (CRAI). No read is decoded, so a 30× genome takes seconds, even from a URL.

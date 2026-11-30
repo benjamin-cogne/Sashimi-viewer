@@ -175,29 +175,56 @@ export function checkWindows(c: { chrom: string; start: number; end: number }, c
   return { inside, flanks: [...left, ...right] };
 }
 
-export type CheckVerdict = 'confirmed' | 'not confirmed' | 'low mappability' | 'no reads';
-export interface CallCheck { verdict: CheckVerdict; /** log2 of the reads of MAPQ ≥ CHECK_MAPQ inside over the flanks */ lrHq: number; /** share of the reads inside with MAPQ ≥ CHECK_MAPQ */ hqInside: number; hqFlanks: number; reads: number }
+export type CheckVerdict = 'confirmed' | 'uncertain' | 'not confirmed' | 'low mappability' | 'no reads';
+export interface CallCheck {
+  verdict: CheckVerdict;
+  /** the change seen in the reads of MAPQ ≥ CHECK_MAPQ: mean log2 of the windows inside minus that of the flanks (over the reference's, window by window) */
+  lrHq: number;
+  /** its standard error, from the windows' own spread (Welch), never under Poisson's for the reads counted */
+  se: number;
+  /** lrHq / se: how many standard errors the change stands from none */
+  z: number;
+  /** share of the reads inside with MAPQ ≥ CHECK_MAPQ, and in the flanks */
+  hqInside: number; hqFlanks: number; reads: number;
+}
+/** |z| a confirmation needs: on 29 stretches of 500 kb of unique sequence (HG002 60× against HG001 300×) |z| stayed under it (checkNull, manual) */
+export const Z_MIN = 3;
 /**
- * A call judged by its reads: the reads of good mapping quality (MAPQ ≥ 20) inside it over those of its flanks, per
- * window, as a log ratio; with reference samples, over the same ratio in them (inside and flanks differ in GC content,
- * mappability, duplications: a reference of the same protocol cancels that, as in the scan). Low mappability when
- * under half the reads inside map uniquely: the depth there is multi-mapping reads, whatever the copies. Confirmed when
- * the ratio goes the call's way by at least half a copy's log ratio (a one-copy loss −1, a gain +0.58: half is −0.42 /
- * +0.32; a male's X loss −∞, gain +1: −1 / +0.58).
+ * A call judged by its reads. Each window's log2 count of reads of good mapping quality (MAPQ ≥ 20; with reference
+ * samples, over theirs in the same window: inside and flanks differ in GC content, mappability, duplications in every
+ * genome, which a reference of the same protocol cancels); the change is the mean inside minus the mean in the flanks,
+ * its standard error from the windows' spread (Welch), or from the counts (Poisson) when larger. Confirmed when the
+ * change goes the call's way by half a copy or more (a one-copy loss is −1, a gain +0.58: half is −0.42 / +0.32; a
+ * male's X: −1 / +0.58) and stands Z_MIN standard errors from none; uncertain when it is that large but the windows
+ * disagree too much; low mappability when under half the reads inside map uniquely (the depth there is multi-mapping
+ * reads, whatever the copies); no reads without a read inside and no reference (a gap or heterochromatin as much as a
+ * homozygous deletion).
  */
 type Counts = { all: number; hq: number }[];
 export function judgeCall(kind: 'gain' | 'loss', hemi: boolean, inside: Counts, flanks: Counts, ref?: { inside: Counts; flanks: Counts }): CallCheck {
-  const sum = (a: Counts, k: 'all' | 'hq') => a.reduce((s, x) => s + x[k], 0);
+  const sum = (a: Counts, k: 'all' | 'hq') => a.reduce((t, x) => t + x[k], 0);
   const inAll = sum(inside, 'all'), inHq = sum(inside, 'hq'), flAll = sum(flanks, 'all'), flHq = sum(flanks, 'hq');
   const hqInside = inAll ? inHq / inAll : 0, hqFlanks = flAll ? flHq / flAll : 0;
-  const rIn = ref ? sum(ref.inside, 'hq') : 0, rFl = ref ? sum(ref.flanks, 'hq') : 0;
-  if (!inside.length || !flanks.length || !flHq || (ref && (!rIn || !rFl))) return { verdict: 'no reads', lrHq: NaN, hqInside, hqFlanks, reads: inAll + flAll };
-  const own = Math.log2(Math.max(inHq, 0.5) / inside.length / (flHq / flanks.length));
-  const lrHq = ref ? own - Math.log2(rIn / ref.inside.length / (rFl / ref.flanks.length)) : own;
+  const none = (reads: number): CallCheck => ({ verdict: 'no reads', lrHq: NaN, se: NaN, z: NaN, hqInside, hqFlanks, reads });
+  if (inside.length < 2 || flanks.length < 2 || !flHq || (ref && (!sum(ref.inside, 'hq') || !sum(ref.flanks, 'hq')))) return none(inAll + flAll);
+  if (!inAll && !ref) return none(flAll);
+  // each window: log2 of its reads (+0.5, a window without any stays finite), over the reference's in it; its Poisson variance
+  const LN2 = Math.LN2;
+  const win = (a: Counts, r?: Counts) => a.map((x, i) => ({
+    v: Math.log2(x.hq + 0.5) - (r ? Math.log2(r[i].hq + 0.5) : 0),
+    p: (1 / (x.hq + 0.5) + (r ? 1 / (r[i].hq + 0.5) : 0)) / (LN2 * LN2),
+  }));
+  const xs = win(inside, ref?.inside), ys = win(flanks, ref?.flanks);
+  const mean = (w: { v: number }[]) => w.reduce((t, x) => t + x.v, 0) / w.length;
+  const vari = (w: { v: number }[], m: number) => w.reduce((t, x) => t + (x.v - m) ** 2, 0) / (w.length - 1);
+  const pois = (w: { p: number }[]) => w.reduce((t, x) => t + x.p, 0) / w.length;
+  const mx = mean(xs), my = mean(ys);
+  const lrHq = mx - my;
+  const se = Math.sqrt(Math.max(vari(xs, mx), pois(xs)) / xs.length + Math.max(vari(ys, my), pois(ys)) / ys.length);
+  const z = lrHq / se;
   const base = hemi ? 1 : 2, half = kind === 'loss' ? Math.log2((base - 0.5) / base) : Math.log2((base + 0.5) / base);
-  // no read inside without a reference: a gap of the assembly or heterochromatin as much as a homozygous deletion
-  if (!inAll && !ref) return { verdict: 'no reads', lrHq: NaN, hqInside, hqFlanks, reads: flAll };
-  // few reads inside, mostly ambiguous ones, is low mappability too (heterochromatin: 3 reads, none unique, read as −9.8)
-  const verdict: CheckVerdict = inAll > 0 && hqInside < 0.5 ? 'low mappability' : (kind === 'loss' ? lrHq <= half : lrHq >= half) ? 'confirmed' : 'not confirmed';
-  return { verdict, lrHq, hqInside, hqFlanks, reads: inAll + flAll };
+  const sized = kind === 'loss' ? lrHq <= half : lrHq >= half, sure = kind === 'loss' ? z <= -Z_MIN : z >= Z_MIN;
+  // few reads inside, mostly ambiguous ones, is low mappability too (heterochromatin: 3 reads, none unique)
+  const verdict: CheckVerdict = inAll > 0 && hqInside < 0.5 ? 'low mappability' : sized && sure ? 'confirmed' : sized ? 'uncertain' : 'not confirmed';
+  return { verdict, lrHq, se, z, hqInside, hqFlanks, reads: inAll + flAll };
 }

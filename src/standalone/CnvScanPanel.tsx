@@ -13,7 +13,7 @@ import { CghGenomePanel } from '../components/sashimi/CghGenome';
 import { cgh, noteOf, useCgh } from '../components/sashimi/cghStore';
 import type { CghCnv } from '../components/sashimi/cghIntervals';
 import type { SvGeneLoaders } from '../components/sashimi/SvGenomeBrowser';
-import { CHECK_MAPQ, MASKED_STAINS, checkWindows, isHemi, judgeCall, type CallCheck } from '../components/sashimi/depthScan';
+import { CHECK_FLANK, CHECK_IN, CHECK_MAPQ, MASKED_STAINS, checkWindows, isHemi, judgeCall, type CallCheck } from '../components/sashimi/depthScan';
 import type { GenomeBuild } from './ensembl';
 import type { CnvScan } from './DepthScan';
 import type { LocalDataSource } from './localSource';
@@ -22,8 +22,14 @@ type Locus = { chrom: string; start: number; end: number };
 /** the notes the check writes start so (a note of the user's own is never overwritten) */
 const NOTE = `reads MAPQ≥${CHECK_MAPQ}:`;
 const size = (bp: number) => (bp >= 1e6 ? `${(bp / 1e6).toFixed(2)} Mb` : `${(bp / 1e3).toFixed(0)} kb`);
+const sign = (v: number, d = 2) => `${v > 0 ? '+' : ''}${v.toFixed(d)}`;
 export const checkNote = (r: CallCheck, withRef: boolean) =>
-  `${NOTE} ${r.verdict}${Number.isFinite(r.lrHq) ? ` (log2 ${r.lrHq > 0 ? '+' : ''}${r.lrHq.toFixed(2)} inside / flanks${withRef ? ' vs reference' : ''}; ${Math.round(r.hqInside * 100)} % of reads unique)` : ''}`;
+  `${NOTE} ${r.verdict}${Number.isFinite(r.lrHq) ? ` (log2 ${sign(r.lrHq)} ± ${r.se.toFixed(2)}, z ${sign(r.z, 1)}, inside / flanks${withRef ? ' vs reference' : ''}; ${Math.round(r.hqInside * 100)} % of reads unique)` : ''}`;
+/** windows read per call (inside and flanks), for the cost */
+const WINDOWS = CHECK_IN + 2 * CHECK_FLANK;
+/** from URLs, the check runs by itself up to this many bytes (else the button gives the cost) */
+export const AUTO_REMOTE_MAX = 300e6;
+const mb = (b: number) => (b >= 1e9 ? `${(b / 1e9).toFixed(1)} GB` : `${Math.max(1, Math.round(b / 1e6))} MB`);
 
 export function CnvScanPanel({ scan, ds, goTo, onClose, onFullPage, loadersFor, from, onBack }: {
   scan: CnvScan; ds: LocalDataSource;
@@ -77,6 +83,19 @@ export function CnvScanPanel({ scan, ds, goTo, onClose, onFullPage, loadersFor, 
     }
     setChecking(null);
   };
+  // what the check costs from URLs (the windows of the files that are at a URL), for the calls not yet checked
+  const remotePerCall = scan.cost.filter(x => x.remote).reduce((t, x) => t + x.windowBytes * WINDOWS, 0);
+  const remoteCost = remotePerCall * unchecked.length;
+  // run by itself once the calls are made, with a reference sample, when the files are here or it costs little
+  const auto = useRef<string | null>(null);
+  const [autoSkipped, setAutoSkipped] = useState(false);
+  useEffect(() => {
+    if (!scan.autoCheck || busy || !calls.length || auto.current === scan.cghKey) return;
+    auto.current = scan.cghKey;
+    if (remoteCost > AUTO_REMOTE_MAX) { setAutoSkipped(true); return; }
+    setAutoSkipped(false);
+    void check();
+  }, [scan, busy, calls.length]); // eslint-disable-line react-hooks/exhaustive-deps
   const verdicts = calls.map(c => noteOf(s, c)).filter(n => n.startsWith(NOTE));
   const confirmed = verdicts.filter(n => n.startsWith(`${NOTE} confirmed`)).length;
   const btn = 'inline-flex items-center gap-1 h-[26px] px-2 rounded-[6px] border border-slate-200 bg-white text-[12px] text-slate-700 hover:bg-slate-50 disabled:opacity-40';
@@ -91,14 +110,15 @@ export function CnvScanPanel({ scan, ds, goTo, onClose, onFullPage, loadersFor, 
           {verdicts.length > 0 && <> · <span className="text-emerald-700">{confirmed} confirmed by reads</span> / {verdicts.length} checked</>}
           {verdicts.length > 0 && !scan.refs.length && <> · <span className="text-amber-700" title="Without a reference sample, the check compares the call with its own flanks in the same sample: it tells that the reads of good mapping quality show the same depth change as the index (not an artefact of compression or of multi-mapping reads), not that the copies changed. In segmental duplications and pericentromeric stretches the depth itself differs from the flanks in every sample. Scan against another sample of the same protocol for a check that stands on its own">no reference: confirms the depth, not the copies</span></>}
           {failed.length > 0 && <> · <span className="text-red-600" title={failed.join('\n')}>{failed.length} not read</span></>}
+          {autoSkipped && !verdicts.length && !checking && <> · <span className="text-slate-500" title={`The read check runs by itself up to ${mb(AUTO_REMOTE_MAX)} from URLs`}>read check not run by itself: ~{mb(remoteCost)} from URLs</span></>}
         </span>
         <span className="ml-auto flex flex-wrap items-center gap-1.5">
           <button className={btn} onClick={onBack} data-cnv-back title={from ? `Back to the view ${from}, as it was left (a click on a call goes there too, at the call)` : 'Back to the viewer'}>← {from ?? 'viewer'}</button>
           {checking
             ? <button className={btn} onClick={() => { abort.current?.abort(); setChecking(null); }} title="Stop the check">checking {checking.done}/{checking.n} · stop</button>
             : <button className={btn} onClick={() => void check()} disabled={busy || !unchecked.length} data-cnv-check
-                title={`Check each call with its reads: the reads of mapping quality ${CHECK_MAPQ} or more in 8 windows of 2 kb inside it against 4 on each side${scan.refs.length ? `, over the same in ${scan.refs.map(x => x.name).join(', ')}` : ''} (the index counts every read, multi-mapping ones too). The verdict goes in the call's note (a note of yours is kept). Seconds per call from disk; about 15 MB per call and sample of a 60× BAM from a URL`}>
-                <Icon name="reads" size={13} />Check with reads (MAPQ ≥ {CHECK_MAPQ})</button>}
+                title={`Check each call with its reads: the reads of mapping quality ${CHECK_MAPQ} or more in 8 windows of 2 kb inside it against 4 on each side${scan.refs.length ? `, over the same in ${scan.refs.map(x => x.name).join(', ')}` : ''} (the index counts every read, multi-mapping ones too). Confirmed when the change reaches half a copy and stands 3 standard errors from none (the windows' spread). The verdict goes in the call's note (a note of yours is kept). Seconds per call from disk${remotePerCall ? `; from URLs about ${mb(remotePerCall)} per call (${scan.cost.filter(x => x.remote).map(x => `${x.name} ${mb(x.windowBytes * WINDOWS)}`).join(', ')}), ${mb(remoteCost)} for the ${unchecked.length} calls left` : ''}`}>
+                <Icon name="reads" size={13} />Check with reads (MAPQ ≥ {CHECK_MAPQ}){remoteCost > 0 && unchecked.length ? ` · ~${mb(remoteCost)}` : ''}</button>}
           <button className={btn} onClick={onFullPage} title="The array-CGH page: the same patient, with export, CNV groups, the lab's benign list, the SV browser's call window">Array-CGH page ›</button>
           <button className="w-[26px] h-[26px] grid place-items-center rounded-[6px] text-slate-500 hover:bg-slate-100" onClick={() => { abort.current?.abort(); onClose(); }} title="Close the CNV screen (its patient stays on the array-CGH page)" aria-label="Close this CNV screen"><Icon name="x" size={14} /></button>
         </span>

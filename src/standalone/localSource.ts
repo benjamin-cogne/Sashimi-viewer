@@ -37,7 +37,11 @@ export interface LocalSample { id: number; name: string; /** 'bam', 'cram', or a
 export interface ReferenceChoice { build: Assembly; fasta?: { fa: SampleFile; fai: SampleFile; gzi?: SampleFile } }
 
 /** a sample's read depth from its index (LocalDataSource.indexDepth): per primary chromosome (chr1…chrY), bytes per bp of bins of `bin` bp from 0 */
-export interface IndexDepth { bin: number; source: 'BAI' | 'CRAI'; chroms: { chrom: string; v: Float64Array }[] }
+export interface IndexDepth {
+  bin: number; source: 'BAI' | 'CRAI'; chroms: { chrom: string; v: Float64Array }[];
+  /** the bytes a read of a few kb costs, by the index: a BAI's 16 kb tile at the median bytes per bp plus a BGZF block; a CRAM's median slice (the read check's estimate) */
+  windowBytes: number;
+}
 
 type Opened =
   | { kind: 'bam'; bam: BamFile; refNames: string[]; header: string }
@@ -623,7 +627,8 @@ export class LocalDataSource implements SashimiDataSource {
     const o = await this.open(id);
     throwIfAborted(signal);
     const W = 16384, mains = [...Array.from({ length: 22 }, (_, i) => `chr${i + 1}`), 'chrX', 'chrY'];
-    const out: IndexDepth = { bin: Math.max(W, Math.round(bin / W) * W), source: o.kind === 'bam' ? 'BAI' : 'CRAI', chroms: [] };
+    const out: IndexDepth = { bin: Math.max(W, Math.round(bin / W) * W), source: o.kind === 'bam' ? 'BAI' : 'CRAI', chroms: [], windowBytes: 0 };
+    const median = (a: number[]) => { const x = a.filter(v => v > 0).sort((p, q) => p - q); return x.length ? x[x.length >> 1] : 0; };
     if (o.kind === 'bam') {
       const idx = o.bam.index;
       if (!idx) return null;
@@ -638,6 +643,8 @@ export class LocalDataSource implements SashimiDataSource {
         for (let b = 0; b < v.length; b++) v[b] /= Math.min(out.bin, n * W - b * out.bin);
         out.chroms.push({ chrom, v });
       }
+      // a read starts at its 16 kb tile's first block and ends a block past the window
+      out.windowBytes = median(out.chroms.flatMap(c => Array.from(c.v))) * W + 65536;
       // every chromosome empty: a CSI index (no linear index), or a file without reads
       return out.chroms.length ? out : null;
     }
@@ -657,6 +664,8 @@ export class LocalDataSource implements SashimiDataSource {
       for (let b = 0; b < v.length; b++) v[b] /= Math.min(out.bin, endAt - b * out.bin);
       out.chroms.push({ chrom, v });
     }
+    // a window of 2 kb decodes its slice whole (now and then two)
+    out.windowBytes = median(ids.flatMap(x => x.sl.map(z => z.sliceBytes))) * 1.2;
     return out.chroms.length ? out : null;
   }
 

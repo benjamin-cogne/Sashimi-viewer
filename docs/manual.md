@@ -426,23 +426,32 @@ lab's benign list); a scan run again replaces the patient.
     and without the mask, against its own median or HG001; the mask trims their ends to the unique sequence.
 - **Check with reads (MAPQ ≥ 20).** The index counts every read, multi-mapping ones too, and knows no mapping quality.
   The check reads each call's own reads: 8 windows of 2 kb inside it and 4 on each side (in a flank half as long as the
-  call, 100 kb to 2 Mb, out of masked stretches), counting the reads of MAPQ 20 or more; with a reference sample, the same
-  windows in it, so that the ratio inside / flanks is compared with the reference's. The verdict goes in the call's
-  note (a note of yours is kept; exported with the calls): *confirmed* when the ratio goes the call's way by half a copy
-  or more (log2 −0.42 for a loss, +0.32 for a gain; a male's X: −1 / +0.58), *not confirmed*, or *low mappability*
-  (under half of the reads inside map uniquely). Cost: a BAI reads its 16 kb tile at least, about 15 MB per call and
-  sample at 60× (11 s for a call of a 60× and a 300× BAM from a URL). It tells whether the difference is in the reads,
-  not whether it is pathogenic or polymorphic. No read inside a call without a reference is *no reads* (a gap or
-  heterochromatin as much as a homozygous deletion); a few reads inside, mostly ambiguous, *low mappability*.
-  - *Measured* (GIAB HG002, 60×; HG001, 300×). On 29 stretches of 500 kb of unique sequence, the check's log ratio
-    has a standard deviation of 0.106 alone and 0.045 against HG001; none reached the thresholds (alone they stand at
-    3 and 4 standard deviations, a one-copy loss 5.5 beyond; against a reference 7 and 9, a loss 13 beyond).
+  call, 100 kb to 2 Mb, out of masked stretches), counting the reads of MAPQ 20 or more.
+  - *The change and its z-score*: each window's log2 count (over the reference samples' in the same window, when the
+    scan has one); the change is the mean inside minus the mean in the flanks, its standard error from the windows'
+    own spread (Welch), never under the reads' Poisson error; z is the change over its standard error.
+  - *Verdict*, in the call's note (a note of yours is kept; exported with the calls), with the change ± its error and z:
+    *confirmed* when the change goes the call's way by half a copy or more (log2 −0.42 for a loss, +0.32 for a gain;
+    a male's X: −1 / +0.58) and |z| is 3 or more; *uncertain* when it is that large but the windows disagree too much;
+    *not confirmed*; *low mappability* when under half of the reads inside map uniquely; *no reads* when there is no
+    read inside and no reference (a gap or heterochromatin as much as a homozygous deletion).
+  - *By itself*: after a scan against a reference sample, when *Check the calls with their reads when done* is ticked
+    (the default, remembered), the check runs as soon as the calls are made, for files of this computer, and from URLs
+    when it costs 300 MB or less; else the button gives the cost (a window costs a BAI's 16 kb tile at the file's bytes
+    per bp, a CRAM's median slice). Without a reference it never runs by itself (below).
+  - *Measured* (GIAB HG002, 60×; HG001, 300×; 29 stretches of 500 kb of unique sequence): the z-scores have a
+    standard deviation of 1.10 alone and 0.99 against HG001, and none reached 3 (the largest 2.35 and 2.51). One-copy
+    changes put in the same windows' reads were confirmed: a loss 29 of 29 alone and against HG001, a gain 27 and 29
+    of 29; a 50 % mosaic loss 16 and 19 of 29. HG002's call against HG001 with the mask (IGL, 22q11.22): confirmed,
+    log2 +0.86 ± 0.13, z +6.5, by itself in 11 s and 63 MB from URLs.
   - *Without a reference the check is not independent of the scan*: it compares the call with its flanks in the same
     sample, so a stretch whose depth differs from its flanks in every genome (segmental duplications, pericentromeric
     repeats) is "confirmed" too: 30 of HG002's 39 calls on its own median without the mask, nearly all such stretches.
     It then tells that the depth change is in the reads of good mapping quality (not an artefact of the index), and the
     panel says so. Against a reference sample the flanks' differences cancel.
-  - *Cost*: 39 calls, a 60× BAM: 210 s and 705 MB from a URL, 15 s once read (the speed of a local file).
+  - *Cost*: about 15 MB per call and sample at 60× from a URL (39 calls: 210 s and 705 MB), 0.4 s per call once read
+    (the speed of a local file). It tells whether the difference is in the reads, not whether it is pathogenic or
+    polymorphic.
 - **From the index alone**, no read decoded, the method of indexcov (Pedersen BS et al., *GigaScience* 2017;6:1-6): a
   BAI's linear index gives the file offset of the first read of each 16 kb window, so the compressed bytes of each
   window's reads; a CRAI lists the slices, which hold a fixed number of reads (10,000 by default), so the slices per bp
