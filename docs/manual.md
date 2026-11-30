@@ -400,7 +400,7 @@ ISCN, Classification, Comment; the UCSC bands are read for every call before wri
 patient when its question is accepted: the question says so, and that the classes and notes given to the probe calls are
 not carried over (Cancel to export them first).
 
-**Depth scan** (button beside the search box, GRCh38 / GRCh37). The read depth of a BAM or CRAM sample along the
+**CNV screen** (button of the viewer's toolbar, beside *Basket*, GRCh38 / GRCh37). The read depth of a BAM or CRAM sample along the
 chromosome of the view, or along chr1–22, X and Y, made into an array: one "probe" per bin, its log ratio log2 of the
 sample's depth over the expected depth. It opens on the Array-CGH page as a probes-only patient, `<sample> · depth`
 (above), with the whole-genome and chromosome plots, the probe calls, copies, ISCN and annotation; a scan of one

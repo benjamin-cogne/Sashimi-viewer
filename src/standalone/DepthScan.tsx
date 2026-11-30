@@ -1,5 +1,5 @@
 /**
- * The depth-scan button of the bar: a sample's read depth along the chromosome of the view, or along every primary
+ * The CNV screen button of the viewer's toolbar: a sample's read depth along the chromosome of the view, or along every primary
  * chromosome, from its index alone (LocalDataSource.indexDepth, depthScan.ts), shown on the array-CGH page as a probes-only
  * patient: the whole-genome and per-chromosome probe plots, the calls (CBS), the ISCN, ClinGen, as for an array.
  */
@@ -91,10 +91,10 @@ export function DepthScanButton({ ds, samples, build, chromOfView, onShown }: {
     </button>
   );
   return (
-    <Popover width={360} open={open} onOpenChange={v => { setOpen(v); if (!v) { abort.current?.abort(); setBusy(null); } }} label="Depth scan"
-      title="Depth scan: the read depth of a sample along this chromosome, or the whole genome, from its index alone (seconds), shown like an array-CGH with its gains and losses"
-      buttonClass="inline-flex items-center gap-1.5 h-[38px] px-2.5 rounded-xl text-xs font-medium border border-bar-line bg-bar-ctrl text-bar-text hover:bg-bar-line whitespace-nowrap"
-      button={<><Icon name="depth" size={14} />Depth scan</>}>
+    <Popover width={360} open={open} onOpenChange={v => { setOpen(v); if (!v) { abort.current?.abort(); setBusy(null); } }} label="CNV screen"
+      title="CNV screen: the read depth of a sample along this chromosome, or the whole genome, from its index alone (seconds), shown like an array-CGH with its gains and losses"
+      buttonClass="inline-flex items-center gap-1.5 h-[30px] px-2.5 rounded-[6px] border border-slate-200 bg-white text-[12.5px] font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
+      button={<><Icon name="depth" size={15} />CNV screen</>}>
       <div className="space-y-2.5 text-[12px] text-slate-700" data-depth-scan>
         <div className="font-semibold text-slate-900">Read depth along the genome, from the index</div>
         <label className="flex items-center gap-2">

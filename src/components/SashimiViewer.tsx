@@ -52,6 +52,8 @@ import { sumCoverage, poolJunctions, poolSpanning, poolStructural, aggregateJunc
 // ======================== Types ========================
 
 interface SashimiViewerProps {
+  /** tools the page adds to the viewer's toolbar, before the basket (the CNV screen of the standalone page) */
+  toolbarExtra?: React.ReactNode;
   geneName: string;
   geneId?: string;
   chrom: string;
@@ -1229,7 +1231,7 @@ function renderFrameGlyph(cx: number, cy: number, f: FrameInfo, key: string): JS
 
 export default function SashimiViewer({
   geneName, geneId, chrom, geneStart, geneEnd, sampleId, sampleName, runId, onClose, embedded, onSnapshot,
-  dataSource, hideSamplePicker, allowPrimarySwitch, onPrimaryChange, initialView, initialMark, initialReads, sampleNames, knownVariantsVersion, sampleTypes, sampleStrands, onStrandEvidence, onLibraryEvidence, initialSettings, onStateChange, svHints = true, liftover = null, build = 'GRCh38',
+  dataSource, toolbarExtra, hideSamplePicker, allowPrimarySwitch, onPrimaryChange, initialView, initialMark, initialReads, sampleNames, knownVariantsVersion, sampleTypes, sampleStrands, onStrandEvidence, onLibraryEvidence, initialSettings, onStateChange, svHints = true, liftover = null, build = 'GRCh38',
 }: SashimiViewerProps) {
   const init = initialSettings ?? {};
   // the ruler grows by a line when the other build's coordinates are shown
@@ -7321,6 +7323,7 @@ export default function SashimiViewer({
               })()}
             </Popover>
             )}
+            {toolbarExtra}
             {onSnapshot && (
               <button onClick={takeSnapshot} disabled={snapshotState === 'busy'}
                 className={`inline-flex items-center gap-1.5 h-[30px] px-2.5 rounded-[6px] border text-[12.5px] font-medium ${snapshotState === 'done' ? 'bg-green-50 border-green-300 text-green-700' : snapshotState === 'error' ? 'bg-red-50 border-red-300 text-red-700' : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'}`}
