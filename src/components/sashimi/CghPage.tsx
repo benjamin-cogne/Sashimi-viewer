@@ -19,8 +19,8 @@ import ContactLink from '../ContactLink';
 import { useCnvRegionTracks } from './PanelAppCnvTrack';
 import { CghGuide, CghGuideButton } from './CghGuide';
 import { CghProbePanel, callMargin } from './CghProbePanel';
-import { DLRS_TIP, dlrsWord } from './cghProbes';
-import { estCopies, estTip, parOf } from './cghMosaic';
+import { dlrsWord, dlrsTipOf, dlrsNum, DLRS_SD, DLRS_ROBUST } from './cghProbes';
+import { estCopies, estTip, estWhyNot, parOf } from './cghMosaic';
 import { CghGenomePanel } from './CghGenome';
 import { CallIscnText, iscnOfCall } from './CghIscnView';
 
@@ -148,7 +148,8 @@ export default function CghPage({ loadersFor, onBack }: { loadersFor: (b: Genome
               <span className="text-slate-500">· {c.sizeKb >= 1000 ? `${(c.sizeKb / 1000).toFixed(2)} Mb` : `${c.sizeKb.toFixed(1)} kb`} {c.probes != null ? ` · ${c.probes} probes` : ''}{c.logRatio != null ? ` · log ratio ${c.logRatio.toFixed(2)}` : ''}{c.pval != null ? ` · p ${c.pval.toExponential(1)}` : ''}{one ? ' · drawn with one copy (male)' : c.copies === 0 ? ' · drawn homozygous' : ''}{c.kind === 'gain' ? ' · extra copy drawn in tandem' : ''}</span>
               {mm && <span className="font-semibold text-violet-800" title={MISMATCH_TIP} data-cgh-mismatch>{mm === 'top' ? 'copies x1? (male; female reference?)' : 'female reference? (no copy estimate)'}</span>}
               {est && <span className="font-semibold text-slate-700" title={estTip(est, c.logRatio!)} data-cgh-est>copies {est.text}</span>}
-              {probes?.dlrs != null && <span className="text-slate-500" title={DLRS_TIP} data-cgh-dlrs>· DLRS <b className="text-slate-800">{probes.dlrs.toFixed(2)}</b> ({dlrsWord(probes.dlrs)})</span>}
+              {!est && !mm && estWhyNot(c, s.sex[c.sampleKey], drawn?.build) && <span className="font-semibold text-slate-500" title={`No copy number estimated from the log ratio: ${estWhyNot(c, s.sex[c.sampleKey], drawn?.build)}`} data-cgh-est-na>copies N/A</span>}
+              {probes && (probes.dlrs != null || probes.dlrsRobust != null) && <span className="text-slate-500" title={dlrsTipOf(probes)} data-cgh-dlrs>· {DLRS_SD} <b className="text-slate-800">{dlrsNum(probes.dlrs)}</b>{probes.dlrs != null ? ` (${dlrsWord(probes.dlrs)})` : ''} · {DLRS_ROBUST} <b className="text-slate-800">{dlrsNum(probes.dlrsRobust)}</b></span>}
             </div>
             {probes && <CghProbePanel key={c.id} c={c} chromLen={chromLength(drawn.build, c.chrom) ?? 0} segs={cgh.probeCallsOf(c.sampleKey)?.segs.get(c.chrom)} getBands={full.getCytobands} />}
             <div className="[&>div:first-child]:mt-2" data-cgh-svb>

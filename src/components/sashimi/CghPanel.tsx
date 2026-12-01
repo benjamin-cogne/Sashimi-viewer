@@ -7,8 +7,9 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { labHits, parseLabBenign, LAB_COVER, type LabHit } from './cghLabBenign';
 import { topoLabel, topoWords, rearrangementHints } from './cghTopo';
 import { seriesOf, duplicateNames, SERIES_OVERLAP, type SeriesInfo } from './cghSeries';
-import { mosaicOf, MOSAIC_TAG_BELOW, estCopies, estTip } from './cghMosaic';
-import { DLRS_TIP, dlrsWord } from './cghProbes';
+import { mosaicOf, MOSAIC_TAG_BELOW, estCopies, estTip, estWhyNot, NO_ESTIMATE } from './cghMosaic';
+import { dlrsWord, dlrsTipOf, dlrsNum, DLRS_SD, DLRS_ROBUST } from './cghProbes';
+import { signalWord } from './cghMapping';
 import { arrayInfo, designOfMeta, CHIP_STYLE, type ArrayInfo } from './cghArray';
 import { CghMapDialog } from './CghMapDialog';
 import { decodeText } from './cghFormats';
@@ -150,7 +151,7 @@ function ProbeQuestion({ p, init, initKb, loaded }: { p: NonNullable<CghState['p
   return (
     <div className="fixed inset-0 z-[80] bg-black/40 flex items-start justify-center p-6" role="dialog" aria-modal="true" aria-label="Minimum number of probes"
       onKeyDown={e => { if (e.key === 'Escape') { e.stopPropagation(); cgh.cancel(); } if (e.key === 'Enter' && samples.length && !/^(SELECT|BUTTON|A)$/.test((e.target as HTMLElement).tagName)) cgh.accept(n, sexes, kb); }}>
-      <div data-cgh-question className="bg-white rounded-xl shadow-2xl border border-slate-200 w-full max-w-lg text-slate-900 text-xs mt-16 outline-none flex flex-col max-h-[calc(100vh-112px)]" tabIndex={-1} ref={el => { if (el && !el.contains(document.activeElement)) el.focus(); }}>
+      <div data-cgh-question className="bg-white rounded-xl shadow-2xl border border-slate-200 w-full max-w-xl text-slate-900 text-xs mt-16 outline-none flex flex-col max-h-[calc(100vh-112px)]" tabIndex={-1} ref={el => { if (el && !el.contains(document.activeElement)) el.focus(); }}>
         <div className="px-4 pt-3 pb-2 border-b border-slate-200">
           <div className="font-bold text-sm">Array-CGH samples</div>
           <div className="text-[11px] text-slate-500 mt-0.5">{!samples.length ? 'No new sample: what was done with the files is said below.' : counted ? 'Calls with fewer probes, or smaller, than this are not analysed: neither listed nor annotated (both can be changed in the list afterwards).' : 'Calls smaller than this are not analysed: neither listed nor annotated (can be changed in the list afterwards). The file gives no probe count: no minimum of probes.'}</div>
@@ -176,7 +177,9 @@ function ProbeQuestion({ p, init, initKb, loaded }: { p: NonNullable<CghState['p
               const kept = x.cnvs.filter(c => isAnalysed(c, n, kb)).length;
               return <tr key={x.key} className="border-b border-slate-100">
                 <td className="py-1 font-semibold">{x.name}{isProbeOnly(f) && <span className="ml-1 px-1 rounded bg-amber-100 text-amber-800 text-[10px] font-semibold whitespace-nowrap" title={PROBE_ONLY_WARNING} data-cgh-probeonly-tag>probes only</span>}</td><td className="text-slate-500 truncate max-w-[110px]" title={f.name}>{f.name}</td>
-                <td className={f.build ? '' : 'text-amber-700'} title={f.buildText ? `the file says Genome ${f.buildText}` : 'the file states no build: read as GRCh37'}>{f.build ?? 'GRCh37 ?'}</td>
+                <td className={f.build && !f.buildPicked ? '' : 'text-amber-700'} title={f.buildText ? `the file says Genome ${f.buildText}` : 'The file states no build: GRCh37 is assumed, not known. Choose the build here if you know it (nothing is lifted over; a probe file of another build is not attached).'}>
+                  {f.build && !f.buildPicked ? f.build : <select value={f.build ?? ''} onChange={e => cgh.setPendingBuild(f.id, (e.target.value || null) as GenomeBuild | null)} aria-label={`Genome build of ${f.name}`} data-cgh-build-select
+                    className="h-[22px] w-[116px] rounded border border-amber-300 bg-amber-50 text-[11px] text-amber-900 outline-none cursor-pointer"><option value="">GRCh37 assumed</option><option value="GRCh37">GRCh37</option><option value="GRCh38">GRCh38</option></select>}</td>
                 <td><SexSelect value={sexes[x.key] ?? null} onChange={v => setSexes(m => ({ ...m, [x.key]: v }))} title={x.sex ? `the file says ${x.sex}` : undefined} /></td>
                 {isProbeOnly(f) && !cgh.probeCallsOf(x.key) && !cgh.probeErrorOf(x.key) ? <td colSpan={2} className="text-right text-slate-400">detecting…</td>
                   : isProbeOnly(f) && cgh.probeCallsOf(x.key)?.status !== 'completed' ? <td colSpan={2} className="text-right text-amber-800 font-semibold" title={segProblem(x.key) ?? undefined} data-cgh-seg-status="question">{cgh.probeErrorOf(x.key) ? 'failed' : cgh.probeCallsOf(x.key)?.status === 'partial' ? `partial: ${x.cnvs.length}` : 'not segmented'}</td>
@@ -184,8 +187,8 @@ function ProbeQuestion({ p, init, initKb, loaded }: { p: NonNullable<CghState['p
               </tr>;
             })}</tbody>
           </table>}
-          {samples.filter(({ x }) => cgh.hasProbes(x.key)).map(({ x, f }) => { const d = cgh.probes(x.key)?.dlrs, bad = cgh.probes(x.key)?.badCoords ?? 0, ai = arrayOfSample(x, f);
-            return <div key={x.key + 'dlrs'} className="text-[11px] text-slate-600" data-cgh-dlrs>{x.name}: probes' log ratios{d != null ? <span title={DLRS_TIP}> · DLRS <b>{d.toFixed(2)}</b> ({dlrsWord(d)})</span> : cgh.probesReading(x.key) ? ' · reading…' : cgh.probes(x.key) ? '' : ' (not readable)'}{bad > 0 && <span className="text-amber-700 font-semibold" data-cgh-bad-coords title="Rows whose start or end is empty, not a whole number, negative, after its end, or beyond the chromosome's end for the file's build: left out, never repaired"> · {bad.toLocaleString('en-US')} row{bad > 1 ? 's' : ''} ignored: invalid coordinates</span>}{ai && <span title={ai.how} data-cgh-array-line> · {ai.text}</span>}</div>; })}
+          {samples.filter(({ x }) => cgh.hasProbes(x.key)).map(({ x, f }) => { const pr = cgh.probes(x.key), d = pr?.dlrs, bad = pr?.badCoords ?? 0, ai = arrayOfSample(x, f);
+            return <div key={x.key + 'dlrs'} className="text-[11px] text-slate-600" data-cgh-dlrs>{x.name}: probes' log ratios{pr ? <span title={dlrsTipOf(pr)}> · {DLRS_SD} <b>{dlrsNum(d)}</b>{d != null ? ` (${dlrsWord(d)})` : ''} · {DLRS_ROBUST} <b data-cgh-dlrs-robust>{dlrsNum(pr.dlrsRobust)}</b></span> : cgh.probesReading(x.key) ? ' · reading…' : ' (not readable)'}{pr?.signal && <span className="text-amber-700" data-cgh-signal> · values given as {signalWord(pr.signal)}, converted to log2</span>}{bad > 0 && <span className="text-amber-700 font-semibold" data-cgh-bad-coords title="Rows whose start or end is empty, not a whole number, negative, after its end, or beyond the chromosome's end for the file's build: left out, never repaired"> · {bad.toLocaleString('en-US')} row{bad > 1 ? 's' : ''} ignored: invalid coordinates</span>}{ai && <span title={ai.how} data-cgh-array-line> · {ai.text}</span>}</div>; })}
           {samples.filter(({ x }) => !cgh.hasProbes(x.key)).map(({ x, f }) => { const ai = arrayOfSample(x, f);
             return ai && <div key={x.key + 'array'} className="text-[11px] text-slate-500" title={ai.how} data-cgh-array-line>{x.name}: {ai.text}</div>; })}
           {probeOnly.length > 0 && <div className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-[11.5px] text-amber-900 flex flex-wrap items-center gap-x-2 gap-y-1" data-cgh-probeonly-question>
@@ -339,7 +342,7 @@ export function CghFrame({ onShow, dropping, loadersFor }: { onShow: (c: CghCnv,
     let text: string;
     if (isProbeOnly(fl)) {
       const bands = await bandsOf(fl), band = (c: CghCnv) => s.ann[c.id]?.band ?? bands.get(c.id);
-      text = exportProbeCalls(fl, s.probeOpts, new Date(), { band: c => band(c) || bandOfCall(c, s.ann[c.id]), copies: c => (refMismatch(s, c) ? (refMismatch(s, c) === 'top' ? 'x1 = normal male (female reference?)' : '') : estCopies(c, s.sex[c.sampleKey], fl.build)?.text ?? ''),
+      text = exportProbeCalls(fl, s.probeOpts, new Date(), { band: c => band(c) || bandOfCall(c, s.ann[c.id]), copies: c => (refMismatch(s, c) ? (refMismatch(s, c) === 'top' ? 'x1 = normal male (female reference?)' : '') : estCopies(c, s.sex[c.sampleKey], fl.build)?.text ?? (w => (w ? `N/A (${w})` : ''))(estWhyNot(c, s.sex[c.sampleKey], fl.build))),
         iscn: c => callIscn(c, fl.build ?? 'GRCh37', iscnBandOf(c, band(c)), s.sex[c.sampleKey], s.ann[c.id]?.topo?.span === 'chr').text ?? '', cls: c => s.classes[c.id] ?? '', note: c => noteOf(s, c), group: groupText },
         fl.samples.map(x => { const r = cgh.probeCallsOf(x.key), bad = segProblem(x.key); return bad ? `${bad}${r ? `; ${coverageText(r)}` : ''} (an empty table is not a normal result)` : r ? `completed; ${coverageText(r)}${r.events.length ? '' : `; ${NO_CNV}`}` : ''; }).join(' | '));
     } else text = exportCghFile(fl, c => s.classes[c.id] ?? c.classification, c => noteOf(s, c), iscn, groupText);
@@ -650,18 +653,21 @@ function EstCn({ c, sex, build, mm }: { c: CghCnv; sex: CghSex | undefined; buil
   // a nested call of a reference-mismatch group: no copy number (its log ratio is read against a female reference)
   if (mm && c.copies == null) return mm === 'top' ? <span title={MISMATCH_TIP} data-cgh-est>x1?</span> : null;
   const e = estCopies(c, sex, build);
-  return e ? <span title={estTip(e, c.logRatio!)} data-cgh-est>x{e.n}{e.text.includes('+') ? '+' : ''}</span> : <>{copyText(c)}</>;
+  const na = e ? null : estWhyNot(c, sex, build);
+  return e ? <span title={estTip(e, c.logRatio!)} data-cgh-est>x{e.n}{e.text.includes('+') ? '+' : ''}</span>
+    : na ? <span className="text-slate-500" title={`No copy number estimated from the log ratio: ${na}. The call is unchanged.`} data-cgh-est-na>N/A</span> : <>{copyText(c)}</>;
 }
 /** the call's detail line: expected and observed log ratio, and the fraction of cells it gives */
 function MosaicLine({ c, sex, build, mm }: { c: CghCnv; sex: CghSex | undefined; build: GenomeBuild; mm?: 'top' | 'nested' | null }) {
   if (mm && c.logRatio != null) return <div className="mb-1 text-[11px]" data-cgh-mismatch-line><span className="font-semibold text-slate-900">Log ratio</span> observed <b>{c.logRatio.toFixed(2)}</b> · <span className="text-violet-800">{MISMATCH_TIP}{mm === 'nested' ? ' This call is nested in the group: no copy number is estimated for it.' : ''}</span></div>;
-  const m = mosaicOf(c, sex, build), e = estCopies(c, sex, build);
-  if (!m) return null;
+  const m = mosaicOf(c, sex, build), e = estCopies(c, sex, build), na = e ? null : estWhyNot(c, sex, build);
+  if (!m && !na) return null;
+  if (!m) return <div className="mb-1 text-[11px]" data-cgh-est-na><span className="font-semibold text-slate-900">Log ratio</span> observed <b>{c.logRatio!.toFixed(2)}</b> · copies <b>N/A</b>: <span className="text-amber-700">{na}</span></div>;
   const pc = (x: number) => `${Math.round(x * 100)} %`;
   return <div className="mb-1 text-[11px]"><span className="font-semibold text-slate-900">Log ratio</span>{' '}
     {m.ok ? <>observed <b>{c.logRatio!.toFixed(2)}</b>, expected for a one-copy {c.kind}: <b>{Number.isFinite(m.expected) ? `${m.expected > 0 ? '+' : ''}${m.expected.toFixed(2)}` : 'not finite'}</b> · cells carrying it: <b>{pc(m.f)}</b></>
-      : <>observed <b>{c.logRatio!.toFixed(2)}</b> · fraction of cells: <span className="text-amber-700">sex needed (chrX / chrY outside the PARs)</span></>}
-    {e && <span title={estTip(e, c.logRatio!)}> · copies <b>{e.text}</b></span>}
+      : <>observed <b>{c.logRatio!.toFixed(2)}</b> · fraction of cells: <span className="text-amber-700" data-cgh-mosaic-na>N/A — {NO_ESTIMATE[m.why]}</span></>}
+    {e ? <span title={estTip(e, c.logRatio!)}> · copies <b>{e.text}</b></span> : na && m.ok ? <span title={na}> · copies <b>N/A</b></span> : null}
     <span className="text-slate-500"> · indicative (AChro-Puce calculator, July 2025): no biological variability</span></div>;
 }
 const seriesTip = (i: SeriesInfo) => i.hits.length ? i.hits.map(h => `${h.name}: ${Math.round(h.pct * 100)} % overlap`).join('\n') : 'No other patient has this call';

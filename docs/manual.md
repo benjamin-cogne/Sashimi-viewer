@@ -373,10 +373,15 @@ opens centred on the call with half its size on each side (at least 100 kb), as 
 again at each call clicked; its own buttons (⊖ ⊕ ← →, a slider along the chromosome, a drag of the plot, Ctrl / ⌘ +
 wheel to zoom, *whole chromosome*, *call*: back to that view) are not synced with the browser's. Hovering a dot gives the probe's name, position and log ratio; hovering the call's shading away from the
 dots, the call's characteristics (sample, position, size, type, probes, mean log ratio, copies, class, priority; *from
-probes* for a probe call). The **DLRS** (derivative
-log ratio spread: the standard deviation of the differences between consecutive probes, divided by √2) is given per
-patient in the import question and beside the call (Agilent guidance: below 0.2 excellent, 0.2 to 0.3 good, above 0.3
-poor). The probe file is read on first use, off the page in a background worker (61,000 probes: about a tenth of a second; *reading…* in the import question meanwhile).
+probes* for a probe call). The **DLRS** (derivative log ratio spread) is given per patient in the import question and
+beside the call, as two values named distinctly: **DLRS (SD)**, the standard deviation of the differences between
+consecutive probes divided by √2 (probes without a value skipped; the quality word uses it: Agilent guidance below 0.2
+excellent, 0.2 to 0.3 good, above 0.3 poor), and **DLRS (robust, IQR)**, the interquartile range of the differences
+between neighbouring probes that both have a value (none across a missing probe or a chromosome) divided by
+1.3489795 × √2, quartiles by linear interpolation (type 7); *N/A* under 10 pairs; four decimals in the tooltip. Agilent's
+guide describes its metric as the standard deviation of the probe-to-probe difference of the log ratios; the log base
+and probe filtering of its reported value are not stated there, so both values are shown to be compared with the
+laboratory's QC reports. The probe file is read on first use, off the page in a background worker (61,000 probes: about a tenth of a second; *reading…* in the import question meanwhile).
 
 **Probe calls.** A second opinion beside the file's calls, for each patient with probes: copy-number events detected
 from the probes themselves, by circular binary segmentation (Olshen et al., *Biostatistics* 2004) with a fixed
@@ -405,6 +410,31 @@ chromosome's end for the file's build is left out and never repaired; the import
 ignored: invalid coordinates*). A 0 start is a place only in a 0-based layout; two probes at one position are both
 kept. Tables of calls leave out, and count, rows with a negative or non-integer position or one beyond the chromosome
 (build stated in the file).
+
+**Signal type (generic tables).** Every computation uses log2 ratios; CytoGenomics' own files are log2 and are not
+asked. The column dialog (calls and probe modes) has a **Signal** choice: log2, log10 or linear ratio, converted once
+when the file is read (log2 = log10 × 3.3219; the log2 of a ratio above 0, else no value); the original type is kept
+with the file and said in the import question, and the export writes the file's own values back. When the log-ratio
+header does not state it (a bare `LogRatio`, `Log Ratio`, `ratio`; Agilent Feature Extraction's feature files give
+log10) the choice has no preselected value and is required, also for a probe table otherwise recognised by its header
+and for a table read by its column names; headers saying log2, LRR, `Log R Ratio` or `Normalized log ratio` stay log2.
+Nothing is guessed from the values. The remembered mapping keeps the type.
+
+**Estimates not given.** The copy number from the log ratio and the mosaic fraction show *N/A* with the reason in the
+tooltip, the call and any copy number given by its file left untouched: on chrX / chrY outside the PARs when the sex
+is not given, or when the call crosses a PAR boundary where one and two copies are expected (a male's X or Y); when
+the log ratio's sign contradicts the call's type. A fraction above 100 % is read as 100 % up to 130 % (a deletion at
+−1.2: a plain x1); beyond, *no mosaic estimate (ratio beyond a one-copy change)*, the nearest copy number unchanged.
+
+**Chromosome Y option.** *settings ▾* has *Include chromosome Y regardless of declared sex*, off by default (chrY is
+read only for a patient declared male, and the coverage says it was left out). On, chrY is segmented by the same path
+for the other patients too; its events are listed with no copy number and no mosaic estimate, *not interpretable with
+the standard model (no Y expected for the declared sex)*: no Y baseline is assumed for an XX sample.
+
+**Builds.** hg19 = GRCh37 and hg38 = GRCh38. A probe file is attached to the table of its name only when their builds
+do not differ; otherwise it stays a separate probes-only patient with a *build mismatch* message in the import
+question, nothing is computed across the two, and nothing is lifted over. A file stating no build shows a build choice
+in the question (*GRCh37 assumed ▾*): assumed, not known, until chosen.
 
 **Probes only.** A `CGH_Log_Ratio.txt` (or another probe file, above) added with no loaded patient of its name (alone, or in a zip without a call table)
 makes a patient of its own, named from its `Normalized log ratio(<name>)` header (else the file name), on the build of

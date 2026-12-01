@@ -13,7 +13,7 @@
 import type { GenomeBuild } from '../../standalone/ensembl';
 import { parOf } from './cghMosaic';
 import { chromLength } from '../../standalone/assembly';
-import { norm, parseNum, parsePos, parseRegion, copiesOf, splitDelimited, joinDelimited, splitRecords, eolOf, OWN_ISCN_HEADER, isOwnIscnHeader, OWN_GROUP_HEADER, isOwnGroupHeader, detectTable, autoCols, AUTO_OPTS, SIZE_MULT, NeedsMapping, type MapSpec } from './cghMapping';
+import { norm, parseNum, parsePos, parseRegion, copiesOf, splitDelimited, joinDelimited, splitRecords, eolOf, OWN_ISCN_HEADER, isOwnIscnHeader, OWN_GROUP_HEADER, isOwnGroupHeader, detectTable, autoCols, AUTO_OPTS, SIZE_MULT, NeedsMapping, signalOfHeader, signalWord, toLog2, type MapSpec } from './cghMapping';
 
 /** a position with thousands commas; a call's size from kb (2.61 Mb, 450 kb, 12.5 kb, 800 bp): shared by the page's parts */
 export const fmtBp = (n: number) => Math.round(n).toLocaleString('en-US');
@@ -59,6 +59,8 @@ export interface CghCnv {
   fromProbes?: boolean;
   /** typed by its copy number on chrX outside the PARs (x1 / x2, with or without a sex in the file): x1 kept as a loss, x2 as a gain; the one normal for the patient's current sex is not listed (`passes`) */
   cnSex?: boolean;
+  /** a probe event read on request outside the standard model (chrY of a patient not declared male): listed, with no copy-number nor mosaic estimate */
+  noEst?: boolean;
 }
 export interface CghSample { key: string; name: string; fileId: string; declaredCalls: number | null; cnvs: CghCnv[];
   /** the sex a header line gives (Gender, Sex), else null */
@@ -68,6 +70,8 @@ export interface CghFile {
   id: string; name: string; saveAs: string; format: 'interval' | 'bed' | 'vcf' | 'probes';
   /** the build the file states (Genome hg19 → GRCh37), null when it states none */
   build: GenomeBuild | null; buildText: string | null;
+  /** the file states no build and the user chose one in the import question (the select stays, to change it) */
+  buildPicked?: boolean;
   /** the header lines as key / value (Array Design Info, Creation Date…) */
   meta: [string, string][];
   lines: string[]; eol: string;
@@ -156,10 +160,12 @@ export function parseCghFile(text: string, fileName: string, fallbackSample?: st
   else {
     const hi = lines.findIndex(l => { const c = l.split('\t').map(norm); return c.includes('chromosome') && c.includes('start') && (c.includes('stop') || c.includes('end')); });
     try {
+      // a bare `LogRatio` column (not CytoGenomics' own `Mean Log Ratio`) states no base (log10 in Agilent Feature Extraction's files): asked, never read silently as log2
+      if (hi >= 0) { const hc = lines[hi].split('\t').map(norm), lrc = autoCols(hc).lr; if (lrc >= 0 && hc[lrc] === 'logratio') throw new NeedsMapping(`${fileName}: the log-ratio column does not say what it holds (log2, log10 or a linear ratio)`); }
       f = hi >= 0 ? parseInterval(lines, id, fileName, base, eol, { cols: autoCols(lines[hi].split('\t').map(norm)), opts: AUTO_OPTS(hi) }) : parseBed(lines, id, fileName, base, eol);
     } catch (e) {
       // a delimited table whose columns are not recognised (or with no header row): the caller asks which column is which
-      const t = !(e instanceof UntypedBed) && detectTable(lines);
+      const t = !(e instanceof UntypedBed) && (e instanceof NeedsMapping || detectTable(lines));
       if (t) throw new NeedsMapping((e as Error).message);
       throw e;
     }
@@ -227,7 +233,8 @@ function parseInterval(lines: string[], id: string, fileName: string, base: stri
     if (cn.copies == null && !cn.amp) { const n = c.copies >= 0 ? copiesOf(f[c.copies]) : null; if (n != null) cn = { copies: n, copiesHi: null, amp: false }; }
     // the non-zero one (the largest in absolute value if several), as in the interval-based report
     let lr: number | null = null, lrBy: (typeof lrCols)[number] | null = null;
-    for (const x of lrCols) { const v = nn(f[x.j]); if (v != null && (lr == null || Math.abs(v) > Math.abs(lr))) { lr = v; lrBy = x; } }
+    // a log10 or linear ratio is made a log2 ratio here, once (a linear ratio ≤ 0 has none)
+    for (const x of lrCols) { const v0 = nn(f[x.j]), v = v0 == null ? null : toLog2(v0, opts.signal); if (v != null && Number.isFinite(v) && (lr == null || Math.abs(v) > Math.abs(lr))) { lr = v; lrBy = x; } }
     const choice = typeText ? opts.typeMap[typeText.toLowerCase()] ?? (opts.ignoreOtherTypes && !kindOfText(typeText) && !isLohText(typeText) ? 'ignore' : undefined) : undefined;
     if (choice === 'ignore') { ignored++; skip(`line ${i + 1}: type "${typeText}" ignored`); continue; }
     if (!choice && isLohText(typeText)) { loh++; skip(`line ${i + 1}: copy-neutral (${typeText})`); continue; }
@@ -277,6 +284,8 @@ function parseInterval(lines: string[], id: string, fileName: string, base: stri
   if (mito) warnings.push(`${count(mito, 'call')} on chrM skipped`);
   if (swapped) warnings.push(`${count(swapped, 'row')} with start after end: the two swapped`);
   if (badPos) warnings.push(`${count(badPos, 'row')} ${BAD_COORDS}`);
+  // the type the values came in, kept with the file; the export writes the file's own values back
+  if (opts.signal && opts.signal !== 'log2' && lrCols.length) { meta.push(['Log ratios given as', signalWord(opts.signal)]); warnings.push(`log ratios given as ${signalWord(opts.signal)}: converted to log2 at reading (the export keeps the file's own values)`); }
   if (!samples.size) throw new Error(`${fileName}: no call could be read (an interval table needs Chromosome, Start, Stop, or a position in one column, and a Type, a copy number, an ISCN or a log ratio).`);
   return { id, name: fileName, format: 'interval', build: cghBuild(buildText) ?? iscnBuild ?? opts.build, buildText, meta, lines, eol, classCol: c.cls >= 0 ? c.cls : null, classSuffix: suffixYes > suffixNo ? ';;' : '', headerLine: hi >= 0 ? hi : null, commentCol: c.note >= 0 ? c.note : null, samples: [...samples.values()], warnings, delim: d, spec, skipped, firstSkip };
 }

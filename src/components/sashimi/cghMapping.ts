@@ -17,6 +17,25 @@ export function lrColumnSample(h: string): string | null {
   if (!suf) return null;
   return /^(normali[sz]ed|mean|smoothed|weighted|raw|cn|probe|segmented|seg)?$/i.test(suf[1].trim()) ? '' : suf[1].trim();
 }
+/**
+ * What a log-ratio column holds. A generic table may give log2 ratios (what every computation here uses), log10 ratios
+ * (Agilent Feature Extraction's feature-level `LogRatio` is base 10) or linear ratios (test / reference): converted to
+ * log2 once, at reading. CytoGenomics' own exports (`Normalized log ratio`, the interval tables) are log2 and not asked.
+ */
+export type SignalType = 'log2' | 'log10' | 'ratio';
+export const SIGNALS: [SignalType, string][] = [['log2', 'log2 ratio'], ['log10', 'log10 ratio'], ['ratio', 'linear ratio (test / reference)']];
+export const signalWord = (s: SignalType) => SIGNALS.find(x => x[0] === s)![1];
+export const SIGNAL_HINT = 'Agilent Feature Extraction feature files: log10';
+/** the type a header states: log10; log2 (log2, L2R, LRR, Log R Ratio, Normalized log ratio); null for a bare LogRatio / Log Ratio / ratio / value, which is asked, never guessed from the values */
+export function signalOfHeader(h: string): SignalType | null {
+  const t = h.toLowerCase();
+  if (/log[\s_]*10/.test(t)) return 'log10';
+  if (/log[\s_]*2|l2r|(^|[^a-z])lrr([^a-z]|$)|log[\s_]*r[\s_]*ratio|normali[sz]ed[\s_]*log[\s_]*ratio/.test(t)) return 'log2';
+  return null;
+}
+/** a value as log2: log10 × log2(10); a linear ratio's log2 when above 0, else NaN (no value); log2 as it is. Applied once, at reading */
+export const toLog2 = (v: number, s?: SignalType | null) => (s === 'log10' ? v * Math.log2(10) : s === 'ratio' ? (v > 0 ? Math.log2(v) : NaN) : v);
+
 /** a header cell with the sample it names left out (`Normalized log ratio(S1)` → `Normalized log ratio()`): a remembered header holds no sample name */
 const maskSample = (cell: string) => { const x = lrColumnSample(cell); return x ? cell.replace(x, '') : cell; };
 
@@ -39,6 +58,8 @@ export interface MapOpts {
   typeMap: Record<string, TypeChoice>;
   /** a Type value neither recognised nor in typeMap is ignored (the mapping dialog's default), else read from the copy number / log ratio */
   ignoreOtherTypes?: boolean;
+  /** what the log-ratio column(s) hold (absent: log2, as every mapping saved before it) */
+  signal?: SignalType;
 }
 /** `lrMore`: further log-ratio columns (gain / loss ones, as Amplification / Gain / Loss / Deletion), merged with `lr`: the
  * non-zero value; absent in mappings saved before it */

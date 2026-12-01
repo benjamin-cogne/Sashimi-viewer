@@ -2,7 +2,7 @@
 // on the invented files of `scripts/cgh-probe-fixture.mjs --layouts DIR` (the same probes and events as the CytoGenomics fixture).
 // Run: node scripts/cgh-probe-fixture.mjs /tmp/f.zip --split /tmp/po --layouts /tmp/lay && npx esbuild scripts/cgh-probe-layouts-check.ts --bundle --platform=node --outfile=/tmp/cgh-probe-layouts-check.cjs && node /tmp/cgh-probe-layouts-check.cjs /tmp/lay /tmp/po
 import { readFileSync } from 'node:fs';
-import { parseProbes, probeLayoutOf, lrColumnSample, guessProbeCols } from '../src/components/sashimi/cghProbes';
+import { parseProbes, probeLayoutOf, needsSignal, lrColumnSample, guessProbeCols } from '../src/components/sashimi/cghProbes';
 import { detect, SEG_DEFAULTS } from '../src/components/sashimi/cghSegment';
 import { splitDelimited } from '../src/components/sashimi/cghMapping';
 let bad = 0;
@@ -50,6 +50,10 @@ eq('segments (num.mark, seg.mean): not probes', probeLayoutOf(callish, 's.txt'),
 const agil = new TextEncoder().encode('Genome build: hg38\nSample: AG01\nProbeName,ChrName,Start,Stop,LogRatio\n' + Array.from({ length: 2500 }, (_, i) => `A_${i},chr${(i % 22) + 1},${i * 1000 + 1},${i * 1000 + 60},${i % 5 ? '0.01' : 'NaN'}`).join('\n'));
 const as = probeLayoutOf(agil, 'agilent.csv');
 eq('Agilent-like: sample line, build, layout', [as?.[0].sample, as?.[0].build, as?.[0].layout, as?.[0].name], ['AG01', 'GRCh38', 'Agilent-like', 0]);
+// a bare LogRatio states no base (log10 in Agilent Feature Extraction's feature files): recognised, but its signal is asked; Log2Ratio says it
+eq('Agilent-like LogRatio: the signal type is asked', [as?.[0].signal ?? null, needsSignal(as!)], [null, true]);
+const as2 = probeLayoutOf(new TextEncoder().encode(new TextDecoder().decode(agil).replace('LogRatio', 'Log2Ratio')), 'agilent.csv');
+eq('Agilent-like Log2Ratio: log2, not asked', [as2?.[0].signal, needsSignal(as2!)], ['log2', false]);
 eq('Agilent-like: 2,500 probes, 500 NaN', (() => { const p = parseProbes(agil, as![0]); return [p.n, [...p.byChrom.values()].reduce((k, x) => k + x.lr.filter(Number.isNaN).length, 0)]; })(), [2500, 500]);
 // header names
 for (const [h, s] of [['Log R Ratio', ''], ['S1.Log R Ratio', 'S1'], ['log2', ''], ['Log2Ratio', ''], ['WeightedLog2Ratio', ''], ['Normalized log ratio(X 1)', 'X 1'], ['PAT-A_log2ratio', 'PAT-A'], ['logR', ''], ['LRR', ''], ['log_ratio', ''], ['Log Ratio (B)', 'B'], ['B Allele Freq', null], ['depth', null], ['gene', null]] as [string, string | null][])

@@ -1,7 +1,10 @@
 // Unit checks of the consolidation corrections (invented data only): missing values and invalid coordinates in the
-// probe parsers, the segmentation's status, the account of a patient's ISCN.
+// probe parsers, the segmentation's status, the account of a patient's ISCN; the signal type of generic imports, the two
+// DLRS, estimates suspended on gonosomes and incompatible ratios, the chrY option.
 // Run: npx esbuild scripts/cgh-consol-check.ts --bundle --platform=node --outfile=/tmp/cgh-consol-check.cjs && node /tmp/cgh-consol-check.cjs
-import { parseProbes, type CghProbeChrom, type ProbeSpec } from '../src/components/sashimi/cghProbes';
+import { parseProbes, dlrsOf, dlrsRobustOf, dlrsNum, quantileSorted, type CghProbeChrom, type ProbeSpec } from '../src/components/sashimi/cghProbes';
+import { signalOfHeader, NeedsMapping } from '../src/components/sashimi/cghMapping';
+import { estCopies, estWhyNot, mosaicOf, NO_ESTIMATE } from '../src/components/sashimi/cghMosaic';
 import { detect, SEG_DEFAULTS, coverageText } from '../src/components/sashimi/cghSegment';
 import { parseCghFile, type CghCnv } from '../src/components/sashimi/cghIntervals';
 import { callIscn, patientIscnReport, incompleteIscn } from '../src/components/sashimi/cghIscn';
@@ -72,5 +75,78 @@ const row = (n: string, c: string, s: string, e: string, v?: string) => [n, c, s
   eq('A4 the note', incompleteIscn(r.omitted.length), 'Incomplete ISCN: 2 events omitted');
   const none = patientIscnReport('GRCh37', [{ c: b, part: ib.part, why: ib.why }]);
   eq('A4 none can be written: no line (and 1 chosen, so not a normal result)', [none.text, none.selected, none.rendered], [null, 1, 0]);
+}
+// B1. the signal type of a generic import: converted to log2 once, at reading; a header that does not state it is asked
+{
+  eq('B1 headers: stated or not', ['LogRatio', 'Log Ratio', 'ratio', 'Mean Log Ratio', 'value', 'Log2Ratio', 'S1.Log R Ratio', 'LRR', 'Normalized log ratio(S1)', 'log2', 'log10 ratio', 'Log10Ratio'].map(signalOfHeader),
+    [null, null, null, null, null, 'log2', 'log2', 'log2', 'log2', 'log2', 'log10', 'log10']);
+  const sp = (signal?: 'log2' | 'log10' | 'ratio'): ProbeSpec => ({ delim: '\t', headerRow: 0, chrom: 0, start: 1, end: -1, lr: 2, name: -1, sample: 'S', zeroBased: false, build: null, layout: 't', ...(signal ? { signal } : {}) });
+  const t = 'chrom\tpos\tv\n1\t100\t-0.30103\n1\t200\t0.5\n1\t300\t0\n1\t400\t-2\n1\t500\tNA\n';
+  const vals = (s?: 'log2' | 'log10' | 'ratio') => { const p = parseProbes(enc(t), sp(s)); return [[...p.byChrom.get('chr1')!.lr].map(v => (Number.isNaN(v) ? 'NaN' : +v.toFixed(4))), p.signal ?? null]; };
+  eq('B1 probes log2 (and no type stated): as written', [vals('log2'), vals()], [[[-0.301, 0.5, 0, -2, 'NaN'], null], [[-0.301, 0.5, 0, -2, 'NaN'], null]]);
+  eq('B1 probes log10: × log2(10), once (−0.30103 → −1)', vals('log10'), [[-1, 1.661, 0, -6.6439, 'NaN'], 'log10']);
+  eq('B1 probes linear ratio: log2 above 0, else no value', vals('ratio'), [['NaN', -1, 'NaN', 'NaN', 'NaN'], 'ratio']);
+  const spec = (signal?: 'log2' | 'log10' | 'ratio') => ({ cols: { chrom: 0, start: 1, stop: 2, pos: -1, type: -1, copies: -1, iscn: -1, lr: 3, probes: -1, size: -1, band: -1, genes: -1, cls: -1, note: -1, sample: -1, sup: -1 },
+    opts: { delim: '\t', headerRow: 0, zeroBased: false, sizeUnit: 'kb' as const, build: null, typeMap: {}, ...(signal ? { signal } : {}) } });
+  const calls = 'chr\tstart\tend\tLogRatio\nchr1\t1000\t2000\t-0.30103\nchr2\t1000\t2000\t0.176091\n', ratios = 'chr\tstart\tend\tLogRatio\nchr1\t1000\t2000\t0.5\nchr2\t1000\t2000\t1.5\nchr3\t1000\t2000\t0\n';
+  const lr = (text: string, s?: 'log2' | 'log10' | 'ratio') => { const f = parseCghFile(text, 'c.txt', undefined, spec(s)); return [f.samples[0].cnvs.map(c => [c.kind, +c.logRatio!.toFixed(3)]), f.warnings.filter(w => /converted to log2/.test(w)).length]; };
+  eq('B1 calls log2: as written', lr(calls, 'log2'), [[['loss', -0.301], ['gain', 0.176]], 0]);
+  eq('B1 calls log10 → log2 (−1, +0.585), said', lr(calls, 'log10'), [[['loss', -1], ['gain', 0.585]], 1]);
+  eq('B1 calls linear ratio → log2 (0.5 loss −1, 1.5 gain +0.585; 0 has none: skipped)', lr(ratios, 'ratio'), [[['loss', -1], ['gain', 0.585]], 1]);
+  // the file's own lines are kept: read again with the same type, the same values (no double conversion)
+  const f1 = parseCghFile(calls, 'c.txt', undefined, spec('log10')), f2 = parseCghFile(f1.lines.join(f1.eol), 'c.txt', undefined, spec('log10'));
+  eq('B1 no double conversion', f2.samples[0].cnvs.map(c => +c.logRatio!.toFixed(3)), [-1, 0.585]);
+  // a table read by its names with a bare LogRatio column is asked (CytoGenomics' own Mean Log Ratio is not)
+  const ask = (h: string) => { try { parseCghFile(`Chromosome\tStart\tStop\t${h}\nchr1\t1000\t2000\t-0.9\n`, 'c.txt'); return 'read'; } catch (e) { return e instanceof NeedsMapping ? 'asked' : 'error'; } };
+  eq('B1 auto-read table: LogRatio asked, Mean Log Ratio and Log2 Ratio read as log2', [ask('LogRatio'), ask('Log Ratio'), ask('Mean Log Ratio'), ask('Log2 Ratio')], ['asked', 'asked', 'read', 'read']);
+}
+// B2. the two DLRS: the SD one unchanged (bridges missing probes), the robust one from neighbouring valued probes only
+{
+  const ch = (lr: number[]): CghProbeChrom => ({ start: Uint32Array.from(lr, (_, i) => i * 1000 + 1), end: Uint32Array.from(lr, (_, i) => i * 1000 + 60), lr: Float32Array.from(lr), name: [] });
+  eq('B2 quantiles by linear interpolation (type 7)', [quantileSorted([1, 2, 3, 4], 0.25), quantileSorted([1, 2, 3, 4], 0.75), quantileSorted([1, 2, 3, 4, 5], 0.5), quantileSorted([7], 0.75)], [1.75, 3.25, 3, 7]);
+  // differences 1..12 on chr1 (values 0, 1, 3, 6, …), a NaN then a jump of 100 (not a pair), chr2 apart
+  const tri = Array.from({ length: 13 }, (_, i) => (i * (i + 1)) / 2);
+  const m = new Map([['chr1', ch([...tri, NaN, 178])], ['chr2', ch([5, 5.5])]]);
+  const r = dlrsRobustOf(m);
+  // d = 1..12 and 0.5: sorted 0.5, 1, …, 12 (13 values): Q25 at h = 3 → 3, Q75 at h = 9 → 9; IQR 6
+  eq('B2 robust: pairs within a chromosome, none across a missing probe; IQR / (1.3489795 × √2)', [r.pairs, +r.value!.toFixed(6)], [13, +(6 / (1.3489795 * Math.SQRT2)).toFixed(6)]);
+  eq('B2 the SD one bridges the missing probe (as before): another value', dlrsOf(m)! > 10, true);
+  eq('B2 too few pairs: N/A', [dlrsRobustOf(new Map([['chr1', ch([0, 1, NaN, 2, 3])]])).value, dlrsNum(null)], [null, 'N/A']);
+  // Gaussian noise: both near the SD of the noise
+  const g = new Map([['chr1', ch(Array.from({ length: 20000 }, () => gauss() * 0.15))]]);
+  eq('B2 Gaussian noise 0.15: both near 0.15', [+dlrsOf(g)!.toFixed(2), +dlrsRobustOf(g).value!.toFixed(2)], [0.15, 0.15]);
+}
+// B3 / B4 / B5. estimates suspended (N/A with a reason) on a gonosome without its baseline or a ratio the model cannot give; the call untouched
+{
+  const call = (chrom: string, start: number, end: number, kind: 'loss' | 'gain', logRatio: number, more: Partial<CghCnv> = {}): CghCnv => ({ id: 'x', sample: 'S', sampleKey: 'k', chrom, start, end, cytoband: '', genes: [], sizeKb: (end - start) / 1000, kind,
+    typeText: '', probes: 10, logRatio, iscn: null, copies: null, copiesHi: null, amp: false, suppressed: false, classification: '', classRest: '', note: '', line: 0, ...more });
+  const est = (c: CghCnv, sex?: 'male' | 'female') => estCopies(c, sex, 'GRCh37')?.text ?? `N/A: ${estWhyNot(c, sex, 'GRCh37')}`;
+  const mos = (c: CghCnv, sex?: 'male' | 'female') => { const m = mosaicOf(c, sex, 'GRCh37'); return !m ? null : m.ok ? +m.f.toFixed(2) : m.why; };
+  const auto = call('chr8', 1e6, 2e6, 'loss', -0.4), x = call('chrX', 50e6, 60e6, 'loss', -0.9), y = call('chrY', 5e6, 6e6, 'gain', 0.9);
+  eq('B3 autosome unchanged, with or without the sex', [est(auto), est(auto, 'male'), mos(auto)], ['x1 mosaic ~48%', 'x1 mosaic ~48%', 0.48]);
+  eq('B3 chrX / chrY outside the PARs, sex not given: no estimate', [est(x), mos(x), est(y), mos(y)], [`N/A: ${NO_ESTIMATE.sex}`, 'sex', `N/A: ${NO_ESTIMATE.sex}`, 'sex']);
+  eq('B3 with the sex: as before', [est(x, 'female'), est(x, 'male'), est(y, 'male')], ['x1', 'x0 mosaic ~46%', 'x2']);
+  const par = call('chrX', 1000000, 2000000, 'loss', -0.9), cross = call('chrX', 2000000, 4000000, 'loss', -0.9);
+  eq('B3 inside a PAR: two copies, no sex needed', [est(par), est(par, 'male')], ['x1', 'x1']);
+  eq('B3 across a PAR boundary: no estimate for a male (1 and 2 copies expected), a female\'s X as before', [est(cross, 'male'), mos(cross, 'male'), est(cross, 'female')], [`N/A: ${NO_ESTIMATE.par}`, 'par', 'x1']);
+  const given = call('chrX', 50e6, 60e6, 'loss', -0.9, { copies: 1 });
+  eq('B3 a copy number given by the file is untouched', [given.copies, estCopies(given, undefined, 'GRCh37'), estWhyNot(given, undefined, 'GRCh37')], [1, null, null]);
+  // B4: the ratio's sign against the type; a fraction above 100 %
+  const up = call('chr8', 1e6, 2e6, 'loss', 0.3), down = call('chr8', 1e6, 2e6, 'gain', -0.3);
+  eq('B4 loss with a positive ratio, gain with a negative one: no estimate, no percentage', [est(up), mos(up), est(down), mos(down)], [`N/A: ${NO_ESTIMATE.sign}`, 'sign', `N/A: ${NO_ESTIMATE.sign}`, 'sign']);
+  const d12 = call('chr8', 1e6, 2e6, 'loss', -1.2), d14 = call('chr8', 1e6, 2e6, 'loss', -1.45, { copies: 1 }), d19 = call('chr8', 1e6, 2e6, 'loss', -1.9), g09 = call('chr8', 1e6, 2e6, 'gain', 0.75);
+  eq('B4 a deletion at −1.2 (113 %): a plain x1, 100 %', [est(d12), mos(d12)], ['x1', 1]);
+  eq('B4 beyond the tolerance (x1 given at −1.45: 127 % kept; a gain at +0.75: 136 %): no mosaic estimate, the nearest copy as before', [mos(d14), mos(g09), est(g09), est(d19)], [1, 'range', 'x3', 'x0']);
+  eq('B4 the source call is not modified', [up.kind, up.logRatio, d19.copies], ['loss', 0.3, null]);
+  // B5: chrY of a patient not declared male, on request only
+  const chromOf = (lr: number[]): CghProbeChrom => ({ start: Uint32Array.from(lr, (_, i) => 3000000 + i * 1000), end: Uint32Array.from(lr, (_, i) => 3000000 + i * 1000 + 60), lr: Float32Array.from(lr), name: [] });
+  const noise = (n: number, add = 0) => Array.from({ length: n }, () => gauss() * 0.12 + add);
+  const pr = { sample: 'S', build: 'GRCh37' as const, n: 0, byChrom: new Map([['chr1', chromOf(noise(800))], ['chrY', chromOf([...noise(100), ...noise(30, 0.9), ...noise(100)])]]), dlrs: null };
+  const off = detect(pr, SEG_DEFAULTS, false), on = detect(pr, { ...SEG_DEFAULTS, includeY: true }, false), male = detect(pr, { ...SEG_DEFAULTS, includeY: true }, true);
+  eq('B5 default: chrY left out for a patient not declared male (as before), said in the coverage', [off.events.length, off.excluded.map(e => e.chrom), off.yForced ?? false], [0, ['chrY'], false]);
+  eq('B5 option on: chrY segmented, its event marked, no copy number nor mosaic estimate from it', [on.events.map(e => [e.chrom, e.kind, e.noEst]), on.analysed, on.yForced, /chrY included regardless/.test(coverageText(on))], [[['chrY', 'gain', true]], ['chr1', 'chrY'], true, true]);
+  const yc = call('chrY', 3100000, 3129060, 'gain', 0.9, { noEst: true });
+  eq('B5 the event\'s estimates: N/A for the declared sex', [est(yc, 'female'), mos(yc, 'female'), est(yc)], [`N/A: ${NO_ESTIMATE.model}`, 'model', `N/A: ${NO_ESTIMATE.model}`]);
+  eq('B5 a male: unchanged by the option', [male.events.map(e => [e.chrom, e.noEst ?? null]), male.yForced ?? false], [[['chrY', null]], false]);
 }
 console.log(bad ? `${bad} FAILED` : 'all ok'); process.exit(bad ? 1 : 0);

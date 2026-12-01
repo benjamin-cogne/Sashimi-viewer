@@ -33,10 +33,10 @@ export function probeOnlyFile(fileName: string, sample: string, build: GenomeBui
 export const probeOnlyCnvs = (events: ProbeEvent[], key: string, sample: string): CghCnv[] => events.map((e, i) => ({
   id: `pc|${key}|${e.chrom}:${e.start}-${e.end}`, sample, sampleKey: key, chrom: e.chrom, start: e.start, end: e.end, cytoband: '', genes: [],
   sizeKb: (e.end - e.start + 1) / 1000, kind: e.kind, typeText: e.kind === 'loss' ? 'Loss (probes)' : 'Gain (probes)', probes: e.n, logRatio: e.mean,
-  iscn: null, copies: null, copiesHi: null, amp: false, suppressed: false, classification: '', classRest: '', note: '', line: i }));
+  iscn: null, copies: null, copiesHi: null, amp: false, suppressed: false, classification: '', classRest: '', note: '', line: i, ...(e.noEst ? { noEst: true } : {}) }));
 
 const SENS: Record<number, string> = { 6: 'high', 8: 'normal', 10: 'low' };
-export const optsText = (o: SegOpts) => `CBS, sensitivity ${SENS[o.t] ?? `t ${o.t}`} (t = ${o.t}), probes >= ${o.minProbes}, |mean log ratio| >= ${o.minLr}`;
+export const optsText = (o: SegOpts) => `CBS, sensitivity ${SENS[o.t] ?? `t ${o.t}`} (t = ${o.t}), probes >= ${o.minProbes}, |mean log ratio| >= ${o.minLr}${o.includeY ? ', chrY included regardless of declared sex' : ''}`;
 
 /** the export: header lines (#), then one row per call */
 export function exportProbeCalls(file: CghFile, o: SegOpts, at: Date, cell: { band: (c: CghCnv) => string; copies: (c: CghCnv) => string; iscn: (c: CghCnv) => string; cls: (c: CghCnv) => string; note: (c: CghCnv) => string; group?: (c: CghCnv) => string },

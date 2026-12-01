@@ -10,7 +10,7 @@ import { PROBE_MIN_ROWS, guessProbeCols, rememberProbeMap, sampleOfColumn, type 
 import { cghChrom } from './cghIntervals';
 import { cgh, type CghState } from './cghStore';
 import { parseCghFile, cghBuild, kindOfText, type CghFile } from './cghIntervals';
-import { detectTable, guessCols, guessLrMore, guessSizeUnit, looksLikeHeader, rememberMap, splitDelimited, splitRecords, type ColMap, type Field, type MapOpts, type MapSpec, type TypeChoice } from './cghMapping';
+import { detectTable, guessCols, guessLrMore, guessSizeUnit, looksLikeHeader, rememberMap, splitDelimited, splitRecords, signalOfHeader, SIGNALS, SIGNAL_HINT, type ColMap, type Field, type MapOpts, type MapSpec, type SignalType, type TypeChoice } from './cghMapping';
 
 const LABEL: Record<Field, string> = { chrom: 'Chromosome', start: 'Start', stop: 'End', pos: 'Position (one column)', type: 'Type (del / dup / loss / gain…)', copies: 'Copy number', iscn: 'ISCN', lr: 'Log ratio (one or several)', probes: 'Probes', size: 'Size', band: 'Cytoband', genes: 'Genes', cls: 'Classification', note: 'Comment', sample: 'Sample name', sup: 'Suppress' };
 const PLACE: Field[] = ['chrom', 'start', 'stop'], ONE_OF: Field[] = ['type', 'lr', 'copies', 'iscn'];
@@ -38,6 +38,8 @@ export function CghMapDialog({ item }: { item: CghState['toMap'][number] }) {
   const [lrMore, setLrMore] = useState<number[]>(init.lrMore);
   const [zeroBased, setZeroBased] = useState(first.zeroBased), [sizeUnit, setSizeUnit] = useState(first.sizeUnit);
   const [build, setBuild] = useState(first.build ?? 'GRCh37'), [typeMap, setTypeMap] = useState(first.typeMap);
+  // what the log-ratio column(s) hold: a table already read (columns…) was read as log2 unless its mapping says otherwise; else the one the header states, else asked (no preselected value)
+  const [signalPick, setSignalPick] = useState<SignalType | ''>(item.spec ? item.spec.opts.signal ?? 'log2' : '');
 
   const data = useMemo(() => rowsFrom(delim, headerRow), [lines, headerRow, delim, mode]); // eslint-disable-line react-hooks/exhaustive-deps
   const header = useMemo(() => headerOf(delim, headerRow), [lines, headerRow, delim]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -49,16 +51,20 @@ export function CghMapDialog({ item }: { item: CghState['toMap'][number] }) {
     for (const r of data) { const v = (r[cols.type] ?? '').trim(); if (v && !kindOfText(v) && !seen.has(v.toLowerCase())) seen.set(v.toLowerCase(), v); }
     return [...seen.values()].slice(0, 30);
   }, [data, cols.type]);
-  const spec: MapSpec = useMemo(() => ({ cols, lrMore: lrMore.filter(j => j >= 0 && j !== cols.lr), opts: { delim, headerRow, zeroBased, sizeUnit, build: statesBuild ? null : build, ignoreOtherTypes: true,
+  /** the type every chosen log-ratio header states (log2 / log10), null when one does not say (or the table has no header row) */
+  const statedOf = (js: number[]): SignalType | null => { const t = js.map(j => (headerRow >= 0 ? signalOfHeader(header[j] ?? '') : null)); return t.length && t.every(x => x && x === t[0]) ? t[0] : null; };
+  const callLr = [cols.lr, ...lrMore].filter(j => j >= 0), callStated = statedOf(callLr), callSignal: SignalType | '' = signalPick || callStated || '';
+  const spec: MapSpec = useMemo(() => ({ cols, lrMore: lrMore.filter(j => j >= 0 && j !== cols.lr), opts: { delim, headerRow, zeroBased, sizeUnit, build: statesBuild ? null : build, ignoreOtherTypes: true, ...(callLr.length && callSignal ? { signal: callSignal } : {}),
     // only the values given a meaning: an ignored one is the default, and is not remembered
-    typeMap: Object.fromEntries(odd.flatMap(v => { const t = typeMap[v.toLowerCase()]; return t && t !== 'ignore' ? [[v.toLowerCase(), t]] : []; })) } }), [cols, lrMore, delim, headerRow, zeroBased, sizeUnit, build, statesBuild, odd, typeMap]);
+    typeMap: Object.fromEntries(odd.flatMap(v => { const t = typeMap[v.toLowerCase()]; return t && t !== 'ignore' ? [[v.toLowerCase(), t]] : []; })) } }), [cols, lrMore, delim, headerRow, zeroBased, sizeUnit, build, statesBuild, odd, typeMap, callSignal]); // eslint-disable-line react-hooks/exhaustive-deps
   // the place: Chromosome, Start and End, or one column holding it, or an ISCN (it holds the place and the copies)
   const placeOk = PLACE.every(f => cols[f] >= 0) || cols.pos >= 0 || cols.iscn >= 0;
   const typeOk = ONE_OF.some(f => cols[f] >= 0) || lrMore.some(j => j >= 0);
   // what is missing, said by name
   const missing = [!placeOk && `the place (${PLACE.filter(f => cols[f] < 0).map(f => LABEL[f]).join(', ')}, or a Position in one column)`,
-    !typeOk && 'what the call is: a Type, a Log ratio or a Copy number column (or an ISCN)'].filter(Boolean);
-  const ready = placeOk && typeOk;
+    !typeOk && 'what the call is: a Type, a Log ratio or a Copy number column (or an ISCN)',
+    callLr.length > 0 && !callSignal && 'what the log-ratio column holds (Signal: log2, log10 or a linear ratio; its header does not say)'].filter(Boolean);
+  const ready = placeOk && typeOk && (!callLr.length || !!callSignal);
   const res = useMemo((): { file: CghFile | null; msg: string } => {
     if (mode === 'probes') return { file: null, msg: '' };
     if (!ready) return { file: null, msg: `Missing: ${missing.join('; and ')}.` };
@@ -73,9 +79,10 @@ export function CghMapDialog({ item }: { item: CghState['toMap'][number] }) {
   const [names, setNames] = useState<string[]>([]);
   const fileBuild = cghBuild(lines.slice(0, Math.max(0, headerRow)).join(' '));
   const lrCols = pc.lr.filter(j => j >= 0);
-  const probeSpecs: ProbeSpec[] = lrCols.map((j, k) => ({ delim, headerRow, chrom: pc.chrom, start: pc.start, end: pc.end, lr: j, name: pc.name, zeroBased, build: fileBuild ?? build, layout: 'columns chosen',
+  const probeStated = statedOf(lrCols), probeSignal: SignalType | '' = signalPick || probeStated || '';
+  const probeSpecs: ProbeSpec[] = lrCols.map((j, k) => ({ delim, headerRow, chrom: pc.chrom, start: pc.start, end: pc.end, lr: j, name: pc.name, zeroBased, build: fileBuild ?? build, layout: 'columns chosen', ...(probeSignal ? { signal: probeSignal } : {}),
     sample: names[pc.lr.indexOf(j)]?.trim() || sampleOfColumn(header[j] ?? '', lrCols.length > 1, item.name) || `sample ${k + 1}` }));
-  const probeMissing = [pc.chrom < 0 && 'Chromosome', pc.start < 0 && 'Position or start', !lrCols.length && 'a Log ratio column'].filter(Boolean);
+  const probeMissing = [pc.chrom < 0 && 'Chromosome', pc.start < 0 && 'Position or start', !lrCols.length && 'a Log ratio column', lrCols.length > 0 && !probeSignal && 'the Signal (log2, log10 or a linear ratio: the log-ratio header does not say)'].filter(Boolean);
   const dup = new Set(probeSpecs.map(x => x.sample)).size < probeSpecs.length;
   const probeRead = probeMissing.length ? 0 : data.filter(r => { const c = cghChrom((r[pc.chrom] ?? '').replace(/"/g, '')); return c && c !== 'chrM' && /^\d+$/.test((r[pc.start] ?? '').trim().replace(/"/g, '')); }).length;
   const probeMsg = probeMissing.length ? `Missing: ${probeMissing.join(', ')}.` : dup ? 'Two log-ratio columns have the same sample name: name them.'
@@ -102,13 +109,20 @@ export function CghMapDialog({ item }: { item: CghState['toMap'][number] }) {
     {f === 'lr' && cols.lr >= 0 && <button type="button" className="text-accent-700 hover:underline whitespace-nowrap" onClick={() => setLrMore(m => [...m, -1])} title="Gain and loss log ratios in separate columns (as Amplification / Gain / Loss / Deletion): a row takes the non-zero one">+ another</button>}
     {f === 'size' && cols.size >= 0 && <select value={sizeUnit} onChange={e => setSizeUnit(e.target.value as MapOpts['sizeUnit'])} aria-label="Size unit" className={SEL}>{['bp', 'kb', 'Mb'].map(u => <option key={u}>{u}</option>)}</select>}
   </label>;
+  /** the signal select: no preselected value when the header does not state the type (required); the stated or chosen one otherwise */
+  const signalSel = (cur: SignalType | '', stated: SignalType | null) => <label className="flex items-center gap-1.5" data-map-signal={cur || 'ask'}>
+    <span className="font-semibold">Signal{!stated ? ' *' : ''}</span>
+    <select value={cur} onChange={e => setSignalPick(e.target.value as SignalType | '')} aria-label="Signal: what the log-ratio column holds" required className={`${SEL} ${cur ? '' : 'border-red-400'}`}
+      title="What the log-ratio column holds. log10 and linear ratios are converted to log2 once, when the file is read (log2 = log10 × 3.3219; log2 of a ratio above 0). Never guessed from the values.">
+      {!cur && <option value="">— choose —</option>}{SIGNALS.map(([v, t]) => <option key={v} value={v}>{t}</option>)}</select>
+    {!stated && <span className="text-slate-500">the header does not say · {SIGNAL_HINT}</span>}</label>;
   const cancel = () => cgh.mapped(null);
   const headerOk = headerRow >= 0 && looksLikeHeader(header);
   const use = () => {
     if (mode === 'probes') {
       if (!probeOk) return;
       // the columns only (never a row, nor a sample name typed)
-      if (headerOk) rememberProbeMap(header, { delim, chrom: pc.chrom, start: pc.start, end: pc.end, lr: lrCols, name: pc.name, zeroBased, build: fileBuild ? null : build });
+      if (headerOk) rememberProbeMap(header, { delim, chrom: pc.chrom, start: pc.start, end: pc.end, lr: lrCols, name: pc.name, zeroBased, build: fileBuild ? null : build, ...(probeSignal ? { signal: probeSignal } : {}) });
       cgh.mappedProbes(probeSpecs); return;
     }
     if (!res.file) return; if (headerOk) rememberMap(header, spec); cgh.mapped(res.file);
@@ -164,6 +178,7 @@ export function CghMapDialog({ item }: { item: CghState['toMap'][number] }) {
           </div>}
           <div className="flex flex-wrap items-center gap-x-5 gap-y-1">
             <label className="flex items-center gap-1.5 cursor-pointer"><input type="checkbox" checked={zeroBased} onChange={e => setZeroBased(e.target.checked)} />{mode === 'probes' ? 'Positions are 0-based (BED-like; else 1-based)' : 'Start is 0-based (BED-like)'}</label>
+            {mode === 'probes' ? lrCols.length > 0 && signalSel(probeSignal, probeStated) : callLr.length > 0 && signalSel(callSignal, callStated)}
             {!statesBuild && <label className="flex items-center gap-1.5"><span className="font-semibold">Genome build</span>
               <select value={build} onChange={e => setBuild(e.target.value as 'GRCh37' | 'GRCh38')} aria-label="Genome build" className={SEL}><option>GRCh37</option><option>GRCh38</option></select><span className="text-slate-500">the file states none</span></label>}
           </div>

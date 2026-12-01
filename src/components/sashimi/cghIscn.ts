@@ -6,7 +6,7 @@
  * when the AChro-Puce estimate classes the call as mosaic (one-copy change in < 80 % of cells).
  */
 import type { CghCnv, CghSex } from './cghIntervals';
-import { estCopies, mosaicOf, MOSAIC_TAG_BELOW } from './cghMosaic';
+import { estCopies, estWhyNot, mosaicOf, MOSAIC_TAG_BELOW } from './cghMosaic';
 
 const ORDER = [...Array.from({ length: 22 }, (_, i) => String(i + 1)), 'X', 'Y'];
 const num = (n: number) => n.toLocaleString('en-US');
@@ -57,7 +57,7 @@ export function callIscn(c: CghCnv, build: string, band: string, sex: CghSex | u
   const where = whole ? `(${chr(c)})` : b ? `${chr(c)}${b}(${num(c.start)}_${num(c.end)})` : null;
   const part = where && copies ? `${where}${copies}${mosaic != null ? `[${frac(mosaic)}]` : ''}` : null;
   const text = part ? `arr[${build}] ${part}` : null;
-  const why = part ? undefined : [!where && 'no cytoband', !copies && 'no copy number (none in the file, none estimated from the log ratio)'].filter(Boolean).join(', ');
+  const why = part ? undefined : [!where && 'no cytoband', !copies && `no copy number (none in the file, ${(w => (w ? `no estimate: ${w}` : 'none estimated from the log ratio'))(estWhyNot(c, sex, build === 'GRCh38' ? 'GRCh38' : 'GRCh37'))})`].filter(Boolean).join(', ');
   return { text, part, file: c.iscn, differs: !!(c.iscn && text && norm(c.iscn) !== norm(text)), ...(why ? { why } : {}) };
 }
 

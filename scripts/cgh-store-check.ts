@@ -75,5 +75,23 @@ const spec = { cols: { chrom: 0, start: 1, stop: 2, pos: -1, type: 3, copies: -1
   const k5 = cgh.get().pending!.files.find(f => f.samples[0].name === 'DEMOF')!.samples[0].key;
   await wait(200);
   eq('worker error, page fallback: calls made', [cgh.probeErrorOf(k5), cgh.probeCallsOf(k5)?.events.length], [null, 1]);
+  // build concordance: a probe file goes to the table of its name only when their builds do not differ
+  cgh.cancel(); W.mode = 'ok';
+  const table = (name: string, genome: string | null) => `${genome ? `Genome\t${genome}\n` : ''}Record Name\t${name}\nChromosome\tStart\tStop\tType\nchr1\t3000000\t3100000\tDeletion\n`;
+  await cgh.add([file('same.txt', table('DEMOB1', 'hg19')), file('CGH_Log_Ratio_DEMOB1.txt', probeText('DEMOB1', 600))]);
+  const pB1 = cgh.get().pending!;
+  eq('same build (hg19 = GRCh37): attached as before', [pB1.files.length, cgh.hasProbes(pB1.files[0].samples[0].key)], [1, true]);
+  cgh.cancel();
+  await cgh.add([file('other.txt', table('DEMOB2', 'GRCh38')), file('CGH_Log_Ratio_DEMOB2.txt', probeText('DEMOB2', 600))]);
+  const pB2 = cgh.get().pending!, tB2 = pB2.files.find(f => f.format === 'interval')!, oB2 = pB2.files.find(f => f.format === 'probes');
+  eq('different builds: not attached, kept apart, said', [pB2.files.length, cgh.hasProbes(tB2.samples[0].key), !!oB2 && cgh.hasProbes(oB2.samples[0].key), oB2?.build, oB2?.warnings.filter(w => /^build mismatch/.test(w)).length], [2, false, true, 'GRCh37', 1]);
+  cgh.cancel();
+  await cgh.add([file('nobuild.txt', table('DEMOB3', null)), file('CGH_Log_Ratio_DEMOB3.txt', probeText('DEMOB3', 600))]);
+  const tB3 = cgh.get().pending!.files[0], kB3 = tB3.samples[0].key;
+  eq('unknown build: attached, the build left to choose', [tB3.build, cgh.hasProbes(kB3)], [null, true]);
+  cgh.setPendingBuild(tB3.id, 'GRCh38');
+  const tB3b = cgh.get().pending!.files[0];
+  eq('GRCh38 chosen for the table, probes on hg19: detached, said', [tB3b.build, tB3b.buildPicked, cgh.hasProbes(kB3), tB3b.warnings.filter(w => /detached/.test(w)).length], ['GRCh38', true, false, 1]);
+  cgh.cancel();
   console.log(bad ? `${bad} FAILED` : 'all ok'); process.exit(bad ? 1 : 0);
 })();
