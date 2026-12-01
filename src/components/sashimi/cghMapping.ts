@@ -26,7 +26,7 @@ export type SignalType = 'log2' | 'log10' | 'ratio';
 export const SIGNALS: [SignalType, string][] = [['log2', 'log2 ratio'], ['log10', 'log10 ratio'], ['ratio', 'linear ratio (test / reference)']];
 export const signalWord = (s: SignalType) => SIGNALS.find(x => x[0] === s)![1];
 export const SIGNAL_HINT = 'Agilent Feature Extraction feature files: log10';
-/** the type a header states: log10; log2 (log2, L2R, LRR, Log R Ratio, Normalized log ratio); null for a bare LogRatio / Log Ratio / ratio / value, which is asked, never guessed from the values */
+/** the type a header states: log10; log2 (log2, L2R, LRR, Log R Ratio, Normalized log ratio); null for a bare LogRatio / Log Ratio / ratio / value, which is asked (a suggestion from the values preselected, `guessSignal`; the user confirms) */
 export function signalOfHeader(h: string): SignalType | null {
   const t = h.toLowerCase();
   if (/log[\s_]*10/.test(t)) return 'log10';
@@ -35,6 +35,67 @@ export function signalOfHeader(h: string): SignalType | null {
 }
 /** a value as log2: log10 × log2(10); a linear ratio's log2 when above 0, else NaN (no value); log2 as it is. Applied once, at reading */
 export const toLog2 = (v: number, s?: SignalType | null) => (s === 'log10' ? v * Math.log2(10) : s === 'ratio' ? (v > 0 ? Math.log2(v) : NaN) : v);
+
+/** what the values of a log-ratio column look like: the type to preselect, why (one line, shown beside the choice), and whether the clues were clear. A suggestion only: the user confirms it in the column dialog */
+export interface SignalGuess { type: SignalType; reason: string; confident: boolean }
+/** the limits of `guessSignal`. Probes: noise (SD of consecutive differences / √2, the DLRS formula) and the cluster of clearly negative values (below −`NEG_K` × noise). Calls: the typical loss and gain */
+export const SIGNAL_GUESS = {
+  /** probes read at most, and needed at least */
+  MAX_ROWS: 20000, MIN_PROBES: 50,
+  /** a linear ratio: every value above 0 and the median in this range (probes) */
+  RATIO_MEDIAN: [0.8, 1.25],
+  /** probe noise: log10 arrays about 0.03–0.09, log2 arrays about 0.10–0.30 */
+  NOISE_LOG10: [0.02, 0.09], NOISE_LOG2: [0.10, 0.40],
+  /** the negative cluster: values below −NEG_K × noise, at least NEG_MIN of them and NEG_SHARE of the values; its median near −0.30 (log10) or −1 (log2) */
+  NEG_K: 4, NEG_MIN: 10, NEG_SHARE: 0.001, NEG_LOG10: [-0.40, -0.20], NEG_LOG2: [-1.3, -0.7],
+  /** calls: the median loss and the median gain */
+  LOSS_LOG2: [-1.3, -0.6], LOSS_LOG10: [-0.38, -0.15], GAIN_LOG2: [0.35, 0.75], GAIN_LOG10: [0.10, 0.22],
+  /** calls given as linear ratios: all above 0, losses about 0.5 and gains about 1.5 */
+  RATIO_LOSS: [0.3, 0.8], RATIO_GAIN: [1.2, 2.2],
+} as const;
+const NO_CLUE = 'no clear evidence: log2 assumed';
+const within = (v: number, r: readonly number[]) => v >= r[0] && v <= r[1];
+const medianOf = (v: number[]) => { const s = [...v].sort((a, b) => a - b), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
+const num2 = (v: number) => v.toFixed(2).replace('-', '−');
+/**
+ * The signal type the values suggest, for a log-ratio column whose header does not state it. `values`: the column's
+ * numbers in the file's order (probes: by position, up to `SIGNAL_GUESS.MAX_ROWS`; calls: one per call, the few it has),
+ * anything not finite skipped. Clues that agree (or one alone) give the type and the reason; none, or two that
+ * contradict each other: log2 (nearly every array-CGH file), said as assumed. Never applied without the user's confirmation.
+ */
+export function guessSignal(values: ArrayLike<number>, opts: { calls?: boolean } = {}): SignalGuess {
+  const G = SIGNAL_GUESS, v: number[] = [];
+  for (let i = 0; i < values.length && v.length < G.MAX_ROWS; i++) if (Number.isFinite(values[i])) v.push(values[i]);
+  const none: SignalGuess = { type: 'log2', reason: NO_CLUE, confident: false };
+  const clues: { type: SignalType; text: string }[] = [];
+  if (opts.calls) {
+    if (v.length < 2) return none;
+    const low = v.filter(x => x < 1), high = v.filter(x => x > 1);
+    // linear ratios: none at or below 0, losses about 0.5 and gains about 1.5 (log2 gains alone, +0.4…+0.6, would look like linear losses: both kinds are needed, or gains only near 1.5)
+    if (v.every(x => x > 0 && (within(x, G.RATIO_LOSS) || within(x, G.RATIO_GAIN))) && high.length && (low.length || v.every(x => within(x, [1.3, 1.7]))))
+      return { type: 'ratio', reason: `linear ratio suggested: all values above 0${low.length ? `, losses near ${num2(medianOf(low))}` : ''}, gains near ${num2(medianOf(high))}`, confident: true };
+    const loss = v.filter(x => x < 0), gain = v.filter(x => x > 0);
+    if (loss.length) { const m = medianOf(loss), t = within(m, G.LOSS_LOG2) ? 'log2' : within(m, G.LOSS_LOG10) ? 'log10' : null; if (t) clues.push({ type: t, text: `losses near ${num2(m)}` }); }
+    if (gain.length) { const m = medianOf(gain), t = within(m, G.GAIN_LOG2) ? 'log2' : within(m, G.GAIN_LOG10) ? 'log10' : null; if (t) clues.push({ type: t, text: `gains near +${num2(m)}` }); }
+  } else {
+    if (v.length < G.MIN_PROBES) return none;
+    const med = medianOf(v);
+    if (v.every(x => x > 0) && within(med, G.RATIO_MEDIAN)) return { type: 'ratio', reason: `linear ratio suggested: all values above 0, median ${num2(med)}`, confident: true };
+    let n = 0, sum = 0, sq = 0;
+    for (let i = 1; i < v.length; i++) { const d = v[i] - v[i - 1]; n++; sum += d; sq += d * d; }
+    const noise = Math.sqrt(Math.max(0, (sq - sum * sum / n) / (n - 1))) / Math.SQRT2;
+    const nt = within(noise, G.NOISE_LOG10) ? 'log10' : within(noise, G.NOISE_LOG2) ? 'log2' : null;
+    if (nt) clues.push({ type: nt, text: `noise ${num2(noise)}` });
+    if (noise > 0) {
+      const neg = v.filter(x => x < -G.NEG_K * noise);
+      if (neg.length >= Math.max(G.NEG_MIN, G.NEG_SHARE * v.length)) { const m = medianOf(neg), t = within(m, G.NEG_LOG2) ? 'log2' : within(m, G.NEG_LOG10) ? 'log10' : null; if (t) clues.push({ type: t, text: `losses near ${num2(m)}` }); }
+    }
+  }
+  if (!clues.length) return none;
+  const seen = clues.map(c => c.text).join(', ');
+  if (clues.some(c => c.type !== clues[0].type)) return { type: 'log2', reason: `${NO_CLUE} (${seen}: they disagree)`, confident: false };
+  return { type: clues[0].type, reason: `${clues[0].type} suggested: ${seen}`, confident: true };
+}
 
 /** a header cell with the sample it names left out (`Normalized log ratio(S1)` → `Normalized log ratio()`): a remembered header holds no sample name */
 const maskSample = (cell: string) => { const x = lrColumnSample(cell); return x ? cell.replace(x, '') : cell; };

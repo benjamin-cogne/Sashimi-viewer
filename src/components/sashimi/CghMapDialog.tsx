@@ -10,7 +10,7 @@ import { PROBE_MIN_ROWS, guessProbeCols, rememberProbeMap, sampleOfColumn, type 
 import { cghChrom } from './cghIntervals';
 import { cgh, type CghState } from './cghStore';
 import { parseCghFile, cghBuild, kindOfText, type CghFile } from './cghIntervals';
-import { detectTable, guessCols, guessLrMore, guessSizeUnit, looksLikeHeader, rememberMap, splitDelimited, splitRecords, signalOfHeader, SIGNALS, SIGNAL_HINT, type ColMap, type Field, type MapOpts, type MapSpec, type SignalType, type TypeChoice } from './cghMapping';
+import { detectTable, guessCols, guessLrMore, guessSizeUnit, looksLikeHeader, rememberMap, splitDelimited, splitRecords, signalOfHeader, guessSignal, parseNum, SIGNALS, SIGNAL_GUESS, SIGNAL_HINT, type ColMap, type Field, type MapOpts, type MapSpec, type SignalGuess, type SignalType, type TypeChoice } from './cghMapping';
 
 const LABEL: Record<Field, string> = { chrom: 'Chromosome', start: 'Start', stop: 'End', pos: 'Position (one column)', type: 'Type (del / dup / loss / gain…)', copies: 'Copy number', iscn: 'ISCN', lr: 'Log ratio (one or several)', probes: 'Probes', size: 'Size', band: 'Cytoband', genes: 'Genes', cls: 'Classification', note: 'Comment', sample: 'Sample name', sup: 'Suppress' };
 const PLACE: Field[] = ['chrom', 'start', 'stop'], ONE_OF: Field[] = ['type', 'lr', 'copies', 'iscn'];
@@ -38,7 +38,7 @@ export function CghMapDialog({ item }: { item: CghState['toMap'][number] }) {
   const [lrMore, setLrMore] = useState<number[]>(init.lrMore);
   const [zeroBased, setZeroBased] = useState(first.zeroBased), [sizeUnit, setSizeUnit] = useState(first.sizeUnit);
   const [build, setBuild] = useState(first.build ?? 'GRCh37'), [typeMap, setTypeMap] = useState(first.typeMap);
-  // what the log-ratio column(s) hold: a table already read (columns…) was read as log2 unless its mapping says otherwise; else the one the header states, else asked (no preselected value)
+  // what the log-ratio column(s) hold: a table already read (columns…) was read as log2 unless its mapping says otherwise; else the one the header states, else the one its values suggest (`guessSignal`), preselected with its reason and confirmed with the dialog's button
   const [signalPick, setSignalPick] = useState<SignalType | ''>(item.spec ? item.spec.opts.signal ?? 'log2' : '');
 
   const data = useMemo(() => rowsFrom(delim, headerRow), [lines, headerRow, delim, mode]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -53,7 +53,13 @@ export function CghMapDialog({ item }: { item: CghState['toMap'][number] }) {
   }, [data, cols.type]);
   /** the type every chosen log-ratio header states (log2 / log10), null when one does not say (or the table has no header row) */
   const statedOf = (js: number[]): SignalType | null => { const t = js.map(j => (headerRow >= 0 ? signalOfHeader(header[j] ?? '') : null)); return t.length && t.every(x => x && x === t[0]) ? t[0] : null; };
-  const callLr = [cols.lr, ...lrMore].filter(j => j >= 0), callStated = statedOf(callLr), callSignal: SignalType | '' = signalPick || callStated || '';
+  const callLr = [cols.lr, ...lrMore].filter(j => j >= 0), callStated = statedOf(callLr);
+  /** a cell's number as the readers take it (a decimal comma when the delimiter is not one) */
+  const cellNum = (c: string | undefined) => parseNum((c ?? '').replace(/"/g, ''), delim !== ',');
+  // what the calls' log ratios suggest (a row's non-zero one), when their header does not say
+  const callGuess = useMemo(() => (mode !== 'calls' || !callLr.length || callStated ? null
+    : guessSignal(data.flatMap(r => { const v = callLr.map(j => cellNum(r[j])).find(x => x != null && x !== 0); return v == null ? [] : [v]; }), { calls: true })), [data, mode, callLr.join(','), callStated]); // eslint-disable-line react-hooks/exhaustive-deps
+  const callSignal: SignalType | '' = signalPick || callStated || callGuess?.type || '';
   const spec: MapSpec = useMemo(() => ({ cols, lrMore: lrMore.filter(j => j >= 0 && j !== cols.lr), opts: { delim, headerRow, zeroBased, sizeUnit, build: statesBuild ? null : build, ignoreOtherTypes: true, ...(callLr.length && callSignal ? { signal: callSignal } : {}),
     // only the values given a meaning: an ignored one is the default, and is not remembered
     typeMap: Object.fromEntries(odd.flatMap(v => { const t = typeMap[v.toLowerCase()]; return t && t !== 'ignore' ? [[v.toLowerCase(), t]] : []; })) } }), [cols, lrMore, delim, headerRow, zeroBased, sizeUnit, build, statesBuild, odd, typeMap, callSignal]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -79,7 +85,16 @@ export function CghMapDialog({ item }: { item: CghState['toMap'][number] }) {
   const [names, setNames] = useState<string[]>([]);
   const fileBuild = cghBuild(lines.slice(0, Math.max(0, headerRow)).join(' '));
   const lrCols = pc.lr.filter(j => j >= 0);
-  const probeStated = statedOf(lrCols), probeSignal: SignalType | '' = signalPick || probeStated || '';
+  const probeStated = statedOf(lrCols);
+  // what the first rows of the first log-ratio column suggest (up to 20,000 probes, put in position order when the place columns are known), when its header does not say
+  const probeGuess = useMemo(() => {
+    if (mode !== 'probes' || !lrCols.length || probeStated) return null;
+    const rows = lines.slice(headerRow + 1, headerRow + 1 + SIGNAL_GUESS.MAX_ROWS).filter(l => l.trim() && l[0] !== '#').map(l => splitDelimited(l, delim));
+    const at = rows.map(r => ({ c: (r[pc.chrom] ?? '').trim(), s: Number((r[pc.start] ?? '').trim().replace(/"/g, '')), v: cellNum(r[lrCols[0]]) }));
+    if (pc.chrom >= 0 && pc.start >= 0) at.sort((a, b) => (a.c < b.c ? -1 : a.c > b.c ? 1 : (a.s || 0) - (b.s || 0)));
+    return guessSignal(at.map(x => x.v ?? NaN));
+  }, [lines, headerRow, delim, mode, pc.chrom, pc.start, lrCols[0], probeStated]); // eslint-disable-line react-hooks/exhaustive-deps
+  const probeSignal: SignalType | '' = signalPick || probeStated || probeGuess?.type || '';
   const probeSpecs: ProbeSpec[] = lrCols.map((j, k) => ({ delim, headerRow, chrom: pc.chrom, start: pc.start, end: pc.end, lr: j, name: pc.name, zeroBased, build: fileBuild ?? build, layout: 'columns chosen', ...(probeSignal ? { signal: probeSignal } : {}),
     sample: names[pc.lr.indexOf(j)]?.trim() || sampleOfColumn(header[j] ?? '', lrCols.length > 1, item.name) || `sample ${k + 1}` }));
   const probeMissing = [pc.chrom < 0 && 'Chromosome', pc.start < 0 && 'Position or start', !lrCols.length && 'a Log ratio column', lrCols.length > 0 && !probeSignal && 'the Signal (log2, log10 or a linear ratio: the log-ratio header does not say)'].filter(Boolean);
@@ -109,13 +124,13 @@ export function CghMapDialog({ item }: { item: CghState['toMap'][number] }) {
     {f === 'lr' && cols.lr >= 0 && <button type="button" className="text-accent-700 hover:underline whitespace-nowrap" onClick={() => setLrMore(m => [...m, -1])} title="Gain and loss log ratios in separate columns (as Amplification / Gain / Loss / Deletion): a row takes the non-zero one">+ another</button>}
     {f === 'size' && cols.size >= 0 && <select value={sizeUnit} onChange={e => setSizeUnit(e.target.value as MapOpts['sizeUnit'])} aria-label="Size unit" className={SEL}>{['bp', 'kb', 'Mb'].map(u => <option key={u}>{u}</option>)}</select>}
   </label>;
-  /** the signal select: no preselected value when the header does not state the type (required); the stated or chosen one otherwise */
-  const signalSel = (cur: SignalType | '', stated: SignalType | null) => <label className="flex items-center gap-1.5" data-map-signal={cur || 'ask'}>
+  /** the signal select: the stated or chosen type; when the header does not state it, the one the values suggest, preselected with its reason beside it (confirmed with the dialog's button, or changed) */
+  const signalSel = (cur: SignalType | '', stated: SignalType | null, guess: SignalGuess | null) => <label className="flex flex-wrap items-center gap-1.5" data-map-signal={cur || 'ask'}>
     <span className="font-semibold">Signal{!stated ? ' *' : ''}</span>
     <select value={cur} onChange={e => setSignalPick(e.target.value as SignalType | '')} aria-label="Signal: what the log-ratio column holds" required className={`${SEL} ${cur ? '' : 'border-red-400'}`}
-      title="What the log-ratio column holds. log10 and linear ratios are converted to log2 once, when the file is read (log2 = log10 × 3.3219; log2 of a ratio above 0). Never guessed from the values.">
+      title="What the log-ratio column holds. log10 and linear ratios are converted to log2 once, when the file is read (log2 = log10 × 3.3219; log2 of a ratio above 0). When the header does not say, the type its values suggest is preselected: check it, change it if needed; it is applied only when you confirm the columns.">
       {!cur && <option value="">— choose —</option>}{SIGNALS.map(([v, t]) => <option key={v} value={v}>{t}</option>)}</select>
-    {!stated && <span className="text-slate-500">the header does not say · {SIGNAL_HINT}</span>}</label>;
+    {!stated && <span className="text-slate-500">the header does not say{guess && <> · <span className={guess.confident ? 'text-slate-800 font-medium' : 'text-amber-800 font-medium'} data-map-signal-guess={guess.type} data-map-signal-confident={guess.confident ? '1' : '0'}>{guess.reason}</span></>} · to confirm ({SIGNAL_HINT})</span>}</label>;
   const cancel = () => cgh.mapped(null);
   const headerOk = headerRow >= 0 && looksLikeHeader(header);
   const use = () => {
@@ -178,7 +193,7 @@ export function CghMapDialog({ item }: { item: CghState['toMap'][number] }) {
           </div>}
           <div className="flex flex-wrap items-center gap-x-5 gap-y-1">
             <label className="flex items-center gap-1.5 cursor-pointer"><input type="checkbox" checked={zeroBased} onChange={e => setZeroBased(e.target.checked)} />{mode === 'probes' ? 'Positions are 0-based (BED-like; else 1-based)' : 'Start is 0-based (BED-like)'}</label>
-            {mode === 'probes' ? lrCols.length > 0 && signalSel(probeSignal, probeStated) : callLr.length > 0 && signalSel(callSignal, callStated)}
+            {mode === 'probes' ? lrCols.length > 0 && signalSel(probeSignal, probeStated, probeGuess) : callLr.length > 0 && signalSel(callSignal, callStated, callGuess)}
             {!statesBuild && <label className="flex items-center gap-1.5"><span className="font-semibold">Genome build</span>
               <select value={build} onChange={e => setBuild(e.target.value as 'GRCh37' | 'GRCh38')} aria-label="Genome build" className={SEL}><option>GRCh37</option><option>GRCh38</option></select><span className="text-slate-500">the file states none</span></label>}
           </div>

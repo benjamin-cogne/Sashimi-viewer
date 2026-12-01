@@ -420,9 +420,11 @@ asked. The column dialog (calls and probe modes) has a **Signal** choice: log2, 
 when the file is read (log2 = log10 × 3.3219; the log2 of a ratio above 0, else no value); the original type is kept
 with the file and said in the import question, and the export writes the file's own values back. When the log-ratio
 header does not state it (a bare `LogRatio`, `Log Ratio`, `ratio`; Agilent Feature Extraction's feature files give
-log10) the choice has no preselected value and is required, also for a probe table otherwise recognised by its header
-and for a table read by its column names; headers saying log2, LRR, `Log R Ratio` or `Normalized log ratio` stay log2.
-Nothing is guessed from the values. The remembered mapping keeps the type.
+log10) the dialog still opens, also for a probe table otherwise recognised by its header and for a table read by its
+column names; headers saying log2, LRR, `Log R Ratio` or `Normalized log ratio` stay log2. The answer is then prefilled
+from the values, with the reason beside it (for instance *log10 suggested: noise 0.04, losses near −0.28*; with weak or
+contradictory clues, *no clear evidence: log2 assumed*): check it, change it if needed, and confirm with *Use these
+columns*; nothing is applied without that confirmation. The remembered mapping keeps the type you confirmed.
 
 **Estimates not given.** The copy number from the log ratio and the mosaic fraction show *N/A* with the reason in the
 tooltip, the call and any copy number given by its file left untouched: on chrX / chrY outside the PARs when the sex

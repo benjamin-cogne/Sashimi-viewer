@@ -1,9 +1,9 @@
 // Unit checks of the consolidation corrections (invented data only): missing values and invalid coordinates in the
 // probe parsers, the segmentation's status, the account of a patient's ISCN; the signal type of generic imports, the two
-// DLRS, estimates suspended on gonosomes and incompatible ratios, the chrY option.
+// DLRS, estimates suspended on gonosomes and incompatible ratios, the chrY option; the signal type suggested from the values.
 // Run: npx esbuild scripts/cgh-consol-check.ts --bundle --platform=node --outfile=/tmp/cgh-consol-check.cjs && node /tmp/cgh-consol-check.cjs
 import { parseProbes, dlrsOf, dlrsRobustOf, dlrsNum, quantileSorted, type CghProbeChrom, type ProbeSpec } from '../src/components/sashimi/cghProbes';
-import { signalOfHeader, NeedsMapping } from '../src/components/sashimi/cghMapping';
+import { signalOfHeader, guessSignal, NeedsMapping } from '../src/components/sashimi/cghMapping';
 import { estCopies, estWhyNot, mosaicOf, NO_ESTIMATE } from '../src/components/sashimi/cghMosaic';
 import { detect, SEG_DEFAULTS, coverageText, subSegments } from '../src/components/sashimi/cghSegment';
 import { parseCghFile, type CghCnv } from '../src/components/sashimi/cghIntervals';
@@ -157,5 +157,35 @@ const row = (n: string, c: string, s: string, e: string, v?: string) => [n, c, s
   const subs = subSegments(r, e);
   eq('C1 one gain of 90 probes made of two segments (60 at +0.5, 30 at +1.4), both listed', [r.events.length, e.n, subs.map(s => [s.n, +s.mean.toFixed(1)])], [1, 90, [[60, 0.5], [30, 1.4]]]);
   eq('C1 the merged mean is the segments\' weighted mean (unchanged)', +e.mean.toFixed(6), +((subs[0].mean * subs[0].n + subs[1].mean * subs[1].n) / 90).toFixed(6));
+}
+// D1. the signal type suggested from the values of a column whose header does not state it (preselected in the dialog, confirmed by the user)
+{
+  const K = Math.log10(2), noise = (n: number, sd: number, add = 0) => Array.from({ length: n }, () => gauss() * sd + add);
+  // a log2 array: noise 0.15, a deletion of 150 probes at −1, a duplication of 100 at +0.58
+  const l2 = [...noise(4000, 0.15), ...noise(150, 0.15, -1), ...noise(3000, 0.15), ...noise(100, 0.15, 0.58), ...noise(4000, 0.15)];
+  const g2 = guessSignal(l2), g10 = guessSignal(l2.map(v => v * K)), gr = guessSignal(l2.map(v => 2 ** v));
+  eq('D1 probes log2: noise and the losses near −1', [g2.type, g2.confident, /^log2 suggested: noise 0\.1\d, losses near −(0\.9|1\.0)\d$/.test(g2.reason)], ['log2', true, true]);
+  eq('D1 the same × log10(2): log10, noise 0.04–0.05 and losses near −0.30', [g10.type, g10.confident, /^log10 suggested: noise 0\.0[45], losses near −0\.(29|30|31)$/.test(g10.reason)], ['log10', true, true]);
+  eq('D1 the same as linear ratios: all above 0, median near 1', [gr.type, gr.confident, gr.reason], ['ratio', true, 'linear ratio suggested: all values above 0, median 1.00']);
+  const flat = guessSignal(noise(5000, 0.2));
+  eq('D1 a flat noisy log2 profile, no event: log2 from the noise alone', [flat.type, flat.confident, /^log2 suggested: noise 0\.(19|20|21)$/.test(flat.reason)], ['log2', true, true]);
+  const flat10 = guessSignal(noise(5000, 0.05));
+  eq('D1 a flat log10 profile: log10 from the noise alone', [flat10.type, /^log10 suggested: noise 0\.05$/.test(flat10.reason)], ['log10', true]);
+  eq('D1 missing values skipped', guessSignal(l2.map((v, i) => (i % 50 ? v * K : NaN))).type, 'log10');
+  // calls tables of 3 rows
+  const c2 = guessSignal([-0.92, 0.55, -0.8], { calls: true }), c10 = guessSignal([-0.28, 0.17, -0.25], { calls: true }), cr = guessSignal([0.52, 1.48, 0.5], { calls: true });
+  eq('D1 calls log2', [c2.type, c2.confident, c2.reason], ['log2', true, 'log2 suggested: losses near −0.86, gains near +0.55']);
+  eq('D1 calls log10', [c10.type, c10.confident, c10.reason], ['log10', true, 'log10 suggested: losses near −0.27, gains near +0.17']);
+  eq('D1 calls linear ratio', [cr.type, cr.confident, cr.reason], ['ratio', true, 'linear ratio suggested: all values above 0, losses near 0.51, gains near 1.48']);
+  eq('D1 calls: log2 gains alone are not taken for linear losses', guessSignal([0.5, 0.58, 0.45], { calls: true }).type, 'log2');
+  // inconclusive: log2 preselected, said as assumed (still to confirm)
+  const NONE = 'no clear evidence: log2 assumed';
+  eq('D1 inconclusive: too few probes, a constant column, one call, mosaic-like calls, no value', [guessSignal(noise(20, 0.15)), guessSignal(Array(500).fill(0)), guessSignal([-0.3], { calls: true }), guessSignal([-0.45, 0.28, -0.5], { calls: true }), guessSignal([])].map(g => [g.type, g.reason, g.confident]),
+    Array(5).fill(['log2', NONE, false]));
+  // contradictory: a quiet profile (noise 0.05, as log10) whose losses sit at −1 (as log2)
+  const odd = guessSignal([...noise(3000, 0.05), ...noise(100, 0.05, -1), ...noise(3000, 0.05)]);
+  eq('D1 contradictory clues: log2 assumed, both clues said', [odd.type, odd.confident, /^no clear evidence: log2 assumed \(noise 0\.0\d, losses near −1\.0\d: they disagree\)$/.test(odd.reason)], ['log2', false, true]);
+  const oddCalls = guessSignal([-0.9, 0.15, -0.95], { calls: true });
+  eq('D1 contradictory calls', [oddCalls.type, oddCalls.confident], ['log2', false]);
 }
 console.log(bad ? `${bad} FAILED` : 'all ok'); process.exit(bad ? 1 : 0);
