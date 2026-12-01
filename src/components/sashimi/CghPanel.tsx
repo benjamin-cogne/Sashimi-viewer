@@ -21,7 +21,8 @@ import { LEVEL_RANK, LEVEL_STYLE, SCORE_RULES, type CnvGene, type GeneView, type
 import { type SvGeneLoaders } from './SvGenomeBrowser';
 import { MOI } from './SvGeneSummary';
 import { CghRecurrentDetail } from './CghClinGenTrack';
-import { ProbeCallsBar, ProbeMethods, ProbeSettings } from './CghProbeCalls';
+import { ProbeCallsBar, ProbeMethods, ProbeSettings, segProblem, NO_CNV } from './CghProbeCalls';
+import { coverageText } from './cghSegment';
 import { exportProbeCalls, isProbeOnly, PROBE_ONLY_WARNING } from './cghProbeOnly';
 import { CallIscnText, CopyButton, PatientIscn, iscnOfCall, iscnOfGroup, iscnTip } from './CghIscnView';
 import { GROUP_COVER, MISMATCH_TIP, type CnvGroup } from './cghGroups';
@@ -177,13 +178,14 @@ function ProbeQuestion({ p, init, initKb, loaded }: { p: NonNullable<CghState['p
                 <td className="py-1 font-semibold">{x.name}{isProbeOnly(f) && <span className="ml-1 px-1 rounded bg-amber-100 text-amber-800 text-[10px] font-semibold whitespace-nowrap" title={PROBE_ONLY_WARNING} data-cgh-probeonly-tag>probes only</span>}</td><td className="text-slate-500 truncate max-w-[110px]" title={f.name}>{f.name}</td>
                 <td className={f.build ? '' : 'text-amber-700'} title={f.buildText ? `the file says Genome ${f.buildText}` : 'the file states no build: read as GRCh37'}>{f.build ?? 'GRCh37 ?'}</td>
                 <td><SexSelect value={sexes[x.key] ?? null} onChange={v => setSexes(m => ({ ...m, [x.key]: v }))} title={x.sex ? `the file says ${x.sex}` : undefined} /></td>
-                {isProbeOnly(f) && !cgh.probeCallsOf(x.key) ? <td colSpan={2} className="text-right text-slate-400">detecting…</td>
+                {isProbeOnly(f) && !cgh.probeCallsOf(x.key) && !cgh.probeErrorOf(x.key) ? <td colSpan={2} className="text-right text-slate-400">detecting…</td>
+                  : isProbeOnly(f) && cgh.probeCallsOf(x.key)?.status !== 'completed' ? <td colSpan={2} className="text-right text-amber-800 font-semibold" title={segProblem(x.key) ?? undefined} data-cgh-seg-status="question">{cgh.probeErrorOf(x.key) ? 'failed' : cgh.probeCallsOf(x.key)?.status === 'partial' ? `partial: ${x.cnvs.length}` : 'not segmented'}</td>
                   : <><td className="text-right tabular-nums">{x.cnvs.length}</td><td className="text-right tabular-nums font-semibold">{kept}</td></>}
               </tr>;
             })}</tbody>
           </table>}
-          {samples.filter(({ x }) => cgh.hasProbes(x.key)).map(({ x, f }) => { const d = cgh.probes(x.key)?.dlrs, ai = arrayOfSample(x, f);
-            return <div key={x.key + 'dlrs'} className="text-[11px] text-slate-600" data-cgh-dlrs>{x.name}: probes' log ratios{d != null ? <span title={DLRS_TIP}> · DLRS <b>{d.toFixed(2)}</b> ({dlrsWord(d)})</span> : cgh.probesReading(x.key) ? ' · reading…' : ' (not readable)'}{ai && <span title={ai.how} data-cgh-array-line> · {ai.text}</span>}</div>; })}
+          {samples.filter(({ x }) => cgh.hasProbes(x.key)).map(({ x, f }) => { const d = cgh.probes(x.key)?.dlrs, bad = cgh.probes(x.key)?.badCoords ?? 0, ai = arrayOfSample(x, f);
+            return <div key={x.key + 'dlrs'} className="text-[11px] text-slate-600" data-cgh-dlrs>{x.name}: probes' log ratios{d != null ? <span title={DLRS_TIP}> · DLRS <b>{d.toFixed(2)}</b> ({dlrsWord(d)})</span> : cgh.probesReading(x.key) ? ' · reading…' : cgh.probes(x.key) ? '' : ' (not readable)'}{bad > 0 && <span className="text-amber-700 font-semibold" data-cgh-bad-coords title="Rows whose start or end is empty, not a whole number, negative, after its end, or beyond the chromosome's end for the file's build: left out, never repaired"> · {bad.toLocaleString('en-US')} row{bad > 1 ? 's' : ''} ignored: invalid coordinates</span>}{ai && <span title={ai.how} data-cgh-array-line> · {ai.text}</span>}</div>; })}
           {samples.filter(({ x }) => !cgh.hasProbes(x.key)).map(({ x, f }) => { const ai = arrayOfSample(x, f);
             return ai && <div key={x.key + 'array'} className="text-[11px] text-slate-500" title={ai.how} data-cgh-array-line>{x.name}: {ai.text}</div>; })}
           {probeOnly.length > 0 && <div className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-[11.5px] text-amber-900 flex flex-wrap items-center gap-x-2 gap-y-1" data-cgh-probeonly-question>
@@ -338,7 +340,8 @@ export function CghFrame({ onShow, dropping, loadersFor }: { onShow: (c: CghCnv,
     if (isProbeOnly(fl)) {
       const bands = await bandsOf(fl), band = (c: CghCnv) => s.ann[c.id]?.band ?? bands.get(c.id);
       text = exportProbeCalls(fl, s.probeOpts, new Date(), { band: c => band(c) || bandOfCall(c, s.ann[c.id]), copies: c => (refMismatch(s, c) ? (refMismatch(s, c) === 'top' ? 'x1 = normal male (female reference?)' : '') : estCopies(c, s.sex[c.sampleKey], fl.build)?.text ?? ''),
-        iscn: c => callIscn(c, fl.build ?? 'GRCh37', iscnBandOf(c, band(c)), s.sex[c.sampleKey], s.ann[c.id]?.topo?.span === 'chr').text ?? '', cls: c => s.classes[c.id] ?? '', note: c => noteOf(s, c), group: groupText });
+        iscn: c => callIscn(c, fl.build ?? 'GRCh37', iscnBandOf(c, band(c)), s.sex[c.sampleKey], s.ann[c.id]?.topo?.span === 'chr').text ?? '', cls: c => s.classes[c.id] ?? '', note: c => noteOf(s, c), group: groupText },
+        fl.samples.map(x => { const r = cgh.probeCallsOf(x.key), bad = segProblem(x.key); return bad ? `${bad}${r ? `; ${coverageText(r)}` : ''} (an empty table is not a normal result)` : r ? `completed; ${coverageText(r)}${r.events.length ? '' : `; ${NO_CNV}`}` : ''; }).join(' | '));
     } else text = exportCghFile(fl, c => s.classes[c.id] ?? c.classification, c => noteOf(s, c), iscn, groupText);
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([text], { type: 'text/plain;charset=utf-8' }));
@@ -560,7 +563,12 @@ export function CghFrame({ onShow, dropping, loadersFor }: { onShow: (c: CghCnv,
                 on && !folded && <tr key={`${c.id}-detail`}><td colSpan={14} className="p-0 border-x-2 border-b-2 border-accent-600"><CnvDetail c={c} v={v} build={buildOf.get(c.id) ?? 'GRCh37'} onRetry={srcs => retryNow([c], srcs)} lab={lab.get(c.id)} hints={hints.get(c.id) ?? []} sex={s.sex[c.sampleKey]} series={series.get(c.id)} note={note} focusNote={noteFocus === c.id} onNoteFocused={() => setNoteFocus(null)} /></td></tr>,
               ];
             })}
-            {!rows.length && <tr><td colSpan={14} className="px-3 py-3 text-slate-400">No call passes the filter.</td></tr>}
+            {!rows.length && (() => {
+              // probes-only patients: an empty table is a result only when their segmentation completed
+              const po = listed.filter(e => isProbeOnly(e.f)), bad = po.map(e => ({ e, why: segProblem(e.x.key) })).filter(y => y.why);
+              if (bad.length) return <tr><td colSpan={14} className="px-3 py-3 text-amber-800 font-semibold" data-cgh-empty="not-performed">{bad.map(y => `${listed.length > 1 ? `${y.e.x.name}: ` : ''}${y.why}`).join(' · ')} — no result, not a normal one.</td></tr>;
+              return <tr><td colSpan={14} className="px-3 py-3 text-slate-400" data-cgh-empty>{po.length === listed.length && po.length > 0 && !all.length ? `${NO_CNV}.` : 'No call passes the filter.'}</td></tr>;
+            })()}
           </tbody>
         </table>
       </div>

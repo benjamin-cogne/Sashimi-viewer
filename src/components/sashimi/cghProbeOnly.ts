@@ -39,13 +39,15 @@ const SENS: Record<number, string> = { 6: 'high', 8: 'normal', 10: 'low' };
 export const optsText = (o: SegOpts) => `CBS, sensitivity ${SENS[o.t] ?? `t ${o.t}`} (t = ${o.t}), probes >= ${o.minProbes}, |mean log ratio| >= ${o.minLr}`;
 
 /** the export: header lines (#), then one row per call */
-export function exportProbeCalls(file: CghFile, o: SegOpts, at: Date, cell: { band: (c: CghCnv) => string; copies: (c: CghCnv) => string; iscn: (c: CghCnv) => string; cls: (c: CghCnv) => string; note: (c: CghCnv) => string; group?: (c: CghCnv) => string }): string {
+export function exportProbeCalls(file: CghFile, o: SegOpts, at: Date, cell: { band: (c: CghCnv) => string; copies: (c: CghCnv) => string; iscn: (c: CghCnv) => string; cls: (c: CghCnv) => string; note: (c: CghCnv) => string; group?: (c: CghCnv) => string },
+  /** how the segmentation ended and what it covered (an empty table is a result only for a completed one) */ seg?: string): string {
   const flat = (t: string) => t.replace(/[\t\r\n]+/g, ' ').trim();
   const out = [
     `# Source probe file: ${leafOf(file.name)}`,
     `# Sample: ${file.samples.map(x => x.name).join(', ')}`,
     `# Build: ${file.build ?? 'GRCh37 (none stated)'}`,
     `# Detection: ${optsText(o)}`,
+    ...(seg ? [`# Segmentation: ${flat(seg)}`] : []),
     `# Date: ${at.toISOString().slice(0, 19).replace('T', ' ')}`,
     `# ${PROBE_ONLY_WARNING}`,
   ];

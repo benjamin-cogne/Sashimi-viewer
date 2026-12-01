@@ -25,7 +25,20 @@ export const SEG_DEFAULTS: SegOpts = { minProbes: 3, minLr: 0.25, t: SENSITIVITY
 /** a segment: probes i0..i1 of the chromosome (indices into its arrays, NaN ones inside not counted) */
 export interface ProbeSeg { chrom: string; i0: number; i1: number; start: number; end: number; n: number; mean: number }
 export interface ProbeEvent extends ProbeSeg { kind: 'gain' | 'loss' }
-export interface ProbeCalls { sigma: number; segs: Map<string, ProbeSeg[]>; events: ProbeEvent[]; ms: number }
+/**
+ * How the segmentation ended: `completed` (every chromosome meant to be read was; an empty list of events then means no
+ * event), `partial` (a chromosome failed: named in `excluded`), `notPerformed` (nothing could be segmented: no noise
+ * estimate; `reason`), `failed` (an error: kept by the store, cghStore.ts `probeErrors`). Only `completed` allows a
+ * "no event" conclusion.
+ */
+export type SegStatus = 'completed' | 'partial' | 'notPerformed' | 'failed';
+export interface ProbeCalls { sigma: number; segs: Map<string, ProbeSeg[]>; events: ProbeEvent[]; ms: number;
+  status: SegStatus; reason?: string;
+  /** the chromosomes segmented, and those left out with the reason (chrY of a patient not said male, no probe with a value, an error) */
+  analysed: string[]; excluded: { chrom: string; why: string; failed?: boolean }[] }
+/** the coverage of an analysis in words: `24 chromosomes analysed` / `23 chromosomes analysed; not analysed: chrY (…)` */
+export const coverageText = (r: Pick<ProbeCalls, 'analysed' | 'excluded'>) =>
+  `${r.analysed.length} chromosome${r.analysed.length === 1 ? '' : 's'} analysed${r.excluded.length ? `; not analysed: ${r.excluded.map(x => `${x.chrom} (${x.why})`).join(', ')}` : ''}`;
 
 /** the noise per probe, robust to the events and to slow waves: MAD of consecutive differences / √2 */
 export function noiseOf(byChrom: Map<string, CghProbeChrom>): number {
@@ -147,11 +160,26 @@ export const chrYPart = (p: CghProbeChrom, male: boolean, build: GenomeBuild | n
 export function detect(pr: CghProbes, o: SegOpts = SEG_DEFAULTS, male = false): ProbeCalls {
   const t0 = performance.now();
   const sigma = noiseOf(pr.byChrom), segs = new Map<string, ProbeSeg[]>(), events: ProbeEvent[] = [];
-  if (Number.isFinite(sigma) && sigma > 0) for (const [chrom, p] of pr.byChrom) {
-    const s = segmentChrom(chrom, chrom === 'chrY' ? chrYPart(p, male, pr.build) : p, sigma, o.t);
-    segs.set(chrom, s); events.push(...callSegs(s, o));
+  const analysed: string[] = [], excluded: ProbeCalls['excluded'] = [];
+  // no noise estimate: nothing is segmented and no other noise is put in its place; said as such, never as "no event"
+  if (!Number.isFinite(sigma) || !(sigma > 0)) {
+    const reason = !pr.byChrom.size ? 'no probe on chr1-22, X, Y' : !Number.isFinite(sigma) ? 'too few probes with a value (no two consecutive ones to estimate the noise)'
+      : 'noise estimate is zero (at least half of the consecutive probes have the same log ratio: flat or constant data)';
+    return { sigma, segs, events, ms: performance.now() - t0, status: 'notPerformed', reason, analysed, excluded: [...pr.byChrom.keys()].map(chrom => ({ chrom, why: 'segmentation not performed' })) };
   }
-  return { sigma, segs, events, ms: performance.now() - t0 };
+  for (const [chrom, p] of pr.byChrom) {
+    try {
+      const s = segmentChrom(chrom, chrom === 'chrY' ? chrYPart(p, male, pr.build) : p, sigma, o.t);
+      segs.set(chrom, s); events.push(...callSegs(s, o));
+      if (s.length) analysed.push(chrom);
+      else excluded.push({ chrom, why: chrom === 'chrY' && !male ? 'patient not declared male' : 'no probe with a value' });
+    } catch (x) { excluded.push({ chrom, why: `error: ${(x as Error)?.message || String(x)}`, failed: true }); }
+  }
+  const bad = excluded.filter(x => x.failed);
+  // every chromosome failed: an error (the store says it, `failed`), not a partial result
+  if (bad.length && !analysed.length) throw new Error(bad[0].why.replace(/^error: /, ''));
+  return { sigma, segs, events, ms: performance.now() - t0, analysed, excluded,
+    ...(bad.length ? { status: 'partial' as const, reason: `${bad.map(x => x.chrom).join(', ')} could not be segmented (${bad[0].why})` } : { status: 'completed' as const }) };
 }
 
 /** reciprocal overlap of two intervals (the overlap over the longer one) */

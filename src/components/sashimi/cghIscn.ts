@@ -38,6 +38,8 @@ export interface CallIscn {
   /** the file's own ISCN, and whether ours differs from it (build names, spaces and commas aside) */
   file: string | null;
   differs: boolean;
+  /** why no ISCN is written (`part` null): no band, no copy number… */
+  why?: string;
 }
 /** the copy number and the mosaic fraction written for a call: the file's copies, else inferred from the log ratio */
 export function iscnCopies(c: CghCnv, sex: CghSex | undefined, build?: string): { copies: string | null; mosaic: number | null } {
@@ -55,7 +57,8 @@ export function callIscn(c: CghCnv, build: string, band: string, sex: CghSex | u
   const where = whole ? `(${chr(c)})` : b ? `${chr(c)}${b}(${num(c.start)}_${num(c.end)})` : null;
   const part = where && copies ? `${where}${copies}${mosaic != null ? `[${frac(mosaic)}]` : ''}` : null;
   const text = part ? `arr[${build}] ${part}` : null;
-  return { text, part, file: c.iscn, differs: !!(c.iscn && text && norm(c.iscn) !== norm(text)) };
+  const why = part ? undefined : [!where && 'no cytoband', !copies && 'no copy number (none in the file, none estimated from the log ratio)'].filter(Boolean).join(', ');
+  return { text, part, file: c.iscn, differs: !!(c.iscn && text && norm(c.iscn) !== norm(text)), ...(why ? { why } : {}) };
 }
 
 /** the normal result of the laboratory's convention, by the patient's sex; null when the sex is not given */
@@ -68,3 +71,11 @@ export function patientIscn(build: string, calls: { c: CghCnv; part: string | nu
   const ok = calls.filter(x => x.part).sort((a, b) => ORDER.indexOf(chr(a.c)) - ORDER.indexOf(chr(b.c)) || a.c.start - b.c.start || a.c.end - b.c.end);
   return ok.length ? `arr[${build}] ${ok.map(x => x.part).join(',')}` : null;
 }
+/** the same line with its account: the events chosen, those written, and each one left out with its reason (never dropped silently) */
+export interface PatientIscnReport { text: string | null; selected: number; rendered: number; omitted: { id: string; label: string; reason: string }[] }
+export function patientIscnReport(build: string, calls: { c: CghCnv; part: string | null; why?: string }[]): PatientIscnReport {
+  const omitted = calls.filter(x => !x.part).map(x => ({ id: x.c.id, label: `${x.c.chrom}:${num(x.c.start)}-${num(x.c.end)} ${x.c.kind}`, reason: x.why || 'no band or copy number' }));
+  return { text: patientIscn(build, calls), selected: calls.length, rendered: calls.length - omitted.length, omitted };
+}
+/** the note joined to an incomplete line (beside it, and in what its copy button copies) */
+export const incompleteIscn = (n: number) => `Incomplete ISCN: ${n} event${n === 1 ? '' : 's'} omitted`;

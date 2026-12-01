@@ -12,6 +12,7 @@
  */
 import type { GenomeBuild } from '../../standalone/ensembl';
 import { parOf } from './cghMosaic';
+import { chromLength } from '../../standalone/assembly';
 import { norm, parseNum, parsePos, parseRegion, copiesOf, splitDelimited, joinDelimited, splitRecords, eolOf, OWN_ISCN_HEADER, isOwnIscnHeader, OWN_GROUP_HEADER, isOwnGroupHeader, detectTable, autoCols, AUTO_OPTS, SIZE_MULT, NeedsMapping, type MapSpec } from './cghMapping';
 
 /** a position with thousands commas; a call's size from kb (2.61 Mb, 450 kb, 12.5 kb, 800 bp): shared by the page's parts */
@@ -118,6 +119,10 @@ export const kindOfText = (raw: string): CghKind | null => {
 };
 /** a copy-neutral call (LOH, ROH, AOH, cnLOH, UPD): skipped, counted */
 export const isLohText = (t: string) => /\b(?:cn-?)?loh\b|\b[ar]oh\b|heterozygosity|homozygosity|copy[- ]?neutral|uniparental|\bupd\b/i.test(t);
+/** a call's coordinates as read are usable: whole numbers, not negative, and within the chromosome when the file states its build; else the row is left out, counted, never repaired */
+const coordsOk = (chrom: string, a: number, b: number, build: GenomeBuild | null) =>
+  Number.isSafeInteger(a) && Number.isSafeInteger(b) && a >= 0 && b >= 0 && Math.max(a, b) <= ((build && chromLength(build, chrom)) || Number.MAX_SAFE_INTEGER);
+const BAD_COORDS = 'ignored: invalid coordinates (negative, not a whole number, or beyond the chromosome\'s end)';
 /** a count said in a warning: 3 rows, 1 row */
 const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 /** the classification cell: the class before `;;`, and the rest */
@@ -182,7 +187,7 @@ function parseInterval(lines: string[], id: string, fileName: string, base: stri
   // the patient: Record Name, else a header line naming the patient / sample (Patient;NAME, Sample: NAME, Patient ID,NAME), else the file's name
   const record = metaOf(/^record name$/i) ?? meta.find(([k, v]) => v.trim() && /^(patient|sample)(\s*(name|id|no\.?|number))?$/i.test(k.trim()))?.[1].trim() ?? null;
   const warnings: string[] = [];
-  let skipped = 0, firstSkip: string | null = null, ignored = 0, loh = 0, mito = 0, swapped = 0, untyped = 0, normal = 0, xSexless = 0, iscnBuild: GenomeBuild | null = null;
+  let skipped = 0, firstSkip: string | null = null, ignored = 0, loh = 0, mito = 0, swapped = 0, untyped = 0, normal = 0, xSexless = 0, badPos = 0, iscnBuild: GenomeBuild | null = null;
   // the log-ratio columns (one, or gain / loss ones): each with the type its name says (Gain, Loss…), else the sign's
   const head = hi >= 0 ? sp(lines[hi]) : [];
   const lrCols = [c.lr, ...(spec.lrMore ?? [])].filter((j, k, a) => j >= 0 && a.indexOf(j) === k).map(j => { const h = head[j] ?? ''; return { j, kind: /del|loss|perte/i.test(h) && /dup|gain|amp/i.test(h) ? null : kindOfText(h), name: h.trim() }; });
@@ -212,6 +217,7 @@ function parseInterval(lines: string[], id: string, fileName: string, base: stri
     }
     const chrom = cghChrom(chromText);
     if (chrom === 'chrM') { mito++; skip(`line ${i + 1}: chrM`); continue; }
+    if (chrom && s0 != null && end != null && !coordsOk(chrom, s0, end, cghBuild(buildText))) { badPos++; skip(`line ${i + 1}: invalid coordinates (${l.slice(0, 40)})`); continue; }
     if (s0 != null && end != null && end < s0) { [s0, end] = [end, s0]; swapped++; }
     const start = s0 != null && shift ? s0 + 1 : s0;
     if (!chrom || start == null || end == null || end < start) { skip(`line ${i + 1}: ${!chrom ? 'chromosome' : 'start / end'} not a position (${l.slice(0, 40)})`); warnings.push(`line ${i + 1} not read: ${l.slice(0, 60)}`); continue; }
@@ -270,6 +276,7 @@ function parseInterval(lines: string[], id: string, fileName: string, base: stri
   if (loh) warnings.push(`${count(loh, 'LOH / ROH row')} skipped (copy-neutral)`);
   if (mito) warnings.push(`${count(mito, 'call')} on chrM skipped`);
   if (swapped) warnings.push(`${count(swapped, 'row')} with start after end: the two swapped`);
+  if (badPos) warnings.push(`${count(badPos, 'row')} ${BAD_COORDS}`);
   if (!samples.size) throw new Error(`${fileName}: no call could be read (an interval table needs Chromosome, Start, Stop, or a position in one column, and a Type, a copy number, an ISCN or a log ratio).`);
   return { id, name: fileName, format: 'interval', build: cghBuild(buildText) ?? iscnBuild ?? opts.build, buildText, meta, lines, eol, classCol: c.cls >= 0 ? c.cls : null, classSuffix: suffixYes > suffixNo ? ';;' : '', headerLine: hi >= 0 ? hi : null, commentCol: c.note >= 0 ? c.note : null, samples: [...samples.values()], warnings, delim: d, spec, skipped, firstSkip };
 }
@@ -309,7 +316,7 @@ function parseAberrations(lines: string[], id: string, fileName: string, base: s
   const cChr = col('chr'), cBand = col('cytoband'), cStart = col('start'), cStop = col('stop'), cProbes = col('probes'), cP = col('pval'), cGenes = head.findIndex(h => h === 'genenames' || h === 'genename' || h === 'genes');
   const lrCols = ABERR_COLS.map(([k, kind]) => ({ i: col(k), kind, name: k[0].toUpperCase() + k.slice(1) })).filter(x => x.i >= 0);
   const warnings: string[] = [], samples = new Map<string, CghSample>(), declared = new Map<string, number>();
-  let skipped = 0, firstSkip: string | null = null, mito = 0, current: string | null = null;
+  let skipped = 0, firstSkip: string | null = null, mito = 0, badPos = 0, current: string | null = null;
   const skip = (why: string) => { skipped++; firstSkip ??= why; };
   for (let i = hi + 1; i < lines.length; i++) {
     const l = lines[i];
@@ -323,6 +330,7 @@ function parseAberrations(lines: string[], id: string, fileName: string, base: s
     }
     const chrom = cghChrom(f[cChr] ?? ''), start = parsePos(f[cStart]), end = parsePos(f[cStop]);
     if (chrom === 'chrM') { mito++; skip(`line ${i + 1}: chrM`); continue; }
+    if (chrom && start != null && end != null && !coordsOk(chrom, start, end, cghBuild(buildText))) { badPos++; skip(`line ${i + 1}: invalid coordinates (${l.slice(0, 40)})`); continue; }
     if (!chrom || start == null || end == null || end < start) { skip(`line ${i + 1}: not a position (${l.slice(0, 40)})`); warnings.push(`line ${i + 1} not read: ${l.slice(0, 60)}`); continue; }
     let best: (typeof lrCols)[number] | null = null, lr: number | null = null;
     for (const x of lrCols) { const v = parseNum(f[x.i]); if (v != null && v !== 0 && (lr == null || Math.abs(v) > Math.abs(lr))) { lr = v; best = x; } }
@@ -345,6 +353,7 @@ function parseAberrations(lines: string[], id: string, fileName: string, base: s
     if (s.declaredCalls != null && s.declaredCalls !== s.cnvs.length) warnings.push(`${s.name}: the file announces ${s.declaredCalls} calls, ${s.cnvs.length} were read`);
   }
   if (mito) warnings.push(`${count(mito, 'call')} on chrM skipped`);
+  if (badPos) warnings.push(`${count(badPos, 'row')} ${BAD_COORDS}`);
   if (!cghBuild(buildText)) warnings.push('the report states no genome build (no Genome: line): GRCh37 assumed');
   if (!samples.size) throw new Error(`${fileName}: an interval-based report with no call that could be read.`);
   return { id, name: fileName, format: 'interval', build: cghBuild(buildText), buildText, meta, lines, eol, classCol: null, classSuffix: '', headerLine: hi, commentCol: null, samples: [...samples.values()], warnings, delim: '\t', spec: null, skipped, firstSkip };
@@ -354,7 +363,7 @@ function parseAberrations(lines: string[], id: string, fileName: string, base: s
 function parseBed(lines: string[], id: string, fileName: string, base: string, eol: string): Omit<CghFile, 'saveAs'> {
   const s: CghSample = { key: `${id}:${base}`, name: base, fileId: id, declaredCalls: null, cnvs: [], sex: null };
   const warnings: string[] = [];
-  let noType = 0, loh = 0, mito = 0, swapped = 0, wide = false;
+  let noType = 0, loh = 0, mito = 0, swapped = 0, badPos = 0, wide = false;
   for (let i = 0; i < lines.length; i++) {
     const l = lines[i];
     if (!l.trim() || /^(track|browser|#)/i.test(l)) continue;
@@ -362,6 +371,7 @@ function parseBed(lines: string[], id: string, fileName: string, base: string, e
     const chrom = cghChrom(f[0] ?? '');
     let a = parsePos(f[1]), b = parsePos(f[2]);
     if (chrom === 'chrM') { mito++; continue; }
+    if (chrom && a != null && b != null && !coordsOk(chrom, a, b, null)) { badPos++; continue; }
     if (a != null && b != null && b < a) { [a, b] = [b, a]; swapped++; }
     if (!chrom || a == null || b == null || b <= a) { warnings.push(`line ${i + 1} not read: ${l.slice(0, 60)}`); continue; }
     const name = (f[3] ?? '').trim();
@@ -378,10 +388,11 @@ function parseBed(lines: string[], id: string, fileName: string, base: string, e
   if (loh) warnings.push(`${count(loh, 'LOH / ROH interval')} skipped (copy-neutral)`);
   if (mito) warnings.push(`${count(mito, 'interval')} on chrM skipped`);
   if (swapped) warnings.push(`${count(swapped, 'interval')} with start after end: the two swapped`);
+  if (badPos) warnings.push(`${count(badPos, 'interval')} ${BAD_COORDS}`);
   if (!s.cnvs.length && noType && !wide) throw new UntypedBed(`${fileName}: a BED of three columns (chrom, start, end) says no type: add a 4th column saying del / dup, loss / gain or x1 / x3.`);
   if (!s.cnvs.length) throw new Error(`${fileName}: neither an interval table (no Chromosome / Start / Stop header) nor a BED with typed intervals.`);
   warnings.unshift('BED: no probe count, the minimum number of probes does not apply');
-  return { id, name: fileName, format: 'bed', build: null, buildText: null, meta: [], lines, eol, classCol: null, classSuffix: '', headerLine: null, commentCol: null, samples: [s], warnings, delim: '\t', spec: null, skipped: noType, firstSkip: noType ? 'no type in the 4th column' : null };
+  return { id, name: fileName, format: 'bed', build: null, buildText: null, meta: [], lines, eol, classCol: null, classSuffix: '', headerLine: null, commentCol: null, samples: [s], warnings, delim: '\t', spec: null, skipped: noType + badPos, firstSkip: noType ? 'no type in the 4th column' : badPos ? 'invalid coordinates' : null };
 }
 
 /**

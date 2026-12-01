@@ -351,7 +351,11 @@ the browser) joined by commas, chromosomes 1-22, X, Y then position. It is a sma
 filters and above the table, with the line (*copy*), a sentence saying which classes it is built from (chips with full names
 in tooltips) and, when no call of the ticked classes exists, the laboratory's normal result for the patient's sex:
 `arr (1-22,X)x2` (female) or `arr (X,Y)x1,(1-22)x2` (male); with the sex not given, no line (*Set the patient's sex to
-write the normal result*). Nothing in *All patients*. Inheritance (dn, mat, pat) is not written.
+write the normal result*). Nothing in *All patients*. Inheritance (dn, mat, pat) is not written. An event of the ticked
+classes that cannot be written (no band, no copy number, a reference mismatch) is never dropped silently: *Incomplete
+ISCN: n event(s) omitted* stands beside the line (tooltip: each event and its reason), the copy button (*copy
+(incomplete)*) copies the line with that note, and when none of the chosen events can be written there is no line at
+all, in particular no normal result.
 
 **Disclaimer.** Copy numbers are inferred from the log ratio with the thresholds stated. All numbers, calls and
 nomenclature must be checked in the dedicated analysis software; the authors cannot be held responsible for any
@@ -376,7 +380,7 @@ poor). The probe file is read on first use, off the page in a background worker 
 
 **Probe calls.** A second opinion beside the file's calls, for each patient with probes: copy-number events detected
 from the probes themselves, by circular binary segmentation (Olshen et al., *Biostatistics* 2004) with a fixed
-threshold instead of permutations (about half a second for 61,000 probes, in a background worker: the page stays usable; a chromosome of more than 10,000 probes, as on 180k or 1M arrays, is searched first between blocks then exactly around the best one, at its ends and over every arc of up to two blocks, so a short event inside a block is still found and a 1M-probe array takes seconds, not hours; if the probe calls fail, *probe calls failed* and the reason are shown on the patient's *Probe calls* line). A segment is an event
+threshold instead of permutations (about half a second for 61,000 probes, in a background worker: the page stays usable; a chromosome of more than 10,000 probes, as on 180k or 1M arrays, is searched first between blocks then exactly around the best one, at its ends and over every arc of up to two blocks, so a short event inside a block is still found and a 1M-probe array takes seconds, not hours; if the probe calls fail, *Segmentation failed* and the reason are shown on the patient's *Probe calls* line). A segment is an event
 when it holds at least 3 probes and its mean log ratio is at least ±0.25; adjacent segments of one direction are merged
 (a lone stray probe does not cut a gain in two). chrY is read only for a patient said male (its PAR probes are the chrX
 ones; the PARs of the file's build, GRCh37 or GRCh38). Under the filters, *Probe calls* gives per patient *▸ n not in the file*: the events no file call matches (same
@@ -385,6 +389,22 @@ the copies estimated from it; a click draws one like a call (probe panel and bro
 (they are made from the same probes). *settings ▾* changes the fewest probes, the |log ratio| and the sensitivity (high / normal /
 low: the segmentation threshold 6 / 8 / 10), kept in the browser. The segments are the thin purple line of the probe
 panel. Probe calls are never exported: a call worth keeping is made in CytoGenomics.
+
+**Analysis status.** A list without event is a result only when the segmentation completed: the *Probe calls* line (and
+a probes-only patient's empty table, ISCN card and export header) then says *No CNV detected within current settings*.
+Otherwise it says *Segmentation not performed: reason* (no noise estimate: too few probes with a value, or a noise of
+zero on flat data; no other noise is put in its place), *Partial analysis: reason* (a chromosome could not be
+segmented; the others are kept) or *Segmentation failed: reason*, and no normal result is written. The tooltip and the
+opened list give the coverage: the chromosomes analysed and those left out with the reason (chrY of a patient not
+declared male, a chromosome with no value). The file's own calls are never touched by any of this.
+
+**Missing values and invalid coordinates.** In a probe file an empty, blank or absent log-ratio cell (like NA / NaN)
+is a probe without a value: kept at its place, left out of the DLRS, the plots' medians and the calls, never read as 0
+(a written 0 stays 0). A row whose start or end is empty, not a whole number, negative, after its end, or beyond the
+chromosome's end for the file's build is left out and never repaired; the import question counts them (*n rows
+ignored: invalid coordinates*). A 0 start is a place only in a 0-based layout; two probes at one position are both
+kept. Tables of calls leave out, and count, rows with a negative or non-integer position or one beyond the chromosome
+(build stated in the file).
 
 **Probes only.** A `CGH_Log_Ratio.txt` (or another probe file, above) added with no loaded patient of its name (alone, or in a zip without a call table)
 makes a patient of its own, named from its `Normalized log ratio(<name>)` header (else the file name), on the build of
