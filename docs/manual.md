@@ -385,9 +385,13 @@ laboratory's QC reports. The probe file is read on first use, off the page in a 
 
 **Probe calls.** A second opinion beside the file's calls, for each patient with probes: copy-number events detected
 from the probes themselves, by circular binary segmentation (Olshen et al., *Biostatistics* 2004) with a fixed
-threshold instead of permutations (about half a second for 61,000 probes, in a background worker: the page stays usable; a chromosome of more than 10,000 probes, as on 180k or 1M arrays, is searched first between blocks then exactly around the best one, at its ends and over every arc of up to two blocks, so a short event inside a block is still found and a 1M-probe array takes seconds, not hours; if the probe calls fail, *Segmentation failed* and the reason are shown on the patient's *Probe calls* line). A segment is an event
+threshold instead of permutations (about half a second for 61,000 probes, in a background worker: the page stays usable; a chromosome of more than 10,000 probes, as on 180k or 1M arrays, is searched first between blocks then exactly around the best one, at its ends and over every arc of up to two blocks, so a short event inside a block is still found and a 1M-probe array takes seconds, not hours; if the probe calls fail, *Segmentation failed* and the reason are shown on the patient's *Probe calls* line). The noise per probe is 1.4826 × the median absolute
+difference between consecutive probes / √2: it assumes differences centred near zero (the median of |d|, not of
+|d − median(d)|), Gaussian errors (the factor 1.4826) and independent consecutive errors of equal variance (the √2). A segment is an event
 when it holds at least 3 probes and its mean log ratio is at least ±0.25; adjacent segments of one direction are merged
-(a lone stray probe does not cut a gain in two). chrY is read only for a patient said male (its PAR probes are the chrX
+(a lone stray probe does not cut a gain in two); a probe call made of several segments lists them on its card (*n
+segments merged in this probe call*: bounds, probes, mean each), for information only: they are not calls, are not
+exported and change neither the call nor its ISCN. chrY is read only for a patient said male (its PAR probes are the chrX
 ones; the PARs of the file's build, GRCh37 or GRCh38). Under the filters, *Probe calls* gives per patient *▸ n not in the file*: the events no file call matches (same
 type, reciprocal overlap ≥ 50 %), listed in grey italics *from probes* with position, size, probes, mean log ratio and
 the copies estimated from it; a click draws one like a call (probe panel and browser). The file's calls carry no mark

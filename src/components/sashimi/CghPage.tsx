@@ -21,6 +21,7 @@ import { CghGuide, CghGuideButton } from './CghGuide';
 import { CghProbePanel, callMargin } from './CghProbePanel';
 import { dlrsWord, dlrsTipOf, dlrsNum, DLRS_SD, DLRS_ROBUST } from './cghProbes';
 import { estCopies, estTip, estWhyNot, parOf } from './cghMosaic';
+import { subSegments } from './cghSegment';
 import { CghGenomePanel } from './CghGenome';
 import { CallIscnText, iscnOfCall } from './CghIscnView';
 
@@ -98,6 +99,8 @@ export default function CghPage({ loadersFor, onBack }: { loadersFor: (b: Genome
   const band = c ? bandOfCall(c, s.ann[c.id]) : '', isc = c && drawn ? iscnOfCall(s, c, drawn.build) : null, iscn = isc?.text ?? isc?.file ?? null;
   // the probes of the call's patient (read on first view) and its copy number from the log ratio when the file gives none
   const probes = c && cgh.hasProbes(c.sampleKey) ? cgh.probes(c.sampleKey) : null, mm = c ? refMismatch(s, c) : null, est = c && !mm ? estCopies(c, s.sex[c.sampleKey], drawn?.build) : null;
+  // a probe call's elementary segments (before merging), for its card; a file's call has none
+  const subs = c && (c.fromProbes || c.id.startsWith('pc|')) ? subSegments(cgh.probeCallsOf(c.sampleKey), c) : [];
   // Esc: what is open beyond the base view (told to the store), folded when the store says so
   const busy = useRef(false);
   busy.current = (genome && s.files.length > 0) || !!c || !!error;
@@ -151,6 +154,11 @@ export default function CghPage({ loadersFor, onBack }: { loadersFor: (b: Genome
               {!est && !mm && estWhyNot(c, s.sex[c.sampleKey], drawn?.build) && <span className="font-semibold text-slate-500" title={`No copy number estimated from the log ratio: ${estWhyNot(c, s.sex[c.sampleKey], drawn?.build)}`} data-cgh-est-na>copies N/A</span>}
               {probes && (probes.dlrs != null || probes.dlrsRobust != null) && <span className="text-slate-500" title={dlrsTipOf(probes)} data-cgh-dlrs>· {DLRS_SD} <b className="text-slate-800">{dlrsNum(probes.dlrs)}</b>{probes.dlrs != null ? ` (${dlrsWord(probes.dlrs)})` : ''} · {DLRS_ROBUST} <b className="text-slate-800">{dlrsNum(probes.dlrsRobust)}</b></span>}
             </div>
+            {/* a probe call made of several segments: listed (bounds, probes, mean), for the detail only */}
+            {subs.length > 1 && <div className="px-5 pt-1 text-[11px] text-slate-600" data-cgh-subsegs title="The segments the segmentation cut inside this probe call, before adjacent segments of one direction were merged into it: a different amplitude inside the call shows here. For information only: not calls, not exported, no change to the call, its mean or its ISCN.">
+              <span className="font-semibold text-slate-800">{subs.length} segments merged in this probe call</span>
+              {subs.map(g => <span key={g.i0} className="ml-2 whitespace-nowrap"><span className="font-mono text-[10.5px]">{g.start.toLocaleString('en-US')}-{g.end.toLocaleString('en-US')}</span> · {g.n} probe{g.n === 1 ? '' : 's'} · mean <b className="text-slate-800">{g.mean.toFixed(2)}</b>;</span>)}
+            </div>}
             {probes && <CghProbePanel key={c.id} c={c} chromLen={chromLength(drawn.build, c.chrom) ?? 0} segs={cgh.probeCallsOf(c.sampleKey)?.segs.get(c.chrom)} getBands={full.getCytobands} />}
             <div className="[&>div:first-child]:mt-2" data-cgh-svb>
               <Browser key={`${drawn.build}|${c.id}`} rec={rec} chrom={c.chrom} window={drawn.parsed.window} segColors={colors} flankCopies={one ? 1 : 2}

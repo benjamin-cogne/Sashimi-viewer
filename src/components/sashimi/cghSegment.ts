@@ -45,7 +45,15 @@ export interface ProbeCalls { sigma: number; segs: Map<string, ProbeSeg[]>; even
 export const coverageText = (r: Pick<ProbeCalls, 'analysed' | 'excluded' | 'yForced'>) =>
   `${r.analysed.length} chromosome${r.analysed.length === 1 ? '' : 's'} analysed${r.excluded.length ? `; not analysed: ${r.excluded.map(x => `${x.chrom} (${x.why})`).join(', ')}` : ''}${r.yForced ? '; chrY included regardless of the declared sex: its events are not interpretable with the standard model (no copy number, no mosaic estimate)' : ''}`;
 
-/** the noise per probe, robust to the events and to slow waves: MAD of consecutive differences / √2 */
+/**
+ * The noise per probe, robust to the events and to slow waves: MAD of consecutive differences / √2.
+ * Assumptions, stated: the estimator is 1.4826 × median(|d|) / √2 with d the differences between consecutive valued
+ * probes. (1) It takes the median of |d|, not of |d − median(d)| (the strictly centred MAD): the two agree when the
+ * differences are centred near zero, which holds for consecutive probes of a profile (an event shifts only the two
+ * differences at its ends). (2) 1.4826 = 1 / Φ⁻¹(0.75) makes the MAD an estimate of the standard deviation for
+ * Gaussian errors. (3) The division by √2 takes the errors of two consecutive probes as independent with the same
+ * variance (Var(d) = 2σ²); correlated neighbours (waves) make it under-estimate σ a little. Not changed: no defect shown.
+ */
 export function noiseOf(byChrom: Map<string, CghProbeChrom>): number {
   const d: number[] = [];
   for (const { lr } of byChrom.values()) {
@@ -189,6 +197,15 @@ export function detect(pr: CghProbes, o: SegOpts = SEG_DEFAULTS, male = false): 
   return { sigma, segs, events, ms: performance.now() - t0, analysed, excluded, ...(yForced ? { yForced } : {}),
     ...(bad.length ? { status: 'partial' as const, reason: `${bad.map(x => x.chrom).join(', ')} could not be segmented (${bad[0].why})` } : { status: 'completed' as const }) };
 }
+
+/**
+ * The elementary segments of an event, as the segmentation cut them before adjacent ones of one direction were merged
+ * (and a short one between two of one direction absorbed): bounds, probes, mean each. For the call's detail only (a
+ * gain holding a higher focal part shows it): never calls of their own, not exported, no change to the event, its
+ * mean, the ISCN or any count.
+ */
+export const subSegments = (r: Pick<ProbeCalls, 'segs'> | null | undefined, c: { chrom: string; start: number; end: number }): ProbeSeg[] =>
+  (r?.segs.get(c.chrom) ?? []).filter(s => s.start >= c.start && s.end <= c.end);
 
 /** reciprocal overlap of two intervals (the overlap over the longer one) */
 export const recip = (a: { start: number; end: number }, b: { start: number; end: number }) => {

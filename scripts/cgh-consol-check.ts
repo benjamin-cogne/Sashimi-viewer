@@ -5,7 +5,7 @@
 import { parseProbes, dlrsOf, dlrsRobustOf, dlrsNum, quantileSorted, type CghProbeChrom, type ProbeSpec } from '../src/components/sashimi/cghProbes';
 import { signalOfHeader, NeedsMapping } from '../src/components/sashimi/cghMapping';
 import { estCopies, estWhyNot, mosaicOf, NO_ESTIMATE } from '../src/components/sashimi/cghMosaic';
-import { detect, SEG_DEFAULTS, coverageText } from '../src/components/sashimi/cghSegment';
+import { detect, SEG_DEFAULTS, coverageText, subSegments } from '../src/components/sashimi/cghSegment';
 import { parseCghFile, type CghCnv } from '../src/components/sashimi/cghIntervals';
 import { callIscn, patientIscnReport, incompleteIscn } from '../src/components/sashimi/cghIscn';
 let bad = 0;
@@ -148,5 +148,14 @@ const row = (n: string, c: string, s: string, e: string, v?: string) => [n, c, s
   const yc = call('chrY', 3100000, 3129060, 'gain', 0.9, { noEst: true });
   eq('B5 the event\'s estimates: N/A for the declared sex', [est(yc, 'female'), mos(yc, 'female'), est(yc)], [`N/A: ${NO_ESTIMATE.model}`, 'model', `N/A: ${NO_ESTIMATE.model}`]);
   eq('B5 a male: unchanged by the option', [male.events.map(e => [e.chrom, e.noEst ?? null]), male.yForced ?? false], [[['chrY', null]], false]);
+}
+// C1. the elementary segments of a merged event: listed, the event unchanged
+{
+  const lr = [...Array.from({ length: 300 }, () => gauss() * 0.1), ...Array.from({ length: 60 }, () => 0.5 + gauss() * 0.1), ...Array.from({ length: 30 }, () => 1.4 + gauss() * 0.1), ...Array.from({ length: 300 }, () => gauss() * 0.1)];
+  const p: CghProbeChrom = { start: Uint32Array.from(lr, (_, i) => i * 1000 + 1), end: Uint32Array.from(lr, (_, i) => i * 1000 + 60), lr: Float32Array.from(lr), name: [] };
+  const r = detect({ sample: 'S', build: 'GRCh37', n: 0, byChrom: new Map([['chr1', p]]), dlrs: null }, SEG_DEFAULTS, false), e = r.events[0];
+  const subs = subSegments(r, e);
+  eq('C1 one gain of 90 probes made of two segments (60 at +0.5, 30 at +1.4), both listed', [r.events.length, e.n, subs.map(s => [s.n, +s.mean.toFixed(1)])], [1, 90, [[60, 0.5], [30, 1.4]]]);
+  eq('C1 the merged mean is the segments\' weighted mean (unchanged)', +e.mean.toFixed(6), +((subs[0].mean * subs[0].n + subs[1].mean * subs[1].n) / 90).toFixed(6));
 }
 console.log(bad ? `${bad} FAILED` : 'all ok'); process.exit(bad ? 1 : 0);
