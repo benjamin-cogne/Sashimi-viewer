@@ -10,6 +10,7 @@ import { PROBE_MIN_ROWS, guessProbeCols, rememberProbeMap, sampleOfColumn, type 
 import { cghChrom } from './cghIntervals';
 import { cgh, type CghState } from './cghStore';
 import { parseCghFile, cghBuild, kindOfText, type CghFile } from './cghIntervals';
+import { Info, Warn } from './CghInfo';
 import { detectTable, guessCols, guessLrMore, guessSizeUnit, looksLikeHeader, rememberMap, splitDelimited, splitRecords, signalOfHeader, guessSignal, parseNum, SIGNALS, SIGNAL_GUESS, SIGNAL_HINT, type ColMap, type Field, type MapOpts, type MapSpec, type SignalGuess, type SignalType, type TypeChoice } from './cghMapping';
 
 const LABEL: Record<Field, string> = { chrom: 'Chromosome', start: 'Start', stop: 'End', pos: 'Position (one column)', type: 'Type (del / dup / loss / gain…)', copies: 'Copy number', iscn: 'ISCN', lr: 'Log ratio (one or several)', probes: 'Probes', size: 'Size', band: 'Cytoband', genes: 'Genes', cls: 'Classification', note: 'Comment', sample: 'Sample name', sup: 'Suppress' };
@@ -130,7 +131,7 @@ export function CghMapDialog({ item }: { item: CghState['toMap'][number] }) {
     <select value={cur} onChange={e => setSignalPick(e.target.value as SignalType | '')} aria-label="Signal: what the log-ratio column holds" required className={`${SEL} ${cur ? '' : 'border-red-400'}`}
       title="What the log-ratio column holds. log10 and linear ratios are converted to log2 once, when the file is read (log2 = log10 × 3.3219; log2 of a ratio above 0). When the header does not say, the type its values suggest is preselected: check it, change it if needed; it is applied only when you confirm the columns.">
       {!cur && <option value="">— choose —</option>}{SIGNALS.map(([v, t]) => <option key={v} value={v}>{t}</option>)}</select>
-    {!stated && <span className="text-slate-500">the header does not say{guess && <> · <span className={guess.confident ? 'text-slate-800 font-medium' : 'text-amber-800 font-medium'} data-map-signal-guess={guess.type} data-map-signal-confident={guess.confident ? '1' : '0'}>{guess.reason}</span></>} · to confirm ({SIGNAL_HINT})</span>}</label>;
+    {!stated && <span className="text-slate-500" title={`The header does not say what the column holds: to confirm (${SIGNAL_HINT})`}>not stated: to confirm{guess && <> · <span className={guess.confident ? 'text-slate-800 font-medium' : 'text-amber-800 font-medium'} data-map-signal-guess={guess.type} data-map-signal-confident={guess.confident ? '1' : '0'}>{guess.reason}</span></>}</span>}</label>;
   const cancel = () => cgh.mapped(null);
   const headerOk = headerRow >= 0 && looksLikeHeader(header);
   const use = () => {
@@ -148,7 +149,8 @@ export function CghMapDialog({ item }: { item: CghState['toMap'][number] }) {
       <div className="bg-white rounded-xl shadow-2xl border border-slate-200 w-full max-w-3xl text-slate-900 text-xs mt-6 outline-none" tabIndex={-1} ref={el => { if (el && !el.contains(document.activeElement)) el.focus(); }}>
         <div className="px-4 pt-3 pb-2 border-b border-slate-200">
           <div className="font-bold text-sm">Which column is which?</div>
-          <div className="text-[11px] text-slate-500 mt-0.5 truncate" title={item.name}>{item.name}{item.spec ? '' : ': its columns were not recognised.'} The choice is remembered for tables with the same column names.</div>
+          <div className="text-[11px] text-slate-500 mt-0.5 flex items-center gap-1.5"><span className="truncate" title={item.name}>{item.name}{item.spec ? '' : ': columns not recognised'}</span>
+            <Info label="Column mapping"><div>Say what the table holds, then which column is which; the status line under the fields says what is read or missing.</div><div>The choice is remembered for tables with the same column names (column names only, never a row).</div></Info></div>
         </div>
         <div className="px-4 py-3 space-y-3">
           <div className="flex flex-wrap items-center gap-x-4 gap-y-1" data-map-mode={mode}><span className="font-semibold">This table holds</span>
@@ -173,7 +175,7 @@ export function CghMapDialog({ item }: { item: CghState['toMap'][number] }) {
             {pSel('Chromosome', pc.chrom, v => setP('chrom', v), true)}
             {pSel('Position or start', pc.start, v => setP('start', v), true)}
             {pSel('End', pc.end, v => setP('end', v), false)}
-            <div className="text-[11px] text-slate-500 mt-1.5">Log ratio: one column per sample, each a patient (attached to a loaded patient of that name, else a probes-only patient):</div>
+            <div className="text-[11px] text-slate-500 mt-1.5" title="Each log-ratio column is a patient: attached to a loaded patient of that name, else a probes-only patient">Log ratio: one column per sample</div>
             {(pc.lr.length ? pc.lr : [-1]).map((j, k) => <div key={k} className="flex items-center gap-2 py-0.5">
               {pSel(k ? `Log ratio ${k + 1}` : 'Log ratio', j, v => setPc(p => ({ ...p, lr: p.lr.length ? p.lr.map((y, x) => (x === k ? v : y)) : [v] })), k === 0)}
               {j >= 0 && <input value={names[k] ?? ''} placeholder={sampleOfColumn(header[j] ?? '', lrCols.length > 1, item.name)} onChange={e => setNames(n => { const c = [...n]; c[k] = e.target.value; return c; })} aria-label={`Sample name of log ratio ${k + 1}`} className="h-[26px] px-1.5 rounded border border-slate-200 text-[11.5px] w-[160px]" />}
@@ -183,8 +185,9 @@ export function CghMapDialog({ item }: { item: CghState['toMap'][number] }) {
             {pSel('Probe name', pc.name, v => setP('name', v), false)}
           </div> : <div className="grid sm:grid-cols-2 gap-x-6">
             <div>{PLACE.map(f => field(f, true))}
-              <div className="text-[11px] text-slate-500 mt-1">or the place in one column (chr1:72523846-72667555, or an ISCN):</div>{field('pos', false)}
-              <div className="text-[11px] text-slate-500 mt-1.5">At least one of these (in this order of preference). With no Type, the type comes from the copy number (below 2 loss, above gain; 1 is normal on a male's X and a Y), else from the log ratio's sign; a row with neither is skipped, counted:</div>
+              <div className="text-[11px] text-slate-500 mt-1" title="The place in one column: chr1:72523846-72667555, or an ISCN">or the place in one column:</div>{field('pos', false)}
+              <div className="text-[11px] text-slate-500 mt-1.5 flex items-center gap-1.5">At least one of these:
+                <Info label="What the call is"><div>At least one of these, in this order of preference.</div><div>With no Type, the type comes from the copy number (below 2 loss, above gain; 1 is normal on a male's X and a Y), else from the log ratio's sign; a row with neither is skipped, counted.</div></Info></div>
               {ONE_OF.map(f => <div key={f}>{field(f, false)}
                 {f === 'lr' && lrMore.map((j, k) => <label key={k} className="flex items-center gap-2 py-0.5"><span className="w-[170px] shrink-0 pl-3 text-slate-500">and log ratio</span>
                   <select value={j} onChange={e => { const v = Number(e.target.value); setLrMore(m => (v < 0 ? m.filter((_, x) => x !== k) : m.map((y, x) => (x === k ? v : y)))); }} aria-label={`Log ratio column ${k + 2}`} className={SEL}>
@@ -195,14 +198,14 @@ export function CghMapDialog({ item }: { item: CghState['toMap'][number] }) {
             <label className="flex items-center gap-1.5 cursor-pointer"><input type="checkbox" checked={zeroBased} onChange={e => setZeroBased(e.target.checked)} />{mode === 'probes' ? 'Positions are 0-based (BED-like; else 1-based)' : 'Start is 0-based (BED-like)'}</label>
             {mode === 'probes' ? lrCols.length > 0 && signalSel(probeSignal, probeStated, probeGuess) : callLr.length > 0 && signalSel(callSignal, callStated, callGuess)}
             {!statesBuild && <label className="flex items-center gap-1.5"><span className="font-semibold">Genome build</span>
-              <select value={build} onChange={e => setBuild(e.target.value as 'GRCh37' | 'GRCh38')} aria-label="Genome build" className={SEL}><option>GRCh37</option><option>GRCh38</option></select><span className="text-slate-500">the file states none</span></label>}
+              <select value={build} onChange={e => setBuild(e.target.value as 'GRCh37' | 'GRCh38')} aria-label="Genome build" className={SEL}><option>GRCh37</option><option>GRCh38</option></select><Warn title="The file states no genome build: choose it here (nothing is lifted over)">Not stated</Warn></label>}
           </div>
           {mode === 'calls' && odd.length > 0 && <div className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2">
             <div className="font-semibold text-amber-900 mb-1">Type values that say neither loss nor gain</div>
             <div className="flex flex-wrap gap-x-4 gap-y-1">{odd.map(v => <label key={v} className="flex items-center gap-1.5"><span className="font-mono">{v}</span>
               <select value={typeMap[v.toLowerCase()] ?? 'ignore'} onChange={e => setTypeMap(m => ({ ...m, [v.toLowerCase()]: e.target.value as TypeChoice }))} aria-label={`Meaning of ${v}`} className={SEL}><option>ignore</option><option>loss</option><option>gain</option></select></label>)}</div>
           </div>}
-          {headerRow >= 0 && !headerOk && <div className="text-[11.5px] text-amber-800" data-map-noremember>This row does not look like a header: the choice is not remembered.</div>}
+          {headerRow >= 0 && !headerOk && <Warn data-map-noremember title="This row does not look like a header: the choice is not remembered.">Not a header row: choice not remembered</Warn>}
           <div className={`text-[11.5px] ${(mode === 'probes' ? probeOk : res.file) ? 'text-slate-700' : 'text-red-700'}`} data-map-status>{mode === 'probes' ? probeMsg : res.msg}</div>
         </div>
         <div className="px-4 py-2.5 border-t border-slate-200 flex justify-end gap-2">

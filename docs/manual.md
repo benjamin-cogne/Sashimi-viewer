@@ -247,7 +247,18 @@ filters, tab, sort and the table's scroll kept). The call window follows the tab
 last call clicked, or none; *All patients* keeps the call clicked; Esc again, or **← SV browser**, asks *Leave Array-CGH and go back to the
 SV browser?* (**Cancel** focused, Esc = Cancel; it counts the patients with unexported changes). The samples, classes and
 notes stay while the tab is open; export to keep them in a file. An open menu, the quick guide and the import / column
-questions take Esc first; in a search or note field Esc only leaves the field. **Examples ▾** (on the empty page and in the frame's bar) adds
+questions take Esc first; in a search or note field Esc only leaves the field. **Reading the page.** Data stay in view, explanations come on demand: a small round **i** button beside a line or a
+plot (Tab, then Enter; Esc or a click elsewhere closes it) opens the few lines that explain it, with a **Methods ›** link
+that unfolds the **ⓘ Methods** panel under the table at the right section (Inputs, Calls & filters, Priority, ISCN,
+Probes & DLRS, Probe calls, Copies & mosaic, CNV groups, Array format, Drawing; a table of contents on top, the
+disclaimer always first). The plots carry a one-line legend of colour swatches instead of captions. Safety warnings stay
+in view, each on one short line with a ⚠ icon and its detail in the tooltip, amber for caution (*Probes only: calls
+detected by this page, not CytoGenomics*, *Incomplete ISCN*, *Build assumed*, *Partial analysis*, *Female reference?*,
+*n rows ignored*, *log10 → log2*), red when there is no result (*Segmentation not performed*, *Segmentation failed*).
+The count line reads *12 of 30 calls · 18 under minimums*; a call's card gives the patient, the ISCN (copy), the size,
+the probes, the log ratio and the copies, the rest (p-value, how it is drawn, DLRS) behind its **i**; a call's detail
+shows the priority rules of its level, *+n more* the lower ones; the import question lists per patient its build, sex,
+array format and DLRS, the reading's notes folded under *details (n)*. **Examples ▾** (on the empty page and in the frame's bar) adds
 invented patients through the import question, beside any patient loaded (× on a tab takes one off): EXAMPLE-DEL22Q11
 (22q11.2 LCR22A-D deletion, HIGH), EXAMPLE-PIEV-DUP (1q21.1 distal duplication, AChro-Puce PIEV, MODERATE),
 EXAMPLE-DER (terminal 16q24.3 loss breaking inside ANKRD11 and terminal 9p24.3 gain: the der() hint), each with its
@@ -262,8 +273,8 @@ patients' tabs, filters, More filters, priority, why this priority, the browser 
 call's probe panel, the der() hint, a gene cut, a PIEV CNV, classify and note, the patient's ISCN card (classes, normal
 result by sex), a CNV group, the whole genome (layouts, call bars, probe calls in purple), a chromosome (probes, moving median,
 ideogram, zoom and slider), the log-ratio range buttons and *show probes*, the probe calls (*n not in the file*), the
-probes-only patient (banner, `.probe-calls.txt` export), the lab benign list, retry, export, the ⓘ methods (DLRS,
-detection, disclaimer) and Esc. Each step outlines its target, dims the rest of the page and puts its box beside it,
+probes-only patient (warning line, `.probe-calls.txt` export), the lab benign list, retry, export, the ⓘ Methods panel
+(sections, disclaimer) and Esc. Each step outlines its target, dims the rest of the page and puts its box beside it,
 never over it, with a pointer toward it; the box slides to its new place rather than jumping, keeps its place while a
 target is redrawn, and goes to the bottom centre only when the target cannot be found. The tour does the actions itself
 (loads the examples, Analyse, opens filters, calls, tabs, the whole genome and a chromosome): only **Next** to click;
@@ -300,9 +311,9 @@ analysed, neither listed nor annotated (a BED, without probe counts, is filtered
 with a log-scale slider (*any* at its left end, then 10 kb to 5 Mb) or typed with its unit (bp, kb, Mb; a value outside
 the slider's span, 500 bp or 8 Mb, is kept), the same control in the list's filters. At most 200 calls
 are annotated by themselves, over all patients, the largest first: when more pass the minimums, the question says so,
-the others are listed with *not annotated* and an *annotate* button (or *annotate them* in the count line, 200 a click).
-Each patient's calls under the minimums are counted on a line under its calls (*+ N more calls…*): clicked, they are
-listed (lighter, tagged *1 probe*) and annotated on demand; *− hide them* folds them again. And
+the others are listed with *not annotated* and an *annotate* button (or *annotate* in the count line, 200 a click).
+Each patient's calls under the minimums are counted on a line under its calls (*+ N calls of … under minimums*): clicked, they are
+listed (lighter, tagged *1 probe*) and annotated on demand; *− hide* folds them again. And
 each patient's **sex** (read from a `Gender` / `Sex` header line when there is one; changed later in the patient's tab,
 marked ♂ / ♀ on it). A male's chrX and chrY are drawn with one copy.
 
@@ -560,8 +571,8 @@ without a probe file (an interval table, a BED, a VCF, the examples) gets a shor
 bars over the chromosomes drawn to scale, a click on a bar opening the call; no log-ratio axis, range or layout, no
 chromosome view. Without a probe file there is also no probe panel, no *Probe calls* line and no DLRS; a table column the
 files leave empty (*Probes*, *Log R* for a BED) and the minimum of probes, when no file gives a count, are not shown. Once a call is opened the panel folds to a strip *▸ Whole genome — patient*;
-opened again, it folds the call's window into a strip *▸ Call — …* in turn (one of the two at a time). The page's ⓘ panel
-describes the methods (DLRS, probe calls, copy number, mosaic, ISCN, this view, the disclaimer) under *Methods*,
+opened again, it folds the call's window into a strip *▸ Call — …* in turn (one of the two at a time). The page's **ⓘ Methods** panel
+describes the methods (DLRS, probe calls, copy number, mosaic, ISCN, this view; the disclaimer first) in sections,
 saying, when no probe file is loaded, that the probe methods do not apply.
 
 **Series.** With several patients loaded, the *Series* column counts, for each call, the **other** patients having a call of the same type on the same

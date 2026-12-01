@@ -53,12 +53,12 @@ const STEPS: Step[] = [
     body: <><B>Examples ▾</B> adds invented patients with their probes: three tables and one probe file alone. Next loads the four of them for this tour.</> },
   { title: 'The import question', target: () => q('[data-cgh-question]'), maxH: 440,
     enter: () => { if (!pendingExamples() && !loaded()) return loadExamples('all'); },
-    body: <>Each patient's probe file is listed with its <B>DLRS</B> (the array's noise: under 0.2 excellent). Calls under the minimum <B>probes</B> or <B>size</B> are not analysed; the <B>sex</B> is set per patient. Next clicks <B>Analyse</B>.</> },
+    body: <>One row per patient: its build, <B>sex</B>, array format and <B>DLRS</B> (the array's noise: under 0.2 excellent); warnings stay in view, the reading's notes under <B>details</B>. Calls under the minimum <B>probes</B> or <B>size</B> are not analysed. Next clicks <B>Analyse</B>.</> },
   { title: 'Patients', target: () => q('[role="tablist"][aria-label="Patients"]'),
     enter: async () => { if (pendingExamples()) { q<HTMLButtonElement>('[data-cgh-analyse]')?.click(); await frame(); } cgh.setSample(null); },
     body: <>One tab per patient, and <B>All patients</B> in one table with a Sample column. <B>×</B> on a tab takes the patient off (the examples too).</> },
   { title: 'Filters', target: () => q('[data-cgh-filters]'), enter: closeMore,
-    body: <><B>probes ≥</B>, <B>losses / gains</B>, <B>size</B>, <B>class</B>; search a gene or a band (16p11); order by <B>priority</B> to see HIGH first.</> },
+    body: <><B>probes ≥</B>, <B>losses / gains</B>, <B>size</B>, <B>class</B>; search a gene or a band (16p11); order by <B>priority</B> to see HIGH first. The count at the end says how many calls are listed and how many lie under the minimums.</> },
   { title: 'More filters', target: () => moreBtn()?.parentElement?.querySelector('[role="dialog"]') ?? moreBtn(), enter: () => { if (!moreOpen()) moreBtn()?.click(); },
     body: <><B>More filters</B>: <B>series</B> (how many other loaded patients carry the call), <B>lab list</B>, <B>hide suppressed</B>.</> },
   { title: 'Priority', target: () => rowOf(DEL, 'chr22', 'loss')?.querySelector('[data-cgh-priority]') ?? null, enter: closeMore,
@@ -66,13 +66,13 @@ const STEPS: Step[] = [
   // the detail itself while its genes are still read
   { title: 'Why this priority', target: () => q('[data-cgh-reasons]') ?? shownRow()?.nextElementSibling ?? null,
     enter: () => open(DEL, 'chr22', 'loss'),
-    body: <>A click on a call opens its detail: the rules it meets, after the ACMG / ClinGen CNV standards (here a whole ClinGen HI 3 region, 2A). Every rule is listed under the table, in <B>ⓘ How the calls are read…</B></> },
+    body: <>A click on a call opens its detail: the rules of its level, after the ACMG / ClinGen CNV standards (here a whole ClinGen HI 3 region, 2A); <B>+n more</B> shows the lower ones. The small <B>i</B> button explains, and its <B>Methods ›</B> link opens every rule.</> },
   { title: 'Interpret in the browser', target: () => q('[data-cgh-svb]'), maxH: 340, enter: () => open(DEL, 'chr22', 'loss'),
     body: <>The call is drawn below in the SV browser's own browser: genes, <B>DGV Gold</B>, <B>ClinVar</B>, <B>AChro-Puce</B>, <B>PanelApp</B>, ClinGen regions. Read the call there before classifying it.</> },
   { title: "The call's ISCN", target: () => q('[data-cgh-browser] [data-cgh-iscn]'), enter: () => open(DEL, 'chr22', 'loss'),
-    body: <>The call's card gives its <B>ISCN</B> line (bands, positions, copies), with <B>copy</B> to paste it in a report; the file's own ISCN is shown beside when it differs.</> },
+    body: <>The call's card gives the patient, the <B>ISCN</B> (bands, positions, copies) with <B>copy</B> to paste it in a report, the size, probes, log ratio and copies; the file's own ISCN beside when it differs. The rest (p-value, how it is drawn, DLRS) is behind its <B>i</B>.</> },
   { title: "The call's probes", target: () => q('[data-cgh-probes]'), enter: () => open(DEL, 'chr22', 'loss'),
-    body: <><B>Log ratio (probes)</B>: the call centred with a margin, each probe a dot, the moving median, the ideogram under it. Hover a probe for its tip; the header gives the <B>probes' mean</B> beside the <B>file's mean</B>.</> },
+    body: <><B>Log ratio (probes)</B>: the call centred with a margin, each probe a dot, the moving median, the ideogram under it; the legend line names the colours. Hover a probe for its tip; the header gives the <B>probes' mean</B> beside the <B>file's mean</B>.</> },
   { title: 'A possible der()', target: () => rowOf(DER, 'chr16', 'loss')?.querySelector('[data-cgh-topo]') ?? rowOf(DER, 'chr16', 'loss'),
     body: <>{DER} has a terminal 16q loss and a terminal 9p gain: <B>ter ⚠</B> hints a derivative of an unbalanced translocation, to check by parental karyotype / FISH.</> },
   { title: 'A gene cut', target: () => q('[data-cgh-gene="ANKRD11"]') ?? shownRow()?.nextElementSibling ?? null,
@@ -84,11 +84,11 @@ const STEPS: Step[] = [
   { title: 'Classify and note', target: () => shownRow()?.querySelector('[data-cgh-class]') ?? null, enter: () => { tab(PIEV); open(PIEV, 'chr1', 'gain'); },
     body: <>Choose the class in <B>Classification</B>; <B>✎</B> (or the box in the detail) adds a note. Both stay in this tab only.</> },
   { title: "The patient's ISCN", target: () => q('[data-cgh-patient-iscn]'), enter: () => tab(PIEV),
-    body: <>A patient's tab shows its <B>ISCN</B> line, built from the calls of the classes ticked (P / LP / VUS by default), with <B>copy</B>. With none, the normal result for the patient's sex: here a male.</> },
+    body: <>A patient's tab shows its <B>ISCN</B> line, built from the calls of the classes ticked on its right (P / LP / VUS by default), with <B>copy</B>. With none, the <B>normal result</B> for the patient's sex: here a male.</> },
   { title: 'A CNV group', target: () => q('[data-cgh-group]'), enter: () => tab(MOS),
-    body: <>Calls of one direction covering a whole arm or chromosome (here 12p + 12q, with a call nested in 12q) make a <B>CNV group</B>, outlined: its weighted log ratio, probes, copies, ISCN and a <B>suggestion</B> (mosaic trisomy 12), its own class (<B>→ calls</B> gives it to its calls). <B>ungroup</B> splits it back.</> },
+    body: <>Calls of one direction covering a whole arm or chromosome (here 12p + 12q, with a call nested in 12q) make a <B>CNV group</B>, outlined: its weighted log ratio, probes, copies, a <B>suggestion</B> (mosaic trisomy 12) and its ISCN (the arms covered in the tooltip), its own class (<B>→ calls</B> gives it to its calls). <B>ungroup</B> splits it back.</> },
   { title: 'The whole genome', target: () => q('[data-cgh-genome]'), enter: async () => { tab(DEL); await genomeOpen(); },
-    body: <>Every probe of the patient over chromosomes 1-22, X, Y, the file's calls as red / blue bars above, the probe calls in <B>purple</B>. <B>horizontal</B> / <B>vertical</B> sets the layout.</> },
+    body: <>Every probe of the patient over chromosomes 1-22, X, Y, the file's calls as red / blue bars above, the probe calls in <B>purple</B>: the legend line names them, its <B>i</B> says the rest. <B>horizontal</B> / <B>vertical</B> sets the layout.</> },
   { title: 'A chromosome', target: () => q('[data-cgh-chrom-probes]'),
     enter: async () => { tab(DEL); await genomeOpen(); window.dispatchEvent(new CustomEvent('cgh-chrom', { detail: 'chr22' })); },
     body: <>A click on a chromosome opens it: every probe, the moving median, the <B>ideogram</B> (click or drag it to move); <B>⊖ ⊕</B>, the slider or a drag zoom and move. A call bar clicked opens the call.</> },
@@ -97,9 +97,9 @@ const STEPS: Step[] = [
     body: <>The small buttons left of the axis set the log-ratio range (<B>±0.5 / ±1 / ±2</B>, ⊕ ⊖), shared by the three views; <B>show probes</B> above hides the dots, keeping the median and the calls.</> },
   { title: 'Probe calls', target: () => q('[data-cgh-probe-calls]'),
     enter: () => { tab(DEL); const k = keyOf(DEL); if (k) cgh.setProbeOpen(k, true); },
-    body: <>Events found in the probes by the page (segmentation), a second opinion: <B>n not in the file</B> lists those the file does not call, here a small 3p14.2 loss. Never exported; <B>settings</B> sets the sensitivity.</> },
+    body: <>Events found in the probes by the page (segmentation), a second opinion: <B>n not in the file</B> lists those the file does not call, here a small 3p14.2 loss. Never exported; <B>settings</B> sets the sensitivity, <B>i</B> says how.</> },
   { title: 'A probes-only patient', target: () => q('[data-cgh-probeonly-banner]'), enter: () => tab(PO),
-    body: <>{PO} came as a probe file alone: its calls are the probe calls, marked <B>probes only</B>, to confirm in the analysis software. Its export is a new <B>.probe-calls.txt</B>.</> },
+    body: <>{PO} came as a probe file alone: its calls are the probe calls, detected by this page, not CytoGenomics: the amber line says so, as every warning of the page does. To confirm in the analysis software. Its export is a new <B>.probe-calls.txt</B>.</> },
   { title: 'The lab benign list', target: () => q('[data-cgh-lab]'),
     body: <><B>Lab benign CNVs (BED)…</B> loads the laboratory's benign list, kept in this browser. Calls sharing 80 % with an entry are tagged, with a <B>→ Benign?</B> suggestion.</> },
   { title: 'Retry', target: () => q('[data-cgh-thead]'),
@@ -107,14 +107,14 @@ const STEPS: Step[] = [
   { title: 'Export', target: () => q('[data-cgh-export-btn]'),
     body: <><B>Export classified table</B> writes each file back with Classification and Comment columns. The examples can then be closed with <B>×</B> on their tabs.</> },
   { title: 'Methods', target: () => q('[data-cgh-disclaimer]'), enter: () => { const d = q<HTMLDetailsElement>('[data-cgh-methods]'); if (d) d.open = true; },
-    body: <><B>ⓘ</B> under the table gives the methods: <B>DLRS</B>, probe-call <B>detection</B>, copies, ISCN. A complementary tool, tested on Agilent 60K arrays: check everything in the reference software.</> },
+    body: <><B>ⓘ Methods</B> under the table holds every explanation, in sections (Inputs, Priority, ISCN, Probe calls, Copies &amp; mosaic…); each <B>i</B> button of the page opens its section. First, the disclaimer: a complementary tool, tested on Agilent 60K arrays: check everything in the reference software.</> },
   { title: 'Esc', target: () => q('[data-cgh-esc-hint]'),
     body: <>On the page, <B>Esc</B> first clears the view (call, detail, whole genome); a second Esc asks before going back to the SV browser. During this tour, Esc ends the tour.</> },
 ];
 
 /** "? Quick guide" in the page's bar: starts the tour */
 export function CghGuideButton() {
-  return <button onClick={() => cgh.setHelp(true)} className="ml-auto inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg text-xs font-medium border bg-bar-ctrl border-bar-line text-bar-text hover:border-accent-300" title="An interactive tour of this page on invented example patients">? Quick guide</button>;
+  return <button onClick={() => cgh.setHelp(true)} className="ml-auto inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg text-xs font-medium border bg-bar-ctrl border-bar-line text-bar-text hover:border-accent-300" title={'An interactive tour of this page on invented example patients.\nEsc on the page: first clears the view (call, detail, whole genome), then asks to go back to the SV browser.'}>? Quick guide</button>;
 }
 
 type Box = { x: number; y: number; w: number; h: number };

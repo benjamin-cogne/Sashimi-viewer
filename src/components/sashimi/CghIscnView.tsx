@@ -6,6 +6,7 @@ import type { CghCnv, CghSample } from './cghIntervals';
 import { callIscn, patientIscnReport, incompleteIscn, normalIscn, iscnBandOf, type CallIscn } from './cghIscn';
 import { isProbeOnly } from './cghProbeOnly';
 import { segProblem } from './CghProbeCalls';
+import { Info, Warn } from './CghInfo';
 
 const ISCN_OFFERED = ['Pathogenic', 'Likely pathogenic', 'Uncertain significance', 'PIEV', 'Likely benign', 'Benign'];
 const SHORT: Record<string, string> = { Pathogenic: 'P', 'Likely pathogenic': 'LP', 'Uncertain significance': 'VUS', PIEV: 'PIEV', 'Likely benign': 'LB', Benign: 'B' };
@@ -59,17 +60,23 @@ export function PatientIscn({ x, build }: { x: CghSample; build: string }) {
   const chips = <span className="inline-flex items-center gap-0.5 align-middle">
     {ISCN_OFFERED.map(v => <button key={v} onClick={() => flip(v)} aria-pressed={want.includes(v)} title={FULL[v]}
       className={`h-[20px] px-1 rounded border text-[10px] ${want.includes(v) ? 'border-accent-300 bg-accent-50 text-accent-700 font-semibold' : 'border-slate-200 bg-white text-slate-500'}`}>{SHORT[v]}</button>)}</span>;
-  return <div className="mx-5 mb-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-[11.5px] text-slate-600" data-cgh-patient-iscn>
-    <div className="font-semibold text-slate-900 text-xs mb-1">ISCN — {x.name}</div>
-    <div className="min-h-[20px]">{text ? <span className="font-mono text-[12px] text-slate-800" data-cgh-patient-iscn-text>{text}<CopyButton text={note ? `${text} [${note}]` : text} what={note ? `the patient's ISCN with its note (${note})` : "the patient's ISCN"} label={note ? 'copy (incomplete)' : 'copy'} /></span>
-      : <span className="text-slate-500" data-cgh-patient-iscn-none>{missing ? `no ISCN written: none of the ${rep.selected} event${rep.selected > 1 ? 's' : ''} chosen can be written` : seg ? `no line — ${seg}` : 'no line'}</span>}
-      {missing > 0 && <span className="ml-2 font-semibold text-amber-700" title={`Events of the classes ticked that are not in the line:\n${omitTip}`} data-cgh-iscn-incomplete>{note}</span>}</div>
-    <div className="mt-1" data-cgh-patient-iscn-why>
-      {abn ? <>Built from the calls (and CNV groups, in place of their calls) classified as: {chips}</>
-        : rep.selected ? <>The {rep.selected} event{rep.selected > 1 ? 's' : ''} of the classes ticked cannot be written (hover the note): no result line, not a normal result. Classes: {chips}</>
-        : seg ? <>No result line while the segmentation is not complete. Classes: {chips}</>
-        : normal ? <>No call classified as {picked} (the classes ticked): normal result shown for the patient's sex. Classes: {chips}</>
-        : <>Set the patient's sex to write the normal result. No call classified as {picked} (the classes ticked). Classes: {chips}</>}
-    </div>
+  // the sentence that was on the card, now in its ⓘ
+  const why = abn ? 'Built from the calls (and CNV groups, in place of their calls) of the classes ticked.'
+    : rep.selected ? `The ${rep.selected} event${rep.selected > 1 ? 's' : ''} of the classes ticked cannot be written (hover the warning): no result line, not a normal result.`
+    : seg ? 'No result line while the segmentation is not complete.'
+    : normal ? `No call classified as ${picked} (the classes ticked): normal result shown for the patient's sex.`
+    : `Set the patient's sex to write the normal result. No call classified as ${picked} (the classes ticked).`;
+  return <div className="mx-5 mb-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-[11.5px] text-slate-600 flex flex-wrap items-center gap-x-2 gap-y-1" data-cgh-patient-iscn>
+    <span className="font-semibold text-slate-900 text-xs" title={`ISCN of ${x.name}`}>ISCN</span>
+    {text ? <span className="font-mono text-[12px] text-slate-800 break-all" data-cgh-patient-iscn-text>{text}<CopyButton text={note ? `${text} [${note}]` : text} what={note ? `the patient's ISCN with its note (${note})` : "the patient's ISCN"} label={note ? 'copy (incomplete)' : 'copy'} /></span>
+      : missing ? <Warn data-cgh-patient-iscn-none title={`No ISCN written: none of the ${rep.selected} event${rep.selected > 1 ? 's' : ''} chosen can be written. Not a normal result.\n${omitTip}`}>No ISCN: {rep.selected} event{rep.selected > 1 ? 's' : ''} not writable</Warn>
+      : <span className="text-slate-500" data-cgh-patient-iscn-none>no line</span>}
+    {!abn && normal && <span className="text-slate-500" data-cgh-patient-iscn-normal title={why}>normal result</span>}
+    {!text && !missing && !seg && <span className="text-slate-500" title={why}>sex not given</span>}
+    {!text && seg && /being computed/.test(seg) && <span className="text-slate-500">computing…</span>}
+    {!text && seg && !/being computed/.test(seg) && <Warn level={/not performed|failed/i.test(seg) ? 'block' : 'caution'} title={`${seg}\nNo result line while the segmentation is not complete.`} data-cgh-patient-iscn-seg>{seg.split(':')[0]}</Warn>}
+    {missing > 0 && !!text && <Warn title={`Events of the classes ticked that are not in the line:\n${omitTip}`} data-cgh-iscn-incomplete>{note}</Warn>}
+    <span className="ml-auto inline-flex items-center gap-1.5" data-cgh-patient-iscn-why><span className="text-slate-500">classes</span>{chips}
+      <Info label="Patient's ISCN" section="iscn"><div>{why}</div><div>The calls of the classes ticked (P / LP / VUS by default), chromosomes 1-22, X, Y, then position; a classified CNV group replaces its calls. <b>copy</b> copies the line (with its note when incomplete).</div></Info></span>
   </div>;
 }

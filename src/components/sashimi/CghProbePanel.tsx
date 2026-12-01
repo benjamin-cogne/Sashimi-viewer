@@ -11,7 +11,8 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { cgh, useCgh } from './cghStore';
 import { STAIN } from './SvGenomeBrowser';
 import type { Cytoband } from './svNomenclature';
-import { callLines, CghTip, clipMark, lrAxis, lrLabel, LrScale, lrScaleH, DotsToggle, BTN } from './CghGenome';
+import { callLines, CghTip, clipMark, lrAxis, lrLabel, LrScale, lrScaleH, DotsToggle, BTN, DotSwatches, BarSwatches } from './CghGenome';
+import { Info, Legend, Swatch } from './CghInfo';
 import type { CghCnv } from './cghIntervals';
 import { meanIn, visible, runningMedian } from './cghProbes';
 import type { ProbeSeg } from './cghSegment';
@@ -186,11 +187,20 @@ export function CghProbePanel({ c, at, chromLen, segs, calls, onCall, getBands }
           aria-label="Move along the chromosome" title="Move the window along the chromosome (also: drag the plot; Ctrl / ⌘ + wheel zooms)" className="w-32 accent-slate-500" data-cgh-pan />
         <label className="inline-flex items-center gap-1" title="Moving median over this many probes (dark blue line); 3 by default, shared by every probe plot of the page (kept as a setting)">median of
           <select value={k} onChange={e => cgh.setView({ median: Number(e.target.value) })} aria-label="Probes in the moving median" className="h-[22px] rounded border border-slate-200 bg-white text-[11px] outline-none cursor-pointer">{[3, 7, 15].map(n => <option key={n}>{n}</option>)}</select> probes</label>
-        {c && <span className="text-slate-500" title="The call's mean log ratio as the file gives it (orange segment), and the mean of the probes it spans">
-          call: {fileMean != null ? <>{c.fromProbes || c.id.startsWith('pc|') ? 'segment' : 'file'} <b className="text-slate-800">{fileMean.toFixed(2)}</b></> : 'no log ratio in the file'}{probeMean.mean != null ? <> · probes' mean <b className="text-slate-800">{probeMean.mean.toFixed(2)}</b> ({probeMean.n})</> : ''}</span>}
         <DotsToggle />
-        <span className="text-slate-400">· {c ? 'own window (not synced with the browser) · ' : ''}dashed: ±0.2 · clipped at ±{CLIP} (▲▼ beyond){segs ? <> · <span className="text-fuchsia-700">purple</span>: probe-call segments</> : ''}</span>
+        {c && <span className="text-slate-500 tabular-nums" title="The call's mean log ratio as the file gives it (orange segment), and the mean of the probes it spans (their number in brackets)" data-cgh-means>
+          mean: {fileMean != null ? <>{c.fromProbes || c.id.startsWith('pc|') ? 'segment' : 'file'} <b className="text-slate-800">{fileMean.toFixed(2)}</b></> : 'none in the file'}{probeMean.mean != null ? <> · probes <b className="text-slate-800">{probeMean.mean.toFixed(2)}</b> ({probeMean.n})</> : ''}</span>}
       </div>
+      <div className="mt-1"><Legend data-cgh-probe-legend>
+        <DotSwatches />{calls && <BarSwatches probeCalls />}<Swatch kind="line" color="#1e3a8a" label="median" title={`Moving median of ${k} probes`} />
+        {c && <Swatch kind="area" color="rgba(250, 204, 21, 0.3)" label="call" title="The call, shaded" />}{c && <Swatch kind="line" color="#ea580c" label="call mean" title="The call's mean log ratio (the file's, else the probes')" />}
+        {segs && <Swatch kind="line" color="#a21caf" label="segments" title="The segments of the probe calls (the page's segmentation)" />}<Swatch kind="dash" color="#64748b" label="±0.2" />
+        <Info label={c ? 'Log ratio (probes)' : 'Chromosome view'} section="drawing">
+          <div>Each probe of the window a dot: black within ±0.2 (dashed), red above, green below; the dark blue line is the moving median.</div>
+          {c ? <div>The call is shaded, its mean log ratio an orange segment. Own window, not synced with the browser below.</div> : <div>Click a call bar to open the call.</div>}
+          {segs && <div>Purple: the probe-call segments.</div>}
+          <div>Clipped at ±{CLIP}: a probe beyond is a triangle at the edge (▲▼). Drag the plot or the ideogram to move; Ctrl / ⌘ + wheel zooms.</div>
+        </Info></Legend></div>
       <div ref={box} className={`relative mt-1 select-none ${barTip ? 'cursor-pointer' : 'cursor-grab'}`} onMouseMove={onMove} onMouseDown={onDown} onClick={onClick} onMouseLeave={() => { setHover(null); setCallTip(null); setBarTip(null); drag.current = null; }} data-cgh-probe-plot>
         <canvas ref={cv} style={{ width: '100%', height: H, display: 'block' }} />
         <LrScale top={T + Math.max(0, (H - T - B - lrScaleH(CLIP)) / 2)} />

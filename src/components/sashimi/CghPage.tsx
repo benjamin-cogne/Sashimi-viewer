@@ -24,6 +24,9 @@ import { estCopies, estTip, estWhyNot, parOf } from './cghMosaic';
 import { subSegments } from './cghSegment';
 import { CghGenomePanel } from './CghGenome';
 import { CallIscnText, iscnOfCall } from './CghIscnView';
+import { Info, Warn } from './CghInfo';
+import { CghMethods } from './CghMethods';
+import { copyText } from './cghIntervals';
 
 
 const FONT = '"Inter Viewer", Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
@@ -99,6 +102,8 @@ export default function CghPage({ loadersFor, onBack }: { loadersFor: (b: Genome
   const band = c ? bandOfCall(c, s.ann[c.id]) : '', isc = c && drawn ? iscnOfCall(s, c, drawn.build) : null, iscn = isc?.text ?? isc?.file ?? null;
   // the probes of the call's patient (read on first view) and its copy number from the log ratio when the file gives none
   const probes = c && cgh.hasProbes(c.sampleKey) ? cgh.probes(c.sampleKey) : null, mm = c ? refMismatch(s, c) : null, est = c && !mm ? estCopies(c, s.sex[c.sampleKey], drawn?.build) : null;
+  const estNa = c && !est && !mm ? estWhyNot(c, s.sex[c.sampleKey], drawn?.build) : null;
+  const noIscn = !c ? '' : c.fromProbes ? 'From probes: not in the file, not exported. No ISCN: the band and the copy number are both needed to write one.' : mm ? "No ISCN: a normal male's X / Y against a female reference?" : 'The file gives no ISCN, and not both the band and the copy number to write one.';
   // a probe call's elementary segments (before merging), for its card; a file's call has none
   const subs = c && (c.fromProbes || c.id.startsWith('pc|')) ? subSegments(cgh.probeCallsOf(c.sampleKey), c) : [];
   // Esc: what is open beyond the base view (told to the store), folded when the store says so
@@ -126,15 +131,17 @@ export default function CghPage({ loadersFor, onBack }: { loadersFor: (b: Genome
             CGH-array support implemented by Wallid Deb (CHU Nantes) · <ContactLink email="wallid.deb@chu-nantes.fr" subject="Sashimi viewer — Array-CGH" className="hover:text-bar-text" />
           </span>
           <span className="text-[11px] text-bar-muted">·</span>
-          <span className="text-[11px] text-bar-muted" data-cgh-esc-hint title="Esc folds what is open (the call, its detail, the whole genome) back to the list; Esc again asks to go back to the SV browser">Esc: clear the view · twice: leave</span>
+          <span className="text-[11px] text-bar-muted whitespace-nowrap" data-cgh-esc-hint title="Esc folds what is open (the call, its detail, the whole genome) back to the list; Esc again asks to go back to the SV browser">Esc: clear, then leave</span>
         </div>
         {!s.files.length && (
           <div className={`mx-4 mt-3 rounded-xl border-2 border-dashed ${over ? 'border-accent-400 bg-accent-50' : 'border-slate-300 bg-white'} px-6 py-10 text-center`}>
             <div className="text-base font-bold">Array-CGH samples</div>
-            <div className="text-xs text-slate-500 mt-1 max-w-2xl mx-auto">Drop here, or add, {CGH_FILES_TEXT}. Read in this page, never sent anywhere.</div>
+            <div className="text-xs text-slate-500 mt-1 inline-flex items-center gap-1.5">Drop files here, or add them. Read in this page, never sent anywhere.
+              <Info label="Accepted files" section="inputs" width={380}><div>{CGH_FILES_TEXT[0].toUpperCase() + CGH_FILES_TEXT.slice(1)}.</div></Info></div>
             <div className="mt-4 flex justify-center gap-2"><AddInline /><CghExamplesMenu /></div>
           </div>
         )}
+        {!s.files.length && <CghMethods probes={false} card />}
         <CghFrame onShow={show} dropping={over} loadersFor={loadersFor} />
         {error && <div className="mx-4 mt-2 text-[12px] text-red-700">{error}</div>}
         {s.files.length > 0 && <CghGenomePanel open={genome} onToggle={() => setGenome(g => !g)} onOpen={show} loadersFor={loadersFor} />}
@@ -142,21 +149,31 @@ export default function CghPage({ loadersFor, onBack }: { loadersFor: (b: Genome
           title="Show the call window again (folds the whole genome)">▸ Call — {c.sample} · {c.chrom}:{c.start.toLocaleString('en-US')}-{c.end.toLocaleString('en-US')} ({c.kind})</button>}
         {!genome && drawn && rec && full && c && (
           <div data-cgh-browser className="mx-4 mt-3 bg-white border border-slate-200 rounded-xl shadow-sm pb-2 overflow-hidden">
-            <div className="px-5 pt-2 flex flex-wrap items-baseline gap-x-2 text-xs">
+            <div className="px-5 pt-2 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs" data-cgh-card>
               <span className="text-sm font-bold">{c.sample}</span>
               {!iscn && band && <span className="font-semibold">{c.chrom.replace(/^chr/, '')}{band.replace(/\s+/g, '')}</span>}
               {iscn
                 ? <span title="Array ISCN as in ISCN 2024, written from the band (the cytogenetic bands at sub-band precision, else the file's), the positions and the copy number (the file's, else from the log ratio), with the mosaic fraction when the log ratio says mosaic; the file's own ISCN beside when it differs"><CallIscnText i={isc!} /></span>
-                : <span className="font-mono text-[12px] text-slate-800" title="The file gives no ISCN, and not both the band and the copy number to write one">{c.chrom}:{c.start.toLocaleString('en-US')}-{c.end.toLocaleString('en-US')} <span className="font-sans text-slate-500">{c.fromProbes ? <i>({c.kind}, from probes: not in the file, not exported)</i> : mm ? `(${c.kind}, no ISCN: a normal male's X / Y against a female reference?)` : `(${c.kind}, no ISCN in the file)`}</span></span>}
-              <span className="text-slate-500">· {c.sizeKb >= 1000 ? `${(c.sizeKb / 1000).toFixed(2)} Mb` : `${c.sizeKb.toFixed(1)} kb`} {c.probes != null ? ` · ${c.probes} probes` : ''}{c.logRatio != null ? ` · log ratio ${c.logRatio.toFixed(2)}` : ''}{c.pval != null ? ` · p ${c.pval.toExponential(1)}` : ''}{one ? ' · drawn with one copy (male)' : c.copies === 0 ? ' · drawn homozygous' : ''}{c.kind === 'gain' ? ' · extra copy drawn in tandem' : ''}</span>
-              {mm && <span className="font-semibold text-violet-800" title={MISMATCH_TIP} data-cgh-mismatch>{mm === 'top' ? 'copies x1? (male; female reference?)' : 'female reference? (no copy estimate)'}</span>}
-              {est && <span className="font-semibold text-slate-700" title={estTip(est, c.logRatio!)} data-cgh-est>copies {est.text}</span>}
-              {!est && !mm && estWhyNot(c, s.sex[c.sampleKey], drawn?.build) && <span className="font-semibold text-slate-500" title={`No copy number estimated from the log ratio: ${estWhyNot(c, s.sex[c.sampleKey], drawn?.build)}`} data-cgh-est-na>copies N/A</span>}
-              {probes?.dlrs != null && <span className="text-slate-500" title={DLRS_TIP} data-cgh-dlrs>· DLRS <b className="text-slate-800">{dlrsNum(probes.dlrs)}</b>{probes.dlrs != null ? ` (${dlrsWord(probes.dlrs)})` : ''}</span>}
+                : <span className="font-mono text-[12px] text-slate-800" title={noIscn}>{c.chrom}:{c.start.toLocaleString('en-US')}-{c.end.toLocaleString('en-US')} <span className="font-sans text-slate-500">({c.kind})</span></span>}
+              {c.fromProbes && <span className="px-1 rounded border border-fuchsia-200 bg-fuchsia-50 text-fuchsia-800 text-[11px] font-medium" title="A probe call: found in the probes by this page, not in the file, never exported" data-cgh-from-probes>from probes</span>}
+              <span className="text-slate-600 tabular-nums">· {c.sizeKb >= 1000 ? `${(c.sizeKb / 1000).toFixed(2)} Mb` : `${c.sizeKb.toFixed(1)} kb`}{c.probes != null ? ` · ${c.probes} probes` : ''}{c.logRatio != null ? ` · log R ${c.logRatio.toFixed(2)}` : ''}</span>
+              {mm && <Warn title={MISMATCH_TIP} data-cgh-mismatch>{mm === 'top' ? 'Female reference? Copies x1?' : 'Female reference? No copy estimate'}</Warn>}
+              {est ? <span className="font-semibold text-slate-700" title={estTip(est, c.logRatio!)} data-cgh-est>· copies {est.text}</span>
+                : !mm && estNa ? <span className="font-semibold text-slate-500" title={`No copy number estimated from the log ratio: ${estNa}`} data-cgh-est-na>· copies N/A</span>
+                : !mm && c.copies != null ? <span className="font-semibold text-slate-700" title="The copy number the file gives" data-cgh-copies>· copies {copyText(c)}</span> : null}
+              {probes?.dlrs != null && dlrsWord(probes.dlrs) === 'poor' && <Warn title={DLRS_TIP} data-cgh-dlrs-poor>DLRS {dlrsNum(probes.dlrs)} poor</Warn>}
+              <Info label="This call" section="drawing">
+                {c.pval != null && <div>p-value (the report's): <b>{c.pval.toExponential(1)}</b></div>}
+                <div>Drawn as a {c.kind === 'loss' ? 'deletion' : 'tandem duplication (array-CGH gives the copy number, not where the extra copy lies)'}{one ? ', with one copy (male, chrX / chrY outside the PARs)' : c.copies === 0 ? ', homozygous (x0)' : ''}.</div>
+                {est && <div>Copies estimated from the log ratio: {estTip(est, c.logRatio!)}</div>}
+                {!est && !mm && estNa && <div>No copy number estimated from the log ratio: {estNa}.</div>}
+                {!iscn && <div>{noIscn}</div>}
+                {probes && <div data-cgh-dlrs title={DLRS_TIP}>DLRS of the patient: <b>{dlrsNum(probes.dlrs)}</b>{probes.dlrs != null ? ` (${dlrsWord(probes.dlrs)})` : ''}, the array's noise.</div>}
+              </Info>
             </div>
             {/* a probe call made of several segments: listed (bounds, probes, mean), for the detail only */}
             {subs.length > 1 && <div className="px-5 pt-1 text-[11px] text-slate-600" data-cgh-subsegs title="The segments the segmentation cut inside this probe call, before adjacent segments of one direction were merged into it: a different amplitude inside the call shows here. For information only: not calls, not exported, no change to the call, its mean or its ISCN.">
-              <span className="font-semibold text-slate-800">{subs.length} segments merged in this probe call</span>
+              <span className="font-semibold text-slate-800">{subs.length} segments merged</span>
               {subs.map(g => <span key={g.i0} className="ml-2 whitespace-nowrap"><span className="font-mono text-[10.5px]">{g.start.toLocaleString('en-US')}-{g.end.toLocaleString('en-US')}</span> · {g.n} probe{g.n === 1 ? '' : 's'} · mean <b className="text-slate-800">{g.mean.toFixed(2)}</b>;</span>)}
             </div>}
             {probes && <CghProbePanel key={c.id} c={c} chromLen={chromLength(drawn.build, c.chrom) ?? 0} segs={cgh.probeCallsOf(c.sampleKey)?.segs.get(c.chrom)} getBands={full.getCytobands} />}

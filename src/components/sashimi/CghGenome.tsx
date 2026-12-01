@@ -16,6 +16,7 @@ import { CghProbePanel } from './CghProbePanel';
 import { LEVEL_STYLE } from './cghScore';
 import type { SvGeneLoaders } from './SvGenomeBrowser';
 import type { GenomeBuild } from '../../standalone/ensembl';
+import { Info, Legend, Swatch } from './CghInfo';
 
 const CHROMS = [...Array.from({ length: 22 }, (_, i) => `chr${i + 1}`), 'chrX', 'chrY'];
 /** L: the left margin, holding the log-ratio range buttons (`LrScale`, LRS_W wide) and the axis labels; L0 without probes (no axis) */
@@ -71,6 +72,9 @@ export function DotsToggle() {
     <input type="checkbox" checked={on} onChange={e => cgh.setView({ dots: e.target.checked })} className="accent-slate-600" />show probes</label>;
 }
 
+/** the legend's dots (probes by their log ratio) and call bars, shared by the three plots */
+export const DotSwatches = () => <><Swatch color="#111827" label="within ±0.2" /><Swatch color="#dc2626" label="above" /><Swatch color="#16a34a" label="below" /></>;
+export const BarSwatches = ({ probeCalls }: { probeCalls?: boolean }) => <><Swatch kind="bar" color="#dc2626" label="loss" /><Swatch kind="bar" color="#2563eb" label="gain" />{probeCalls && <Swatch kind="bar" color="#a21caf" label="probe calls" title="Events found in the probes by this page" />}</>;
 /** a call's characteristics, for the hover tips (here and in the probe panel) */
 export function callLines(s: CghState, c: CghCnv): string[] {
   const gr = activeGroups(s).byCall.get(c.id);
@@ -340,8 +344,17 @@ export function CghGenomePanel({ open, onToggle, onOpen, loadersFor }: { open: b
         {!chrom && probesOk && <span className="inline-flex rounded border border-slate-200 overflow-hidden" role="group" aria-label="Layout" data-cgh-layout title="Chromosomes side by side (position across), or as columns (position down from pter, log ratio across); kept as a setting. A chromosome's own view stays horizontal.">
           {(['horizontal', 'vertical'] as const).map(v => <button key={v} onClick={() => cgh.setView({ layout: v })} aria-pressed={lay === v} className={`h-[22px] px-1.5 text-[11px] ${lay === v ? 'bg-accent-50 text-accent-700 font-semibold' : 'bg-white text-slate-600 hover:bg-slate-50'}`}>{v}</button>)}</span>}
         {probesOk && !(chromPanel && pr) && <DotsToggle />}
-        {!probesOk ? <span className="text-slate-400" data-cgh-calls-only>· no probe file for this patient: its calls (as listed) on the chromosomes, to scale · bars: <span className="text-red-600">loss</span> / <span className="text-blue-600">gain</span> · click a bar: open the call</span>
-        : <span className="text-slate-400">· {chrom ? 'click a call bar: open it' : vert ? 'click a chromosome: its probes, a call bar: the call · position down from pter, log ratio across' : 'click a chromosome: its probes, a call bar: the call'} · dots black within ±0.2, red above, green below · bars: <span className="text-red-600">loss</span> / <span className="text-blue-600">gain</span> (calls listed), <span className="text-fuchsia-700">probe calls</span> · {chromPanel && pr ? 'every probe, as in the call\'s probe panel' : `clipped at ±${S} (▲▼ beyond)`}{male ? ' · male: X and Y near −1 (one copy, not normalised)' : ''}</span>}
+        {!(chromPanel && pr) && (!probesOk
+          ? <Legend data-cgh-calls-only><span>calls only</span><BarSwatches />
+              <Info label="Whole genome: calls only" section="drawing"><div>No probe file for this patient: its calls (as listed) are drawn as bars over the chromosomes, to scale.</div><div>Click a bar to open the call.</div></Info></Legend>
+          : <Legend data-cgh-genome-legend><DotSwatches /><BarSwatches probeCalls /><Swatch kind="line" color="#1e3a8a" label="median" title="The median of each pixel line" />{groups.length > 0 && <Swatch kind="box" color="#7c3aed" label="CNV group" />}
+              <Info label="Whole genome" section="drawing">
+                <div>Click a chromosome: its probes. Click a call bar: the call.</div>
+                <div>Dots: black within ±0.2, red above, green below. Bars: the calls listed (loss / gain) and the probe calls.</div>
+                <div>Clipped at ±{S}: a probe beyond is a triangle at the edge (▲▼). The range buttons are left of the axis.</div>
+                {vert && <div>Vertical: position down from pter, log ratio across.</div>}
+                {male && <div>Male: X and Y near −1 (one copy against a reference of two), not normalised.</div>}
+              </Info></Legend>)}
       </div>
       {chromPanel && pr ? <CghProbePanel key={`${key}|${chrom}`} at={{ sampleKey: key, chrom }} chromLen={chromLength(build, chrom) ?? 0} segs={cgh.probeCallsOf(key)?.segs.get(chrom)} getBands={loadersFor(build).getCytobands}
         calls={[...calls, ...events].filter(c => c.chrom === chrom)} onCall={c => { cgh.setShown(c.id); onOpen(c, cur.f); }} />
