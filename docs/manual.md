@@ -416,9 +416,13 @@ lab's benign list); a scan run again replaces the patient.
     UCSC `genomicSuperDups` track (1 kb or more at 90 % identity, Bailey JA et al., *Science* 2002) or `encBlacklist`
     (Amemiya HM et al., *Sci Rep* 2019) is left out; reads map there ambiguously and the depth follows the paralogues'
     copies. About 3,400 of 31,000 bins.
-  - *Calls* need 5 bins (not 3 probes) and a mean |log2| of 0.3 against a reference sample, 0.4 against the sample's
-    own median (an array's 0.25): bins are not independent probes, the waves of GC and mappability span several. A
-    one-copy loss (−1) or gain (+0.58) passes; a mosaic under about 40 % does not.
+  - *Calls* need a number of consecutive bins in one CBS segment (*Calls ≥ n consecutive bins*, 2 to 100, 5 by default,
+    remembered; the smallest call it allows is shown beside it) and a mean |log2| of 0.3 against a reference sample,
+    0.4 against the sample's own median (an array's 0.25): with the index, bins are not independent probes (the waves
+    of GC and mappability span several). A one-copy loss (−1) or gain (+0.58) passes; a mosaic under about 40 % does
+    not. Fewer bins see smaller events and give more false calls: on a simulated 0.1× genome in 20 kb bins, 3 bins
+    added an 80 kb false loss to the three planted events, 5 and 15 bins found these alone. A scan asking for fewer
+    bins than the table's *probes ≥* filter lowers it, so that its calls are listed.
   - HG002: 76 calls before (own median, array settings), 39 with the call settings, 2 with the mask; against HG001,
     26, 13, then 1 (IGL, 22q11.22, the cell lines' own rearrangement).
   - Recurrent CNVs between duplications stay seen, as their unique sequence is kept: the 22q11.2 (LCR22A–D), 7q11.23,
