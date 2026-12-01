@@ -22,7 +22,7 @@ export function openMethods(id: MethodSection) {
   if (s instanceof HTMLDetailsElement) s.open = true;
   s.style.scrollMarginTop = '64px';
   requestAnimationFrame(() => {
-    s.scrollIntoView({ block: 'start' });
+    s.scrollIntoView({ block: 'start', behavior: 'smooth' });
     s.setAttribute('data-cgh-m-at', '');
     window.setTimeout(() => s.removeAttribute('data-cgh-m-at'), 1600);
   });

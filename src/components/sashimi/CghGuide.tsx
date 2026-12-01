@@ -107,7 +107,7 @@ const STEPS: Step[] = [
   { title: 'Export', target: () => q('[data-cgh-export-btn]'),
     body: <><B>Export classified table</B> writes each file back with Classification and Comment columns. The examples can then be closed with <B>×</B> on their tabs.</> },
   { title: 'Methods', target: () => q('[data-cgh-disclaimer]'), enter: () => { const d = q<HTMLDetailsElement>('[data-cgh-methods]'); if (d) d.open = true; },
-    body: <><B>ⓘ Methods</B> under the table holds every explanation, in sections (Inputs, Priority, ISCN, Probe calls, Copies &amp; mosaic…); each <B>i</B> button of the page opens its section. First, the disclaimer: a complementary tool, tested on Agilent 60K arrays: check everything in the reference software.</> },
+    body: <><B>ⓘ Methods</B>, the last card of the page, holds every explanation, in sections (Inputs, Priority, ISCN, Probe calls, Copies &amp; mosaic…); each <B>i</B> button of the page opens its section. First, the disclaimer: a complementary tool, tested on Agilent 60K arrays: check everything in the reference software.</> },
   { title: 'Esc', target: () => q('[data-cgh-esc-hint]'),
     body: <>On the page, <B>Esc</B> first clears the view (call, detail, whole genome); a second Esc asks before going back to the SV browser. During this tour, Esc ends the tour.</> },
 ];

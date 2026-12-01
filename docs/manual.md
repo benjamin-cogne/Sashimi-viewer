@@ -249,7 +249,7 @@ SV browser?* (**Cancel** focused, Esc = Cancel; it counts the patients with unex
 notes stay while the tab is open; export to keep them in a file. An open menu, the quick guide and the import / column
 questions take Esc first; in a search or note field Esc only leaves the field. **Reading the page.** Data stay in view, explanations come on demand: a small round **i** button beside a line or a
 plot (Tab, then Enter; Esc or a click elsewhere closes it) opens the few lines that explain it, with a **Methods ›** link
-that unfolds the **ⓘ Methods** panel under the table at the right section (Inputs, Calls & filters, Priority, ISCN,
+that unfolds the **ⓘ Methods** panel card at the bottom of the page (smooth scroll) at the right section (Inputs, Calls & filters, Priority, ISCN,
 Probes & DLRS, Probe calls, Copies & mosaic, CNV groups, Array format, Drawing; a table of contents on top, the
 disclaimer always first). The plots carry a one-line legend of colour swatches instead of captions. Safety warnings stay
 in view, each on one short line with a ⚠ icon and its detail in the tooltip, amber for caution (*Probes only: calls
@@ -385,7 +385,7 @@ again at each call clicked; its own buttons (⊖ ⊕ ← →, a slider along the
 wheel to zoom, *whole chromosome*, *call*: back to that view) are not synced with the browser's. Hovering a dot gives the probe's name, position and log ratio; hovering the call's shading away from the
 dots, the call's characteristics (sample, position, size, type, probes, mean log ratio, copies, class, priority; *from
 probes* for a probe call). The **DLRS** (derivative log ratio spread) is given per patient in the import question and
-beside the call: the DLRS is the standard deviation of the differences between consecutive probes' log2 ratios, divided by √2, as Agilent's guide describes the metric (an SD of probe-to-probe differences); a robust IQR variant was tried and not kept (it read lower than CytoGenomics' value on the arrays compared). Probes without a value are skipped; *N/A* under 10 differences; the quality word follows Agilent guidance (below 0.2 excellent, 0.2 to 0.3 good, above 0.3 poor).
+beside the call: the DLRS is the standard deviation of the differences between consecutive probes' log2 ratios, divided by √2, as Agilent's guide describes the metric (an SD of probe-to-probe differences); a robust IQR variant was tried and not kept (it read lower than CytoGenomics' value on the arrays compared). Probes without a value are skipped; *N/A* under 10 differences; the quality word is below 0.2 excellent, 0.2 to 0.25 good, above 0.25 poor (0.25 is the laboratory's diagnostic standard, not a published Agilent value).
 The probe file is read on first use, off the page in a background worker (61,000 probes: about a tenth of a second; *reading…* in the import question meanwhile).
 
 **Probe calls.** A second opinion beside the file's calls, for each patient with probes: copy-number events detected
@@ -571,7 +571,7 @@ without a probe file (an interval table, a BED, a VCF, the examples) gets a shor
 bars over the chromosomes drawn to scale, a click on a bar opening the call; no log-ratio axis, range or layout, no
 chromosome view. Without a probe file there is also no probe panel, no *Probe calls* line and no DLRS; a table column the
 files leave empty (*Probes*, *Log R* for a BED) and the minimum of probes, when no file gives a count, are not shown. Once a call is opened the panel folds to a strip *▸ Whole genome — patient*;
-opened again, it folds the call's window into a strip *▸ Call — …* in turn (one of the two at a time). The page's **ⓘ Methods** panel
+opened again, it folds the call's window into a strip *▸ Call — …* in turn (one of the two at a time). The page's **ⓘ Methods** card (the last element of the page)
 describes the methods (DLRS, probe calls, copy number, mosaic, ISCN, this view; the disclaimer first) in sections,
 saying, when no probe file is loaded, that the probe methods do not apply.
 

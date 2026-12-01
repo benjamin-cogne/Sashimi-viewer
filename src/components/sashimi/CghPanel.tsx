@@ -24,7 +24,7 @@ import { MOI } from './SvGeneSummary';
 import { CghRecurrentDetail } from './CghClinGenTrack';
 import { ProbeCallsBar, ProbeSettings, segProblem, segShort, NO_CNV } from './CghProbeCalls';
 import { Info, Warn } from './CghInfo';
-import { CghMethods, DgvIcon, DGV_REL } from './CghMethods';
+import { DgvIcon, DGV_REL } from './CghMethods';
 import { coverageText } from './cghSegment';
 import { exportProbeCalls, isProbeOnly, PROBE_ONLY_WARNING } from './cghProbeOnly';
 import { CallIscnText, CopyButton, PatientIscn, iscnOfCall, iscnOfGroup, iscnTip } from './CghIscnView';
@@ -587,7 +587,6 @@ export function CghFrame({ onShow, dropping, loadersFor }: { onShow: (c: CghCnv,
         </table>
       </div>
       <FileWarnings list={s.files.flatMap(fl => fl.warnings.filter(w => !/^(BED|VCF): no probe/.test(w)).map(w => `${fl.name}: ${w}`))} />
-      <CghMethods probes={samples.some(({ x }) => cgh.hasProbes(x.key))} />
     </div>
   );
 }

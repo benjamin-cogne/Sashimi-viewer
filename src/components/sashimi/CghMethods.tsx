@@ -1,5 +1,5 @@
 /**
- * The array-CGH page's Methods panel (bottom of the frame, and under the empty page): every explanation of the page, in
+ * The array-CGH page's Methods panel (its own card, the last element of the page): every explanation of the page, in
  * titled sections with a table of contents; the page's ⓘ buttons open it at their section (`openMethods` in CghInfo.tsx).
  * The disclaimer is always the first thing of the open panel. Written from cghProbes / cghSegment / cghMosaic / cghGroups /
  * cghScore / CghGenome.
@@ -49,11 +49,11 @@ function PriorityRules() {
   </>;
 }
 
-/** `probes`: a probe file is loaded (else a note that the probe methods do not apply yet); `card`: on the empty page, in a card of its own */
-export function CghMethods({ probes, card }: { probes: boolean; card?: boolean }) {
+/** `probes`: a probe file is loaded (else a note that the probe methods do not apply yet); a card of its own, the last element of the page */
+export function CghMethods({ probes }: { probes: boolean }) {
   return (
-    <details className={`${card ? 'mx-4 mt-3 bg-white border border-slate-200 rounded-xl shadow-sm px-5 py-2' : 'px-5 pb-2'} text-[11px] text-slate-600 leading-[17px]`} data-cgh-methods>
-      <summary className="cursor-pointer text-accent-700 font-medium select-none text-[11.5px]">ⓘ Methods</summary>
+    <details className="mx-4 mt-3 bg-white border border-slate-200 rounded-xl shadow-sm px-5 py-2 text-[11px] text-slate-600 leading-[17px]" data-cgh-methods>
+      <summary className="cursor-pointer text-accent-700 font-medium select-none text-[11.5px]">ⓘ Methods — Array-CGH / CNV module</summary>
       <div className="mt-1 rounded border border-amber-300 bg-amber-50 px-2 py-1 text-amber-900" data-cgh-m="disclaimer" data-cgh-disclaimer><b>Disclaimer.</b> This page is a complementary tool, not a replacement for the analysis software; its probe methods were tested on Agilent 60K arrays. Copy numbers are inferred from the log ratio with the thresholds below. All numbers, calls and nomenclature must be checked in the dedicated analysis software; the authors cannot be held responsible for any misinterpretation of these data.</div>
       <nav className="mt-1.5 mb-1 flex flex-wrap items-center gap-x-1 gap-y-0.5" aria-label="Methods: contents" data-cgh-methods-toc>
         <span className="text-slate-500 mr-1">Contents</span>
@@ -85,7 +85,7 @@ export function CghMethods({ probes, card }: { probes: boolean; card?: boolean }
 
       <Section id="probes">
         {!probes && <div className="italic">No probe file loaded: the probe plots, DLRS and probe calls apply only when a CGH_Log_Ratio.txt is added (with a patient's table, or alone: a probes-only patient).</div>}
-        <div data-cgh-dlrs-methods><b>DLRS</b> (derivative log ratio spread), per patient, from the log2 ratios of every chromosome of the file (X and Y included, chrM left out), no outlier removed; probes without a value are skipped, so a difference may bridge one; under 10 differences: N/A. The DLRS is the standard deviation of the differences between consecutive probes' log2 ratios, divided by √2, as Agilent's guide describes the metric (an SD of probe-to-probe differences); a robust IQR variant was tried and not kept (it read lower than CytoGenomics' value on the arrays compared). The quality word follows Agilent's guidance: below 0.2 excellent, 0.2 to 0.3 good, above 0.3 poor. The segmentation uses its own noise estimate (<i>Probe calls</i>), not these.</div>
+        <div data-cgh-dlrs-methods><b>DLRS</b> (derivative log ratio spread), per patient, from the log2 ratios of every chromosome of the file (X and Y included, chrM left out), no outlier removed; probes without a value are skipped, so a difference may bridge one; under 10 differences: N/A. The DLRS is the standard deviation of the differences between consecutive probes' log2 ratios, divided by √2, as Agilent's guide describes the metric (an SD of probe-to-probe differences); a robust IQR variant was tried and not kept (it read lower than CytoGenomics' value on the arrays compared). The quality word: below 0.2 excellent, 0.2 to 0.25 good, above 0.25 poor; the 0.25 limit is the laboratory's diagnostic standard, not a published Agilent value. The segmentation uses its own noise estimate (<i>Probe calls</i>), not these.</div>
       </Section>
 
       <Section id="probe-calls">

@@ -218,8 +218,8 @@ export function dlrsOf(byChrom: Map<string, CghProbeChrom>): number | null {
 }
 export const dlrsNum = (v: number | null | undefined) => (v == null ? 'N/A' : v.toFixed(2));
 /** Agilent guidance on the DLRS */
-export const dlrsWord = (d: number) => (d < 0.2 ? 'excellent' : d <= 0.3 ? 'good' : 'poor');
-export const DLRS_TIP = 'DLRS (derivative log ratio spread): the standard deviation of the log-ratio differences between consecutive probes, divided by √2; the noise of the array. Agilent guidance: below 0.2 excellent, 0.2 to 0.3 good, above 0.3 poor.';
+export const dlrsWord = (d: number) => (d < 0.2 ? 'excellent' : d <= 0.25 ? 'good' : 'poor');
+export const DLRS_TIP = 'DLRS (derivative log ratio spread): the standard deviation of the log-ratio differences between consecutive probes, divided by √2; the noise of the array. below 0.2 excellent, 0.2 to 0.25 good, above 0.25 poor (the 0.25 limit is the laboratory\'s diagnostic standard, not a published Agilent value).';
 
 /** the first probe whose start is ≥ pos (binary search) */
 export function lowerBound(a: Uint32Array, pos: number): number {

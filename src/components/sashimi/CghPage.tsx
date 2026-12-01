@@ -141,7 +141,6 @@ export default function CghPage({ loadersFor, onBack }: { loadersFor: (b: Genome
             <div className="mt-4 flex justify-center gap-2"><AddInline /><CghExamplesMenu /></div>
           </div>
         )}
-        {!s.files.length && <CghMethods probes={false} card />}
         <CghFrame onShow={show} dropping={over} loadersFor={loadersFor} />
         {error && <div className="mx-4 mt-2 text-[12px] text-red-700">{error}</div>}
         {s.files.length > 0 && <CghGenomePanel open={genome} onToggle={() => setGenome(g => !g)} onOpen={show} loadersFor={loadersFor} />}
@@ -183,6 +182,7 @@ export default function CghPage({ loadersFor, onBack }: { loadersFor: (b: Genome
             </div>
           </div>
         )}
+        <CghMethods probes={s.files.some(f => f.samples.some(x => cgh.hasProbes(x.key)))} />
       </div>
       <CghProbeDialog />
       <CghGuide />
