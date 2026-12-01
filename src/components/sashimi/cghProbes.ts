@@ -19,8 +19,6 @@ export interface CghProbes {
   byChrom: Map<string, CghProbeChrom>;
   /** derivative log ratio spread over all chromosomes (null: under 10 probes): SD of consecutive differences / √2 */
   dlrs: number | null;
-  /** the robust one (`dlrsRobustOf`): IQR of the differences between adjacent valued probes / (1.3489795 × √2); null under 10 pairs */
-  dlrsRobust?: number | null;
   /** the design id a header line gives (`AMADID 031746 hg19`), else null */
   design?: string | null;
   /** rows left out for their coordinates (empty, not an integer, negative, start after end, beyond the chromosome's end when the build is known); never repaired */
@@ -73,7 +71,7 @@ function sorted(acc: Acc, sample: string, build: GenomeBuild | null, n: number, 
     const order = a.s.map((_, i) => i).sort((x, y) => a.s[x] - a.s[y]);
     byChrom.set(chrom, { start: Uint32Array.from(order, i => a.s[i]), end: Uint32Array.from(order, i => a.e[i]), lr: Float32Array.from(order, i => a.v[i]), name: order.map(i => a.p[i]) });
   }
-  return { sample, build, n, byChrom, dlrs: dlrsOf(byChrom), dlrsRobust: dlrsRobustOf(byChrom).value };
+  return { sample, build, n, byChrom, dlrs: dlrsOf(byChrom) };
 }
 
 /**
@@ -218,36 +216,10 @@ export function dlrsOf(byChrom: Map<string, CghProbeChrom>): number | null {
   }
   return n < 10 ? null : Math.sqrt(Math.max(0, (sq - sum * sum / n) / (n - 1))) / Math.SQRT2;
 }
-/**
- * The quantile of sorted values by linear interpolation between the two nearest order statistics, at h = (n − 1)·p
- * (Hyndman & Fan type 7: the default of R's `quantile` and NumPy's `percentile`).
- */
-export function quantileSorted(v: ArrayLike<number>, p: number): number {
-  const h = (v.length - 1) * p, lo = Math.floor(h), hi = Math.min(v.length - 1, lo + 1);
-  return v[lo] + (v[hi] - v[lo]) * (h - lo);
-}
-/**
- * A robust DLRS, shown beside the SD one for comparison with the laboratory's QC reports: d = LR(i+1) − LR(i) only
- * between two probes with a value that are neighbours in the chromosome's order (by position, as the file is read) with
- * no probe without a value between them (the SD one bridges those) and never across chromosomes; then
- * IQR(d) / (1.3489795 × √2) (1.3489795: the IQR of a standard normal; √2: the difference of two independent noises).
- * `value` null under 10 pairs. The segmentation's noise (cghSegment.ts `noiseOf`) is another estimate, untouched.
- */
-export function dlrsRobustOf(byChrom: Map<string, CghProbeChrom>): { value: number | null; pairs: number } {
-  const d: number[] = [];
-  for (const { lr } of byChrom.values()) for (let i = 1; i < lr.length; i++) { const a = lr[i - 1], b = lr[i]; if (!Number.isNaN(a) && !Number.isNaN(b)) d.push(b - a); }
-  if (d.length < 10) return { value: null, pairs: d.length };
-  const s = Float64Array.from(d).sort();
-  return { value: (quantileSorted(s, 0.75) - quantileSorted(s, 0.25)) / (1.3489795 * Math.SQRT2), pairs: d.length };
-}
-/** the two DLRS named distinctly, as shown wherever the DLRS is (the quality word is the SD one's) */
-export const DLRS_SD = 'DLRS (SD)', DLRS_ROBUST = 'DLRS (robust, IQR)';
 export const dlrsNum = (v: number | null | undefined) => (v == null ? 'N/A' : v.toFixed(2));
-/** the tooltip of a patient's two values (four decimals, for the comparison with a QC report) */
-export const dlrsTipOf = (p: Pick<CghProbes, 'dlrs' | 'dlrsRobust'>) => `${DLRS_TIP}\nThis patient: ${DLRS_SD} ${p.dlrs?.toFixed(4) ?? 'N/A'} · ${DLRS_ROBUST} ${p.dlrsRobust?.toFixed(4) ?? 'N/A'}`;
 /** Agilent guidance on the DLRS */
 export const dlrsWord = (d: number) => (d < 0.2 ? 'excellent' : d <= 0.3 ? 'good' : 'poor');
-export const DLRS_TIP = 'DLRS (derivative log ratio spread), the noise of the array, computed here two ways from the log2 ratios.\nDLRS (SD): the standard deviation of the differences between consecutive probes (by position, within a chromosome, probes without a value skipped), divided by √2. The quality word uses this one (Agilent guidance: below 0.2 excellent, 0.2 to 0.3 good, above 0.3 poor).\nDLRS (robust, IQR): the interquartile range of the differences between neighbouring probes that both have a value (none across a missing probe or a chromosome), divided by 1.3489795 × √2; quartiles by linear interpolation (type 7). N/A under 10 pairs.\nAgilent\'s guide describes its metric as the standard deviation of the probe-to-probe difference of the log ratios; its log base and probe filtering are not stated there: compare both values with your QC reports.';
+export const DLRS_TIP = 'DLRS (derivative log ratio spread): the standard deviation of the log-ratio differences between consecutive probes, divided by √2; the noise of the array. Agilent guidance: below 0.2 excellent, 0.2 to 0.3 good, above 0.3 poor.';
 
 /** the first probe whose start is ≥ pos (binary search) */
 export function lowerBound(a: Uint32Array, pos: number): number {

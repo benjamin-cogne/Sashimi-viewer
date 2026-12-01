@@ -8,7 +8,7 @@ import { labHits, parseLabBenign, LAB_COVER, type LabHit } from './cghLabBenign'
 import { topoLabel, topoWords, rearrangementHints } from './cghTopo';
 import { seriesOf, duplicateNames, SERIES_OVERLAP, type SeriesInfo } from './cghSeries';
 import { mosaicOf, MOSAIC_TAG_BELOW, estCopies, estTip, estWhyNot, NO_ESTIMATE } from './cghMosaic';
-import { dlrsWord, dlrsTipOf, dlrsNum, DLRS_SD, DLRS_ROBUST } from './cghProbes';
+import { DLRS_TIP, dlrsWord, dlrsNum } from './cghProbes';
 import { signalWord } from './cghMapping';
 import { arrayInfo, designOfMeta, CHIP_STYLE, type ArrayInfo } from './cghArray';
 import { CghMapDialog } from './CghMapDialog';
@@ -188,7 +188,7 @@ function ProbeQuestion({ p, init, initKb, loaded }: { p: NonNullable<CghState['p
             })}</tbody>
           </table>}
           {samples.filter(({ x }) => cgh.hasProbes(x.key)).map(({ x, f }) => { const pr = cgh.probes(x.key), d = pr?.dlrs, bad = pr?.badCoords ?? 0, ai = arrayOfSample(x, f);
-            return <div key={x.key + 'dlrs'} className="text-[11px] text-slate-600" data-cgh-dlrs>{x.name}: probes' log ratios{pr ? <span title={dlrsTipOf(pr)}> · {DLRS_SD} <b>{dlrsNum(d)}</b>{d != null ? ` (${dlrsWord(d)})` : ''} · {DLRS_ROBUST} <b data-cgh-dlrs-robust>{dlrsNum(pr.dlrsRobust)}</b></span> : cgh.probesReading(x.key) ? ' · reading…' : ' (not readable)'}{pr?.signal && <span className="text-amber-700" data-cgh-signal> · values given as {signalWord(pr.signal)}, converted to log2</span>}{bad > 0 && <span className="text-amber-700 font-semibold" data-cgh-bad-coords title="Rows whose start or end is empty, not a whole number, negative, after its end, or beyond the chromosome's end for the file's build: left out, never repaired"> · {bad.toLocaleString('en-US')} row{bad > 1 ? 's' : ''} ignored: invalid coordinates</span>}{ai && <span title={ai.how} data-cgh-array-line> · {ai.text}</span>}</div>; })}
+            return <div key={x.key + 'dlrs'} className="text-[11px] text-slate-600" data-cgh-dlrs>{x.name}: probes' log ratios{pr ? <span title={DLRS_TIP}> · DLRS <b>{dlrsNum(d)}</b>{d != null ? ` (${dlrsWord(d)})` : ''}</span> : cgh.probesReading(x.key) ? ' · reading…' : ' (not readable)'}{pr?.signal && <span className="text-amber-700" data-cgh-signal> · values given as {signalWord(pr.signal)}, converted to log2</span>}{bad > 0 && <span className="text-amber-700 font-semibold" data-cgh-bad-coords title="Rows whose start or end is empty, not a whole number, negative, after its end, or beyond the chromosome's end for the file's build: left out, never repaired"> · {bad.toLocaleString('en-US')} row{bad > 1 ? 's' : ''} ignored: invalid coordinates</span>}{ai && <span title={ai.how} data-cgh-array-line> · {ai.text}</span>}</div>; })}
           {samples.filter(({ x }) => !cgh.hasProbes(x.key)).map(({ x, f }) => { const ai = arrayOfSample(x, f);
             return ai && <div key={x.key + 'array'} className="text-[11px] text-slate-500" title={ai.how} data-cgh-array-line>{x.name}: {ai.text}</div>; })}
           {probeOnly.length > 0 && <div className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-[11.5px] text-amber-900 flex flex-wrap items-center gap-x-2 gap-y-1" data-cgh-probeonly-question>

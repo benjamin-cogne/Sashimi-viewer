@@ -19,7 +19,7 @@ import ContactLink from '../ContactLink';
 import { useCnvRegionTracks } from './PanelAppCnvTrack';
 import { CghGuide, CghGuideButton } from './CghGuide';
 import { CghProbePanel, callMargin } from './CghProbePanel';
-import { dlrsWord, dlrsTipOf, dlrsNum, DLRS_SD, DLRS_ROBUST } from './cghProbes';
+import { DLRS_TIP, dlrsWord, dlrsNum } from './cghProbes';
 import { estCopies, estTip, estWhyNot, parOf } from './cghMosaic';
 import { subSegments } from './cghSegment';
 import { CghGenomePanel } from './CghGenome';
@@ -152,7 +152,7 @@ export default function CghPage({ loadersFor, onBack }: { loadersFor: (b: Genome
               {mm && <span className="font-semibold text-violet-800" title={MISMATCH_TIP} data-cgh-mismatch>{mm === 'top' ? 'copies x1? (male; female reference?)' : 'female reference? (no copy estimate)'}</span>}
               {est && <span className="font-semibold text-slate-700" title={estTip(est, c.logRatio!)} data-cgh-est>copies {est.text}</span>}
               {!est && !mm && estWhyNot(c, s.sex[c.sampleKey], drawn?.build) && <span className="font-semibold text-slate-500" title={`No copy number estimated from the log ratio: ${estWhyNot(c, s.sex[c.sampleKey], drawn?.build)}`} data-cgh-est-na>copies N/A</span>}
-              {probes && (probes.dlrs != null || probes.dlrsRobust != null) && <span className="text-slate-500" title={dlrsTipOf(probes)} data-cgh-dlrs>· {DLRS_SD} <b className="text-slate-800">{dlrsNum(probes.dlrs)}</b>{probes.dlrs != null ? ` (${dlrsWord(probes.dlrs)})` : ''} · {DLRS_ROBUST} <b className="text-slate-800">{dlrsNum(probes.dlrsRobust)}</b></span>}
+              {probes?.dlrs != null && <span className="text-slate-500" title={DLRS_TIP} data-cgh-dlrs>· DLRS <b className="text-slate-800">{dlrsNum(probes.dlrs)}</b>{probes.dlrs != null ? ` (${dlrsWord(probes.dlrs)})` : ''}</span>}
             </div>
             {/* a probe call made of several segments: listed (bounds, probes, mean), for the detail only */}
             {subs.length > 1 && <div className="px-5 pt-1 text-[11px] text-slate-600" data-cgh-subsegs title="The segments the segmentation cut inside this probe call, before adjacent segments of one direction were merged into it: a different amplitude inside the call shows here. For information only: not calls, not exported, no change to the call, its mean or its ISCN.">

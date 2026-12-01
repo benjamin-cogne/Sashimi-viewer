@@ -1,8 +1,8 @@
 // Unit checks of the consolidation corrections (invented data only): missing values and invalid coordinates in the
-// probe parsers, the segmentation's status, the account of a patient's ISCN; the signal type of generic imports, the two
-// DLRS, estimates suspended on gonosomes and incompatible ratios, the chrY option; the signal type suggested from the values.
+// probe parsers, the segmentation's status, the account of a patient's ISCN; the signal type of generic imports, the
+// estimates suspended on gonosomes and incompatible ratios, the chrY option; the signal type suggested from the values.
 // Run: npx esbuild scripts/cgh-consol-check.ts --bundle --platform=node --outfile=/tmp/cgh-consol-check.cjs && node /tmp/cgh-consol-check.cjs
-import { parseProbes, dlrsOf, dlrsRobustOf, dlrsNum, quantileSorted, type CghProbeChrom, type ProbeSpec } from '../src/components/sashimi/cghProbes';
+import { parseProbes, type CghProbeChrom, type ProbeSpec } from '../src/components/sashimi/cghProbes';
 import { signalOfHeader, guessSignal, NeedsMapping } from '../src/components/sashimi/cghMapping';
 import { estCopies, estWhyNot, mosaicOf, NO_ESTIMATE } from '../src/components/sashimi/cghMosaic';
 import { detect, SEG_DEFAULTS, coverageText, subSegments } from '../src/components/sashimi/cghSegment';
@@ -99,22 +99,6 @@ const row = (n: string, c: string, s: string, e: string, v?: string) => [n, c, s
   // a table read by its names with a bare LogRatio column is asked (CytoGenomics' own Mean Log Ratio is not)
   const ask = (h: string) => { try { parseCghFile(`Chromosome\tStart\tStop\t${h}\nchr1\t1000\t2000\t-0.9\n`, 'c.txt'); return 'read'; } catch (e) { return e instanceof NeedsMapping ? 'asked' : 'error'; } };
   eq('B1 auto-read table: LogRatio asked, Mean Log Ratio and Log2 Ratio read as log2', [ask('LogRatio'), ask('Log Ratio'), ask('Mean Log Ratio'), ask('Log2 Ratio')], ['asked', 'asked', 'read', 'read']);
-}
-// B2. the two DLRS: the SD one unchanged (bridges missing probes), the robust one from neighbouring valued probes only
-{
-  const ch = (lr: number[]): CghProbeChrom => ({ start: Uint32Array.from(lr, (_, i) => i * 1000 + 1), end: Uint32Array.from(lr, (_, i) => i * 1000 + 60), lr: Float32Array.from(lr), name: [] });
-  eq('B2 quantiles by linear interpolation (type 7)', [quantileSorted([1, 2, 3, 4], 0.25), quantileSorted([1, 2, 3, 4], 0.75), quantileSorted([1, 2, 3, 4, 5], 0.5), quantileSorted([7], 0.75)], [1.75, 3.25, 3, 7]);
-  // differences 1..12 on chr1 (values 0, 1, 3, 6, …), a NaN then a jump of 100 (not a pair), chr2 apart
-  const tri = Array.from({ length: 13 }, (_, i) => (i * (i + 1)) / 2);
-  const m = new Map([['chr1', ch([...tri, NaN, 178])], ['chr2', ch([5, 5.5])]]);
-  const r = dlrsRobustOf(m);
-  // d = 1..12 and 0.5: sorted 0.5, 1, …, 12 (13 values): Q25 at h = 3 → 3, Q75 at h = 9 → 9; IQR 6
-  eq('B2 robust: pairs within a chromosome, none across a missing probe; IQR / (1.3489795 × √2)', [r.pairs, +r.value!.toFixed(6)], [13, +(6 / (1.3489795 * Math.SQRT2)).toFixed(6)]);
-  eq('B2 the SD one bridges the missing probe (as before): another value', dlrsOf(m)! > 10, true);
-  eq('B2 too few pairs: N/A', [dlrsRobustOf(new Map([['chr1', ch([0, 1, NaN, 2, 3])]])).value, dlrsNum(null)], [null, 'N/A']);
-  // Gaussian noise: both near the SD of the noise
-  const g = new Map([['chr1', ch(Array.from({ length: 20000 }, () => gauss() * 0.15))]]);
-  eq('B2 Gaussian noise 0.15: both near 0.15', [+dlrsOf(g)!.toFixed(2), +dlrsRobustOf(g).value!.toFixed(2)], [0.15, 0.15]);
 }
 // B3 / B4 / B5. estimates suspended (N/A with a reason) on a gonosome without its baseline or a ratio the model cannot give; the call untouched
 {

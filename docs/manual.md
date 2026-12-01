@@ -374,14 +374,8 @@ again at each call clicked; its own buttons (⊖ ⊕ ← →, a slider along the
 wheel to zoom, *whole chromosome*, *call*: back to that view) are not synced with the browser's. Hovering a dot gives the probe's name, position and log ratio; hovering the call's shading away from the
 dots, the call's characteristics (sample, position, size, type, probes, mean log ratio, copies, class, priority; *from
 probes* for a probe call). The **DLRS** (derivative log ratio spread) is given per patient in the import question and
-beside the call, as two values named distinctly: **DLRS (SD)**, the standard deviation of the differences between
-consecutive probes divided by √2 (probes without a value skipped; the quality word uses it: Agilent guidance below 0.2
-excellent, 0.2 to 0.3 good, above 0.3 poor), and **DLRS (robust, IQR)**, the interquartile range of the differences
-between neighbouring probes that both have a value (none across a missing probe or a chromosome) divided by
-1.3489795 × √2, quartiles by linear interpolation (type 7); *N/A* under 10 pairs; four decimals in the tooltip. Agilent's
-guide describes its metric as the standard deviation of the probe-to-probe difference of the log ratios; the log base
-and probe filtering of its reported value are not stated there, so both values are shown to be compared with the
-laboratory's QC reports. The probe file is read on first use, off the page in a background worker (61,000 probes: about a tenth of a second; *reading…* in the import question meanwhile).
+beside the call: the DLRS is the standard deviation of the differences between consecutive probes' log2 ratios, divided by √2, as Agilent's guide describes the metric (an SD of probe-to-probe differences); a robust IQR variant was tried and not kept (it read lower than CytoGenomics' value on the arrays compared). Probes without a value are skipped; *N/A* under 10 differences; the quality word follows Agilent guidance (below 0.2 excellent, 0.2 to 0.3 good, above 0.3 poor).
+The probe file is read on first use, off the page in a background worker (61,000 probes: about a tenth of a second; *reading…* in the import question meanwhile).
 
 **Probe calls.** A second opinion beside the file's calls, for each patient with probes: copy-number events detected
 from the probes themselves, by circular binary segmentation (Olshen et al., *Biostatistics* 2004) with a fixed
