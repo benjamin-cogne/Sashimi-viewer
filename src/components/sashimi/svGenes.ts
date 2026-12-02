@@ -46,8 +46,9 @@ export interface GeneAnnotations {
 
 /**
  * gnomAD LOEUF below which a gene is called LoF-intolerant, when a hard threshold is needed. gnomAD v4: < 0.45, the
- * browser's help "for the interpretation of Mendelian disease cases" (the 85th LOEUF percentile); v2.1.1: < 0.35
- * (Karczewski et al. 2020). gnomAD advises reading LOEUF as a continuous value.
+ * browser's help "for the interpretation of Mendelian disease cases" (the 85th LOEUF percentile); v2.1.1: < 0.35,
+ * the threshold recommended by the gnomAD documentation (v2.1.1). The LOEUF metric itself: Karczewski et al. 2020.
+ * gnomAD advises reading LOEUF as a continuous value.
  */
 /**
  * gnomAD's recommended LOEUF threshold: < 0.45 for v4 (gnomAD v4.1.1, March 2026: the 16.7th percentile, where 0.35

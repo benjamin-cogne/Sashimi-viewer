@@ -8,6 +8,7 @@ import type { ReactNode } from 'react';
 import { CGH_FILES_TEXT, CGH_MAX_ANNOTATED, CGH_MIN_PROBES_DEFAULT } from './cghStore';
 import { PANEL_SOURCE, DGV_COVER, type DgvRelation } from './cghAnnotate';
 import { LEVEL_STYLE, SCORE_RULES } from './cghScore';
+import { ACHRO_GUIDELINES } from './achropuce';
 import { GROUP_COVER } from './cghGroups';
 import { OWN_GROUP_HEADER } from './cghMapping';
 import { METHOD_SECTIONS, openMethods, type MethodSection } from './CghInfo';
@@ -44,8 +45,11 @@ function PriorityRules() {
         <div><span className="font-bold" style={{ color: LEVEL_STYLE.low.color }}>LOW</span> anything else, a call without a protein-coding gene included</div>
       </div>)}
     </div>
-    <div>A call takes the highest level among the rules it meets. Evidence weighed as in the ACMG / ClinGen technical standards for CNVs (Riggs et al., Genet Med 2020;22:245-57: sections 2 and 3); a dashed badge with ? is incomplete (a source did not answer, PanelApp still asked).</div>
-    <div>The priority is a proposal for the review, not a class. A call's detail shows the rules of its level; <i>+n more</i> unfolds the rules of the lower levels it also meets.</div>
+    <div>A call takes the highest level among the rules it meets. Evidence weighed as in the ACMG / ClinGen technical standards for CNVs (Riggs et al., Genet Med 2020;22:245-57: sections 1 to 3); a dashed badge with ? is incomplete (a source did not answer, PanelApp still asked).</div>
+    <div data-cgh-size-rule>Size alone never gives HIGH: a call of more than 1 Mb is MODERATE by its size (a minor argument), and a call in which RefSeq's genes were read and none lies is LOW whatever its size; a higher rule it meets (a ClinGen dosage region, an AChro-Puce sheet) still applies, the missing genes then only said. Genes that could not be read are unknown, not none: the size rule applies and the badge is incomplete. AChro-Puce guidelines: {ACHRO_GUIDELINES.cite}.</div>
+    <div>LoF intolerance: LOEUF under the threshold recommended by the gnomAD documentation (v2.1.1: 0.35; v4: 0.45), or pLI ≥ 0.9; the LOEUF metric itself: Karczewski et al., Nature 2020;581:434-43.</div>
+    <div data-cgh-priority-note>The priority (HIGH / MODERATE / LOW) is a prioritisation score for the review, not a clinical interpretation nor a variant classification. A CNV's class does not depend on the patient's sex or referral, only its priority for this patient does (an X-linked recessive gene: HIGH in a male, MODERATE in a female carrier).</div>
+    <div>A call's detail shows the rules of its level; <i>+n more</i> unfolds the rules of the lower levels it also meets.</div>
   </>;
 }
 

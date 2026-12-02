@@ -626,23 +626,34 @@ A sample name loaded twice (trimmed, any case) is one patient: never its own rec
   calls together; it is shown when one of them passes. The whole genome outlines its bars. The export adds a column
   *CNV group (Sashimi viewer)* to each call of a group (VCF: INFO `CGH_GROUP`). A suggestion, never a class.
 - **Priority**, a proposal for the order of review, not a class: **HIGH**, **MODERATE**, **LOW** or *none*, the highest
-  level among the rules the call meets (listed under the table and in `src/components/sashimi/cghScore.ts`). Losses:
+  level among the rules the call meets (listed under the table and in `src/components/sashimi/cghScore.ts`). It is a
+  prioritisation score for the review, not a clinical interpretation nor a variant classification: a CNV's class does
+  not depend on the patient's sex or referral, only its priority for this patient does (an X-linked recessive gene:
+  HIGH in a male, MODERATE in a female carrier). Losses:
   HIGH for exons of a gene with a ClinGen HI score of 3 (the whole gene, its 5′ coding end, or coding exons beyond the
   last one: 2A / 2C-1 / 2D-4; when only its UTR exons (2C-2 / 2D-1) or only its last exon (2D-2 / 2D-3) are lost, from
   the exons of its principal transcript, MODERATE, also for the PanelApp rule below; genes read from the file only stay HIGH), of a PanelApp green gene with a monoallelic mode that is
   haploinsufficient (ClinGen HI 2 or 3) or LoF-intolerant (else MODERATE: its disease may not come from a loss), both copies
   (x0) of a green biallelic gene, a green X-linked recessive gene lost in a male (or x0), an AChro-Puce recurrent
-  deletion of class 5 or 4, or 35 protein-coding genes or more and / or more than 1 Mb; MODERATE for an HI score of 2, a LoF-intolerant gene
-  (LOEUF < 0.35 in v2.1.1, < 0.45 in v4, or pLI ≥ 0.9; losses only), one copy of a green biallelic gene (look for a
+  deletion of class 5 or 4, or 35 protein-coding genes or more; MODERATE for an HI score of 2, a LoF-intolerant gene
+  (LOEUF under the threshold recommended by the gnomAD documentation: < 0.35 in v2.1.1, < 0.45 in v4; or pLI ≥ 0.9; losses only; the LOEUF metric itself: Karczewski et al., Nature 2020), one copy of a green biallelic gene (look for a
   second variant), one copy of a green X-linked recessive gene in a female or when the sex is not given, a green gene without a mode
-  or an amber monoallelic one, a PIEV region, or 25 to 34 genes; LOW for other exons lost, genes cut without an exon,
+  or an amber monoallelic one, a PIEV region, 25 to 34 genes, or more than 1 Mb (the size alone, below); LOW for other exons lost, genes cut without an exon,
   or an AChro-Puce region of class 3, 2 or 1 (said, never lowering a higher level).
-  Gains: HIGH for a whole gene with a TS score of 3, an AChro-Puce duplication of class 5 or 4, or 50 genes or more
-  and / or more than 1 Mb;
-  MODERATE for a TS score of 2, a breakpoint inside an HI 3 or green monoallelic gene, a PIEV region, or 35 to 49 genes;
-  LOW otherwise (an AChro-Puce region of class 3, 2 or 1 included). A call meeting no HIGH or MODERATE rule is LOW,
-  one without a protein-coding gene included. The evidence is weighed as in the ACMG / ClinGen technical standards for CNVs (Riggs et al., Genet
-  Med 2020;22:245-57, sections 2 and 3). A dashed badge with *?* is incomplete: a source did not answer, or PanelApp
+  Gains: HIGH for a whole gene with a TS score of 3, an AChro-Puce duplication of class 5 or 4, or 50 genes or more;
+  MODERATE for a TS score of 2, a breakpoint inside an HI 3 or green monoallelic gene, a PIEV region, 35 to 49 genes,
+  or more than 1 Mb;
+  LOW otherwise (an AChro-Puce region of class 3, 2 or 1 included). A call meeting no HIGH or MODERATE rule is LOW.
+  **Size alone** (losses and gains): a call of more than 1 Mb is MODERATE by its size, never HIGH (*more than 1 Mb: a
+  minor argument*; AChro-Puce guidelines: size is a minor evidence; one major and two minor, or two major, are needed
+  for class 4). **No protein-coding gene**: when RefSeq's genes were read and none lies in the call, the call is LOW
+  whatever its size (*no protein-coding gene*: ACMG/ClinGen 1B; AChro-Puce: gene content, an argument towards class 2),
+  and the size rule does not raise it; a higher rule it meets (a ClinGen dosage region, an AChro-Puce sheet) still
+  applies, the no-gene reason then listed without lowering the level. When the genes could not be read (the source
+  failed, or the file's gene names only), they are unknown, not none: the size rule gives MODERATE and the badge is
+  incomplete. AChro-Puce guidelines: Pebrel-Richard C, Kuentz P, Tabet AC, et al. French Guidelines of the AchroPuce Network for the Interpretation and Reporting of Constitutional Copy Number Variants. Clin Genet 2025. doi:10.1111/cge.70027 (its Table 1: classification evidences; Table 2: coordinates of recurrent
+  CNVs, GRCh37 and GRCh38). The evidence is weighed as in the ACMG / ClinGen technical standards for CNVs (Riggs et al., Genet
+  Med 2020;22:245-57, sections 1 to 3). A dashed badge with *?* is incomplete: a source did not answer, or PanelApp
   is still being asked.
 **Retry.** A source that did not answer (RefSeq genes, PanelApp per gene, ClinGen dosage / regions and gnomAD, DGV Gold, cytogenetic bands; an unexpected error included) shows **↻ retry (n)** in its column's header (Genes, PanelApp, Dosage, Type for DGV Gold, Band), n the listed calls (PanelApp: genes) of the patient to ask again: in *All patients* it opens one button per patient. Only those sources are asked again for those calls (PanelApp 25 genes a request); genes read again bring their dosage, exons, AChro-Puce and PanelApp along. The call's detail lists each *Not available* source with its own *retry*; the *?* goes once every source has answered.
 
