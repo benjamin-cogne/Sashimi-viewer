@@ -516,11 +516,11 @@ export function CghFrame({ onShow, dropping, loadersFor }: { onShow: (c: CghCnv,
         <Info label="Probes only" section="probe-calls"><div>{PROBE_ONLY_WARNING}</div><div>A probe file added without its table: its calls are the page's probe calls, with the current settings and sex. Exported as a new .probe-calls.txt.</div></Info></div>}
       <ProbeCallsBar listed={listed} shown={s.shown} onShow={onShow} />
       {(() => { const one = s.sample ? s.files.flatMap(fl => fl.samples.map(x => ({ x, fl }))).find(y => y.x.key === s.sample) : null; return one ? <PatientIscn x={one.x} build={one.fl.build ?? 'GRCh37'} /> : null; })()}
-      <div ref={tableBox} style={{ maxHeight: 'max(250px, 40vh)' }} className="mx-5 mb-1.5 border border-slate-200 rounded-lg overflow-auto outline-none focus:ring-2 focus:ring-accent-100" tabIndex={0} aria-label="Array-CGH calls (↑ ↓ to go from one to the next)"
+      <div ref={tableBox} style={{ maxHeight: 'max(250px, 40vh)' }} className="mx-5 mb-1.5 border border-[#9db6d6] rounded-lg overflow-auto outline-none focus:ring-2 focus:ring-accent-100 bg-[#eef4fb]" tabIndex={0} aria-label="Array-CGH calls (↑ ↓ to go from one to the next)"
         onKeyDown={e => { if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && !/^(SELECT|INPUT|TEXTAREA)$/.test((e.target as HTMLElement).tagName)) { e.preventDefault(); e.stopPropagation(); show(Math.max(0, Math.min(rows.length - 1, at < 0 ? 0 : at + (e.key === 'ArrowDown' ? 1 : -1)))); } }}>
         <table className={`text-[11.5px] border-collapse ${cols.fixed ? '[&_td]:overflow-hidden [&_td]:text-ellipsis' : 'w-full'}`} style={cols.tableStyle([...(!s.sample && samples.length > 1 ? ['sample'] : []), 'band', 'pos', 'size', 'type', ...(hasProbeCol ? ['probes'] : []), ...(hasLrCol ? ['logr'] : []), ...(samples.length > 1 ? ['series'] : []), 'genes', 'panelapp', 'dosage', 'priority', 'class', 'links'])} data-cgh-table>
-          <thead data-cgh-thead className="sticky top-0 z-10 bg-slate-50 text-slate-500 text-left whitespace-nowrap">
-            <tr className="border-b border-slate-200">
+          <thead data-cgh-thead className="sticky top-0 z-10 bg-[#24456f] text-[#f1f5f9] text-left whitespace-nowrap">
+            <tr className="border-b border-[#13253b]">
               {!s.sample && samples.length > 1 && <th {...cols.th('sample')} className="relative px-1.5 py-0.5 font-medium">Sample{cols.grip('sample')}</th>}
               <th {...cols.th('band')} className="relative px-1.5 py-0.5 font-medium">Band{rc('bands')}{cols.grip('band')}</th><th {...cols.th('pos')} className="relative px-1.5 py-0.5 font-medium">Position ({filesBuilds.join(' / ') || 'GRCh37'}){cols.grip('pos')}</th>
               <th {...cols.th('size')} className="relative px-1.5 py-0.5 font-medium text-right">Size{cols.grip('size')}</th><th {...cols.th('type')} className="relative px-1.5 py-0.5 font-medium">Type{rc('dgv')}{cols.grip('type')}</th>
@@ -531,21 +531,21 @@ export function CghFrame({ onShow, dropping, loadersFor }: { onShow: (c: CghCnv,
               <th {...cols.th('panelapp')} className="relative px-1.5 py-0.5 font-medium" title={`${PANEL_SOURCE.label}, every panel: the genes by their best rating, green first (with their mode of inheritance), then amber, then red`}>PanelApp{rc('panelapp')}{cols.grip('panelapp')}</th>
               <th {...cols.th('dosage')} className="relative px-1.5 py-0.5 font-medium" title="ClinGen dosage scores (haploinsufficiency for a loss, triplosensitivity for a gain; 3 sufficient, 2 some evidence) and the lowest gnomAD LOEUF">Dosage{rc('dosage')}{cols.grip('dosage')}</th>
               <th {...cols.th('priority')} className="relative px-1.5 py-0.5 font-medium" title="A priority for the review from the genes' scores (the rules are listed under the table); not a classification">Priority{cols.grip('priority')}</th>
-              <th {...cols.th('class')} className="px-1.5 py-0.5 font-medium sticky right-[72px] z-[1] bg-slate-50 shadow-[-6px_0_6px_-6px_rgba(15,23,42,0.18)]">Classification</th><th {...cols.th('links')} className="px-1.5 py-0.5 font-medium sticky right-0 z-[1] bg-slate-50 w-[72px] min-w-[72px]">Links</th>
+              <th {...cols.th('class')} className="px-1.5 py-0.5 font-medium sticky right-[72px] z-[1] bg-[#24456f] shadow-[-6px_0_6px_-6px_rgba(15,23,42,0.18)]">Classification</th><th {...cols.th('links')} className="px-1.5 py-0.5 font-medium sticky right-0 z-[1] bg-[#24456f] w-[72px] min-w-[72px]">Links</th>
             </tr>
           </thead>
           <tbody>
             {items.map(it => {
               if ('regroup' in it) {
                 const g = it.regroup;
-                return <tr key={`regroup-${g.id}`} data-cgh-regroup={g.id} className="border-b border-slate-100 bg-violet-50"><td colSpan={nCols} className="px-2 py-0.5 text-[11px] text-slate-500" title={`CNV group ${g.label}, split into its ${g.members.length} calls below (${g.suggestion.split(' — ')[0]})`}>
+                return <tr key={`regroup-${g.id}`} data-cgh-regroup={g.id} className="border-b border-[#d3e0f0] bg-violet-50"><td colSpan={nCols} className="px-2 py-0.5 text-[11px] text-slate-500" title={`CNV group ${g.label}, split into its ${g.members.length} calls below (${g.suggestion.split(' — ')[0]})`}>
                   CNV group {g.label} split · <button className="text-violet-700 font-semibold hover:underline" onClick={() => cgh.setUngrouped(g.id, false)} title="Show these calls as one CNV group again">group</button>
                 </td></tr>;
               }
               if ('group' in it) return groupRows(it.group, it.f);
               if ('more' in it) {
                 const m = it.more;
-                return <tr key={`more-${m.key}-${m.n}`} data-cgh-more className="border-b border-slate-100 bg-slate-50/60"><td colSpan={14} className="px-2 py-0.5 text-[11px]">
+                return <tr key={`more-${m.key}-${m.n}`} data-cgh-more className="border-b border-[#d3e0f0] bg-[#e3ecf7]"><td colSpan={14} className="px-2 py-0.5 text-[11px]">
                   {m.n < 0 ? <button className="text-accent-700 hover:underline" onClick={() => cgh.setRevealed(m.key, false)}>− hide</button>
                     : m.open ? <span className="text-slate-500" title={`Under the minimums: ${minWords}. Annotated on demand.`}>{m.n} call{m.n > 1 ? 's' : ''} of {m.name} under minimums</span>
                     : <button className="text-accent-700 hover:underline" title={`Under the minimums (${minWords}): list them, and annotate up to ${CGH_MAX_ANNOTATED} (the largest first)`}
@@ -560,7 +560,7 @@ export function CghFrame({ onShow, dropping, loadersFor }: { onShow: (c: CghCnv,
               const v = views.get(c.id)!;
               return [
                 <tr key={c.id} data-cgh-row data-cgh-call={c.id} data-cgh-below={low || undefined} data-shown={on || undefined} onClick={() => show(i, true)} title={`${iscnTip(iscnOfCall(s, c, fl.build ?? 'GRCh37'))}${c.suppressed ? '\nSuppressed in CytoGenomics' : ''}\nClick: draw it in the browser below`}
-                  className={`border-b border-slate-100 cursor-pointer ${on ? 'bg-accent-50 [&>td]:border-t-2 [&>td]:border-t-accent-600 [&>td:first-child]:border-l-2 [&>td:first-child]:border-l-accent-600 [&>td:last-child]:border-r-2 [&>td:last-child]:border-r-accent-600' : 'bg-white hover:bg-slate-50'} ${c.suppressed ? 'opacity-60' : ''} ${low ? 'text-slate-500' : ''} ${grp ? `${GRP_SIDE} ${grp.last ? GRP_BOTTOM : ''}` : ''}`} data-cgh-member={grp?.g.id}>
+                  className={`border-b border-[#d3e0f0] cursor-pointer ${on ? 'bg-accent-50 [&>td]:border-t-2 [&>td]:border-t-accent-600 [&>td:first-child]:border-l-2 [&>td:first-child]:border-l-accent-600 [&>td:last-child]:border-r-2 [&>td:last-child]:border-r-accent-600' : 'bg-[#eef4fb] hover:bg-[#d9e6f5]'} ${c.suppressed ? 'opacity-60' : ''} ${low ? 'text-slate-500' : ''} ${grp ? `${GRP_SIDE} ${grp.last ? GRP_BOTTOM : ''}` : ''}`} data-cgh-member={grp?.g.id}>
                   {!s.sample && samples.length > 1 && <td className="px-1.5 py-0.5 text-slate-600 whitespace-nowrap">{c.sample}{s.sex[c.sampleKey] ? ` ${SEX_MARK[s.sex[c.sampleKey]]}` : ''}</td>}
                   <td className="px-1.5 py-0.5 font-semibold whitespace-nowrap" title={!c.cytoband && v.ann?.band ? 'Band read from the cytogenetic bands (the file gives none)' : undefined}>{grp && <span className={`mr-1 font-normal ${grp.g.nested.has(c.id) ? 'text-violet-400' : 'text-violet-600'}`} title={grp.g.nested.has(c.id) ? `Nested in a larger call of the group: not counted in its ${U.many} nor weighted in its log ratio` : 'A call of the CNV group above'}>{grp.g.nested.has(c.id) ? '└╴' : '│'}</span>}{c.chrom.replace(/^chr/, '')}{bandOfCall(c, v.ann).replace(/\s+/g, '')}{grp?.g.manual.has(c.id) && <span data-cgh-manual className="ml-1 px-1 rounded border border-violet-300 bg-violet-50 text-violet-700 text-[9.5px] font-semibold align-middle" title="Added to the group by hand (this session); “remove from group” in its detail takes it out">manual</span>}<TopoTag c={c} v={v} hints={hints.get(c.id)} /></td>
                   <td className="px-1.5 py-0.5 font-mono text-[10.5px] text-slate-700 whitespace-nowrap">{c.chrom}:{fmt(c.start)}-{fmt(c.end)}</td>
