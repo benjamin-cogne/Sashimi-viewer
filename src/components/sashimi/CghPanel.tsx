@@ -27,7 +27,7 @@ import { Info, Warn } from './CghInfo';
 import { DgvIcon, DGV_REL } from './CghMethods';
 import { coverageText } from './cghSegment';
 import { cghScanExtras } from './cghScanExtras';
-import { binsText, exportProbeCalls, isProbeOnly, isScan, optsText, unitWords, PROBE_WORDS, PROBE_ONLY_WARNING, SCAN_WARNING, type UnitWords } from './cghProbeOnly';
+import { binsText, exportProbeCalls, iscnTechOfKey, isProbeOnly, isScan, optsText, unitWords, PROBE_WORDS, PROBE_ONLY_WARNING, SCAN_WARNING, type UnitWords } from './cghProbeOnly';
 import { CallIscnText, CopyButton, PatientIscn, iscnOfCall, iscnOfGroup, iscnTip } from './CghIscnView';
 import { MISMATCH_TIP, type CnvGroup } from './cghGroups';
 import { bandSpan, callIscn, iscnBandOf } from './cghIscn';
@@ -369,13 +369,13 @@ export function CghFrame({ onShow, dropping, loadersFor }: { onShow: (c: CghCnv,
       const bands = await bandsOf(fl), band = (c: CghCnv) => s.ann[c.id]?.band ?? bands.get(c.id);
       // the settings its calls were detected with (a scan's own bins and log2 over the page's)
       text = exportProbeCalls(fl, fl.samples[0] ? probeOptsOf(fl.samples[0].key) : s.probeOpts, new Date(), { band: c => band(c) || bandOfCall(c, s.ann[c.id]), copies: c => (refMismatch(s, c) ? (refMismatch(s, c) === 'top' ? 'x1 = normal male (female reference?)' : '') : estCopies(c, s.sex[c.sampleKey], fl.build)?.text ?? (w => (w ? `N/A (${w})` : ''))(estWhyNot(c, s.sex[c.sampleKey], fl.build))),
-        iscn: c => callIscn(c, fl.build ?? 'GRCh37', iscnBandOf(c, band(c)), s.sex[c.sampleKey], s.ann[c.id]?.topo?.span === 'chr').text ?? '', cls: c => s.classes[c.id] ?? '', note: c => noteOf(s, c), group: groupText },
+        iscn: c => callIscn(c, fl.build ?? 'GRCh37', iscnBandOf(c, band(c)), s.sex[c.sampleKey], s.ann[c.id]?.topo?.span === 'chr', iscnTechOfKey(s.files, c.sampleKey)).text ?? '', cls: c => s.classes[c.id] ?? '', note: c => noteOf(s, c), group: groupText },
         fl.samples.map(x => { const r = cgh.probeCallsOf(x.key), bad = segProblem(x.key); return bad ? `${bad}${r ? `; ${coverageText(r)}` : ''} (an empty table is not a normal result)` : r ? `completed; ${coverageText(r)}${r.events.length ? '' : `; ${NO_CNV}`}` : ''; }).join(' | '));
     } else if (fl.wcx) {
       const bands = await bandsOf(fl), band = (c: CghCnv) => s.ann[c.id]?.band ?? bands.get(c.id), k0 = fl.samples[0]?.key ?? '';
       text = exportWcx(fl, new Date(), { stats: cgh.hasProbes(k0) && cgh.probes(k0) ? cgh.binStats(k0) : null, sex: s.sex[k0] ?? null }, { band: c => band(c) || bandOfCall(c, s.ann[c.id]),
         copies: c => (refMismatch(s, c) ? '' : estCopies(c, s.sex[c.sampleKey], fl.build)?.text ?? (w => (w ? `N/A (${w})` : ''))(estWhyNot(c, s.sex[c.sampleKey], fl.build))),
-        iscn: c => callIscn(c, fl.build ?? 'GRCh37', iscnBandOf(c, band(c)), s.sex[c.sampleKey], s.ann[c.id]?.topo?.span === 'chr').text ?? '', cls: c => classOf(s, c), note: c => noteOf(s, c), group: groupText });
+        iscn: c => callIscn(c, fl.build ?? 'GRCh37', iscnBandOf(c, band(c)), s.sex[c.sampleKey], s.ann[c.id]?.topo?.span === 'chr', iscnTechOfKey(s.files, c.sampleKey)).text ?? '', cls: c => classOf(s, c), note: c => noteOf(s, c), group: groupText });
     } else text = exportCghFile(fl, c => s.classes[c.id] ?? c.classification, c => noteOf(s, c), iscn, groupText);
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([text], { type: 'text/plain;charset=utf-8' }));

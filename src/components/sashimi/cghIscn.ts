@@ -49,33 +49,35 @@ export function iscnCopies(c: CghCnv, sex: CghSex | undefined, build?: string): 
   const e = estCopies(c, sex, gb);
   return e ? { copies: `x${e.n}`, mosaic: e.mosaic } : { copies: null, mosaic: null };
 }
-const norm = (t: string) => t.replace(/\b(hg19|GRCh37)\b/gi, 'GRCh37').replace(/\b(hg38|GRCh38)\b/gi, 'GRCh38').replace(/[\s,]/g, '').toLowerCase();
+const norm = (t: string) => t.replace(/^\s*(arr|seq)\b/i, '').replace(/\b(hg19|GRCh37)\b/gi, 'GRCh37').replace(/\b(hg38|GRCh38)\b/gi, 'GRCh38').replace(/[\s,]/g, '').toLowerCase();
 
 /** a call's ISCN; `whole`: the call spans the whole chromosome (written `(21)x3`) */
-export function callIscn(c: CghCnv, build: string, band: string, sex: CghSex | undefined, whole = false): CallIscn {
+/** the ISCN prefix: `arr` for an array, `seq` for sequencing bins (a read-depth scan, WisecondorX files); the rest is written the same way */
+export type IscnTech = 'arr' | 'seq';
+export function callIscn(c: CghCnv, build: string, band: string, sex: CghSex | undefined, whole = false, tech: IscnTech = 'arr'): CallIscn {
   const { copies, mosaic } = iscnCopies(c, sex, build), b = iscnBands(band);
   const where = whole ? `(${chr(c)})` : b ? `${chr(c)}${b}(${num(c.start)}_${num(c.end)})` : null;
   const part = where && copies ? `${where}${copies}${mosaic != null ? `[${frac(mosaic)}]` : ''}` : null;
-  const text = part ? `arr[${build}] ${part}` : null;
+  const text = part ? `${tech}[${build}] ${part}` : null;
   const why = part ? undefined : [!where && 'no cytoband', !copies && `no copy number (none in the file, ${(w => (w ? `no estimate: ${w}` : 'none estimated from the log ratio'))(estWhyNot(c, sex, build === 'GRCh38' ? 'GRCh38' : 'GRCh37'))})`].filter(Boolean).join(', ');
   return { text, part, file: c.iscn, differs: !!(c.iscn && text && norm(c.iscn) !== norm(text)), ...(why ? { why } : {}) };
 }
 
 /** the normal result of the laboratory's convention, by the patient's sex; null when the sex is not given */
-export function normalIscn(sex: CghSex | undefined | null): string | null {
-  return sex === 'female' ? 'arr (1-22,X)x2' : sex === 'male' ? 'arr (X,Y)x1,(1-22)x2' : null;
+export function normalIscn(sex: CghSex | undefined | null, tech: IscnTech = 'arr'): string | null {
+  return sex === 'female' ? `${tech} (1-22,X)x2` : sex === 'male' ? `${tech} (X,Y)x1,(1-22)x2` : null;
 }
 
 /** a patient's ISCN from its calls' parts, by chromosome then position; null when none */
-export function patientIscn(build: string, calls: { c: CghCnv; part: string | null }[]): string | null {
+export function patientIscn(build: string, calls: { c: CghCnv; part: string | null }[], tech: IscnTech = 'arr'): string | null {
   const ok = calls.filter(x => x.part).sort((a, b) => ORDER.indexOf(chr(a.c)) - ORDER.indexOf(chr(b.c)) || a.c.start - b.c.start || a.c.end - b.c.end);
-  return ok.length ? `arr[${build}] ${ok.map(x => x.part).join(',')}` : null;
+  return ok.length ? `${tech}[${build}] ${ok.map(x => x.part).join(',')}` : null;
 }
 /** the same line with its account: the events chosen, those written, and each one left out with its reason (never dropped silently) */
 export interface PatientIscnReport { text: string | null; selected: number; rendered: number; omitted: { id: string; label: string; reason: string }[] }
-export function patientIscnReport(build: string, calls: { c: CghCnv; part: string | null; why?: string }[]): PatientIscnReport {
+export function patientIscnReport(build: string, calls: { c: CghCnv; part: string | null; why?: string }[], tech: IscnTech = 'arr'): PatientIscnReport {
   const omitted = calls.filter(x => !x.part).map(x => ({ id: x.c.id, label: `${x.c.chrom}:${num(x.c.start)}-${num(x.c.end)} ${x.c.kind}`, reason: x.why || 'no band or copy number' }));
-  return { text: patientIscn(build, calls), selected: calls.length, rendered: calls.length - omitted.length, omitted };
+  return { text: patientIscn(build, calls, tech), selected: calls.length, rendered: calls.length - omitted.length, omitted };
 }
 /** the note joined to an incomplete line (beside it, and in what its copy button copies) */
 export const incompleteIscn = (n: number) => `Incomplete ISCN: ${n} event${n === 1 ? '' : 's'} omitted`;

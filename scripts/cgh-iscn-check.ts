@@ -34,6 +34,11 @@ const pa = [x, m, a, b].map((c, i) => ({ c, part: callIscn(c, 'GRCh37', ['p22.2'
 eq('patient', patientIscn('GRCh37', pa), 'arr[GRCh37] 1p21.2p13.3(25,889,422_28,493,687)x3,11p13p12.1(41,444,865_49,146,935)x1[0.48],22q11.21(18,894,835_21,505,417)x1,Xp22.2(10,000,000_12,000,000)x2');
 eq('patient none', patientIscn('GRCh37', []), null);
 eq('normal female', normalIscn('female'), 'arr (1-22,X)x2');
+eq('seq prefix, call', callIscn(b, 'GRCh38', 'q11.21', undefined, false, 'seq').text, 'seq[GRCh38] 22q11.21(18,894,835_21,505,417)x1');
+eq('seq prefix, whole chr', callIscn(mk({ chrom: 'chr21', start: 9411193, end: 48119895, kind: 'gain', logRatio: 0.58 }), 'GRCh38', 'q11.1q22.3', undefined, true, 'seq').text, 'seq[GRCh38] (21)x3');
+eq('seq prefix, patient', patientIscn('GRCh38', pa, 'seq')!.slice(0, 12), 'seq[GRCh38] ');
+eq('seq prefix, normal', normalIscn('male', 'seq'), 'seq (X,Y)x1,(1-22)x2');
+eq('an arr ISCN of the file read back for a seq patient does not differ', callIscn({ ...b, iscn: 'arr[GRCh38] 22q11.21(18,894,835_21,505,417)x1' }, 'GRCh38', 'q11.21', undefined, false, 'seq').differs, false);
 eq('normal male', normalIscn('male'), 'arr (X,Y)x1,(1-22)x2');
 eq('normal sex not given', normalIscn(undefined), null);
 eq('bands', iscnBands('q11.21 - q11.23'), 'q11.21q11.23');

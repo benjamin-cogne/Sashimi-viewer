@@ -26,6 +26,8 @@ export const unitWords = (files: (CghFile | undefined)[]): UnitWords => {
   const fs = files.filter((f): f is CghFile => !!f), n = fs.filter(f => isScan(f) || !!f.wcx).length;
   return !n ? PROBE_WORDS : n === fs.length ? BIN_WORDS : MIXED_WORDS;
 };
+/** the ISCN prefix of one patient: `seq` for sequencing bins (a read-depth scan, WisecondorX files), `arr` for an array */
+export const iscnTechOfKey = (files: CghFile[], key: string | null | undefined): 'arr' | 'seq' => (files.some(f => (isScan(f) || !!f.wcx) && f.samples.some(x => x.key === key)) ? 'seq' : 'arr');
 /** the words of one patient (its key in the store) */
 export const unitOfKey = (files: CghFile[], key: string | null | undefined): UnitWords => unitWords([files.find(f => f.samples.some(x => x.key === key))]);
 

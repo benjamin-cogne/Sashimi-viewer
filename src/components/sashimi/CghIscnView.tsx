@@ -4,7 +4,7 @@ import { cgh, useCgh, classOf, activeGroups, refMismatch, type CghState } from '
 import { groupIscn, type CnvGroup } from './cghGroups';
 import type { CghCnv, CghSample } from './cghIntervals';
 import { callIscn, patientIscnReport, incompleteIscn, normalIscn, iscnBandOf, type CallIscn } from './cghIscn';
-import { isProbeOnly } from './cghProbeOnly';
+import { isProbeOnly, iscnTechOfKey } from './cghProbeOnly';
 import { segProblem } from './CghProbeCalls';
 import { Info, Warn } from './CghInfo';
 
@@ -15,11 +15,11 @@ const SHORT: Record<string, string> = { Pathogenic: 'P', 'Likely pathogenic': 'L
 export const iscnOfCall = (s: CghState, c: CghCnv, build: string): CallIscn => refMismatch(s, c)
   // a call of a group read as a reference mismatch (a normal male's X against a female reference): nothing abnormal to write
   ? { text: null, part: null, file: c.iscn, differs: false, why: 'read as a normal male against a female reference' }
-  : callIscn(c, build, iscnBandOf(c, s.ann[c.id]?.band), s.sex[c.sampleKey], s.ann[c.id]?.topo?.span === 'chr');
+  : callIscn(c, build, iscnBandOf(c, s.ann[c.id]?.band), s.sex[c.sampleKey], s.ann[c.id]?.topo?.span === 'chr', iscnTechOfKey(s.files, c.sampleKey));
 
 /** the tooltip lines of a call's ISCN (ours, the file's when it differs) */
 /** a CNV group's ISCN (bands as the calls': read, else the file's) */
-export const iscnOfGroup = (s: CghState, g: CnvGroup, build: string): CallIscn => groupIscn(g, build, s.sex[g.sampleKey], c => iscnBandOf(c, s.ann[c.id]?.band));
+export const iscnOfGroup = (s: CghState, g: CnvGroup, build: string): CallIscn => groupIscn(g, build, s.sex[g.sampleKey], c => iscnBandOf(c, s.ann[c.id]?.band), iscnTechOfKey(s.files, g.sampleKey));
 export const iscnTip = (i: CallIscn) => [i.text ?? i.file ?? '', i.differs ? `file: ${i.file} (differs)` : ''].filter(Boolean).join('\n');
 
 export function CopyButton({ text, what, label = 'copy' }: { text: string; what: string; label?: string }) {
@@ -49,11 +49,11 @@ export function PatientIscn({ x, build }: { x: CghSample; build: string }) {
   const calls = [...x.cnvs.filter(c => !inGroup.has(c.id) && want.includes(classOf(s, c).trim())).map(c => { const i = iscnOfCall(s, c, build); return { c, part: i.part, why: i.why }; }),
     ...groups.map(g => { const i = iscnOfGroup(s, g, build); return { c: g.as, part: i.part, why: i.why }; })];
   // the events chosen, written and left out (each with its reason): an omission is said beside the line, never silent
-  const rep = patientIscnReport(build, calls), abn = rep.text, missing = rep.omitted.length;
+  const tech = iscnTechOfKey(s.files, x.key), rep = patientIscnReport(build, calls, tech), abn = rep.text, missing = rep.omitted.length;
   // a probes-only patient whose segmentation did not complete has no result: no normal line from it
   const seg = s.files.some(f => isProbeOnly(f) && f.samples.some(y => y.key === x.key)) ? segProblem(x.key) : null;
   // the normal result only when no event was chosen: events chosen but none writable is not a normal result
-  const sex = s.sex[x.key], normal = rep.selected || seg ? null : normalIscn(sex), text = abn ?? normal;
+  const sex = s.sex[x.key], normal = rep.selected || seg ? null : normalIscn(sex, tech), text = abn ?? normal;
   const note = missing ? incompleteIscn(missing) : '', omitTip = rep.omitted.map(o => `${o.label}: ${o.reason}`).join('\n');
   const flip = (v: string) => cgh.setView({ iscnClasses: want.includes(v) ? want.filter(w => w !== v) : [...want, v] });
   const picked = ISCN_OFFERED.filter(v => want.includes(v)).map(v => SHORT[v]).join(' / ') || 'none';

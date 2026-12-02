@@ -238,11 +238,11 @@ export function cnvGroups(cnvs: CghCnv[], o: GroupOpts): CnvGroup[] {
 }
 
 /** the group's ISCN: `(8)x3[0.29]` for a whole chromosome; an arm by its bands (first member's first band, last member's last) */
-export function groupIscn(g: CnvGroup, build: string, sex: CghSex | undefined, bandOf: (c: CghCnv) => string) {
+export function groupIscn(g: CnvGroup, build: string, sex: CghSex | undefined, bandOf: (c: CghCnv) => string, tech: 'arr' | 'seq' = 'arr') {
   // a normal male's X / Y against a female reference: nothing abnormal to write
   if (g.mismatch) return { text: null, part: null, file: null, differs: false, why: 'read as a normal male against a female reference' as string | undefined };
   const first = g.members.find(c => c.start === g.start) ?? g.members[0], last = g.members.reduce((a, c) => (c.end > a.end ? c : a), g.members[0]);
   const band = iscnBands(`${bandOf(first)} ${bandOf(last)}`);
-  const iscn = callIscn(g.as, build, band, sex, g.scope === 'chr');
+  const iscn = callIscn(g.as, build, band, sex, g.scope === 'chr', tech);
   return iscn;
 }
