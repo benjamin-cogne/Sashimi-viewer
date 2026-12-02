@@ -98,6 +98,16 @@ gzipped one up to 50 MB is read whole. A larger file without its index is not ad
   hemizygous, dashed when its FILTER is not PASS; its colour is its consequence on the transcript shown (stop / start
   lost, frameshift, splice, missense, in-frame, synonymous, UTR, intron, other). The *VCF* section of the toolbar
   filters the consequences (with their counts in view; *protein-changing and splice* in one click).
+- **More filters** in the *VCF* section: *min VAF* (sample tracks: the allele's AD count over the sum of AD, else its
+  AF / VAF field; a call without them is kept) and the *gnomAD AF* cursor (all, ≤ 5 %, ≤ 1 %, ≤ 0.1 %, ≤ 0.01 %): the
+  highest population frequency the file gives the allele (VEP `gnomADe_AF` / `gnomADg_AF` / `MAX_AF`, INFO keys such
+  as `gnomAD_AF` or `AF_popmax`); an allele without one (absent from gnomAD, or a file not annotated) is kept. Each
+  track says how many alleles the filters leave out; sessions keep the settings.
+- **Many alleles** (more than a disc each can hold, as on a whole gene of gnomAD): the track turns into a histogram of
+  4-px bins stacked by consequence class (log height, so that a dense exon does not flatten the rest), with the
+  high-impact alleles (stop, frameshift, splice donor / acceptor) marked by a triangle above their bin. A bin's tooltip
+  counts its alleles by class (and the sample's heterozygous / homozygous ones), a click zooms in to it; a triangle
+  of one allele opens its panel. Zoomed in far enough, the discs come back.
 - **On the protein** (*VCF › Protein*, or *on the protein* in a track): the alleles of the whole transcript shown are
   drawn on its protein, at their residue, with its domains (InterPro / Pfam, as in the splicing cartoon) and the
   changes written; a non-coding allele stands at its exon join, a UTR one at the protein's ends.
@@ -106,7 +116,8 @@ gzipped one up to 50 MB is read whole. A larger file without its index is not ad
   the transcript is built from the reference with the allele and translated (the splicing cartoon's model), HGVS c.
   and p. written from it (indels where the VCF puts them, not shifted 3′). Splice donor / acceptor: the two intronic
   bases at each exon end; splice region: exon 1–3, intron 3–8 bp (Ensembl's).
-- **The panel** (a click on a disc), on the right of the window, closed by × or Esc: the call (QUAL, FILTER, GT, DP,
+- **The panel** (a click on a disc), docked on the right of the viewer (the plot narrows beside it, and it stays in
+  view while the page scrolls), closed by × or Esc: the call (QUAL, FILTER, GT, DP,
   GQ, VAF, AD as a bar, PS), the consequence on each transcript (the shown one, MANE Select and those the file
   annotates first, the others on demand; *VCF* or *calc.* says where each comes from), the scores and frequency the
   file carries (REVEL, AlphaMissense, CADD, SpliceAI's largest delta and where, PrimateAI, BayesDel, SIFT, PolyPhen,

@@ -21,7 +21,7 @@ import type { ExonPhase } from './sashimi/geometry';
 import { fusionFrame, fusionHgvs, fusionPeptide, type FusionEnd, type FusionPeptide } from './sashimi/fusionFrame';
 import SpliceCartoon from './sashimi/SpliceCartoon';
 import VcfVariantPanel, { type VcfSelection } from './sashimi/VcfVariantPanel';
-import { CONS, CONS_CATS, alleleOf, alleleSpan, annotatedConsequences, filterPassed, sameTranscript, termText, zygosityOf, type ConsCat, type TxConsequence, type VcfHeader, type VcfRecord, type Allele } from './sashimi/vcfModel';
+import { CONS, CONS_CATS, popFreqOf, vafOf, alleleOf, alleleSpan, annotatedConsequences, filterPassed, sameTranscript, termText, zygosityOf, type ConsCat, type TxConsequence, type VcfHeader, type VcfRecord, type Allele } from './sashimi/vcfModel';
 import { computeConsequence, txSequence, txWindows, type TxSeq } from './sashimi/vcfConsequence';
 import SvCartoon from './sashimi/SvCartoon';
 import { plainCopy } from './sashimi/SvNomenclatureBox';
@@ -147,6 +147,10 @@ export interface ViewerSettings {
   vcfProtein?: boolean;
   /** VCF consequence classes not drawn */
   vcfOff?: string[];
+  /** VCF sample tracks: alleles below this fraction of the sample's reads (AD, AF / VAF) not drawn, % (default 0) */
+  vcfMinVaf?: number;
+  /** VCF tracks: alleles whose population frequency (gnomAD, from the file) is above this not drawn (default: all) */
+  vcfMaxAf?: number;
   /** long reads (ONT, PacBio): draw mismatches and indels only at called variant sites (default on) */
   consensusMode?: boolean;
   /** no longer used (the long-read minimum indel size was removed: Consensus mode draws indels only at called sites); ignored in old sessions */
@@ -435,6 +439,8 @@ const NEIGHBOUR_ROW_H = 22;    // one row per neighbouring gene drawn under the 
 /** annotation tracks (one per GFF3 / GTF / BED file): header, rows, rows at most folded / unfolded, widest window read */
 const ANN_HEAD_H = 18, ANN_ROW_H = 18, ANN_MAX_ROWS = 10, ANN_MAX_ROWS_EXPANDED = 40, ANN_MAX_WINDOW = 10_000_000;
 /** VCF variant tracks: a lane of lollipops per sample (on the genome, or on the protein with its domains under them) */
+/** the stops of the VCF tracks' population-frequency cursor: all, then at most 5 %, 1 %, 0.1 %, 0.01 % */
+const VCF_AF_STOPS: (number | null)[] = [null, 0.05, 0.01, 0.001, 0.0001];
 const VCF_TRACK_H = 58, VCF_PROTEIN_H = 78, VCF_MAX_WINDOW = 2_000_000, VCF_MAX_SAMPLE_TRACKS = 16;
 /** a VCF track's key in the panel order: its file and sample ('' for a file without samples) */
 const vcfKeyOf = (file: string, sample: string) => `vcf:${file}\t${sample}`;
@@ -1926,6 +1932,9 @@ export default function SashimiViewer({
   const [vcfProtein, setVcfProtein] = useState(!!init.vcfProtein);
   /** consequence classes not drawn */
   const [vcfOff, setVcfOff] = useState<ConsCat[]>(() => (init.vcfOff ?? []).filter((k): k is ConsCat => CONS_CATS.some(c => c.k === k)));
+  /** minimum VAF of a sample's allele, %; the highest population frequency kept (null: all) */
+  const [vcfMinVaf, setVcfMinVaf] = useState(init.vcfMinVaf ?? 0);
+  const [vcfMaxAf, setVcfMaxAf] = useState<number | null>(init.vcfMaxAf ?? null);
   /** the variant clicked: its panel on the right */
   const [vcfSel, setVcfSel] = useState<VcfSelection | null>(null);
   /** an NMD test played in the splicing cartoon */
@@ -1978,7 +1987,7 @@ export default function SashimiViewer({
       .catch(() => { if (!off) setVcfDomains({ id: tx.transcriptId, list: [] }); });
     return () => { off = true; };
   }, [vcfProtein, tx]); // eslint-disable-line react-hooks/exhaustive-deps
-  type VcfItem = { rec: VcfRecord; a: number; al: Allele; span: [number, number]; cons: TxConsequence & { aa: number | null } };
+  type VcfItem = { rec: VcfRecord; a: number; al: Allele; span: [number, number]; cons: TxConsequence & { aa: number | null }; freq: number | null };
   /** each file's alleles with their consequence on the transcript shown: the file's own for it, else computed */
   const vcfItems = useMemo(() => {
     const out = new Map<string, VcfItem[]>();
@@ -1995,7 +2004,7 @@ export default function SashimiViewer({
         const ann = d.header.csq ? annotatedConsequences(rec, d.header, a) : [];
         const fromFile = tx ? ann.find(x => sameTranscript(x.transcript, tx.transcriptId)) : undefined;
         const cons = fromFile ? { ...fromFile, aa: computed?.aa ?? null } : computed ?? (ann[0] ? { ...ann[0], aa: null } : { transcript: '', terms: ['sequence_variant'], cat: 'other' as ConsCat, source: 'computed' as const, aa: null });
-        list.push({ rec, a, al, span, cons });
+        list.push({ rec, a, al, span, cons, freq: popFreqOf(rec, a, fromFile ?? ann[0] ?? null) });
       }
       out.set(f.file, list);
     }
@@ -6500,7 +6509,9 @@ export default function SashimiViewer({
     const d = vcfData?.chrom === currentChrom ? vcfData.files[file] : undefined;
     const protLen = vcfTxSeq?.canonical.protein.length ?? 0;
     const items = (vcfItems.get(file) ?? []).filter(it => (sIdx < 0 || zygosityOf(it.rec, sIdx, it.a) != null));
-    const shown = items.filter(it => !vcfOff.includes(it.cons.cat));
+    const shown = items.filter(it => !vcfOff.includes(it.cons.cat)
+      && !(vcfMaxAf != null && it.freq != null && it.freq > vcfMaxAf)
+      && !(sIdx >= 0 && vcfMinVaf > 0 && (vafOf(it.rec, sIdx, it.a) ?? 1) * 100 < vcfMinVaf));
     const xOf = (it: VcfItem): number | null => {
       if (vcfProtein) return it.cons.aa != null && protLen > 1 ? PLOT_LEFT + ((it.cons.aa - 1) / (protLen - 1)) * plotWidth : null;
       if (it.span[1] < viewStart || it.span[0] > viewEnd) return null;
@@ -6510,7 +6521,66 @@ export default function SashimiViewer({
     let lastX = -99, level = 0;
     const els: JSX.Element[] = [];
     const labelled = vcfProtein && placed.length <= 40;
-    placed.forEach(({ it, x }, j) => {
+    // too many alleles for a disc each (they would pile up past four levels): a histogram of 4-px bins stacked by
+    // consequence class, on a log scale, the rare high-impact alleles (stop, frameshift, splice donor / acceptor) marked
+    // above it; a bin's tooltip counts it, a click zooms in to it (one high-impact allele: its panel)
+    const dense = placed.length > Math.max(80, plotWidth / 6);
+    if (dense) {
+      const BIN = 4, top = yOff + 18, H = Math.max(8, base - top - 9);
+      const isHigh = (it: VcfItem) => it.cons.cat === 'stop' || it.cons.cat === 'frameshift' || it.cons.terms.some(t => t === 'splice_donor_variant' || t === 'splice_acceptor_variant');
+      type Bin = { n: number; by: Partial<Record<ConsCat, number>>; het: number; hom: number; lo: number; hi: number; aaLo: number; aaHi: number; high: VcfItem[] };
+      const bins = new Map<number, Bin>();
+      for (const { it, x } of placed) {
+        const k = Math.floor((x - PLOT_LEFT) / BIN);
+        let b = bins.get(k);
+        if (!b) bins.set(k, b = { n: 0, by: {}, het: 0, hom: 0, lo: Infinity, hi: -Infinity, aaLo: Infinity, aaHi: -Infinity, high: [] });
+        b.n++; b.by[it.cons.cat] = (b.by[it.cons.cat] ?? 0) + 1;
+        const z = sIdx >= 0 ? zygosityOf(it.rec, sIdx, it.a) : null;
+        if (z === 'het') b.het++; else if (z) b.hom++;
+        b.lo = Math.min(b.lo, it.span[0]); b.hi = Math.max(b.hi, it.span[1]);
+        if (it.cons.aa != null) { b.aaLo = Math.min(b.aaLo, it.cons.aa); b.aaHi = Math.max(b.aaHi, it.cons.aa); }
+        if (isHigh(it)) b.high.push(it);
+      }
+      let maxN = 1;
+      for (const b of bins.values()) maxN = Math.max(maxN, b.n);
+      const select = (it: VcfItem) => setVcfSel({ file, header: (d as { header: VcfHeader }).header, rec: it.rec, a: it.a, sampleIdx: sIdx >= 0 ? sIdx : null });
+      for (const [k, b] of bins) {
+        const x0 = PLOT_LEFT + k * BIN, hh = Math.max(2, (H * Math.log1p(b.n)) / Math.log1p(maxN));
+        let y = base;
+        const segs: JSX.Element[] = [];
+        for (const c of CONS_CATS) {
+          const m = b.by[c.k];
+          if (!m) continue;
+          const sh = (hh * m) / b.n;
+          y -= sh;
+          segs.push(<rect key={c.k} x={x0} y={y} width={BIN - 0.6} height={sh} fill={c.color} />);
+        }
+        const where = vcfProtein ? (b.aaLo <= b.aaHi ? `residues ${b.aaLo}–${b.aaHi}` : 'outside the coding sequence')
+          : `${currentChrom}:${(b.lo + 1).toLocaleString('en-US')}-${b.hi.toLocaleString('en-US')}`;
+        const title = `${b.n.toLocaleString('en-US')} allele${b.n === 1 ? '' : 's'} · ${where}\n${CONS_CATS.filter(c => b.by[c.k]).map(c => `${c.label} ${b.by[c.k]}`).join(' · ')}${
+          sIdx >= 0 ? `\n${sample}: ${b.het} heterozygous, ${b.hom} homozygous / hemizygous` : ''}${b.high.length ? `\nhigh impact: ${b.high.slice(0, 6).map(it => it.cons.hgvsp?.replace(/^[^:]*:/, '') ?? it.cons.hgvsc ?? `${it.rec.pos} ${it.rec.ref}>${it.rec.alts[it.a - 1]}`).join(', ')}${b.high.length > 6 ? '…' : ''}` : ''}\n${
+          vcfProtein ? '' : 'click: zoom in to it'}`;
+        els.push(
+          <g key={`b${k}`} data-vcf-bin style={{ cursor: vcfProtein ? 'default' : 'zoom-in' }}
+            onClick={e => { e.stopPropagation(); if (!vcfProtein) void goToLocus({ chrom: currentChrom, start: b.lo + 1, end: Math.max(b.lo + 1, b.hi) }, Math.max(50, Math.round((b.hi - b.lo) * 0.5))); }}>
+            <title>{title}</title>
+            <rect x={x0 - 0.5} y={top} width={BIN} height={base - top} fill="transparent" />
+            {segs}
+          </g>,
+        );
+        if (b.high.length) {
+          const worst = b.high.find(it => it.cons.cat === 'stop') ?? b.high.find(it => it.cons.cat === 'frameshift') ?? b.high[0];
+          const cx = x0 + BIN / 2, cy = base - hh - 5;
+          els.push(
+            <g key={`h${k}`} data-vcf-dot style={{ cursor: 'pointer' }} onClick={e => { e.stopPropagation(); if (b.high.length === 1 || vcfProtein) select(worst); else void goToLocus({ chrom: currentChrom, start: b.lo + 1, end: Math.max(b.lo + 1, b.hi) }, 50); }}>
+              <title>{`${b.high.length} high-impact allele${b.high.length === 1 ? '' : 's'}: ${b.high.slice(0, 8).map(it => it.cons.hgvsp?.replace(/^[^:]*:/, '') ?? it.cons.hgvsc ?? '').join(', ')}\nclick: ${b.high.length === 1 || vcfProtein ? 'its details' : 'zoom in to them'}`}</title>
+              <path d={`M${cx - 3.5},${cy - 4} L${cx + 3.5},${cy - 4} L${cx},${cy + 1.5} Z`} fill={CONS[worst.cons.cat].color} stroke="#fff" strokeWidth={0.6} />
+            </g>,
+          );
+        }
+      }
+    }
+    if (!dense) placed.forEach(({ it, x }, j) => {
       level = x - lastX < 9 ? (level + 1) % 4 : 0; lastX = x;
       const c = CONS[it.cons.cat], z = sIdx >= 0 ? zygosityOf(it.rec, sIdx, it.a) : 'hom';
       const sel = !!vcfSel && vcfSel.rec === it.rec && vcfSel.a === it.a && vcfSel.file === file && (vcfSel.sampleIdx ?? -1) === sIdx;
@@ -6536,7 +6606,7 @@ export default function SashimiViewer({
       : !d ? 'loading…'
       : vcfProtein && !(tx && tx.cdsStart != null) ? 'the transcript shown is not coding: no protein to place them on'
       : vcfProtein && !protLen ? 'reading the transcript\'s sequence…'
-      : `${placed.length.toLocaleString('en-US')} allele${placed.length === 1 ? '' : 's'}${vcfProtein ? ` on ${tx?.transcriptId}` : ' in view'}${items.length - shown.length ? ` · ${items.length - shown.length} filtered out` : ''}${d.capped ? ' · more not read: zoom in' : ''}`;
+      : `${placed.length.toLocaleString('en-US')} allele${placed.length === 1 ? '' : 's'}${vcfProtein ? ` on ${tx?.transcriptId}` : ' in view'}${dense ? ' · density by consequence (zoom in for each allele)' : ''}${items.length - shown.length ? ` · ${items.length - shown.length} filtered out` : ''}${d.capped ? ' · more not read: zoom in' : ''}`;
     // the protein under the lollipops: its length and domains
     const prot: JSX.Element[] = [];
     if (vcfProtein && protLen > 1) {
@@ -7374,14 +7444,14 @@ export default function SashimiViewer({
       equalIntrons, intronWidth, allTranscripts: showAllTx, commonSnps: showSnps, snpMinAf, depthAxis, minMapq,
       reads: showReads, readsAll, readsSample: readsSampleId, collapseReads, minVafPct,
       minJunctionReads: minJunctionCount, minJunctionReadsSet: minReadsSet, minUsagePct, arcLabels: arcLabel, intronRetention: includeRetention,
-      viewMode, groups: groups.map(g => ({ name: g.name, sampleIds: [...g.sampleIds], color: g.color })), knownVariants: showKnown, hiddenJunctions: hiddenArcs, labelScales, hiddenTranscripts, hiddenAnnTracks: hiddenAnnTracks.length ? hiddenAnnTracks : undefined, expandedAnnTracks: expandedAnnTracks.length ? expandedAnnTracks : undefined, vcfProtein: vcfProtein || undefined, vcfOff: vcfOff.length ? vcfOff : undefined, consensusMode, longReadMinVafPct, coverageVariants, rnaVariants, methylation: showMethyl, methylIslands, coverage: showCoverage, pairs: showPairs, haplotypes, phaseSource, readsGroup, clippedBases: showClipped, insertedBases: showInserted, clipMarks: showClipMarks, coverageHeight: (coverageAuto ? manualCoverageH.current : coverageH) === COVERAGE_H_DEFAULT ? undefined : coverageAuto ? manualCoverageH.current : coverageH, coverageAuto: coverageAuto || undefined, readsWindow, secondary: showSecondary, strands: showStrands, readsColor: readsColor === 'none' ? undefined : readsColor, minReadLength: minReadLength ?? undefined, panelOrder: panelOrder.length ? panelOrder : undefined,
+      viewMode, groups: groups.map(g => ({ name: g.name, sampleIds: [...g.sampleIds], color: g.color })), knownVariants: showKnown, hiddenJunctions: hiddenArcs, labelScales, hiddenTranscripts, hiddenAnnTracks: hiddenAnnTracks.length ? hiddenAnnTracks : undefined, expandedAnnTracks: expandedAnnTracks.length ? expandedAnnTracks : undefined, vcfProtein: vcfProtein || undefined, vcfOff: vcfOff.length ? vcfOff : undefined, vcfMinVaf: vcfMinVaf || undefined, vcfMaxAf: vcfMaxAf ?? undefined, consensusMode, longReadMinVafPct, coverageVariants, rnaVariants, methylation: showMethyl, methylIslands, coverage: showCoverage, pairs: showPairs, haplotypes, phaseSource, readsGroup, clippedBases: showClipped, insertedBases: showInserted, clipMarks: showClipMarks, coverageHeight: (coverageAuto ? manualCoverageH.current : coverageH) === COVERAGE_H_DEFAULT ? undefined : coverageAuto ? manualCoverageH.current : coverageH, coverageAuto: coverageAuto || undefined, readsWindow, secondary: showSecondary, strands: showStrands, readsColor: readsColor === 'none' ? undefined : readsColor, minReadLength: minReadLength ?? undefined, panelOrder: panelOrder.length ? panelOrder : undefined,
       transcriptId: transcript?.model_kind === 'chosen' ? transcript.transcript_id : undefined,
       shownSamples: shownKey ? shownKey.split(',').map(Number) : sampleId > 0 ? [] : undefined,   // none: no file yet
       gene: { name: currentGeneName, id: currentGeneId, chrom: currentChrom, start: currentGeneStart + 1, end: currentGeneEnd },
       view: { chrom: currentChrom, start: viewStart + 1, end: viewEnd },
       mark: locusMark ? { start: locusMark.start + 1, end: locusMark.end } : null,
     });
-  }, [equalIntrons, intronWidth, showAllTx, showSnps, snpMinAf, depthAxis, minMapq, showReads, readsAll, readsSampleId, collapseReads, minVafPct, minJunctionCount, minReadsSet, minUsagePct, arcLabel, includeRetention, viewMode, groups, showKnown, hiddenArcs, labelScales, hiddenTranscripts, hiddenAnnTracks, expandedAnnTracks, vcfProtein, vcfOff, consensusMode, minIndelBp, longReadMinVafPct, coverageVariants, rnaVariants, showMethyl, methylIslands, showCoverage, showPairs, haplotypes, phaseSource, readsGroup, showClipped, showInserted, showClipMarks, coverageH, coverageAuto, readsWindow, showSecondary, showStrands, readsColor, minReadLength, panelOrder, transcript, currentGeneName, currentGeneId, currentChrom, currentGeneStart, currentGeneEnd, viewStart, viewEnd, locusMark, shownKey, sampleId]);
+  }, [equalIntrons, intronWidth, showAllTx, showSnps, snpMinAf, depthAxis, minMapq, showReads, readsAll, readsSampleId, collapseReads, minVafPct, minJunctionCount, minReadsSet, minUsagePct, arcLabel, includeRetention, viewMode, groups, showKnown, hiddenArcs, labelScales, hiddenTranscripts, hiddenAnnTracks, expandedAnnTracks, vcfProtein, vcfOff, vcfMinVaf, vcfMaxAf, consensusMode, minIndelBp, longReadMinVafPct, coverageVariants, rnaVariants, showMethyl, methylIslands, showCoverage, showPairs, haplotypes, phaseSource, readsGroup, showClipped, showInserted, showClipMarks, coverageH, coverageAuto, readsWindow, showSecondary, showStrands, readsColor, minReadLength, panelOrder, transcript, currentGeneName, currentGeneId, currentChrom, currentGeneStart, currentGeneEnd, viewStart, viewEnd, locusMark, shownKey, sampleId]);
 
   const t = {
     bg: 'bg-white', text: 'text-gray-900', muted: 'text-gray-500', border: 'border-gray-200',
@@ -7725,6 +7795,24 @@ export default function SashimiViewer({
                   </div>
                 </div>
               </Popover>
+              {vcfFiles.some(f => f.samples.length > 0) && (
+                <Stepper label="min VAF" unit="%" value={vcfMinVaf} onChange={v => setVcfMinVaf(Math.max(0, Math.min(100, Math.round(v))))} min={0} max={100} step={5} ariaLabel="VCF min VAF"
+                  title="Sample tracks: an allele is drawn when it is carried by at least this fraction of the sample's reads (its AD count over the sum of AD, else its AF / VAF field; a call without them is kept). 0: all." />
+              )}
+              {(() => {
+                const stop = Math.max(0, VCF_AF_STOPS.indexOf(vcfMaxAf));
+                const known = [...vcfItems.values()].some(l => l.some(it => it.freq != null));
+                return (
+                  <label className={`inline-flex items-center gap-1.5 text-[11.5px] ${known ? 'text-slate-600' : 'text-slate-400'}`} data-vcf-af
+                    title={`Population frequency: an allele is drawn when its highest gnomAD frequency in the file (exomes, genomes, popmax: VEP's gnomADe_AF / gnomADg_AF / MAX_AF, or the INFO keys) is at most this; an allele without one (absent from gnomAD) is kept.${known ? '' : ' The alleles in view carry no gnomAD frequency: nothing is filtered (annotate the VCF with VEP --af_gnomade --af_gnomadg, or bcftools annotate).'}`}>
+                    gnomAD AF
+                    <input type="range" min={0} max={VCF_AF_STOPS.length - 1} step={1} value={stop} list="sv-vcf-af-stops" aria-label="gnomAD AF at most"
+                      onChange={e => setVcfMaxAf(VCF_AF_STOPS[Number(e.target.value)])} className="w-[84px] accent-violet-600" />
+                    <datalist id="sv-vcf-af-stops">{VCF_AF_STOPS.map((_, i) => <option key={i} value={i} />)}</datalist>
+                    <span className="tabular-nums w-[46px] font-medium text-slate-700">{vcfMaxAf == null ? 'all' : `≤ ${vcfMaxAf * 100}%`}</span>
+                  </label>
+                );
+              })()}
             </Section>
           )}
           <Section label="Depth" boxed title="Depth axis. Shared: one axis for all samples (heights comparable). Own: each sample scales to its own maximum, rounded to a round number. % max: each sample drawn as a percentage of its own maximum in view, axis 0–100 %, so profiles are comparable whatever their depth.">
@@ -7860,7 +7948,8 @@ export default function SashimiViewer({
       </div>
 
       {/* Plot */}
-      <div ref={containerRef} className="relative overflow-x-auto px-2 pb-2 pt-1"
+      <div className="flex items-start">
+      <div ref={containerRef} className="relative overflow-x-auto px-2 pb-2 pt-1 flex-1 min-w-0"
         onMouseUp={handleMouseUp} onMouseLeave={handleMouseLeave}>
         <svg
           ref={svgRef}
@@ -8131,8 +8220,6 @@ export default function SashimiViewer({
             sample={{ name: track.sampleName, color: colorOfSample(track.sampleId), coverage: track.coverage, sampled: !!track.sampled }} controls={controls}
             onClose={() => setSvCartoon(null)} />;
         })()}
-        {vcfSel && <VcfVariantPanel key={`${vcfSel.file}:${vcfSel.rec.chrom}:${vcfSel.rec.pos}:${vcfSel.a}:${vcfSel.sampleIdx}`} sel={vcfSel} ds={ds} tx={tx} ts={vcfTxSeq} chrom={currentChrom} build={build}
-          onClose={() => setVcfSel(null)} onCartoon={(story, t, label) => setVcfCartoon({ story, tx: t, label })} onGo={l => { void goToLocus(l); }} />}
         {vcfCartoon && <SpliceCartoon story={vcfCartoon.story} loading={null} tx={vcfCartoon.tx} sampleName={vcfSel?.sampleIdx != null ? vcfSel.header.samples[vcfSel.sampleIdx] : 'the VCF'} sampleColor="#7c3aed"
           junctionLabel={vcfCartoon.label} onClose={() => setVcfCartoon(null)} />}
         {cartoon && (
@@ -8430,6 +8517,9 @@ export default function SashimiViewer({
             <div className="px-3 pb-2 text-[10px] text-gray-500">{popoverContent.note}</div>
           </div>
         )}
+      </div>
+      {vcfSel && <VcfVariantPanel key={`${vcfSel.file}:${vcfSel.rec.chrom}:${vcfSel.rec.pos}:${vcfSel.a}:${vcfSel.sampleIdx}`} sel={vcfSel} ds={ds} tx={tx} ts={vcfTxSeq} chrom={currentChrom} build={build}
+          onClose={() => setVcfSel(null)} onCartoon={(story, t, label) => setVcfCartoon({ story, tx: t, label })} onGo={l => { void goToLocus(l); }} />}
       </div>
       {showGroupsDialog && (
         <div className="fixed inset-0 z-50 bg-black/40 flex items-start justify-center p-6 overflow-y-auto" onMouseDown={() => setShowGroupsDialog(false)}>

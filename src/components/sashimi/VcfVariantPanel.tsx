@@ -1,5 +1,5 @@
 /**
- * The panel of a VCF variant clicked in a variant track, docked on the right of the window: the call (alleles, quality,
+ * The panel of a VCF variant clicked in a variant track, docked on the right of the viewer, beside the plot (which narrows to make room): the call (alleles, quality,
  * filter, the sample's genotype and FORMAT values), its consequence on every transcript of the gene (from the file's VEP
  * / SnpEff annotation when it has one for that transcript, else computed: vcfConsequence.ts), the scores and frequencies
  * the file carries, and the NMD test on the transcript chosen, which the splicing cartoon can play.
@@ -128,7 +128,7 @@ export default function VcfVariantPanel({ sel, ds, tx, ts, chrom, build, onClose
   const dataset = build === 'GRCh37' ? 'gnomad_r2_1' : 'gnomad_r4';
   const fieldDesc = (k: string, m: Map<string, { description: string }>) => m.get(k)?.description ?? '';
   return (
-    <aside className="fixed right-3 top-3 bottom-3 z-50 w-[440px] max-w-[96vw] flex flex-col rounded-xl border border-slate-200 bg-white shadow-2xl text-[12px] text-slate-800" data-vcf-panel aria-label="Variant details">
+    <aside className="sticky top-2 self-start shrink-0 w-[400px] max-w-[45vw] max-h-[calc(100vh-1rem)] mr-2 mt-1 mb-2 flex flex-col rounded-xl border border-violet-200 bg-white shadow-md text-[12px] text-slate-800" data-vcf-panel aria-label="Variant details">
       <div className="flex items-start gap-2 px-4 pt-3 pb-2 border-b border-slate-100">
         <Disc color={cat.color} z={z} size={18} dashed={!pass} />
         <div className="min-w-0 flex-1">

@@ -209,7 +209,14 @@ export function annotatedConsequences(r: VcfRecord, h: VcfHeader, a: number): Tx
   // VEP writes the allele trimmed of the anchor base ("-" for a deletion); SnpEff writes it as in ALT
   const vepAllele = al.kind === 'del' ? '-' : al.alt || '-';
   const out: TxConsequence[] = [];
-  for (const entry of raw.split(',')) {
+  // an entry per transcript, ','-separated; a field holding commas itself (gnomAD's LOFTEE LoF_info) splits an entry
+  // into pieces without their '|' fields: those go back onto the entry before
+  const entries: string[] = [];
+  for (const piece of raw.split(',')) {
+    if (entries.length && piece.split('|').length < F.length) entries[entries.length - 1] += ',' + piece;
+    else entries.push(piece);
+  }
+  for (const entry of entries) {
     const v = entry.split('|');
     if (iAlleleNum >= 0 && v[iAlleleNum]) { if (Number(v[iAlleleNum]) !== a) continue; }
     else if (iAllele >= 0 && v[iAllele] && v[iAllele] !== altRaw && v[iAllele] !== vepAllele && r.alts.length > 1) continue;
@@ -284,6 +291,41 @@ export function scoresOf(r: VcfRecord, al: Allele, c: TxConsequence | null): { s
     if (Number.isFinite(value) && (!freq || /gnomad/i.test(k))) { freq = { name: k, value }; if (/gnomad/i.test(k)) break; }
   }
   return { scores, freq };
+}
+/** keys of population frequencies: gnomAD's (VEP gnomADe_AF / gnomADg_AF, gnomAD_AF, gnomad_exomes_AF, AF_popmax…), VEP's MAX_AF */
+const POP_FREQ = /gnomad.*af|af.*gnomad|^max_af$|^af_(popmax|grpmax)$/i;
+/**
+ * The highest population frequency the file gives the allele (gnomAD exomes / genomes / popmax, VEP's MAX_AF), from its
+ * annotation for the transcript or its INFO; a list (Number=A) read at the allele. null when it gives none: absent from
+ * gnomAD, or not annotated.
+ */
+export function popFreqOf(r: VcfRecord, a: number, c: { fields?: Record<string, string> } | null): number | null {
+  let best: number | null = null;
+  const take = (k: string, v: string, perAllele: boolean) => {
+    if (!POP_FREQ.test(k) || /_(ac|an|nhomalt)$/i.test(k)) return;
+    const parts = v.split(',');
+    const x = Number(perAllele && parts.length > 1 ? parts[a - 1] : parts[0]);
+    if (Number.isFinite(x) && x >= 0 && x <= 1 && (best == null || x > best)) best = x;
+  };
+  for (const [k, v] of Object.entries(c?.fields ?? {})) take(k, v.split('&')[0], false);
+  for (const [k, v] of Object.entries(r.info)) take(k, v, true);
+  return best;
+}
+/** A sample's fraction of reads carrying the allele: from AD (its count over the sum), else its AF / VAF field; null without them. */
+export function vafOf(r: VcfRecord, sIdx: number, a: number): number | null {
+  const f = sampleFields(r, sIdx);
+  if (f.AD) {
+    const ad = f.AD.split(',').map(Number);
+    const tot = ad.reduce((x, y) => x + (Number.isFinite(y) ? y : 0), 0);
+    if (Number.isFinite(ad[a]) && tot > 0) return ad[a] / tot;
+  }
+  for (const k of ['VAF', 'AF', 'FREQ']) {
+    const v = f[k];
+    if (!v || v === '.') continue;
+    const parts = v.split(','), x = parseFloat(parts.length > 1 ? parts[a - 1] : parts[0]);
+    if (Number.isFinite(x)) return /%$/.test(v) || x > 1 ? x / 100 : x;
+  }
+  return null;
 }
 /** ClinVar's significance when the file carries it (ClinVar's own VCF CLNSIG, VEP's CLIN_SIG / ClinVar_CLNSIG) */
 export function clinvarOf(r: VcfRecord, c: TxConsequence | null): string | null {
