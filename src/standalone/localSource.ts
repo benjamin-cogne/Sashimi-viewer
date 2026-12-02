@@ -30,6 +30,8 @@ import { assemblyOfHeader, chromLength, type AssemblyCall } from './assembly';
 import { getAllTranscripts, getProteinDomains, getReference, getRegionGenes, getTranscript, getRegionTranscripts, getDosageScores, getCytobands, getDgvGold, getClinvar, getDifficultRegions } from './ucsc';
 import { parseDgvItem, type PopulationSv } from '../components/sashimi/svPopulation';
 import { getConstraint } from './gnomad';
+import { gnomadFrequencies } from './gnomadFreq';
+import type { GnomadFreq } from '../components/sashimi/vcfModel';
 import type { SvTranscript, DosageScore, Constraint } from '../components/sashimi/svGenes';
 import { getCommonSnps } from './snps';
 import { getGtexProfile, getGtexTissues } from './gtex';
@@ -437,6 +439,9 @@ export class LocalDataSource implements SashimiDataSource {
   private vcfs: VcfFile[] = [];
   setVcfFiles(files: VcfFile[]) { this.vcfs = files; }
   vcfTrackFiles() { return this.vcfs.map(v => ({ file: v.info.name, samples: v.info.samples, annotation: v.info.annotation })); }
+  async getGnomadFrequencies(chrom: string, alleles: { pos: number; ref: string; alt: string }[], opts?: { signal?: AbortSignal; onPartial?: (done: number, total: number, found: Map<string, GnomadFreq | null>) => void }) {
+    return gnomadFrequencies(this.human('gnomAD frequencies'), chrom, alleles, opts);
+  }
   async getVcfRecords(file: string, chrom: string, start: number, end: number) {
     const v = this.vcfs.find(x => x.info.name === file);
     if (!v) throw new Error(`${file}: not loaded`);

@@ -12,6 +12,7 @@ import type { SpliceStory } from './spliceModel';
 import {
   CONS, ZYG_TEXT, alleleOf, alleleSpan, annotatedConsequences, clinvarOf, filterPassed, sameTranscript, sampleFields, scoresOf, termText, zygosityOf,
   type TxConsequence, type VcfHeader, type VcfRecord,
+  alleleKey, type GnomadFreq,
 } from './vcfModel';
 import { computeConsequence, nmdTest, txSequence, txWindows, type NmdTest, type TxSeq } from './vcfConsequence';
 
@@ -36,8 +37,10 @@ const Disc = ({ color, z, size = 14, dashed = false }: { color: string; z: 'het'
 export const shortHgvs = (h: string | undefined) => (h ? h.replace(/^[^:]*:/, '') : undefined);
 const H = ({ children }: { children: React.ReactNode }) => <div className="text-[10.5px] font-bold tracking-[.08em] uppercase text-slate-500 mb-1.5">{children}</div>;
 
-export default function VcfVariantPanel({ sel, ds, tx, ts, chrom, build, onClose, onCartoon, onGo }: {
+export default function VcfVariantPanel({ sel, ds, tx, ts, chrom, build, apiFreq, onClose, onCartoon, onGo }: {
   sel: VcfSelection; ds: SashimiDataSource; tx: TxModel | null; ts: TxSeq | null; chrom: string; build: string;
+  /** the allele's frequency from the gnomAD API when its file gives none (null: not in gnomAD; undefined: not read) */
+  apiFreq?: GnomadFreq | null;
   onClose: () => void;
   /** play an NMD test in the splicing cartoon */
   onCartoon: (story: SpliceStory, tx: TxModel, label: string) => void;
@@ -216,7 +219,7 @@ export default function VcfVariantPanel({ sel, ds, tx, ts, chrom, build, onClose
           {!nmd && <div className="mt-1 text-[11px] text-slate-500">The transcript is built from the reference with this allele and translated: a premature stop is judged by the 50–55-nt rule (last exon, last junction, start-proximal); a canonical splice-site allele is tested as the skipping of its exon. Click a transcript above to test another.</div>}
         </section>
 
-        {(scores.length > 0 || freq) && (
+        {(scores.length > 0 || freq || apiFreq !== undefined) && (
           <section>
             <H>Predictions and frequency</H>
             <div className="space-y-1.5">
@@ -234,6 +237,17 @@ export default function VcfVariantPanel({ sel, ds, tx, ts, chrom, build, onClose
                 );
               })}
               {freq && <div className="text-slate-700">{freq.name}: <b className="font-mono">{freq.value < 0.001 && freq.value > 0 ? freq.value.toExponential(1) : freq.value.toFixed(4)}</b></div>}
+              {!freq && apiFreq !== undefined && (() => {
+                const fx = (x: number) => (x < 0.001 && x > 0 ? x.toExponential(1) : x.toFixed(4));
+                const id = alleleKey(rec.chrom, rec.pos, rec.ref, rec.alts[a - 1] ?? '');
+                const url = `https://gnomad.broadinstitute.org/variant/${id}?dataset=${build === 'GRCh37' ? 'gnomad_r2_1' : 'gnomad_r4'}`;
+                return apiFreq ? (
+                  <div className="text-slate-700" data-vcf-gnomad title={`From the gnomAD API (the file gives no frequency): ${apiFreq.version === 'v4.1' ? 'exomes and genomes joint' : 'exomes and genomes together'}`}>
+                    gnomAD {apiFreq.version}: <b className="font-mono">{fx(apiFreq.af)}</b> <span className="text-slate-500">({apiFreq.ac.toLocaleString('en-US')} / {apiFreq.an.toLocaleString('en-US')}{apiFreq.hom ? `, ${apiFreq.hom} homozygous` : ''}{apiFreq.exomeAf != null ? ` · exomes ${fx(apiFreq.exomeAf)}` : ''}{apiFreq.genomeAf != null ? ` · genomes ${fx(apiFreq.genomeAf)}` : ''})</span>{' '}
+                    <a href={url} target="_blank" rel="noreferrer" className="underline text-accent-700">gnomAD</a>
+                  </div>
+                ) : <div className="text-slate-700" data-vcf-gnomad>Not in gnomAD {build === 'GRCh37' ? 'v2.1.1' : 'v4.1'} <span className="text-slate-500">(gnomAD API)</span></div>;
+              })()}
             </div>
           </section>
         )}

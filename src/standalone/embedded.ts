@@ -13,8 +13,9 @@
  * when it is available.
  */
 import type { TrackData } from './annotation';
-import { parseVcfHeader, parseVcfRecord, type VcfHeader, type VcfRecord } from '../components/sashimi/vcfModel';
+import { parseVcfHeader, parseVcfRecord, type GnomadFreq, type VcfHeader, type VcfRecord } from '../components/sashimi/vcfModel';
 import { readVcfBlock, readVcfStream, type VcfBlock, type VcfStream } from './vcfColumnar';
+import { seedGnomad } from './gnomadFreq';
 import { addSiteHaplotypesFromReads } from './haplotypes';
 import type { AlignedRead, PhaseResult, Breakpoint, AllTranscripts, BoundaryHint, ProteinDomain, ProteinModelRef, BoundarySpanning, ExonUsageResponse, GeneModel, KnownVariant, LibraryEvidence, ReadsResponse, RegionHint, SampleCoverage, StructuralEvidence, TranscriptData } from '../components/sashimi/types';
 import type { CoverageOptions, ReadsOptions, SampleRef, VariantScan, VariantScanOptions } from '../components/sashimi/datasource';
@@ -183,6 +184,8 @@ export interface EmbeddedExport {
    * base64) with the file's header lines; `capped`: the windows where the file had more records than were taken.
    */
   variants?: { file: string; header: string[]; data: string; capped?: { chrom: string; start: number; end: number }[] }[];
+  /** the gnomAD frequencies the page had read from the gnomAD API for those records: the stretches read, the alleles found */
+  gnomad?: { chrom: string; regions: [number, number][]; freqs: Record<string, GnomadFreq> }[];
   knownVariants: KnownVariant[];
 }
 
@@ -267,6 +270,7 @@ export class EmbeddedDataSource extends LocalDataSource {
     this.payload = payload;
     for (const s of payload.samples) this.names.set(s.id, s.name);
     this.knownVariants = payload.knownVariants ?? [];
+    for (const g of payload.gnomad ?? []) seedGnomad(payload.build, g);
   }
   isEmbedded(id: number) { return this.names.has(id); }
 

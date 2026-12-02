@@ -19,6 +19,7 @@ import { DepthScanButton, type CnvScan } from './DepthScan';
 import { formatVcfRecord } from '../components/sashimi/vcfModel';
 import { txWindows } from '../components/sashimi/vcfConsequence';
 import { encodeVcf } from './vcfColumnar';
+import { gnomadExport } from './gnomadFreq';
 import { toBase64 } from './columnar';
 import type { ProteinDomain } from '../components/sashimi/types';
 import { VCF_EXT, VCF_MAX_RECORDS, VcfFile, pairVcfFiles, type VcfFileInfo } from './vcf';
@@ -932,6 +933,7 @@ function App() {
     const skipped: string[] = [];
     /** views whose annotation tracks were cut */
     const annCut: string[] = [], vcfCut: string[] = [];
+    const gnomadOut: NonNullable<EmbeddedExport['gnomad']> = [];
     const vcfOut = new Map<string, { header: string[]; lines: string[]; capped: { chrom: string; start: number; end: number }[] }>();
     let done = 0, total = 1;
     const progress = (step: string) => setExportProgress({ title: 'Exporting HTML…', step, done, total });
@@ -966,17 +968,24 @@ function App() {
         // the VCF records over the window and the gene model (the protein view draws the whole protein): gathered by
         // file over the views, written as one columnar stream per file below
         let hasVcf = false;
+        const vcfAlleles: { pos: number; ref: string; alt: string }[] = [];
         if (vcfRef.current.length) {
           const lo = Math.min(ws, transcript ? transcript.start - 1 : ws), hi = Math.max(we, transcript?.end ?? we);
           for (const v of vcfRef.current) {
             try {
               const { records, capped } = await v.records(st.gene.chrom, lo, hi);
               let o = vcfOut.get(v.info.name); if (!o) vcfOut.set(v.info.name, o = { header: v.header.raw, lines: [], capped: [] });
-              for (const r of records) o.lines.push(formatVcfRecord(r));
+              for (const r of records) { o.lines.push(formatVcfRecord(r)); for (const alt of r.alts) if (/^[ACGTN]+$/.test(alt)) vcfAlleles.push({ pos: r.pos, ref: r.ref, alt }); }
               hasVcf = true;
               if (capped) { o.capped.push({ chrom: st.gene.chrom, start: lo, end: hi }); vcfCut.push(`${t.label}: ${v.info.name} (only its first ${VCF_MAX_RECORDS.toLocaleString('en-US')} records)`); }
             } catch (e: any) { vcfCut.push(`${t.label}: ${v.info.name} not exported (${e?.message || e})`); }
           }
+        }
+        // the gnomAD frequencies read from its API for these alleles (the page then needs no network for them)
+        if (vcfAlleles.length && build !== 'custom') {
+          const lo = Math.min(ws, transcript ? transcript.start - 1 : ws), hi = Math.max(we, transcript?.end ?? we);
+          const g = gnomadExport(build, st.gene.chrom, lo, hi, vcfAlleles);
+          if (g) gnomadOut.push(g);
         }
         // the bases around the model's exons and its protein's domains: consequences and the protein view work offline
         let vcfModel: EmbeddedView['vcfModel'];
@@ -1106,7 +1115,7 @@ function App() {
       const payload: EmbeddedExport = {
         app: EMBEDDED_APP, version: EMBEDDED_VERSION, saved: new Date().toISOString(), build,
         samples: samples.map(s => ({ id: s.id, name: s.name, kind: s.kind, file: s.file.name, index: s.index.name, library: s.lib })),
-        session, views: evs, knownVariants: knownVars, ...(variants.length ? { variants } : {}),
+        session, views: evs, knownVariants: knownVars, ...(variants.length ? { variants } : {}), ...(gnomadOut.length ? { gnomad: gnomadOut } : {}),
       };
       progress('Writing the file…');
       const html = await buildExportHtml(payload);

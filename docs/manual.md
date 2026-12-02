@@ -103,6 +103,16 @@ gzipped one up to 50 MB is read whole. A larger file without its index is not ad
   highest population frequency the file gives the allele (VEP `gnomADe_AF` / `gnomADg_AF` / `MAX_AF`, INFO keys such
   as `gnomAD_AF` or `AF_popmax`); an allele without one (absent from gnomAD, or a file not annotated) is kept. Each
   track says how many alleles the filters leave out; sessions keep the settings.
+- **gnomAD API** (*VCF › gnomAD API*, on by default, GRCh38 and GRCh37): the alleles in view whose file gives no
+  frequency are looked up in gnomAD through its API: v4.1 on GRCh38 (exomes and genomes joint: all samples), v2.1.1 on
+  GRCh37 (the last release on that build; exomes and genomes together). The filter, the disc's tooltip and the panel
+  (AF, AC / AN, homozygotes, exomes and genomes apart, a link to the variant's gnomAD page; or *Not in gnomAD*) use
+  them. The API allows a few requests a minute and about 10,000 variants a region, so the alleles are looked up by
+  stretches of at most 15 kb around them (a stretch too rich in variants split in two), the requests spaced to stay
+  under the limit, the button counting the stretches read; only the stretches' coordinates are sent, never the alleles
+  or the genotypes. What was read is kept for the page's life, and an HTML export carries it (the exported page needs
+  no network for it). Alleles are matched in their minimal representation (shared end bases trimmed), as gnomAD names
+  them; a symbolic allele (`<DEL>`) is not looked up.
 - **Many alleles** (more than a disc each can hold, as on a whole gene of gnomAD): the track turns into a histogram of
   4-px bins stacked by consequence class (log height, so that a dense exon does not flatten the rest), with the
   high-impact alleles (stop, frameshift, splice donor / acceptor) marked by a triangle above their bin. A bin's tooltip

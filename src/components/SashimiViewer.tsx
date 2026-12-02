@@ -21,7 +21,7 @@ import type { ExonPhase } from './sashimi/geometry';
 import { fusionFrame, fusionHgvs, fusionPeptide, type FusionEnd, type FusionPeptide } from './sashimi/fusionFrame';
 import SpliceCartoon from './sashimi/SpliceCartoon';
 import VcfVariantPanel, { type VcfSelection } from './sashimi/VcfVariantPanel';
-import { CONS, CONS_CATS, popFreqOf, vafOf, alleleOf, alleleSpan, annotatedConsequences, filterPassed, sameTranscript, termText, zygosityOf, type ConsCat, type TxConsequence, type VcfHeader, type VcfRecord, type Allele } from './sashimi/vcfModel';
+import { CONS, CONS_CATS, popFreqOf, vafOf, alleleKey, type GnomadFreq, alleleOf, alleleSpan, annotatedConsequences, filterPassed, sameTranscript, termText, zygosityOf, type ConsCat, type TxConsequence, type VcfHeader, type VcfRecord, type Allele } from './sashimi/vcfModel';
 import { computeConsequence, txSequence, txWindows, type TxSeq } from './sashimi/vcfConsequence';
 import SvCartoon from './sashimi/SvCartoon';
 import { plainCopy } from './sashimi/SvNomenclatureBox';
@@ -151,6 +151,8 @@ export interface ViewerSettings {
   vcfMinVaf?: number;
   /** VCF tracks: alleles whose population frequency (gnomAD, from the file) is above this not drawn (default: all) */
   vcfMaxAf?: number;
+  /** VCF tracks: frequencies from the gnomAD API for the alleles whose file gives none (default on; human builds) */
+  vcfGnomadApi?: boolean;
   /** long reads (ONT, PacBio): draw mismatches and indels only at called variant sites (default on) */
   consensusMode?: boolean;
   /** no longer used (the long-read minimum indel size was removed: Consensus mode draws indels only at called sites); ignored in old sessions */
@@ -1935,6 +1937,11 @@ export default function SashimiViewer({
   /** minimum VAF of a sample's allele, %; the highest population frequency kept (null: all) */
   const [vcfMinVaf, setVcfMinVaf] = useState(init.vcfMinVaf ?? 0);
   const [vcfMaxAf, setVcfMaxAf] = useState<number | null>(init.vcfMaxAf ?? null);
+  /** gnomAD frequencies from its API (alleleKey → frequency, null: not in gnomAD), for the alleles whose file gives none */
+  const [vcfGnomadApi, setVcfGnomadApi] = useState(init.vcfGnomadApi !== false);
+  const [gnomadApi, setGnomadApi] = useState<Map<string, GnomadFreq | null>>(() => new Map());
+  const [gnomadStatus, setGnomadStatus] = useState<{ done: number; total: number; error?: string } | null>(null);
+  const gnomadAllowed = !!ds.getGnomadFrequencies && (build === 'GRCh38' || build === 'GRCh37');
   /** the variant clicked: its panel on the right */
   const [vcfSel, setVcfSel] = useState<VcfSelection | null>(null);
   /** an NMD test played in the splicing cartoon */
@@ -2016,6 +2023,32 @@ export default function SashimiViewer({
     window.addEventListener('keydown', on);
     return () => window.removeEventListener('keydown', on);
   }, [vcfSel, vcfCartoon]);
+  /** an allele's population frequency: the file's, else the gnomAD API's (null: none known, or not in gnomAD) */
+  const apiFreqOf = (it: VcfItem): GnomadFreq | null | undefined => (it.freq != null ? undefined : gnomadApi.get(alleleKey(currentChrom, it.rec.pos, it.rec.ref, it.rec.alts[it.a - 1] ?? '')));
+  const freqOfItem = (it: VcfItem): number | null => it.freq ?? apiFreqOf(it)?.af ?? null;
+  // the alleles in view (on the protein: of the transcript) whose file gives no frequency, looked up in gnomAD
+  useEffect(() => {
+    if (!vcfGnomadApi || !gnomadAllowed) return;
+    const want: { pos: number; ref: string; alt: string }[] = [], seen = new Set<string>();
+    for (const list of vcfItems.values()) for (const it of list) {
+      if (it.freq != null || (!vcfProtein && (it.span[1] < viewStart - 1000 || it.span[0] > viewEnd + 1000))) continue;
+      const alt = it.rec.alts[it.a - 1] ?? '';
+      if (!/^[ACGTN]+$/i.test(alt) || !/^[ACGTN]+$/i.test(it.rec.ref)) continue;
+      const k = alleleKey(currentChrom, it.rec.pos, it.rec.ref, alt);
+      if (gnomadApi.has(k) || seen.has(k)) continue;
+      seen.add(k); want.push({ pos: it.rec.pos, ref: it.rec.ref, alt });
+    }
+    if (!want.length) return;
+    const ctl = new AbortController();
+    const merge = (m: Map<string, GnomadFreq | null>) => setGnomadApi(prev => { const n = new Map(prev); for (const [k, f] of m) n.set(k, f); return n; });
+    const timer = window.setTimeout(() => {
+      setGnomadStatus({ done: 0, total: 0 });
+      ds.getGnomadFrequencies!(currentChrom, want, { signal: ctl.signal, onPartial: (done, total, found) => { merge(found); setGnomadStatus({ done, total }); } })
+        .then(m => { merge(m); setGnomadStatus(null); })
+        .catch(e => { if (e?.name !== 'AbortError') setGnomadStatus({ done: 0, total: 0, error: e?.message || String(e) }); });
+    }, 700);
+    return () => { window.clearTimeout(timer); ctl.abort(); };
+  }, [vcfItems, vcfGnomadApi, gnomadAllowed, viewStart, viewEnd, vcfProtein]); // eslint-disable-line react-hooks/exhaustive-deps
   /** alleles in view by consequence class (the filter's counts) */
   const vcfCounts = useMemo(() => {
     const n: Partial<Record<ConsCat, number>> = {};
@@ -6510,7 +6543,7 @@ export default function SashimiViewer({
     const protLen = vcfTxSeq?.canonical.protein.length ?? 0;
     const items = (vcfItems.get(file) ?? []).filter(it => (sIdx < 0 || zygosityOf(it.rec, sIdx, it.a) != null));
     const shown = items.filter(it => !vcfOff.includes(it.cons.cat)
-      && !(vcfMaxAf != null && it.freq != null && it.freq > vcfMaxAf)
+      && !(vcfMaxAf != null && (freqOfItem(it) ?? 0) > vcfMaxAf)
       && !(sIdx >= 0 && vcfMinVaf > 0 && (vafOf(it.rec, sIdx, it.a) ?? 1) * 100 < vcfMinVaf));
     const xOf = (it: VcfItem): number | null => {
       if (vcfProtein) return it.cons.aa != null && protLen > 1 ? PLOT_LEFT + ((it.cons.aa - 1) / (protLen - 1)) * plotWidth : null;
@@ -6586,7 +6619,7 @@ export default function SashimiViewer({
       const sel = !!vcfSel && vcfSel.rec === it.rec && vcfSel.a === it.a && vcfSel.file === file && (vcfSel.sampleIdx ?? -1) === sIdx;
       const r = sel ? 7 : 5, cy = base - 13 - level * 9, pass = filterPassed(it.rec);
       const title = `${it.cons.hgvsp?.replace(/^[^:]*:/, '') ?? ''}${it.cons.hgvsp ? '  ' : ''}${it.cons.hgvsc ?? `${it.rec.chrom}:${it.rec.pos} ${it.rec.ref}>${it.rec.alts[it.a - 1]}`}\n${it.cons.terms.map(termText).join(', ')}${it.cons.where ? ` · ${it.cons.where}` : ''} (${it.cons.source === 'file' ? 'from the file' : 'computed'} on ${it.cons.transcript || 'no transcript'})\n` +
-        `${sIdx >= 0 ? `${sample}: ${z === 'het' ? 'heterozygous' : z === 'hom' ? 'homozygous' : 'hemizygous'} · ` : ''}QUAL ${it.rec.qual ?? '.'} · ${it.rec.filter}${it.rec.id && it.rec.id !== '.' ? ` · ${it.rec.id}` : ''}\nclick for its details and the NMD test`;
+        `${sIdx >= 0 ? `${sample}: ${z === 'het' ? 'heterozygous' : z === 'hom' ? 'homozygous' : 'hemizygous'} · ` : ''}QUAL ${it.rec.qual ?? '.'} · ${it.rec.filter}${it.rec.id && it.rec.id !== '.' ? ` · ${it.rec.id}` : ''}${(() => { const f = freqOfItem(it), api = apiFreqOf(it); return f != null ? ` · gnomAD AF ${f < 0.001 && f > 0 ? f.toExponential(1) : f.toFixed(4)}${api ? ` (API ${api.version})` : ''}` : api === null ? ' · not in gnomAD' : ''; })()}\nclick for its details and the NMD test`;
       els.push(
         <g key={`${j}-${it.rec.pos}-${it.a}`} style={{ cursor: 'pointer' }} data-vcf-dot
           onClick={e => { e.stopPropagation(); setVcfSel({ file, header: (d as { header: VcfHeader }).header, rec: it.rec, a: it.a, sampleIdx: sIdx >= 0 ? sIdx : null }); }}>
@@ -7444,14 +7477,14 @@ export default function SashimiViewer({
       equalIntrons, intronWidth, allTranscripts: showAllTx, commonSnps: showSnps, snpMinAf, depthAxis, minMapq,
       reads: showReads, readsAll, readsSample: readsSampleId, collapseReads, minVafPct,
       minJunctionReads: minJunctionCount, minJunctionReadsSet: minReadsSet, minUsagePct, arcLabels: arcLabel, intronRetention: includeRetention,
-      viewMode, groups: groups.map(g => ({ name: g.name, sampleIds: [...g.sampleIds], color: g.color })), knownVariants: showKnown, hiddenJunctions: hiddenArcs, labelScales, hiddenTranscripts, hiddenAnnTracks: hiddenAnnTracks.length ? hiddenAnnTracks : undefined, expandedAnnTracks: expandedAnnTracks.length ? expandedAnnTracks : undefined, vcfProtein: vcfProtein || undefined, vcfOff: vcfOff.length ? vcfOff : undefined, vcfMinVaf: vcfMinVaf || undefined, vcfMaxAf: vcfMaxAf ?? undefined, consensusMode, longReadMinVafPct, coverageVariants, rnaVariants, methylation: showMethyl, methylIslands, coverage: showCoverage, pairs: showPairs, haplotypes, phaseSource, readsGroup, clippedBases: showClipped, insertedBases: showInserted, clipMarks: showClipMarks, coverageHeight: (coverageAuto ? manualCoverageH.current : coverageH) === COVERAGE_H_DEFAULT ? undefined : coverageAuto ? manualCoverageH.current : coverageH, coverageAuto: coverageAuto || undefined, readsWindow, secondary: showSecondary, strands: showStrands, readsColor: readsColor === 'none' ? undefined : readsColor, minReadLength: minReadLength ?? undefined, panelOrder: panelOrder.length ? panelOrder : undefined,
+      viewMode, groups: groups.map(g => ({ name: g.name, sampleIds: [...g.sampleIds], color: g.color })), knownVariants: showKnown, hiddenJunctions: hiddenArcs, labelScales, hiddenTranscripts, hiddenAnnTracks: hiddenAnnTracks.length ? hiddenAnnTracks : undefined, expandedAnnTracks: expandedAnnTracks.length ? expandedAnnTracks : undefined, vcfProtein: vcfProtein || undefined, vcfOff: vcfOff.length ? vcfOff : undefined, vcfMinVaf: vcfMinVaf || undefined, vcfMaxAf: vcfMaxAf ?? undefined, vcfGnomadApi: vcfGnomadApi ? undefined : false, consensusMode, longReadMinVafPct, coverageVariants, rnaVariants, methylation: showMethyl, methylIslands, coverage: showCoverage, pairs: showPairs, haplotypes, phaseSource, readsGroup, clippedBases: showClipped, insertedBases: showInserted, clipMarks: showClipMarks, coverageHeight: (coverageAuto ? manualCoverageH.current : coverageH) === COVERAGE_H_DEFAULT ? undefined : coverageAuto ? manualCoverageH.current : coverageH, coverageAuto: coverageAuto || undefined, readsWindow, secondary: showSecondary, strands: showStrands, readsColor: readsColor === 'none' ? undefined : readsColor, minReadLength: minReadLength ?? undefined, panelOrder: panelOrder.length ? panelOrder : undefined,
       transcriptId: transcript?.model_kind === 'chosen' ? transcript.transcript_id : undefined,
       shownSamples: shownKey ? shownKey.split(',').map(Number) : sampleId > 0 ? [] : undefined,   // none: no file yet
       gene: { name: currentGeneName, id: currentGeneId, chrom: currentChrom, start: currentGeneStart + 1, end: currentGeneEnd },
       view: { chrom: currentChrom, start: viewStart + 1, end: viewEnd },
       mark: locusMark ? { start: locusMark.start + 1, end: locusMark.end } : null,
     });
-  }, [equalIntrons, intronWidth, showAllTx, showSnps, snpMinAf, depthAxis, minMapq, showReads, readsAll, readsSampleId, collapseReads, minVafPct, minJunctionCount, minReadsSet, minUsagePct, arcLabel, includeRetention, viewMode, groups, showKnown, hiddenArcs, labelScales, hiddenTranscripts, hiddenAnnTracks, expandedAnnTracks, vcfProtein, vcfOff, vcfMinVaf, vcfMaxAf, consensusMode, minIndelBp, longReadMinVafPct, coverageVariants, rnaVariants, showMethyl, methylIslands, showCoverage, showPairs, haplotypes, phaseSource, readsGroup, showClipped, showInserted, showClipMarks, coverageH, coverageAuto, readsWindow, showSecondary, showStrands, readsColor, minReadLength, panelOrder, transcript, currentGeneName, currentGeneId, currentChrom, currentGeneStart, currentGeneEnd, viewStart, viewEnd, locusMark, shownKey, sampleId]);
+  }, [equalIntrons, intronWidth, showAllTx, showSnps, snpMinAf, depthAxis, minMapq, showReads, readsAll, readsSampleId, collapseReads, minVafPct, minJunctionCount, minReadsSet, minUsagePct, arcLabel, includeRetention, viewMode, groups, showKnown, hiddenArcs, labelScales, hiddenTranscripts, hiddenAnnTracks, expandedAnnTracks, vcfProtein, vcfOff, vcfMinVaf, vcfMaxAf, vcfGnomadApi, consensusMode, minIndelBp, longReadMinVafPct, coverageVariants, rnaVariants, showMethyl, methylIslands, showCoverage, showPairs, haplotypes, phaseSource, readsGroup, showClipped, showInserted, showClipMarks, coverageH, coverageAuto, readsWindow, showSecondary, showStrands, readsColor, minReadLength, panelOrder, transcript, currentGeneName, currentGeneId, currentChrom, currentGeneStart, currentGeneEnd, viewStart, viewEnd, locusMark, shownKey, sampleId]);
 
   const t = {
     bg: 'bg-white', text: 'text-gray-900', muted: 'text-gray-500', border: 'border-gray-200',
@@ -7801,7 +7834,7 @@ export default function SashimiViewer({
               )}
               {(() => {
                 const stop = Math.max(0, VCF_AF_STOPS.indexOf(vcfMaxAf));
-                const known = [...vcfItems.values()].some(l => l.some(it => it.freq != null));
+                const known = [...vcfItems.values()].some(l => l.some(it => freqOfItem(it) != null));
                 return (
                   <label className={`inline-flex items-center gap-1.5 text-[11.5px] ${known ? 'text-slate-600' : 'text-slate-400'}`} data-vcf-af
                     title={`Population frequency: an allele is drawn when its highest gnomAD frequency in the file (exomes, genomes, popmax: VEP's gnomADe_AF / gnomADg_AF / MAX_AF, or the INFO keys) is at most this; an allele without one (absent from gnomAD) is kept.${known ? '' : ' The alleles in view carry no gnomAD frequency: nothing is filtered (annotate the VCF with VEP --af_gnomade --af_gnomadg, or bcftools annotate).'}`}>
@@ -7813,6 +7846,11 @@ export default function SashimiViewer({
                   </label>
                 );
               })()}
+              {gnomadAllowed && (
+                <Pill size="sm" on={vcfGnomadApi} onChange={setVcfGnomadApi} label={gnomadStatus && !gnomadStatus.error ? `gnomAD ${gnomadStatus.total ? `${gnomadStatus.done}/${gnomadStatus.total}` : '…'}` : 'gnomAD API'} icon="globe"
+                  title={`Frequencies from the gnomAD API (${build === 'GRCh38' ? 'gnomAD v4.1: exomes and genomes joint' : 'gnomAD v2.1.1, the last release on GRCh37: exomes and genomes together'}) for the alleles in view whose file gives none: they are shown in the panel and used by the gnomAD AF filter. Only the coordinates of the stretches around the alleles are sent (at most 15 kb each, a few requests a minute: the API's limit), never the alleles or genotypes.${gnomadStatus?.error ? `\n\nLast attempt: ${gnomadStatus.error}` : ''}`} />
+              )}
+              {gnomadStatus?.error && vcfGnomadApi && <span className="text-[11px] text-red-700" title={gnomadStatus.error}>gnomAD: not reached</span>}
             </Section>
           )}
           <Section label="Depth" boxed title="Depth axis. Shared: one axis for all samples (heights comparable). Own: each sample scales to its own maximum, rounded to a round number. % max: each sample drawn as a percentage of its own maximum in view, axis 0–100 %, so profiles are comparable whatever their depth.">
@@ -8518,7 +8556,7 @@ export default function SashimiViewer({
           </div>
         )}
       </div>
-      {vcfSel && <VcfVariantPanel key={`${vcfSel.file}:${vcfSel.rec.chrom}:${vcfSel.rec.pos}:${vcfSel.a}:${vcfSel.sampleIdx}`} sel={vcfSel} ds={ds} tx={tx} ts={vcfTxSeq} chrom={currentChrom} build={build}
+      {vcfSel && <VcfVariantPanel key={`${vcfSel.file}:${vcfSel.rec.chrom}:${vcfSel.rec.pos}:${vcfSel.a}:${vcfSel.sampleIdx}`} sel={vcfSel} ds={ds} tx={tx} ts={vcfTxSeq} chrom={currentChrom} build={build} apiFreq={gnomadApi.get(alleleKey(currentChrom, vcfSel.rec.pos, vcfSel.rec.ref, vcfSel.rec.alts[vcfSel.a - 1] ?? ''))}
           onClose={() => setVcfSel(null)} onCartoon={(story, t, label) => setVcfCartoon({ story, tx: t, label })} onGo={l => { void goToLocus(l); }} />}
       </div>
       {showGroupsDialog && (

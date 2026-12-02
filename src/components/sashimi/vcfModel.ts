@@ -332,3 +332,23 @@ export function clinvarOf(r: VcfRecord, c: TxConsequence | null): string | null 
   const v = r.info.CLNSIG ?? c?.fields?.CLIN_SIG ?? c?.fields?.ClinVar_CLNSIG ?? r.info.ClinVar_CLNSIG;
   return v ? dec(v).replace(/_/g, ' ').replace(/&/g, ', ') : null;
 }
+
+/** An allele's frequency in gnomAD from its API: v4.1 (exomes and genomes joint) on GRCh38, v2.1.1 on GRCh37. */
+export interface GnomadFreq {
+  /** all samples: exomes and genomes together */
+  af: number; ac: number; an: number; hom: number;
+  exomeAf: number | null; genomeAf: number | null;
+  /** 'v4.1' or 'v2.1.1' */
+  version: string;
+}
+/**
+ * An allele's key in its minimal representation (the bases REF and ALT share at their ends trimmed, one anchor base
+ * kept), as gnomAD names its variants: chromosome without "chr", 1-based position, REF, ALT (17-43093006-T-C).
+ */
+export function alleleKey(chrom: string, pos: number, ref: string, alt: string): string {
+  let r = ref.toUpperCase(), a = alt.toUpperCase(), p = pos;
+  while (r.length > 1 && a.length > 1 && r[r.length - 1] === a[a.length - 1]) { r = r.slice(0, -1); a = a.slice(0, -1); }
+  while (r.length > 1 && a.length > 1 && r[0] === a[0]) { r = r.slice(1); a = a.slice(1); p++; }
+  const c = chrom.replace(/^chr/i, '').toUpperCase();
+  return `${c === 'M' ? 'MT' : c}-${p}-${r}-${a}`;
+}
