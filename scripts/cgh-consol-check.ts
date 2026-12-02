@@ -6,7 +6,7 @@ import { parseProbes, type CghProbeChrom, type ProbeSpec } from '../src/componen
 import { signalOfHeader, lrSignalOf, isLrName, NATIVE_LR_HEADERS, guessSignal, NeedsMapping } from '../src/components/sashimi/cghMapping';
 import { estCopies, estWhyNot, mosaicOf, NO_ESTIMATE } from '../src/components/sashimi/cghMosaic';
 import { detect, SEG_DEFAULTS, coverageText, subSegments } from '../src/components/sashimi/cghSegment';
-import { parseCghFile, type CghCnv } from '../src/components/sashimi/cghIntervals';
+import { parseCghFile, classifiedName, type CghCnv } from '../src/components/sashimi/cghIntervals';
 import { callIscn, patientIscnReport, incompleteIscn } from '../src/components/sashimi/cghIscn';
 let bad = 0;
 const eq = (name: string, got: unknown, want: unknown) => { const ok = JSON.stringify(got) === JSON.stringify(want); if (!ok) bad++; console.log(ok ? 'ok  ' : 'FAIL', name, '|', JSON.stringify(got), ok ? '' : `| want ${JSON.stringify(want)}`); };
@@ -114,6 +114,7 @@ const row = (n: string, c: string, s: string, e: string, v?: string) => [n, c, s
     ['LR', 'ratio', 'Ratio', 'LogRatio', 'Log Ratio', 'Mean Log Ratio', 'Log2Ratio', 'value', 'pval'].map(askT), ['asked', 'asked', 'asked', 'asked', 'asked', -0.9, -0.9, null, null]);
   // this page's exports (the probe calls' table) and every built-in example: read by themselves
   const own = '# Source probe file: x\n# Build: GRCh37\nChromosome\tStart\tStop\tCytoband\tSize(kb)\tType\t#Probes\tMean Log Ratio\tCopies\tISCN\tClassification\tComment\nchr7\t72700000\t74100000\tq11.23\t1400.00\tLoss\t25\t-0.900\tx1\t\t\t\n';
+  eq('export name: .classified once (a file exported here and read back keeps its name)', ['P1.txt', 'P1.classified.txt', 'P1', 'a.b.csv', 'P1.CLASSIFIED.bed', 'IntervalBasedReport.xls'].map(classifiedName), ['P1.classified.txt', 'P1.classified.txt', 'P1.classified.txt', 'a.b.classified.csv', 'P1.classified.bed', 'IntervalBasedReport.classified.xls']);
   eq('R3 own export read back without a question', (() => { try { return parseCghFile(own, 'S.probe-calls.txt').samples[0].cnvs[0].logRatio; } catch (e) { return e instanceof NeedsMapping ? 'asked' : 'error'; } })(), -0.9);
 }
 // B3 / B4 / B5. estimates suspended (N/A with a reason) on a gonosome without its baseline or a ratio the model cannot give; the call untouched

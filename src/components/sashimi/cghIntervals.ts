@@ -137,6 +137,8 @@ function splitClass(cell: string): { classification: string; classRest: string }
   return i < 0 ? { classification: cell.trim(), classRest: '' } : { classification: cell.slice(0, i).trim(), classRest: cell.slice(i) };
 }
 
+/** the name an export is saved under: `.classified` before the extension, once (a file exported here and read back keeps its name) */
+export const classifiedName = (leaf: string) => leaf.replace(/(\.classified)?(\.[^.]+)?$/i, (_m, _c, ext?: string) => `.classified${ext || '.txt'}`);
 let fileSeq = 0;
 /** a file's id, unique within the tab */
 export const nextFileId = (prefix = 'cgh') => `${prefix}${++fileSeq}`;
@@ -175,7 +177,7 @@ export function parseCghFile(text: string, fileName: string, fallbackSample?: st
   }
   const ends = text.replace(/^\uFEFF/, '').match(/\r\n|\n|\r/g) ?? [];
   const eols = !text.includes('"') && ends.length === lines.length - 1 && ends.some(e => e !== eol) ? ends : undefined;
-  return { ...f, ...(eols ? { eols } : {}), fallback: fallbackSample, saveAs: leaf.replace(/\.xlsx$/i, '.txt').replace(/(\.[^.]+)?$/, m => `.classified${m || '.txt'}`) };
+  return { ...f, ...(eols ? { eols } : {}), fallback: fallbackSample, saveAs: classifiedName(leaf.replace(/\.xlsx$/i, '.txt')) };
 }
 
 function parseInterval(lines: string[], id: string, fileName: string, base: string, eol: string, spec: MapSpec): Omit<CghFile, 'saveAs'> {

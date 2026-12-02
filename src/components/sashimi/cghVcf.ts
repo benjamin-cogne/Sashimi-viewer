@@ -82,7 +82,7 @@ export function parseVcf(text: string, fileName: string, fallbackSample?: string
   if (!s) throw new Error(`${fileName}: no deletion, duplication or CNV record (SVTYPE DEL / DUP / CNV with END or SVLEN) could be read.`);
   const skipped = bad + neutral + absent + mito + noCn + [...other.values()].reduce((a, b) => a + b, 0);
   return {
-    id, name: fileName, saveAs: `${leaf.replace(/\.vcf(\.gz)?$/i, '').replace(/\.gz$/i, '')}.classified.vcf`, format: 'vcf', build, buildText, meta, lines, eol,
+    id, name: fileName, saveAs: `${leaf.replace(/\.vcf(\.gz)?$/i, '').replace(/\.gz$/i, '').replace(/\.classified$/i, '')}.classified.vcf`, format: 'vcf', build, buildText, meta, lines, eol,
     classCol: null, classSuffix: '', headerLine: null, commentCol: null, samples: [s], warnings, delim: '\t', spec: null, fallback: fallbackSample, skipped, firstSkip,
   };
 }

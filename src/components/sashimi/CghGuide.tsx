@@ -50,7 +50,7 @@ const STEPS: Step[] = [
   { title: 'Input files', target: () => q('[data-cgh-input]')?.parentElement ?? null,
     body: <>Add <B>CytoGenomics interval tables</B> (.txt), its <B>automated workflow zip</B> (IntervalBasedReport with <B>CGH_Log_Ratio.txt</B>: the probes), other probe tables (Illumina, ChAS-like, CNVkit) or any table of calls, BED, VCF. An odd file opens a <B>column dialog</B>. Everything is read here, never sent.</> },
   { title: 'The examples', target: () => q('button[aria-label="Examples"]'),
-    body: <><B>Examples ▾</B> adds invented patients with their probes: three tables and one probe file alone. Next loads the four of them for this tour.</> },
+    body: <><B>Examples ▾</B> adds invented patients with their probes: four tables and one probe file alone. Next loads the five of them for this tour.</> },
   { title: 'The import question', target: () => q('[data-cgh-question]'), maxH: 440,
     enter: () => { if (!pendingExamples() && !loaded()) return loadExamples('all'); },
     body: <>One row per patient: its build, <B>sex</B>, array format and <B>DLRS</B> (the array's noise: under 0.2 excellent); warnings stay in view, the reading's notes under <B>details</B>. Calls under the minimum <B>probes</B> or <B>size</B> are not analysed. Next clicks <B>Analyse</B>.</> },
