@@ -117,6 +117,10 @@ interface SashimiViewerProps {
   liftover?: { from: string; to: string; segments: (chrom: string, start: number, end: number, signal: AbortSignal) => Promise<LiftSegment[]>; onRemove?: () => void } | null;
   /** the genome build of the view ('GRCh38', 'GRCh37'): places the known repeat loci (strCatalog.ts) */
   build?: string;
+  /** the plot alone, without the header (title row, toolbar, reads strip): a viewer shown as a panel of another page (the reads at a CNV call's ends) */
+  bare?: boolean;
+  /** put before the ids of the plot's SVG clip paths, so that several viewers on one page do not share them (default: none) */
+  idPrefix?: string;
 }
 
 /** Every user option of the viewer, as stored in a session file. Samples are referred to by id (the host maps names ↔ ids). */
@@ -1253,7 +1257,7 @@ function renderFrameGlyph(cx: number, cy: number, f: FrameInfo, key: string): JS
 
 export default function SashimiViewer({
   geneName, geneId, chrom, geneStart, geneEnd, sampleId, sampleName, runId, onClose, embedded, onSnapshot,
-  dataSource, toolbarExtra, onNavigator, hideSamplePicker, allowPrimarySwitch, onPrimaryChange, initialView, initialMark, initialReads, sampleNames, knownVariantsVersion, sampleTypes, sampleStrands, onStrandEvidence, onLibraryEvidence, initialSettings, onStateChange, svHints = true, liftover = null, build = 'GRCh38',
+  dataSource, toolbarExtra, onNavigator, hideSamplePicker, allowPrimarySwitch, onPrimaryChange, initialView, initialMark, initialReads, sampleNames, knownVariantsVersion, sampleTypes, sampleStrands, onStrandEvidence, onLibraryEvidence, initialSettings, onStateChange, svHints = true, liftover = null, build = 'GRCh38', bare = false, idPrefix = '',
 }: SashimiViewerProps) {
   const init = initialSettings ?? {};
   // the ruler grows by a line when the other build's coordinates are shown
@@ -3469,7 +3473,7 @@ export default function SashimiViewer({
     const span = viewEnd - viewStart;
     const build = (sid: number): ReadsTrack => {
     const name = tracks.find(t => t.sampleId === sid)?.sampleName ?? '';
-    const clipId = `sashimi-clip-reads-${sid}`;
+    const clipId = `${idPrefix}sashimi-clip-reads-${sid}`;
     const frame = (h: number) => <rect x={PLOT_LEFT} y={yOff} width={plotWidth} height={h} fill="none" stroke={INK.grid} strokeWidth={1} rx={4} />;
     const filtered = !!readsSupport && !collapseReads;
     const header = (text: string, color = INK.muted) => (
@@ -5917,7 +5921,7 @@ export default function SashimiViewer({
 
   const renderTrack = (L: TrackLayout) => {
     const { track, idx, color, yOff, juncH, yMax, paths, arcs, height } = L;
-    const clipId = `sashimi-clip-${track.sampleId}`;
+    const clipId = `${idPrefix}sashimi-clip-${track.sampleId}`;
     void L.strip;
     const baseline = yOff + juncH + L.covH, covOn = L.covH > 0;
     const depthToY = (d: number) => baseline - (Math.min(d, yMax) / yMax) * (COVERAGE_H - 12);
@@ -6262,14 +6266,14 @@ export default function SashimiViewer({
     );
     return (
       <g key="sequence" fontFamily={FONT} data-sequence="">
-        <defs><clipPath id="sashimi-clip-seq"><rect x={PLOT_LEFT} y={yOff} width={plotWidth} height={seqPanelH} /></clipPath></defs>
+        <defs><clipPath id={`${idPrefix}sashimi-clip-seq`}><rect x={PLOT_LEFT} y={yOff} width={plotWidth} height={seqPanelH} /></clipPath></defs>
         {rows.drawn ? (
           <>
             {rows.aaModels.map((m, i) => <g key={`aal${i}`}>{label(yOff + i * AA_ROW_H, AA_ROW_H, rows.aaModels.length > 1 ? (m.geneName.length > 9 ? `${m.geneName.slice(0, 8)}…` : m.geneName) : 'aa',
               `amino acids of ${m.geneName}'s ${m === tx ? (tx?.isMane ? 'MANE' : 'shown') : 'representative'} transcript (${m.transcriptId}, ${m.strand > 0 ? '+' : '−'} strand), codon by codon`)}</g>)}
             {label(yOff + rows.aaRowH, rows.revRowH, 'ref −', 'transcript strand (−): complement of the genomic bases, 5′→3′ left to right')}
             {label(yOff + rows.aaRowH + rows.revRowH, rows.seqRowH, rows.revRowH ? 'ref +' : 'ref')}
-            <g clipPath="url(#sashimi-clip-seq)">{rows.els}</g>
+            <g clipPath={`url(#${idPrefix}sashimi-clip-seq)`}>{rows.els}</g>
           </>
         ) : (
           <text x={PLOT_LEFT + 8} y={yOff + SEQ_NOTE_H - 3.5} fill={INK.faint} fontSize={9}>{note}</text>
@@ -6315,8 +6319,8 @@ export default function SashimiViewer({
             </text>
           )}
           {neighbourError && <text x={plotRight - 6} y={yOff + (tx.strand < 0 ? 26 : 14)} textAnchor="end" fill={UNIQUE_COLOR} fontSize={9}>neighbouring genes unavailable: {neighbourError}</text>}
-          <defs><clipPath id="sashimi-clip-tx"><rect x={PLOT_LEFT} y={yOff} width={plotWidth} height={transcriptPanelH} /></clipPath></defs>
-          <g clipPath="url(#sashimi-clip-tx)">
+          <defs><clipPath id={`${idPrefix}sashimi-clip-tx`}><rect x={PLOT_LEFT} y={yOff} width={plotWidth} height={transcriptPanelH} /></clipPath></defs>
+          <g clipPath={`url(#${idPrefix}sashimi-clip-tx)`}>
             {neighbourRows.map((row, ri) => renderNeighbourRow(row, yOff + DNA_TX_HEAD_H + ri * NEIGHBOUR_ROW_H))}
           </g>
         </g>
@@ -6390,8 +6394,8 @@ export default function SashimiViewer({
           </text>
         )}
         {neighbourError && !mergedFile && <text x={plotRight - 6} y={yOff + (tx.strand < 0 ? 26 : 14)} textAnchor="end" fill={UNIQUE_COLOR} fontSize={9}>neighbouring genes unavailable: {neighbourError}</text>}
-        <defs><clipPath id="sashimi-clip-tx"><rect x={PLOT_LEFT} y={yOff} width={plotWidth} height={transcriptPanelH} /></clipPath></defs>
-        <g clipPath="url(#sashimi-clip-tx)">
+        <defs><clipPath id={`${idPrefix}sashimi-clip-tx`}><rect x={PLOT_LEFT} y={yOff} width={plotWidth} height={transcriptPanelH} /></clipPath></defs>
+        <g clipPath={`url(#${idPrefix}sashimi-clip-tx)`}>
         {gRight > gLeft && <line x1={gLeft} y1={midY} x2={gRight} y2={midY} stroke={INK.intron} strokeWidth={1.5} />}
         {mergedL?.query && annChildren(mergedL.query, midY, 'qch', 8)}
         {arrows}
@@ -6506,7 +6510,7 @@ export default function SashimiViewer({
     }));
     return (
       <g key={`ann-${file}`} fontFamily={FONT}>
-        <defs><clipPath id={`sashimi-clip-ann-${fi}`}><rect x={PLOT_LEFT} y={yOff} width={plotWidth} height={h} /></clipPath></defs>
+        <defs><clipPath id={`${idPrefix}sashimi-clip-ann-${fi}`}><rect x={PLOT_LEFT} y={yOff} width={plotWidth} height={h} /></clipPath></defs>
         {!merged && <rect x={PLOT_LEFT} y={yOff} width={plotWidth} height={h} fill="none" stroke={INK.grid} strokeWidth={1} rx={4} />}
         <text x={PLOT_LEFT + 8} y={yOff + 13} fontSize={10}>
           <tspan fill={INK.text} fontWeight={700}>{file}</tspan>
@@ -6520,7 +6524,7 @@ export default function SashimiViewer({
             hide<title>Hide this track (the ⋯ menu shows it again; saved with the session)</title>
           </tspan>
         </text>
-        <g clipPath={`url(#sashimi-clip-ann-${fi})`}>{els}</g>
+        <g clipPath={`url(#${idPrefix}sashimi-clip-ann-${fi})`}>{els}</g>
         {L.dropped > 0 && <text x={PLOT_LEFT + 8} y={yOff + h - 5} fontSize={9} fill={INK.muted}>{`+${L.dropped.toLocaleString('en-US')} more not drawn (${expanded ? ANN_MAX_ROWS_EXPANDED : ANN_MAX_ROWS} rows at most): zoom in${expanded ? ' or fold the track' : ''}`}</text>}
       </g>
     );
@@ -6655,7 +6659,7 @@ export default function SashimiViewer({
     } else if (!vcfProtein) prot.push(<line key="base" x1={PLOT_LEFT} y1={base} x2={plotRight} y2={base} stroke={INK.grid} />);
     return (
       <g key={`vcf-${key}`} fontFamily={FONT} data-vcf-track={key}>
-        <defs><clipPath id={`sashimi-clip-vcf-${ti}`}><rect x={PLOT_LEFT - 8} y={yOff} width={plotWidth + 16} height={h} /></clipPath></defs>
+        <defs><clipPath id={`${idPrefix}sashimi-clip-vcf-${ti}`}><rect x={PLOT_LEFT - 8} y={yOff} width={plotWidth + 16} height={h} /></clipPath></defs>
         <rect x={PLOT_LEFT} y={yOff} width={plotWidth} height={h} fill="#fdfcff" stroke="#e9e3fb" strokeWidth={1} rx={4} />
         <text x={PLOT_LEFT + 8} y={yOff + 12} fontSize={10}>
           <tspan fill="#5b21b6" fontWeight={700}>{sample || file}</tspan>
@@ -6671,7 +6675,7 @@ export default function SashimiViewer({
           </tspan>
         </text>
         {prot}
-        <g clipPath={`url(#sashimi-clip-vcf-${ti})`}>{els}</g>
+        <g clipPath={`url(#${idPrefix}sashimi-clip-vcf-${ti})`}>{els}</g>
       </g>
     );
   };
@@ -6779,14 +6783,14 @@ export default function SashimiViewer({
     }
     return (
       <g fontFamily={FONT}>
-        <defs><clipPath id="sashimi-clip-snp"><rect x={PLOT_LEFT} y={yOff} width={plotWidth} height={SNP_PANEL_H} /></clipPath></defs>
+        <defs><clipPath id={`${idPrefix}sashimi-clip-snp`}><rect x={PLOT_LEFT} y={yOff} width={plotWidth} height={SNP_PANEL_H} /></clipPath></defs>
         <rect x={PLOT_LEFT} y={yOff} width={plotWidth} height={SNP_PANEL_H} fill="none" stroke={INK.grid} strokeWidth={1} rx={4} />
         <text x={PLOT_LEFT + 8} y={yOff + 13} fontSize={10}>
           <tspan fill={INK.text} fontWeight={700}>Common SNPs</tspan>
           <tspan fill={snpStatus.error ? UNIQUE_COLOR : INK.muted}>{'  '}{snpSourceLabel()} · {status}</tspan>
         </text>
         <line x1={PLOT_LEFT} y1={base} x2={plotRight} y2={base} stroke={INK.grid} strokeWidth={1} />
-        <g clipPath="url(#sashimi-clip-snp)">{marks}</g>
+        <g clipPath={`url(#${idPrefix}sashimi-clip-snp)`}>{marks}</g>
       </g>
     );
   };
@@ -6934,7 +6938,7 @@ export default function SashimiViewer({
     const status = altTxError ? altTxError : !altModels ? 'loading…' : models.length === 0 ? 'no other transcript models' : '';
     return (
       <g fontFamily={FONT}>
-        <defs><clipPath id="sashimi-clip-alt"><rect x={PLOT_LEFT} y={yOff} width={plotWidth} height={h} /></clipPath></defs>
+        <defs><clipPath id={`${idPrefix}sashimi-clip-alt`}><rect x={PLOT_LEFT} y={yOff} width={plotWidth} height={h} /></clipPath></defs>
         <rect x={PLOT_LEFT} y={yOff} width={plotWidth} height={h} fill="none" stroke={INK.grid} strokeWidth={1} rx={4} />
         <text x={PLOT_LEFT + 8} y={yOff + 14} fontSize={10}>
           <tspan fill={INK.text} fontWeight={700}>All transcripts</tspan>
@@ -6952,7 +6956,7 @@ export default function SashimiViewer({
             </>
           )}
         </text>
-        <g clipPath="url(#sashimi-clip-alt)">{rows}</g>
+        <g clipPath={`url(#${idPrefix}sashimi-clip-alt)`}>{rows}</g>
       </g>
     );
   };
@@ -7497,7 +7501,7 @@ export default function SashimiViewer({
   const content = (
     <div className={embedded ? `${t.bg} ${t.text} w-full` : `${t.bg} ${t.text} rounded-xl shadow-2xl w-full max-w-[95vw] border ${t.border}`} onCopy={plainCopy}>
       {/* Header: the title row (gene, locus, zoom, search; samples on the right), the sectioned toolbar, and the reads strip when the reads track is on */}
-      <div className="border-b border-slate-200 bg-slate-50">
+      <div className="border-b border-slate-200 bg-slate-50" style={bare ? { display: 'none' } : undefined}>
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-5 pt-3.5 pb-2.5">
           <div className="flex items-baseline gap-2.5 min-w-0">
             <h2 className="text-xl font-bold tracking-tight leading-tight text-slate-900">{currentGeneName}</h2>

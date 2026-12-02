@@ -233,7 +233,7 @@ export function DepthScanButton({ ds, samples, build, chromOfView, onResult }: {
                 </label>
               </div>
               <div className={`text-[11px] ${estimate?.key === estKey && estimate.bytes > READS_MAX_BYTES ? 'text-red-600' : 'text-slate-500'}`} data-reads-estimate>
-                {estimate?.key !== estKey ? 'reading the index for the cost…'
+                {estimate?.key !== estKey ? 'reading the index for the size of the reads…'
                   : estimate.bytes > READS_MAX_BYTES ? `${gb(estimate.bytes)} of reads: not shallow sequencing; use the index`
                   : `${gb(estimate.bytes)} of reads to decode${refsOf.length ? ` (with ${refsOf.map(x => x.name).join(', ')})` : ''}${[sample, ...refsOf].some(x => isRemote(x.file)) ? ', from URLs' : ''}`}
               </div>
@@ -274,7 +274,7 @@ export function DepthScanButton({ ds, samples, build, chromOfView, onResult }: {
           <input type="checkbox" checked={gcOn} onChange={e => setGcOn(e.target.checked)} className="mt-0.5" aria-label="Correct for GC content" data-depth-scan-gc />
           <span>Correct for GC content <span className="text-slate-400">(per sample)</span></span>
         </label>
-        <label className="flex items-start gap-2 text-[12px]" title="Once the calls are made, each is checked with its reads (MAPQ 20 or more, inside against its flanks, over the reference sample's): its verdict and z-score go in its note. Only against a reference sample, where the check stands on its own; at once for files of this computer, from URLs when it costs 300 MB or less (else the button gives the cost)">
+        <label className="flex items-start gap-2 text-[12px]" title="Once the calls are made, each is checked with its reads (MAPQ 20 or more, inside against its flanks, over the reference sample's): its verdict and z-score go in its note. Only against a reference sample, where the check stands on its own; at once for files of this computer, from URLs when that is 300 MB or less to download (else the button says how much)">
           <input type="checkbox" checked={autoCheck} onChange={e => setAutoCheck(e.target.checked)} className="mt-0.5" aria-label="Check the calls with their reads" />
           <span className={norm === 'own' ? 'text-slate-400' : ''}>Check the calls with their reads when done <span className="text-slate-400">(with a reference sample)</span></span>
         </label>

@@ -601,9 +601,17 @@ them (its popover says so); its sensitivity and the sex do, and the calls are th
   - *What is loaded.* Only what the call needs: the call with its margins when that is 300 kb or less; else two windows,
     one around each end of the call, each ± 1.5 bins (10 kb at least, 250 kb wide at most; two windows closer than the
     reader's own gap, 100 kb or a window's width, are read as one). A call's ends are known to ± one bin, so the
-    breakpoints lie in these windows. The part not read is hatched. Files of this computer are read when the call is
-    clicked; for a file at a URL the cost is shown (from the index) and *Load reads* reads it. Another call clicked
-    stops the reading; what was read is kept until the page is closed.
+    breakpoints lie in these windows. Files of this computer are read when the call is clicked; for a file at a URL
+    the button says how much there is to download, by the index (*Load reads (≈ 45 MB to download)*), and reads it
+    when clicked. Another call clicked stops the reading; what was read is kept until the page is closed.
+  - *Depth over the whole call.* Where no read was loaded, the depth comes from the index, in a lighter tint (*depth
+    from the index*): the bytes of reads in each bin of the index (16 kb for a BAI; a CRAM's slices), no read decoded.
+    It is put on the same × axis as the counted depth by the windows read: the mean depth counted there divided by
+    the mean index value there. An estimate, not counted reads (its tooltip says so). An index that gives no depth
+    (a .csi) leaves that part hatched, with the reason.
+  - *Load all reads* reads the call whole, with its margins (250 kb on each side at most): counted depth everywhere
+    and the junctions of the whole call. The button gives the size by the index; it is offered up to 250 MB of reads
+    and 5 Mb (the reader's largest window), and says why when it is not. Never run by itself.
   - *Drawing.* Arcs join the two ends of a junction, from one window to the other when need be: red deletion-type, green
     tandem duplication-type, blue inversion; the number is the split reads plus the discordant pairs behind the arc
     (3 or more shown, 1 or more for a shallow scan; ends 1 kb or more apart); dashed when pairs alone carry it (ends
@@ -615,7 +623,32 @@ them (its popover says so); its sensitivity and the sex do, and the calls are th
     class. *No junction found* is common and says little by itself: ends in repeats or segmental duplications, a gain
     not in tandem (inserted elsewhere), too few reads across the junction (a shallow scan rarely shows one), ends
     outside the windows read. A junction of the call's type with one end only near the call's is named beside (a call
-    cut short by its bins, or another event). Evidence for the reviewer, to check in the viewer.
+    cut short by its bins, or another event). Evidence for the reviewer, to check in the reads below.
+  - *Reconstruction from the junctions.* Under the breakpoints, when the reads show a junction with an end within
+    1.5 bins of one of the call's ends: the junctions are listed with a tick box each (any class: deletion-type, tandem
+    duplication-type, inversion; the one that gives the breakpoints is ticked at first; a junction with an end outside
+    the reads loaded waits for *Load all reads*). Those ticked are given to the SV browser's model: they cut the
+    stretch read into segments A, B, C…, the rebuilt chromosome is written as a path (*der(20) = A · C*, *der(21) =
+    A · B · B · C*), and a table gives per segment its position, its place on the rebuilt chromosome (kept, lost,
+    2 times, inverted), the copies expected, the copies observed ± their standard error, the bases the depth was
+    measured on, and whether it fits. The copies observed come from the counted depth of the reads loaded (bins of
+    1 kb at most, 300 bp left out at each breakpoint) over the median depth of the two flanks, taken as 2 copies (1 on
+    a male's X and Y); while only the ends are loaded, a segment is measured on its part that was read. *Fits*:
+    observed and expected within 0.25 copy or 3 standard errors. *on one copy of the chromosome / each copy* changes
+    the copies expected only. *Open in the SV browser* gives the event to the SV browser's search box as an HGVS
+    description built on the breakpoints from the reads (several junctions ticked: the allele form, when they do not
+    overlap). No junction: no reconstruction, the line says so with the possible reasons. Shown only: the call
+    keeps its coordinates, copies, ISCN, class and priority.
+  - *Reads at the two ends.* Under the reconstruction, two panels of the reads viewer itself, side by side on a wide
+    screen: the alignments on 3 kb around each end of the call (centred on the breakpoint the reads give; without
+    one, on the call's end, known to ± one bin), with the split reads and their clipped part, the discordant pairs
+    coloured by orientation, and the viewer's own arcs and coverage. Each panel zooms and moves on its own (⊖ ⊕ ← →,
+    *centre*; drag, Ctrl + wheel) and reads only its window; *viewer ›* leaves for the full viewer on that window.
+    Shown by itself for files of this computer (*hide* is remembered); for a file at a URL, *Show the reads* says
+    how much there is to download first.
+  - *Words.* A scan patient's table, filters, call card and plots say *bins* where an array patient's say *probes*
+    (*bins ≥*, the *Bins* column, *Log ratio (bins)*, *show bins*, *bin calls*); with patients of both kinds in *All
+    patients*: *probes / bins*. The exported file keeps the column name *#Probes*, which the page reads back.
 - **Specificity.** Two things keep the false calls of read depth away, both measured on GIAB HG002 (60×, whole genome):
   - *Leave out segmental duplications and the ENCODE blacklist* (on by default): a bin half covered or more by the
     UCSC `genomicSuperDups` track (1 kb or more at 90 % identity, Bailey JA et al., *Science* 2002) or `encBlacklist`
@@ -627,7 +660,7 @@ them (its popover says so); its sensitivity and the sex do, and the calls are th
     of GC and mappability span several). A one-copy loss (−1) or gain (+0.58) passes; a mosaic under about 40 % does
     not. Fewer bins see smaller events and give more false calls: on a simulated 0.1× genome in 20 kb bins, 3 bins
     added an 80 kb false loss to the three planted events, 5 and 15 bins found these alone. A scan asking for fewer
-    bins than the table's *probes ≥* filter lowers it, so that its calls are listed.
+    bins than the table's *probes ≥* filter (*bins ≥* for a scan patient) lowers it, so that its calls are listed.
   - HG002: 76 calls before (own median, array settings), 39 with the call settings, 2 with the mask; against HG001,
     26, 13, then 1 (IGL, 22q11.22, the cell lines' own rearrangement).
   - Recurrent CNVs between duplications stay seen, as their unique sequence is kept: the 22q11.2 (LCR22A–D), 7q11.23,
@@ -646,8 +679,8 @@ them (its popover says so); its sensitivity and the sex do, and the calls are th
     read inside and no reference (a gap or heterochromatin as much as a homozygous deletion).
   - *By itself*: after a scan against a reference sample, when *Check the calls with their reads when done* is ticked
     (the default, remembered), the check runs as soon as the calls are made, for files of this computer, and from URLs
-    when it costs 300 MB or less; else the button gives the cost (a window costs a BAI's 16 kb tile at the file's bytes
-    per bp, a CRAM's median slice). Without a reference it never runs by itself (below).
+    when there are 300 MB or less to download; else the button says how much (*Check with reads (≈ 705 MB to
+    download)*; a window is counted as a BAI's 16 kb tile at the file's bytes per bp, a CRAM's median slice). Without a reference it never runs by itself (below).
   - *Measured* (GIAB HG002, 60×; HG001, 300×; 29 stretches of 500 kb of unique sequence): the z-scores have a
     standard deviation of 1.10 alone and 0.99 against HG001, and none reached 3 (the largest 2.35 and 2.51). One-copy
     changes put in the same windows' reads were confirmed: a loss 29 of 29 alone and against HG001, a gain 27 and 29
@@ -658,7 +691,7 @@ them (its popover says so); its sensitivity and the sex do, and the calls are th
     repeats) is "confirmed" too: 30 of HG002's 39 calls on its own median without the mask, nearly all such stretches.
     It then tells that the depth change is in the reads of good mapping quality (not an artefact of the index), and the
     panel says so. Against a reference sample the flanks' differences cancel.
-  - *Cost*: about 15 MB per call and sample at 60× from a URL (39 calls: 210 s and 705 MB), 0.4 s per call once read
+  - *Download and time*: about 15 MB per call and sample at 60× from a URL (39 calls: 210 s and 705 MB), 0.4 s per call once read
     (the speed of a local file). It tells whether the difference is in the reads, not whether it is pathogenic or
     polymorphic.
 - **Depth from the reads (shallow sequencing).** *Depth from: The reads, counted* decodes every read and counts it
@@ -668,7 +701,8 @@ them (its popover says so); its sensitivity and the sex do, and the calls are th
   independent bins of any size, for 0.1–2× genomes (NIPT-like or CNV-seq libraries), whose index says little: a BGZF
   block holds hundreds of kb of reads at 0.1×.
   - The whole genome is counted even when one chromosome is shown: the other chromosomes give its level (a trisomy
-    stays at +0.58) and the sex. The cost, from the indexes, is shown before scanning (*n MB of reads to decode*);
+    stays at +0.58) and the sex. The size of the reads, from the indexes, is shown before scanning (*n MB of reads to
+    decode*);
     past 4 GB it is not shallow sequencing and the index scan is the way.
   - Normalisation, masks, calls and the CNVs view are the index scan's. The read check is not offered: the
     counts are the reads' already, with their mapping quality.

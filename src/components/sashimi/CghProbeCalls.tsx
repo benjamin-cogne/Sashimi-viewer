@@ -9,7 +9,7 @@ import { estCopies, estTip, estWhyNot } from './cghMosaic';
 import { Stepper, Popover } from './controls';
 import { fmtBp as fmt, sizeText, type CghCnv, type CghFile, type CghSample } from './cghIntervals';
 import type { GenomeBuild } from '../../standalone/ensembl';
-import { isProbeOnly, isScan } from './cghProbeOnly';
+import { isProbeOnly, isScan, unitWords } from './cghProbeOnly';
 import { Info, Warn } from './CghInfo';
 
 const sensOf = (t: number): Sensitivity => (t <= SENSITIVITY.high ? 'high' : t >= SENSITIVITY.low ? 'low' : 'normal');
@@ -33,13 +33,13 @@ export const SEG_NO_RESULT = 'No result to conclude from, and not a normal one.'
 export const segProblem = (key: string): string | null => { const r = cgh.probeCallsOf(key); return segWords(r, cgh.probeErrorOf(key)) ?? (r ? null : 'segmentation being computed'); };
 
 
-export function ProbeSettings() {
+export function ProbeSettings({ how = HOW }: { /** the method in the listed patients' words (a scan's bins) */ how?: string }) {
   const st = useCgh(), o = st.probeOpts, sens = sensOf(o.t);
   // read-depth scans keep their own bins and log2 (cghStore optsOver): said here, where the page's values are set
   const scans = st.files.filter(isScan).flatMap(f => f.samples.map(x => ({ x, o: probeOptsOf(x.key) })));
   const def = o.minProbes === SEG_DEFAULTS.minProbes && o.minLr === SEG_DEFAULTS.minLr && o.t === SEG_DEFAULTS.t && !o.includeY;
   return (
-    <Popover width={300} title={HOW} label="Probe calls settings"
+    <Popover width={300} title={how} label="Probe calls settings"
       buttonClass="inline-flex items-center gap-1 h-[22px] px-1.5 rounded border border-slate-200 bg-white text-[11px] text-slate-700 hover:border-slate-300"
       button={<>settings{def ? '' : ' •'} ▾</>}>
       <div className="flex flex-col items-start gap-2 p-1 text-xs" data-cgh-probe-settings>
@@ -64,19 +64,22 @@ export function ProbeCallsBar({ listed, shown, onShow }: { listed: { x: CghSampl
   const withProbes = listed.filter(({ x }) => cgh.hasProbes(x.key));
   if (!withProbes.length) return null;
   const many = withProbes.length > 1;
+  // an array's probes, a read-depth scan's bins (both listed: "probes / bins")
+  const U = unitWords(withProbes.map(e => e.f)), scan = U.one === 'bin', Calls = `${U.one[0].toUpperCase()}${U.one.slice(1)} calls`;
+  const how = scan ? HOW.replace('of the probes', 'of the bins').replace('by their probes', 'by their bins').replace("A second opinion beside the file's calls.", "A scan's bins and |log2| minimums are its own, set when scanning.") : HOW;
   return (
     <div className="px-5 pb-1.5 text-[11px] text-slate-600" data-cgh-probe-calls>
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-        <span className="font-semibold text-slate-800" title={HOW}>Probe calls</span>
+        <span className="font-semibold text-slate-800" title={how}>{Calls}</span>
         {withProbes.map(({ x, f }) => {
           const err = cgh.probeErrorOf(x.key);
           if (err) return <Warn key={x.key} level="block" data-cgh-probe-error={x.key}
-            title={`${segWords(null, err)}\nThe probe calls could not be computed for these probes and settings (no result, not a normal one); changing a setting or the sex tries again`}>{many ? `${x.name}: ` : ''}{segShort(null, err)}</Warn>;
+            title={`${segWords(null, err)}\nThe ${U.one} calls could not be computed for these ${U.many} and settings (no result, not a normal one); changing a setting or the sex tries again`}>{many ? `${x.name}: ` : ''}{segShort(null, err)}</Warn>;
           // a probes-only patient: its probe calls are its table's rows
           const r = cgh.probeCallsOf(x.key), bad = segWords(r);
           // not performed (no noise estimate): said as such, with its reason; never "0 call"
           if (r?.status === 'notPerformed') return <Warn key={x.key} level="block" data-cgh-seg-status="notPerformed"
-            title={`${bad}\nThe probes could not be segmented: no result, and not a normal one. The file's own calls, if any, are untouched.`}>{many ? `${x.name}: ` : ''}{segShort(r)}</Warn>;
+            title={`${bad}\nThe ${U.many} could not be segmented: no result, and not a normal one.${scan ? '' : " The file's own calls, if any, are untouched."}`}>{many ? `${x.name}: ` : ''}{segShort(r)}</Warn>;
           const part = bad && <Warn key={x.key + 'part'} data-cgh-seg-status="partial" title={`${bad}${r ? `\n${coverageText(r)}` : ''}`}>{many ? `${x.name}: ` : ''}{segShort(r)}</Warn>;
           // a probes-only patient: its probe calls are its table's rows
           if (isProbeOnly(f)) return <span key={x.key} className="contents">{part}<span className="h-[22px] inline-flex items-center px-1.5 rounded border border-amber-200 bg-amber-50 text-amber-800" data-cgh-probe-toggle={x.key}
@@ -87,8 +90,8 @@ export function ProbeCallsBar({ listed, shown, onShow }: { listed: { x: CghSampl
             title={r ? `${r.events.length} events found in ${x.name}'s probes (${Math.round(r.ms)} ms; noise ${r.sigma.toFixed(2)}), ${n} not in the file\n${coverageText(r)}` : 'Being computed from the probes…'}>
             {open ? '▾' : '▸'} {many ? `${x.name}: ` : ''}{n == null ? 'computing…' : !r!.events.length && r!.status === 'completed' ? NO_CNV : `${n} not in the file`}</button></span>;
         })}
-        <ProbeSettings />
-        <Info label="Probe calls" section="probe-calls"><div>{HOW}</div><div><b>n not in the file</b> lists the events the file does not call; a click draws one below. They are never exported.</div><div>{TUNED}</div></Info>
+        <ProbeSettings how={how} />
+        <Info label={Calls} section="probe-calls"><div>{how}</div>{!scan && <div><b>n not in the file</b> lists the events the file does not call; a click draws one below. They are never exported.</div>}{!scan && <div>{TUNED}</div>}</Info>
       </div>
       {withProbes.filter(({ x, f }) => s.probeOpen[x.key] && !isProbeOnly(f)).map(({ x, f }) => {
         const r = cgh.probeCallsOf(x.key); if (!r) return null;

@@ -23,6 +23,7 @@ import { CghCallPlots } from './CghReadsTrack';
 import { DLRS_TIP, dlrsWord, dlrsNum } from './cghProbes';
 import { estCopies, estTip, estWhyNot, parOf } from './cghMosaic';
 import { subSegments } from './cghSegment';
+import { unitOfKey } from './cghProbeOnly';
 import { CghGenomePanel } from './CghGenome';
 import { CallIscnText, iscnOfCall } from './CghIscnView';
 import { Info, Warn } from './CghInfo';
@@ -104,6 +105,8 @@ export default function CghPage({ loadersFor, onBack }: { loadersFor: (b: Genome
   // the probes of the call's patient (read on first view) and its copy number from the log ratio when the file gives none
   const probes = c && cgh.hasProbes(c.sampleKey) ? cgh.probes(c.sampleKey) : null, mm = c ? refMismatch(s, c) : null, est = c && !mm ? estCopies(c, s.sex[c.sampleKey], drawn?.build) : null;
   const estNa = c && !est && !mm ? estWhyNot(c, s.sex[c.sampleKey], drawn?.build) : null;
+  // an array's probes, a read-depth scan's bins
+  const U = unitOfKey(s.files, c?.sampleKey), scan = U.one === 'bin';
   const noIscn = !c ? '' : c.fromProbes ? 'From probes: not in the file, not exported. No ISCN: the band and the copy number are both needed to write one.' : mm ? "No ISCN: a normal male's X / Y against a female reference?" : 'The file gives no ISCN, and not both the band and the copy number to write one.';
   // a probe call's elementary segments (before merging), for its card; a file's call has none
   const subs = c && (c.fromProbes || c.id.startsWith('pc|')) ? subSegments(cgh.probeCallsOf(c.sampleKey), c) : [];
@@ -156,7 +159,7 @@ export default function CghPage({ loadersFor, onBack }: { loadersFor: (b: Genome
                 ? <span title="Array ISCN as in ISCN 2024, written from the band (the cytogenetic bands at sub-band precision, else the file's), the positions and the copy number (the file's, else from the log ratio), with the mosaic fraction when the log ratio says mosaic; the file's own ISCN beside when it differs"><CallIscnText i={isc!} /></span>
                 : <span className="font-mono text-[12px] text-slate-800" title={noIscn}>{c.chrom}:{c.start.toLocaleString('en-US')}-{c.end.toLocaleString('en-US')} <span className="font-sans text-slate-500">({c.kind})</span></span>}
               {c.fromProbes && <span className="px-1 rounded border border-fuchsia-200 bg-fuchsia-50 text-fuchsia-800 text-[11px] font-medium" title="A probe call: found in the probes by this page, not in the file, never exported" data-cgh-from-probes>from probes</span>}
-              <span className="text-slate-600 tabular-nums">· {c.sizeKb >= 1000 ? `${(c.sizeKb / 1000).toFixed(2)} Mb` : `${c.sizeKb.toFixed(1)} kb`}{c.probes != null ? ` · ${c.probes} probes` : ''}{c.logRatio != null ? ` · log R ${c.logRatio.toFixed(2)}` : ''}</span>
+              <span className="text-slate-600 tabular-nums">· {c.sizeKb >= 1000 ? `${(c.sizeKb / 1000).toFixed(2)} Mb` : `${c.sizeKb.toFixed(1)} kb`}{c.probes != null ? ` · ${c.probes} ${U.many}` : ''}{c.logRatio != null ? ` · log R ${c.logRatio.toFixed(2)}` : ''}</span>
               {mm && <Warn title={MISMATCH_TIP} data-cgh-mismatch>{mm === 'top' ? 'Female reference? Copies x1?' : 'Female reference? No copy estimate'}</Warn>}
               {est ? <span className="font-semibold text-slate-700" title={estTip(est, c.logRatio!)} data-cgh-est>· copies {est.text}</span>
                 : !mm && estNa ? <span className="font-semibold text-slate-500" title={`No copy number estimated from the log ratio: ${estNa}`} data-cgh-est-na>· copies N/A</span>
@@ -164,17 +167,17 @@ export default function CghPage({ loadersFor, onBack }: { loadersFor: (b: Genome
               {probes?.dlrs != null && dlrsWord(probes.dlrs) === 'poor' && <Warn title={DLRS_TIP} data-cgh-dlrs-poor>DLRS {dlrsNum(probes.dlrs)} poor</Warn>}
               <Info label="This call" section="drawing">
                 {c.pval != null && <div>p-value (the report's): <b>{c.pval.toExponential(1)}</b></div>}
-                <div>Drawn as a {c.kind === 'loss' ? 'deletion' : 'tandem duplication (array-CGH gives the copy number, not where the extra copy lies)'}{one ? ', with one copy (male, chrX / chrY outside the PARs)' : c.copies === 0 ? ', homozygous (x0)' : ''}.</div>
+                <div>Drawn as a {c.kind === 'loss' ? 'deletion' : `tandem duplication (${scan ? 'the read depth' : 'array-CGH'} gives the copy number, not where the extra copy lies)`}{one ? ', with one copy (male, chrX / chrY outside the PARs)' : c.copies === 0 ? ', homozygous (x0)' : ''}.</div>
                 {est && <div>Copies estimated from the log ratio: {estTip(est, c.logRatio!)}</div>}
                 {!est && !mm && estNa && <div>No copy number estimated from the log ratio: {estNa}.</div>}
                 {!iscn && <div>{noIscn}</div>}
-                {probes && <div data-cgh-dlrs title={DLRS_TIP}>DLRS of the patient: <b>{dlrsNum(probes.dlrs)}</b>{probes.dlrs != null ? ` (${dlrsWord(probes.dlrs)})` : ''}, the array's noise.</div>}
+                {probes && <div data-cgh-dlrs title={DLRS_TIP}>DLRS of the patient: <b>{dlrsNum(probes.dlrs)}</b>{probes.dlrs != null ? ` (${dlrsWord(probes.dlrs)})` : ''}, {scan ? "the bins' noise" : "the array's noise"}.</div>}
               </Info>
             </div>
             {/* a probe call made of several segments: listed (bounds, probes, mean), for the detail only */}
-            {subs.length > 1 && <div className="px-5 pt-1 text-[11px] text-slate-600" data-cgh-subsegs title="The segments the segmentation cut inside this probe call, before adjacent segments of one direction were merged into it: a different amplitude inside the call shows here. For information only: not calls, not exported, no change to the call, its mean or its ISCN.">
+            {subs.length > 1 && <div className="px-5 pt-1 text-[11px] text-slate-600" data-cgh-subsegs title={`The segments the segmentation cut inside this ${scan ? '' : 'probe '}call, before adjacent segments of one direction were merged into it: a different amplitude inside the call shows here. For information only: not calls, not exported, no change to the call, its mean or its ISCN.`}>
               <span className="font-semibold text-slate-800">{subs.length} segments merged</span>
-              {subs.map(g => <span key={g.i0} className="ml-2 whitespace-nowrap"><span className="font-mono text-[10.5px]">{g.start.toLocaleString('en-US')}-{g.end.toLocaleString('en-US')}</span> · {g.n} probe{g.n === 1 ? '' : 's'} · mean <b className="text-slate-800">{g.mean.toFixed(2)}</b>;</span>)}
+              {subs.map(g => <span key={g.i0} className="ml-2 whitespace-nowrap"><span className="font-mono text-[10.5px]">{g.start.toLocaleString('en-US')}-{g.end.toLocaleString('en-US')}</span> · {g.n} {g.n === 1 ? U.one : U.many} · mean <b className="text-slate-800">{g.mean.toFixed(2)}</b>;</span>)}
             </div>}
             {probes && <CghCallPlots key={c.id} c={c} chromLen={chromLength(drawn.build, c.chrom) ?? 0} segs={cgh.probeCallsOf(c.sampleKey)?.segs.get(c.chrom)} getBands={full.getCytobands} />}
             <div className="[&>div:first-child]:mt-2" data-cgh-svb>

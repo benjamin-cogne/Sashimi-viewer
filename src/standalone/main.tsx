@@ -355,7 +355,7 @@ function App() {
     const p = pendingNav.current; if (p) { pendingNav.current = null; go(p.l, p.pad); }
   }, []);
   /** the search the SV browser opens with (a link), and a key to open it afresh when another link comes */
-  const [svInit, setSvInit] = useState<{ text: string; build?: GenomeBuild; key: number } | null>(() => (SV_LINK ? { ...SV_LINK, key: 0 } : null));
+  const [svInit, setSvInit] = useState<{ text: string; build?: GenomeBuild; key: number; /** asked from a CNV call's reconstruction: the SV browser itself, not the CNVs page of a #cgh link */ fromCall?: boolean } | null>(() => (SV_LINK ? { ...SV_LINK, key: 0 } : null));
   // a link pasted in the address bar while the page is open
   useEffect(() => {
     const onHash = () => {
@@ -1735,7 +1735,11 @@ function App() {
             sampleId={samples[0]?.id ?? 0} sampleName={samples[0]?.name ?? ''} runId={0} darkMode={false} onClose={() => { if (activeId != null) closeTab(activeId); }} embedded dataSource={ds}
             toolbarExtra={build !== 'custom' ? <DepthScanButton ds={ds} samples={samples} build={build} chromOfView={() => viewerStateRef.current?.view.chrom ?? shown?.chrom ?? null} onResult={r => {
               const fromTab = activeIdRef.current;
-              registerScanReads(r, ds, (l, pad) => { cgh.setOpen(false); setSvBrowser(false); cnvOpenRef.current(l, pad, fromTab); });
+              registerScanReads(r, ds, {
+                viewer: (l, pad) => { cgh.setOpen(false); setSvBrowser(false); cnvOpenRef.current(l, pad, fromTab); },
+                // the SV browser's own entry (a description given to its search box, as a #sv= link does), on the scan's build
+                svBrowser: text => { cgh.setOpen(false); setSvInit({ text, build: r.build, key: Date.now(), fromCall: true }); setSvBrowser(true); },
+              });
               setCnvScan({ ...r, fromTab }); setCnvShown(true);
             }} /> : undefined}
             onNavigator={onNavigator} allowPrimarySwitch onPrimaryChange={makePrimary} initialView={shown!.view} initialMark={shown!.mark} initialReads={shown!.reads} sampleNames={sampleNames} knownVariantsVersion={knownSeq.current} sampleTypes={sampleTypes} onLibraryEvidence={onLibraryEvidence} sampleStrands={sampleStrands} onStrandEvidence={onStrandEvidence} liftover={liftover} build={build}
@@ -1744,7 +1748,7 @@ function App() {
         </div>
       )}
       <RecorderHost ref={recorder} names={samples.map(x => x.name)} onRecording={setRecording} />
-      {svBrowser && <SvBrowserDialog key={svInit?.key ?? 'sv'} build={build} loaders={svLoaders} loadersFor={svLoadersFor} initial={svInit ?? undefined} initialPage={PAGE_LINK === 'cgh' ? 'cgh' : undefined} onClose={() => { setSvBrowser(false); setSvInit(null); }} />}
+      {svBrowser && <SvBrowserDialog key={svInit?.key ?? 'sv'} build={build} loaders={svLoaders} loadersFor={svLoadersFor} initial={svInit ?? undefined} initialPage={PAGE_LINK === 'cgh' && !svInit?.fromCall ? 'cgh' : undefined} onClose={() => { setSvBrowser(false); setSvInit(null); }} />}
       {exportProgress && (
         <div className="fixed inset-0 z-[60] bg-black/40 flex items-start justify-center p-6" role="status" aria-live="polite" data-export-progress>
           <div className="bg-white rounded-xl shadow-2xl border border-gray-200 w-full max-w-md text-gray-900 text-xs mt-16" onMouseDown={e => e.stopPropagation()}>

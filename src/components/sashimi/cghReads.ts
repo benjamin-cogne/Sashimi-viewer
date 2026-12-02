@@ -5,6 +5,7 @@
  * source only through this interface (who registers it reads the file). Evidence for the reviewer: nothing here changes
  * a call, its copies or its ISCN.
  */
+import type { ReactNode } from 'react';
 import type { CoverageRun, StructuralEvidence } from './types';
 
 export interface ReadsWindowData { start: number; end: number; coverage: CoverageRun[]; structural?: StructuralEvidence }
@@ -13,7 +14,7 @@ export interface CghReadsSource {
   label: string;
   /** the bins' size (a call's ends are known to ± one bin) */
   bin: number;
-  /** at a URL: not loaded by itself, the cost given first */
+  /** at a URL: not loaded by itself, the bytes to download given first */
   remote: boolean;
   /** shallow sequencing (depth counted from the reads): junctions are rarely seen */
   shallow: boolean;
@@ -23,6 +24,17 @@ export interface CghReadsSource {
   load: (chrom: string, start: number, end: number, signal: AbortSignal) => Promise<ReadsWindowData>;
   /** leave for the reads viewer, at this locus */
   openInViewer?: (l: { chrom: string; start: number; end: number }, pad: number) => void;
+  /** the depth of a chromosome by the index alone (no read decoded); null when the index gives none (a .csi) */
+  indexDepth?: (chrom: string, signal?: AbortSignal) => Promise<IndexBins | null>;
+  /**
+   * The reads themselves around a position (0-based `center` ± `half`), drawn by who registered the source with the
+   * reads viewer's own display; `mark` (1-based, inclusive) is pinned in it, `id` is unique per panel shown.
+   */
+  readsPanel?: (p: { id: string; title: string; chrom: string; center: number; half: number; mark: { start: number; end: number } }) => ReactNode;
+  /** the SV browser on an HGVS description (its own search box's entry) */
+  openInSvBrowser?: (text: string) => void;
+  /** copies of the chromosome outside an event at a position: 2, or 1 (a male's X and Y outside the PARs) */
+  copiesAt?: (chrom: string, pos: number) => number;
 }
 
 const sources = new Map<string, CghReadsSource>(), cache = new Map<string, ReadsWindowData[]>();
@@ -62,11 +74,70 @@ export function readWindows(c: { start: number; end: number }, bin: number, marg
   return [a, b];
 }
 
+// ---- the depth by the index, and reading the whole call ----
+
+/** a chromosome's depth by the index: a value per bp (bytes of reads) for each bin of `bin` bp from 0 */
+export interface IndexBins { bin: number; v: ArrayLike<number> }
+
+/** the compressed bytes of the reads of [start, end) by the index (its bins' values over the stretch), and a BGZF block at each end */
+export function indexBytes(idx: IndexBins, start: number, end: number): number {
+  let t = 0;
+  for (let b = Math.max(0, Math.floor(start / idx.bin)); b < idx.v.length && b * idx.bin < end; b++) {
+    const o = Math.min(end, (b + 1) * idx.bin) - Math.max(start, b * idx.bin);
+    if (o > 0) t += (idx.v[b] || 0) * o;
+  }
+  return t + 2 * 65536;
+}
+
+/** the mean depth of [start, end) from coverage runs (bases no run covers count 0) */
+export function meanOfRuns(runs: CoverageRun[], start: number, end: number): number {
+  let lo = 0, hi = runs.length, t = 0;
+  while (lo < hi) { const m = (lo + hi) >> 1; if (runs[m].end <= start) lo = m + 1; else hi = m; }
+  for (let i = lo; i < runs.length && runs[i].start < end; i++) { const o = Math.min(runs[i].end, end) - Math.max(runs[i].start, start); if (o > 0) t += runs[i].depth * o; }
+  return end > start ? t / (end - start) : 0;
+}
+
+/**
+ * The depth (×) one unit of the index is worth, calibrated on the windows read: over the bases read, the mean exact
+ * depth divided by the mean index value (each index bin counted for its bases read; bins without a value left out).
+ * Null when nothing was read or the index is empty there: the index depth is then drawn on its own scale, without a
+ * × value.
+ */
+export function indexScale(idx: IndexBins, wins: ReadsWindowData[]): { scale: number; bins: number } | null {
+  let exact = 0, index = 0, bins = 0;
+  for (const w of wins) for (let b = Math.max(0, Math.floor(w.start / idx.bin)); b * idx.bin < w.end && b < idx.v.length; b++) {
+    const v = idx.v[b] || 0, s = Math.max(w.start, b * idx.bin), e = Math.min(w.end, (b + 1) * idx.bin);
+    if (!(v > 0) || e <= s) continue;
+    exact += meanOfRuns(w.coverage, s, e) * (e - s); index += v * (e - s); bins++;
+  }
+  return bins && index > 0 && exact > 0 ? { scale: exact / index, bins } : null;
+}
+
+/** "Load all reads": the call with this much on each side at most (the call view's margin when smaller) */
+export const LOAD_ALL_MARGIN_MAX = 250_000;
+/** ... offered up to this many bytes of reads by the index, and this many bases (the reader's largest window) */
+export const LOAD_ALL_MAX_BYTES = 250e6, LOAD_ALL_MAX_BP = 5_000_000;
+/** the window "Load all reads" reads: the call ± min(margin, LOAD_ALL_MARGIN_MAX), within the chromosome (0-based half-open) */
+export function loadAllWindow(c: { start: number; end: number }, margin: number, chromLen: number): { start: number; end: number } {
+  const m = Math.min(margin, LOAD_ALL_MARGIN_MAX), len = chromLen > 0 ? chromLen : Infinity;
+  return { start: Math.max(0, Math.round(c.start - 1 - m)), end: Math.min(len, Math.round(c.end + m)) };
+}
+/** whether the whole call may be read: its window's bases and its bytes by the index (null: no estimate) against the limits; else why not */
+export function loadAllRule(bp: number, bytes: number | null): { ok: boolean; why: string } {
+  if (bp > LOAD_ALL_MAX_BP) return { ok: false, why: `${bpText(bp)} to read: over the reader's limit of ${bpText(LOAD_ALL_MAX_BP)} in one window` };
+  if (bytes != null && bytes > LOAD_ALL_MAX_BYTES) return { ok: false, why: `≈ ${mbText(bytes)} of reads by the index: over the limit of ${mbText(LOAD_ALL_MAX_BYTES)}` };
+  return { ok: true, why: '' };
+}
+/** whether the windows read cover the call whole */
+export const coversCall = (c: { start: number; end: number }, wins: { start: number; end: number }[]) => wins.some(w => w.start <= c.start - 1 && w.end >= c.end);
+export const mbText = (b: number) => (b >= 1e9 ? `${(b / 1e9).toFixed(1)} GB` : b >= 1e6 ? `${Math.round(b / 1e6)} MB` : '< 1 MB');
+
 // ---- arcs ----
 
 export type ArcClass = 'deletion' | 'duplication' | 'inversion';
 /** one junction seen in the reads: its two ends (0-based half-open), the reads that carry it (split, clipped, CIGAR) and the discordant pairs across it */
-export interface ReadArc { cls: ArcClass; start: number; end: number; reads: number; pairs: number }
+export interface ReadArc { cls: ArcClass; start: number; end: number; reads: number; pairs: number;
+  /** an inversion's split reads by junction: leaving the + strand (`+/-`: the left junction) and the − strand (`-/+`: the right one) */ pm?: number; mp?: number }
 
 /** arcs shorter than this are left out (deletions of a few hundred bases inside reads: not what a bin-wide call is) */
 export const ARC_MIN_BP = 1000;
@@ -93,7 +164,7 @@ export function arcsOfEvidence(parts: (StructuralEvidence | undefined)[], minSup
     insert = Math.max(insert, sv.insertMedian ?? 0);
     for (const j of [...sv.deletions, ...sv.splits]) put(base, SAME_READS_BP, { cls: 'deletion', start: j.start, end: j.end, reads: j.count, pairs: 0 });
     for (const j of sv.duplications ?? []) put(base, SAME_READS_BP, { cls: 'duplication', start: j.start, end: j.end, reads: j.count, pairs: 0 });
-    for (const j of sv.inversions ?? []) put(base, SAME_READS_BP, { cls: 'inversion', start: j.start, end: j.end, reads: j.count, pairs: 0 });
+    for (const j of sv.inversions ?? []) put(base, SAME_READS_BP, { cls: 'inversion', start: j.start, end: j.end, reads: j.count, pairs: 0, pm: j.sources?.['+/-'] ?? 0, mp: j.sources?.['-/+'] ?? 0 });
     for (const j of sv.discordant) put(pairs, SAME_PAIRS_BP, { cls: j.kind ?? 'deletion', start: j.start, end: j.end, reads: 0, pairs: j.count });
   }
   const near = Math.max(SAME_PAIRS_BP, 3 * insert);

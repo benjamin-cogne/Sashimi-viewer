@@ -313,7 +313,7 @@ function applyProbeOnly(k: string) {
   let changed = false;
   const upd = (fs: CghFile[]) => fs.map(f => (!isProbeOnly(f) || !f.samples.some(x => x.key === k) ? f : { ...f, samples: f.samples.map(x => {
     if (x.key !== k) return x;
-    const cnvs = probeOnlyCnvs(r.events, k, x.name);
+    const cnvs = probeOnlyCnvs(r.events, k, x.name, !!f.scan);
     if (cnvs.length === x.cnvs.length && cnvs.every((c, i) => c.id === x.cnvs[i].id && c.logRatio === x.cnvs[i].logRatio && c.probes === x.cnvs[i].probes && !!c.noEst === !!x.cnvs[i].noEst)) return x;
     changed = true; return { ...x, cnvs };
   }) }));

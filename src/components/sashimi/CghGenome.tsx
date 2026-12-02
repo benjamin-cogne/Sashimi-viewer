@@ -11,7 +11,7 @@ import { lowerBound } from './cghProbes';
 import { chromLength } from '../../standalone/assembly';
 import { estCopies } from './cghMosaic';
 import { viewOf } from './cghAnnotate';
-import { isProbeOnly } from './cghProbeOnly';
+import { isProbeOnly, unitOfKey, unitWords, PROBE_WORDS, type UnitWords } from './cghProbeOnly';
 import { CghProbePanel } from './CghProbePanel';
 import { LEVEL_STYLE } from './cghScore';
 import type { SvGeneLoaders } from './SvGenomeBrowser';
@@ -52,11 +52,11 @@ export function clipMark(g: CanvasRenderingContext2D, x: number, y: number, dir:
 const SB = 'w-full h-[15px] leading-[13px] rounded border text-[9.5px] tabular-nums disabled:opacity-40 disabled:pointer-events-none';
 /** the log-ratio range (±), shared by the whole genome, chromosome and probe panels, kept as a setting: small buttons
  * stacked beside the log-ratio axis (in the plot's left margin), ⊕ narrower on top, the presets, ⊖ wider below */
-export function LrScale({ left = 2, top }: { left?: number; top: number }) {
+export function LrScale({ left = 2, top, U = PROBE_WORDS }: { left?: number; top: number; U?: UnitWords }) {
   const S = useCgh().view.scale, i = LR_SCALES.indexOf(S);
   const pre = (v: number) => `${SB} ${S === v ? 'border-accent-300 bg-accent-50 text-accent-700 font-semibold' : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'}`;
   return <div className="absolute z-[5] flex flex-col gap-[2px]" style={{ left, top, width: LRS_W }} data-cgh-scale role="group" aria-label="Log-ratio range"
-    title="Log-ratio axis range, shared by the whole genome, the chromosome and the call's probe panel (kept as a setting); points beyond it are drawn at the edge as small triangles; the colours stay at ±0.2"
+    title={`Log-ratio axis range, shared by the whole genome, the chromosome and the call's ${U.one} panel (kept as a setting); points beyond it are drawn at the edge as small triangles; the colours stay at ±0.2`}
     onMouseDown={e => e.stopPropagation()} onClick={e => e.stopPropagation()} onMouseMove={e => e.stopPropagation()}>
     <button className={pre(NaN)} disabled={i <= 0} onClick={() => cgh.setView({ scale: LR_SCALES[i - 1] })} title="Narrower log-ratio range (zoom in)" aria-label="Zoom in on the log ratio">⊕</button>
     {[...LR_PRESETS].reverse().map(v => <button key={v} onClick={() => cgh.setView({ scale: v })} aria-pressed={S === v} data-scale={v} title={`Log ratio ±${v}`} className={pre(v)}>±{v}</button>)}
@@ -66,22 +66,22 @@ export function LrScale({ left = 2, top }: { left?: number; top: number }) {
 /** the stack's height (⊕, the presets, the current range when not a preset, ⊖) */
 export const lrScaleH = (S: number) => (LR_PRESETS.length + 2 + (LR_PRESETS.includes(S) ? 0 : 1)) * 17;
 /** show / hide the probes' dots (the median line, segments, call shading and bars stay), kept as a setting */
-export function DotsToggle() {
+export function DotsToggle({ U = PROBE_WORDS }: { /** a read-depth scan's: bins */ U?: UnitWords }) {
   const on = useCgh().view.dots;
-  return <label className="inline-flex items-center gap-1 cursor-pointer" title="Show the probes as dots; off, only the median line, the segments and the calls are drawn (kept as a setting, shared by the three views)" data-cgh-dots>
-    <input type="checkbox" checked={on} onChange={e => cgh.setView({ dots: e.target.checked })} className="accent-slate-600" />show probes</label>;
+  return <label className="inline-flex items-center gap-1 cursor-pointer" title={`Show the ${U.many} as dots; off, only the median line, the segments and the calls are drawn (kept as a setting, shared by the three views)`} data-cgh-dots>
+    <input type="checkbox" checked={on} onChange={e => cgh.setView({ dots: e.target.checked })} className="accent-slate-600" />show {U.many}</label>;
 }
 
 /** the legend's dots (probes by their log ratio) and call bars, shared by the three plots */
 export const DotSwatches = () => <><Swatch color="#111827" label="within ±0.2" /><Swatch color="#dc2626" label="above" /><Swatch color="#16a34a" label="below" /></>;
-export const BarSwatches = ({ probeCalls }: { probeCalls?: boolean }) => <><Swatch kind="bar" color="#dc2626" label="loss" /><Swatch kind="bar" color="#2563eb" label="gain" />{probeCalls && <Swatch kind="bar" color="#a21caf" label="probe calls" title="Events found in the probes by this page" />}</>;
+export const BarSwatches = ({ probeCalls, U = PROBE_WORDS }: { probeCalls?: boolean; U?: UnitWords }) => <><Swatch kind="bar" color="#dc2626" label="loss" /><Swatch kind="bar" color="#2563eb" label="gain" />{probeCalls && <Swatch kind="bar" color="#a21caf" label={`${U.one} calls`} title={`Events found in the ${U.many} by this page`} />}</>;
 /** a call's characteristics, for the hover tips (here and in the probe panel) */
 export function callLines(s: CghState, c: CghCnv): string[] {
   const gr = activeGroups(s).byCall.get(c.id);
   const mm = refMismatch(s, c), est = c.copies == null && !mm ? estCopies(c, s.sex[c.sampleKey], buildOfKey(s, c.sampleKey)) : null, lv = c.fromProbes ? null : viewOf(s, c).score?.level;
   return [
     `${c.chrom}:${fmt(c.start)}-${fmt(c.end)} · ${sizeText(c.sizeKb)} · ${c.kind}`,
-    `${c.probes ?? '?'} probes${c.logRatio != null ? ` · mean log ratio ${c.logRatio.toFixed(2)}` : ''}`,
+    `${c.probes ?? '?'} ${unitOfKey(s.files, c.sampleKey).many}${c.logRatio != null ? ` · mean log ratio ${c.logRatio.toFixed(2)}` : ''}`,
     mm ? (mm === 'top' ? 'copies x1? — a normal male against a female reference?' : 'no copy estimate (nested; female reference?)') : c.copies != null ? `copies x${c.copies}${c.copiesHi != null ? `~${c.copiesHi}` : ''} (file)` : est ? `copies ${est.text}` : 'copies not given',
     c.fromProbes ? 'from probes: not in the file, not exported' : `class: ${classOf(s, c).trim() || 'none'} · priority: ${lv ? LEVEL_STYLE[lv].label : 'not read yet'}`,
     ...(gr ? [`CNV group ${gr.label}: ${gr.suggestion}`] : []),
@@ -106,6 +106,8 @@ export function CghGenomePanel({ open, onToggle, onOpen, loadersFor }: { open: b
   const [pick, setPick] = useState<string | null>(null);
   // the active tab's patient; in All patients, the one picked here
   const cur = all.find(a => a.x.key === s.sample) ?? all.find(a => a.x.key === pick) ?? all[0];
+  // the patient drawn: an array's probes, a read-depth scan's bins
+  const U = unitWords([cur?.f]);
   const key = cur?.x.key ?? '', build = cur?.f.build ?? 'GRCh37';
   const probesOk = !!key && cgh.hasProbes(key);
   const [chromSel, setChrom] = useState<string | null>(null), chrom = probesOk ? chromSel : null;
@@ -343,15 +345,15 @@ export function CghGenomePanel({ open, onToggle, onOpen, loadersFor }: { open: b
           <button className={BTN} onClick={() => step(1)} title="Next chromosome" aria-label="Next chromosome">→</button></span>}
         {!chrom && probesOk && <span className="inline-flex rounded border border-slate-200 overflow-hidden" role="group" aria-label="Layout" data-cgh-layout title="Chromosomes side by side (position across), or as columns (position down from pter, log ratio across); kept as a setting. A chromosome's own view stays horizontal.">
           {(['horizontal', 'vertical'] as const).map(v => <button key={v} onClick={() => cgh.setView({ layout: v })} aria-pressed={lay === v} className={`h-[22px] px-1.5 text-[11px] ${lay === v ? 'bg-accent-50 text-accent-700 font-semibold' : 'bg-white text-slate-600 hover:bg-slate-50'}`}>{v}</button>)}</span>}
-        {probesOk && !(chromPanel && pr) && <DotsToggle />}
+        {probesOk && !(chromPanel && pr) && <DotsToggle U={U} />}
         {!(chromPanel && pr) && (!probesOk
           ? <Legend data-cgh-calls-only><span>calls only</span><BarSwatches />
               <Info label="Whole genome: calls only" section="drawing"><div>No probe file for this patient: its calls (as listed) are drawn as bars over the chromosomes, to scale.</div><div>Click a bar to open the call.</div></Info></Legend>
-          : <Legend data-cgh-genome-legend><DotSwatches /><BarSwatches probeCalls /><Swatch kind="line" color="#1e3a8a" label="median" title="The median of each pixel line" />{groups.length > 0 && <Swatch kind="box" color="#7c3aed" label="CNV group" />}
+          : <Legend data-cgh-genome-legend><DotSwatches /><BarSwatches probeCalls U={U} /><Swatch kind="line" color="#1e3a8a" label="median" title="The median of each pixel line" />{groups.length > 0 && <Swatch kind="box" color="#7c3aed" label="CNV group" />}
               <Info label="Whole genome" section="drawing">
-                <div>Click a chromosome: its probes. Click a call bar: the call.</div>
-                <div>Dots: black within ±0.2, red above, green below. Bars: the calls listed (loss / gain) and the probe calls.</div>
-                <div>Clipped at ±{S}: a probe beyond is a triangle at the edge (▲▼). The range buttons are left of the axis.</div>
+                <div>Click a chromosome: its {U.many}. Click a call bar: the call.</div>
+                <div>Dots: black within ±0.2, red above, green below. Bars: the calls listed (loss / gain) and the {U.one} calls.</div>
+                <div>Clipped at ±{S}: a {U.one} beyond is a triangle at the edge (▲▼). The range buttons are left of the axis.</div>
                 {vert && <div>Vertical: position down from pter, log ratio across.</div>}
                 {male && <div>Male: X and Y near −1 (one copy against a reference of two), not normalised.</div>}
               </Info></Legend>)}
@@ -361,7 +363,7 @@ export function CghGenomePanel({ open, onToggle, onOpen, loadersFor }: { open: b
       : <div ref={box} className="relative mt-1 mx-1 select-none cursor-pointer" onMouseMove={onMove} onMouseLeave={() => setHover(null)} onClick={onClick}>
         <canvas ref={base} style={{ width: '100%', height: H, display: 'block' }} data-cgh-genome-probes data-layout={vert ? 'vertical' : 'horizontal'} />
         <canvas ref={top} style={{ width: '100%', height: H, display: 'block', position: 'absolute', inset: 0 }} />
-        {probesOk && segs.length > 0 && <LrScale top={vert ? Math.max(0, segs[0].p1 - lrScaleH(S)) : PT + Math.max(0, (PH - lrScaleH(S)) / 2)} />}
+        {probesOk && segs.length > 0 && <LrScale U={U} top={vert ? Math.max(0, segs[0].p1 - lrScaleH(S)) : PT + Math.max(0, (PH - lrScaleH(S)) / 2)} />}
         {hover?.dot && <div className="absolute pointer-events-none rounded-full border-2 border-slate-900" style={{ left: hover.dot[0] - 4, top: hover.dot[1] - 4, width: 8, height: 8 }} />}
         {hover && <CghTip x={hover.x} y={hover.y} w={w} title={hover.title} lines={hover.lines} />}
       </div>}

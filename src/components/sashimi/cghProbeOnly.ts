@@ -18,6 +18,17 @@ export const SCAN_WARNING = 'Calls detected by this page from the read depth of 
 /** a scan's bins in words: 98 kb bins */
 export const binsText = (bp: number) => `${bp >= 1e6 ? `${+(bp / 1e6).toFixed(1)} Mb` : `${+(bp / 1000).toFixed(bp < 10_000 ? 1 : 0)} kb`} bins`;
 
+/** how a patient's measurements are named: an array's probes, a read-depth scan's bins; patients of both kinds shown together: "probes / bins" */
+export interface UnitWords { one: string; many: string; Many: string }
+export const PROBE_WORDS: UnitWords = { one: 'probe', many: 'probes', Many: 'Probes' }, BIN_WORDS: UnitWords = { one: 'bin', many: 'bins', Many: 'Bins' },
+  MIXED_WORDS: UnitWords = { one: 'probe / bin', many: 'probes / bins', Many: 'Probes / bins' };
+export const unitWords = (files: (CghFile | undefined)[]): UnitWords => {
+  const fs = files.filter((f): f is CghFile => !!f), n = fs.filter(isScan).length;
+  return !n ? PROBE_WORDS : n === fs.length ? BIN_WORDS : MIXED_WORDS;
+};
+/** the words of one patient (its key in the store) */
+export const unitOfKey = (files: CghFile[], key: string | null | undefined): UnitWords => unitWords([files.find(f => f.samples.some(x => x.key === key))]);
+
 /** the build an AMADID / header line of a probe file names (hg19 / hg38), else null */
 export function probeBuildOf(head: string): GenomeBuild | null {
   for (const l of head.split(/\r\n|\n|\r/).slice(0, 30)) { if (/^probe\s*name\t/i.test(l)) break; const b = cghBuild(l); if (b) return b; }
@@ -36,9 +47,9 @@ export function probeOnlyFile(fileName: string, sample: string, build: GenomeBui
 }
 
 /** the probe calls as the patient's calls (copies, band and ISCN come from the log ratio and the UCSC bands, as for any call without them) */
-export const probeOnlyCnvs = (events: ProbeEvent[], key: string, sample: string): CghCnv[] => events.map((e, i) => ({
+export const probeOnlyCnvs = (events: ProbeEvent[], key: string, sample: string, /** a read-depth scan's: bins */ scan = false): CghCnv[] => events.map((e, i) => ({
   id: `pc|${key}|${e.chrom}:${e.start}-${e.end}`, sample, sampleKey: key, chrom: e.chrom, start: e.start, end: e.end, cytoband: '', genes: [],
-  sizeKb: (e.end - e.start + 1) / 1000, kind: e.kind, typeText: e.kind === 'loss' ? 'Loss (probes)' : 'Gain (probes)', probes: e.n, logRatio: e.mean,
+  sizeKb: (e.end - e.start + 1) / 1000, kind: e.kind, typeText: `${e.kind === 'loss' ? 'Loss' : 'Gain'} (${scan ? 'bins' : 'probes'})`, probes: e.n, logRatio: e.mean,
   iscn: null, copies: null, copiesHi: null, amp: false, suppressed: false, classification: '', classRest: '', note: '', line: i, ...(e.noEst ? { noEst: true } : {}) }));
 
 const SENS: Record<number, string> = { 6: 'high', 8: 'normal', 10: 'low' };
