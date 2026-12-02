@@ -6,8 +6,8 @@
  * read back (lengths, counts, checksum).
  *   npx esbuild scripts/cgh-gc-check.ts --bundle --platform=node --format=esm --outfile=<tmp>/cgh-gc-check.mjs && node <tmp>/cgh-gc-check.mjs
  */
-import { binGc, gcAt, gcFit, gcOfBuild, gcTable, GC_MIN_CLASS, GC_MIN_POINTS, type GcChrom } from '../src/components/sashimi/gcContent';
-import { depthProfile, type DepthBins, type ScanOpts } from '../src/components/sashimi/depthScan';
+import { binGc, gcAssemblyMismatch, gcAt, gcFit, gcOfBuild, gcTable, GC_CLASS, GC_MIN_CLASS, GC_MIN_POINTS, type GcChrom } from '../src/components/sashimi/gcContent';
+import { depthProfile, gcCurveLine, LR_FLOOR, type DepthBins, type ScanOpts } from '../src/components/sashimi/depthScan';
 import { chromLength } from '../src/standalone/assembly';
 
 let pass = 0, fail = 0;
@@ -147,7 +147,100 @@ const base = { build: 'GRCh38' as const, sex: 'male' as const };
   ok('3 bins with reads and no GC value left out and counted', on.gc!.noGc === 3 && [10, 11, 12].every(b => Number.isNaN(on.rows.find(x => x.chrom === 'chr3' && x.start === b * B)!.lr)), on.gc!.noGc);
   const ref = sample(bias, [], { male: true });
   const withRef = depthProfile(d, { ...base, gc: g, refs: [{ d: ref, sex: 'male' }] });
-  ok('with a reference: those bins are left out, not at the floor', withRef.gc!.noGc === 3 && [10, 11, 12, 400].every(b => Number.isNaN(withRef.rows.find(x => x.chrom === 'chr3' && x.start === b * B)!.lr)));
+  ok('with a reference: the bins with reads and no GC value are left out, not at the floor', withRef.gc!.noGc === 3 && [10, 11, 12].every(b => Number.isNaN(withRef.rows.find(x => x.chrom === 'chr3' && x.start === b * B)!.lr)));
+  // no read and no GC value: stays 0, so the floor against a reference, as without the correction
+  const offRef = depthProfile(d, { ...base, refs: [{ d: ref, sex: 'male' }] });
+  const z = withRef.rows.find(x => x.chrom === 'chr3' && x.start === 400 * B)!, z0 = offRef.rows.find(x => x.chrom === 'chr3' && x.start === 400 * B)!;
+  ok('with a reference: a bin with no read and no GC value keeps depth 0 and the floor, as with the correction off', z.depth === 0 && z0.depth === 0 && z.lr <= LR_FLOOR + 0.05 && Math.abs(z.lr - z0.lr) < 0.05, [z, z0]);
+  ok('without a reference: that bin is left out, as with the correction off', Number.isNaN(on.rows.find(x => x.chrom === 'chr3' && x.start === 400 * B)!.lr) && Number.isNaN(depthProfile(d, base).rows.find(x => x.chrom === 'chr3' && x.start === 400 * B)!.lr));
+}
+// a homozygous deletion: a run of bins without any read inside a covered stretch stays at 0, whatever the GC
+{
+  const d = sample(bias, [{ chrom: 'chr7', from: 100, to: 112, copies: 0 }], { male: true }), ref = sample(bias, [], { male: true });
+  const run = d.chroms.find(c => c.chrom === 'chr7')!.v.slice(100, 112);
+  ok('the planted run has no read', run.every(v => v === 0));
+  const refs = [{ d: ref, sex: 'male' as const }];
+  // one bin of the run without a GC value too
+  const g: ScanOpts['gc'] = (chrom, s, e) => (chrom === 'chr7' && Math.round(s / B) === 105 ? NaN : gcFn!(chrom, s, e));
+  const off = depthProfile(d, { ...base, refs }), on = depthProfile(d, { ...base, refs, gc: g });
+  const pick = (r: typeof off) => r.rows.filter(x => x.chrom === 'chr7' && x.start >= 100 * B && x.start < 112 * B);
+  const a = pick(on), b = pick(off);
+  // the floor is LR_FLOOR less the centring shift when that is negative: the same within the two shifts' difference (under 0.05)
+  ok('12 bins without reads against a reference: depth 0 and the floor, correction on and off', a.length === 12 && a.every((x, i) => x.depth === 0 && b[i].depth === 0 && x.lr <= LR_FLOOR + 0.05 && Math.abs(x.lr - b[i].lr) < 0.05), [a[0], b[0]]);
+  ok('the same bins are kept with the correction on and off', on.rows.every((x, i) => Number.isFinite(x.lr) === Number.isFinite(off.rows[i].lr)) && on.masked === off.masked && on.gc!.noGc === 0);
+  ok('the bins without reads are not in the fit', on.gc!.curve!.bins === AUTO.reduce((t, c) => t + NB(c), 0) - 12, on.gc!.curve!.bins);
+  const own = depthProfile(d, { ...base, gc: g }), own0 = depthProfile(d, base);
+  ok('without a reference: those bins are left out, correction on and off', pick(own).every(x => Number.isNaN(x.lr)) && pick(own0).every(x => Number.isNaN(x.lr)) && own.masked === own0.masked);
+  // a reference's bin without reads stays 0 too: nothing to compare with, on and off
+  const ref2 = sample(bias, [{ chrom: 'chr9', from: 50, to: 55, copies: 0 }], { male: true });
+  const r1 = depthProfile(d, { ...base, refs: [{ d: ref2, sex: 'male' }], gc: g }), r0 = depthProfile(d, { ...base, refs: [{ d: ref2, sex: 'male' }] });
+  const at9 = (r: typeof off) => r.rows.filter(x => x.chrom === 'chr9' && x.start >= 50 * B && x.start < 55 * B);
+  ok('a reference without reads there: left out, correction on and off', at9(r1).every(x => Number.isNaN(x.lr)) && at9(r0).every(x => Number.isNaN(x.lr)));
+}
+// ---- 5. the file's assembly against the table's ----
+{
+  const t38 = gcTable('GRCh38'), t37 = gcTable('GRCh37');
+  const contigs = (t: typeof t38, strip = false) => [...t.chroms].map(([name, c]) => ({ name: strip ? name.slice(3) : name, length: c.length }));
+  ok('GRCh38 header, GRCh38 table: the same', gcAssemblyMismatch('GRCh38', contigs(t38)) === null);
+  ok('names without chr: the same', gcAssemblyMismatch('GRCh38', contigs(t38, true)) === null && gcAssemblyMismatch('GRCh37', contigs(t37, true)) === null);
+  const why = gcAssemblyMismatch('GRCh38', contigs(t37, true));
+  ok('GRCh37 header, GRCh38 table: not the same assembly, with the lengths', why === "the file's chr1 is 249,250,621 bp, the GRCh38 table's 248,956,422 (and 23 other chromosomes differ): not the same assembly", why);
+  ok('GRCh38 header, GRCh37 table: not the same', /chr1 is 248,956,422 bp, the GRCh37 table's 249,250,621/.test(gcAssemblyMismatch('GRCh37', contigs(t38)) ?? ''));
+  ok('chromosomes absent from the file are ignored', gcAssemblyMismatch('GRCh38', contigs(t38).filter(c => c.name === 'chr20' || c.name === 'chrX')) === null);
+  ok('other contigs (chrM, decoys, alts) are ignored', gcAssemblyMismatch('GRCh38', [...contigs(t38), { name: 'chrM', length: 16571 }, { name: 'chrUn_KI270302v1', length: 2274 }, { name: 'chr1_KI270706v1_random', length: 175055 }]) === null);
+  ok('one chromosome of another length is enough', gcAssemblyMismatch('GRCh38', [{ name: '7', length: 159138663 }]) === "the file's chr7 is 159,138,663 bp, the GRCh38 table's 159,345,973: not the same assembly", gcAssemblyMismatch('GRCh38', [{ name: '7', length: 159138663 }]));
+  ok('no header read, or lengths missing: nothing said', gcAssemblyMismatch('GRCh38', []) === null && gcAssemblyMismatch('GRCh38', [{ name: 'chr1', length: 0 }]) === null);
+  // the scan: a reason given by the caller means no correction, the rows are the uncorrected ones
+  const d = sample(bias, [LOSS], { male: true }), ref = sample(bias, [], { male: true }), refs = [{ d: ref, sex: 'male' as const }];
+  for (const o of [{ ...base }, { ...base, refs }]) {
+    const skip = depthProfile(d, { ...o, gc: gcFn, gcSkip: why! }), off = depthProfile(d, o);
+    ok(`another assembly${o.refs ? ', with a reference' : ''}: not applied, with the reason, no curve`, skip.gc?.applied === false && skip.gc.why === why && !skip.gc.curve && !skip.gc.quality);
+    ok(`and the rows are the uncorrected ones${o.refs ? ' (with a reference)' : ''}`, skip.rows.length === off.rows.length && skip.rows.every((x, i) => Object.is(x.lr, off.rows[i].lr) && Object.is(x.depth, off.rows[i].depth)) && skip.noise === off.noise);
+    ok('no line of figures', gcCurveLine(skip.gc!, 'GRCh38') === null);
+  }
+  ok('correction off: the reason is not reported', depthProfile(d, { ...base, gcSkip: why! }).gc === undefined);
+}
+// ---- 6. all or none: the sample and every reference corrected, or nothing ----
+{
+  const d = sample(bias, [LOSS], { male: true }), good = sample(bias, [], { male: true }), r1 = sample(bias, [], { male: false });
+  const tiny: DepthBins = { bin: B, chroms: r1.chroms.map(c => ({ chrom: c.chrom, v: c.chrom === 'chr20' || c.chrom === 'chrX' ? c.v : new Float64Array(c.v.length) })) };
+  const refs = [{ d: good, sex: 'male' as const }, { d: tiny, sex: 'female' as const }];
+  const on = depthProfile(d, { ...base, refs, gc: gcFn }), off = depthProfile(d, { ...base, refs });
+  ok('one reference of two without a curve: not applied', on.gc?.applied === false && /a reference sample has/.test(on.gc.why ?? ''), on.gc?.why);
+  ok('and nothing is corrected: every row is the uncorrected one (sample and the good reference too)', on.rows.length === off.rows.length && on.rows.every((x, i) => Object.is(x.lr, off.rows[i].lr) && Object.is(x.depth, off.rows[i].depth)));
+  // applied: the sample's depth and the reference's both change (the output depth is the sample's corrected one; a reference left raw would leave chr19 off)
+  const both = depthProfile(d, { ...base, refs: [refs[0]], gc: gcFn }), none = depthProfile(d, { ...base, refs: [refs[0]] });
+  const refOnly = depthProfile(d, { ...base, refs: [{ d: sample(() => 0, [], { male: true }), sex: 'male' }], gc: gcFn });
+  ok('applied: the sample is corrected (its depth changes)', both.gc?.applied === true && both.rows.some((x, i) => x.depth > 0 && Math.abs(x.depth - none.rows[i].depth) > 1e-6));
+  near('applied: a biased sample against an unbiased reference comes out flat (chr19 at 0): the sample was corrected', mean(lrOf(refOnly, 'chr19')), 0, 0.05);
+  const flat = sample(() => 0, [], { male: true });
+  const biasedRef = depthProfile(flat, { ...base, refs: [{ d: good, sex: 'male' }], gc: gcFn }), rawRef = depthProfile(flat, { ...base, refs: [{ d: good, sex: 'male' }] });
+  ok('applied: an unbiased sample against a biased reference: off without the correction, flat with it: the reference was corrected', Math.abs(mean(lrOf(rawRef, 'chr19'))) > 0.25 && Math.abs(mean(lrOf(biasedRef, 'chr19'))) < 0.05, [mean(lrOf(rawRef, 'chr19')), mean(lrOf(biasedRef, 'chr19'))]);
+}
+// ---- 7. the curve's figures ----
+{
+  const d = sample(bias, [LOSS, T21], { male: true });
+  const holes = new Set([10, 11]);
+  const g: ScanOpts['gc'] = (chrom, s, e) => (chrom === 'chr3' && holes.has(Math.round(s / B)) ? NaN : gcFn!(chrom, s, e));
+  const on = depthProfile(d, { ...base, gc: g, gcCell: 16384 }), q = on.gc!.quality!, c = on.gc!.curve!;
+  ok('points, GC range, bins: the curve\'s', q.points === c.gc.length && q.gcFrom === c.gc[0] && q.gcTo === c.gc[c.gc.length - 1] && q.bins === c.bins && q.bins === AUTO.reduce((t, x) => t + NB(x), 0) - 2, q);
+  ok('lowest and highest value of the curve', q.lrMin === Math.min(...c.lr) && q.lrMax === Math.max(...c.lr) && q.lrMin < -0.2 && q.lrMax < 0.15 && q.lrMax > -0.05, [q.lrMin, q.lrMax]);
+  // counted again from the rows: kept = a log ratio (all have a GC value here), beyond = GC outside the curve's ends
+  let kept = 0, beyond = 0;
+  for (const x of on.rows) if (Number.isFinite(x.lr)) { kept++; const v = gcFn!(x.chrom, x.start, x.end); if (v < c.gc[0] || v > c.gc[c.gc.length - 1]) beyond++; }
+  ok('kept bins and bins beyond the ends, counted again from the rows', q.kept === kept && q.beyond === beyond && beyond > 0 && beyond < kept * 0.05, [q.kept, kept, q.beyond, beyond]);
+  ok('bins without GC value counted apart', on.gc!.noGc === 2);
+  ok('98,304 bp bins on 16,384 bp cells: on the grid', q.bin === B && q.cell === 16384 && q.approx === false);
+  ok('100,000 bp bins: off the grid, flagged', depthProfile({ bin: 100000, chroms: d.chroms }, { ...base, gc: (ch, s) => GC.get(ch)?.[Math.round(s / 100000)] ?? NaN, gcCell: 16384 }).gc!.quality!.approx === true);
+  ok('8,192 bp bins: smaller than a cell, flagged', depthProfile({ bin: 8192, chroms: d.chroms }, { ...base, gc: (ch, s) => GC.get(ch)?.[Math.round(s / 8192)] ?? NaN, gcCell: 16384 }).gc!.quality!.approx === true);
+  ok('no cell given: not flagged', depthProfile(d, { ...base, gc: g }).gc!.quality!.approx === false);
+  const one = depthProfile(d, { ...base, gc: g, gcCell: 16384, only: ['chr19'] }).gc!.quality!;
+  ok('a chromosome scanned alone: the same curve, its own kept bins', one.points === q.points && one.bins === q.bins && one.kept === NB('chr19') && one.beyond > 0 && one.beyond <= q.beyond, one);
+  const line = gcCurveLine(on.gc!, 'GRCh38')!;
+  console.log(`  GC curve: ${line}`);
+  ok('the line: figures, table and settings', line === `${q.points} points over ${(q.gcFrom * 100).toFixed(0)}-${(q.gcTo * 100).toFixed(0)} % GC from ${q.bins.toLocaleString('en-US')} bins; curve -${Math.abs(q.lrMin).toFixed(2)} to ${q.lrMax >= 0 ? '+' : '-'}${Math.abs(q.lrMax).toFixed(2)} log2 (divided out); ${beyond.toLocaleString('en-US')} of ${kept.toLocaleString('en-US')} bins (${((100 * beyond) / kept).toFixed(1)} %) beyond the curve's ends, held flat; 2 bins with reads but no GC value left out; table GRCh38 16,384 bp cells, bins of 98,304 bp; classes ${GC_CLASS * 100} %, >= ${GC_MIN_CLASS} bins, >= ${GC_MIN_POINTS} points`, line);
+  ok('the line is plain ASCII', /^[\x20-\x7e]+$/.test(line));
+  ok('off the grid: said in the line', /off the cells' grid: GC approximate at the edges/.test(gcCurveLine(depthProfile({ bin: 100000, chroms: d.chroms }, { ...base, gc: (ch, s) => GC.get(ch)?.[Math.round(s / 100000)] ?? NaN, gcCell: 16384 }).gc!, 'GRCh38')!));
 }
 // too few bins: nothing corrected, said, and the result is the uncorrected one
 {

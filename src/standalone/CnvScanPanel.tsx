@@ -9,6 +9,8 @@
  */
 import { useEffect, useRef, useState } from 'react';
 import { Icon } from '../components/sashimi/controls';
+import { Info, Warn } from '../components/sashimi/CghInfo';
+import { GcCurvePlot, GcFigures } from './GcCurvePlot';
 import { CghFrame } from '../components/sashimi/CghPanel';
 import { CghGenomePanel } from '../components/sashimi/CghGenome';
 import { CghCallPlots } from '../components/sashimi/CghReadsTrack';
@@ -110,8 +112,17 @@ export function CnvScanPanel({ scan, ds, onClose, onFullPage, loadersFor, from, 
     <div className="mx-3 mb-3 rounded-lg border border-slate-200 bg-slate-50/60 pb-2" data-cnv-panel>
       <div className="flex flex-wrap items-center gap-2 px-3 pt-2 pb-1 text-[12px]">
         <span className="font-semibold text-slate-900">CNV screen · {scan.sample.name}</span>
-        <span className="text-slate-500" title={`Read depth from ${a.src}; normalised by ${a.norm}; sex ${a.sex}; ${a.bins} bins of ${size(scan.bin)}, ${a.masked} left out (centromeres, heterochromatin, PARs, no reads${a.hard ? `, ${a.hard} in segmental duplications or the blacklist` : ''}); GC correction ${a.gcText}; calls: CBS, ${a.minProbes} bins or more, |log2| ${a.minLr} or more`}>
-          {scan.chrom ?? 'chr1–22, X, Y'} · {size(scan.bin)} bins · vs {scan.refs.length ? scan.refs.map(x => x.name).join(', ') : 'own median'} · {scan.sex} · <span data-cnv-noise>noise {a.noise.toFixed(3)}{a.gc === 'on' ? (a.noiseBefore != null ? ` (${a.noiseBefore.toFixed(3)} before GC correction)` : ' (GC corrected)') : a.gc === 'off' ? ' · no GC correction' : ' · GC correction not applied'}</span>{a.hard ? ` · ${a.hard} difficult bins out` : ''} · ≥{a.minProbes} bins, |log2| ≥{a.minLr} ·{' '}
+        <span className="text-slate-500" title={`Read depth from ${a.src}; normalised by ${a.norm}; sex ${a.sex}; ${a.bins} bins of ${size(scan.bin)}, ${a.masked} left out (centromeres, heterochromatin, PARs, no reads${a.hard ? `, ${a.hard} in segmental duplications or the blacklist` : ''}); GC correction ${a.gcText}${a.gcLine ? `; GC curve: ${a.gcLine}` : ''}; calls: CBS, ${a.minProbes} bins or more, |log2| ${a.minLr} or more`}>
+          {scan.chrom ?? 'chr1–22, X, Y'} · {size(scan.bin)} bins · vs {scan.refs.length ? scan.refs.map(x => x.name).join(', ') : 'own median'} · {scan.sex} · <span data-cnv-noise>noise {a.noise.toFixed(3)}{a.gc === 'on' && a.noiseBefore != null ? ` (${a.noiseBefore.toFixed(3)} before GC correction)` : ''}</span> ·{' '}
+          {a.gc === 'on' ? <span data-cnv-gc="on">GC corrected{' '}
+              <Info label="GC correction: applied" width={286}>
+                {a.gcInfo?.quality && <GcFigures g={a.gcInfo} build={scan.build} />}
+                {a.gcInfo?.curve && <GcCurvePlot curve={a.gcInfo.curve} />}
+                <div className="text-slate-500">The sample's own curve: the median log2 depth of its bins per 1 % GC class. Figures to read, not thresholds.{scan.refs.length ? ' Each reference sample is corrected by its own curve (not drawn).' : ''}</div>
+              </Info></span>
+            : a.gc === 'off' ? <span data-cnv-gc="off" title="The GC correction was switched off for this scan (CNV screen, Correct for GC content)">no GC correction</span>
+            : <span data-cnv-gc="not applied"><Warn title={`GC correction asked, not applied: ${a.gcInfo?.why ?? a.gcText}. The log ratios are the uncorrected ones.`}>GC correction not applied</Warn>{' '}
+              <Info label="GC correction: not applied"><div>Asked, but nothing was corrected: {a.gcInfo?.why ?? a.gcText}.</div><div>The log ratios and the calls are those of a scan without the correction.</div></Info></span>}{a.hard ? ` · ${a.hard} difficult bins out` : ''} · ≥{a.minProbes} bins, |log2| ≥{a.minLr} ·{' '}
           <b className="text-slate-700">{busy ? 'calling…' : `${calls.length} call${calls.length === 1 ? '' : 's'}`}</b>
           {verdicts.length > 0 && <> · <span className="text-emerald-700">{confirmed} confirmed by reads</span> / {verdicts.length} checked</>}
           {verdicts.length > 0 && !scan.refs.length && <> · <span className="text-amber-700" title="Without a reference sample, the check compares the call with its own flanks in the same sample: it tells that the reads of good mapping quality show the same depth change as the index (not an artefact of compression or of multi-mapping reads), not that the copies changed. In segmental duplications and pericentromeric stretches the depth itself differs from the flanks in every sample. Scan against another sample of the same protocol for a check that stands on its own">no reference: confirms the depth, not the copies</span></>}

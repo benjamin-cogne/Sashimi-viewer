@@ -1122,6 +1122,20 @@ export class LocalDataSource implements SashimiDataSource {
     if (k) return k.p.getLibraryType ? k.p.getLibraryType(k.s) : { type: 'unknown', source: 'none', note: 'the file does not say' };
     return classifyHeader(await this.headerText(sampleId));
   }
+  /** One alignment file's own contigs and lengths, from its header (@SQ; a BAM without: its binary reference list); none when they cannot be read. */
+  async sampleContigs(sampleId: number): Promise<{ name: string; length: number }[]> {
+    try {
+      if (!this.samples.has(sampleId) || this.providerOf(sampleId)) return [];
+      const out: { name: string; length: number }[] = [];
+      for (const m of (await this.headerText(sampleId)).matchAll(/^@SQ\t(.*)$/gm)) {
+        const sn = /(?:^|\t)SN:([^\t]+)/.exec(m[1])?.[1], ln = /(?:^|\t)LN:(\d+)/.exec(m[1])?.[1];
+        if (sn && ln) out.push({ name: sn, length: +ln });
+      }
+      if (out.length) return out;
+      const o = await this.open(sampleId);
+      return o.kind === 'bam' ? (o.bam.indexToChr || []).map(r => ({ name: r.refName, length: r.length })) : [];
+    } catch { return []; }
+  }
   /** The build the file was aligned on, from its header's chromosome lengths (assembly.ts); null when it cannot tell. */
   async getAssembly(sampleId: number): Promise<AssemblyCall | null> {
     if (!this.samples.has(sampleId)) return null;

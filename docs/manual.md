@@ -567,7 +567,12 @@ them (its popover says so); its sensitivity and the sex do, and the calls are th
 - **GC correction** (*Correct for GC content*, on by default, remembered). Fragments of extreme GC content are
   under-represented, each library with its own curve (Benjamini Y, Speed TP. *Nucleic Acids Res* 2012;40(10):e72), so
   the depth follows the GC content: waves along the genome, and GC-rich chromosomes (16, 17, 19, 22, distal 1p) below
-  the others when a sample is normalised by its own median.
+  the others when a sample is normalised by its own median. The method is this page's own and stands on published
+  principles: each window's count multiplied by the overall median over the median of the windows of the same G+C
+  percentage (Yoon S, Xuan Z, Makarov V, Ye K, Sebat J. *Genome Res* 2009;19(9):1586-92); the same factor on 1 kb bins
+  of genomes, GC content in 1 % intervals (Garg P, et al. *Am J Hum Genet* 2026, doi:10.1016/j.ajhg.2026.04.013); a
+  rolling median of the bins' log2 ratios ordered by GC content (CNVkit: Talevich E, Shain AH, Botton T, Bastian BC.
+  *PLoS Comput Biol* 2016;12(4):e1004873).
   - *What is done*, each sample by itself: on its autosomal bins that are kept (not masked, not difficult, with reads
     and a GC value), the median of log2(depth / autosomal median) per 1 % GC class; classes under 100 bins are merged
     with their neighbours (a median of 100 bins errs by an eighth of the noise per bin; one event cannot hold half a
@@ -579,12 +584,26 @@ them (its popover says so); its sensitivity and the sex do, and the calls are th
     for GRCh38 (Broad `Homo_sapiens_assembly38.fasta`) and GRCh37 (Broad `Homo_sapiens_assembly19.fasta`, b37). A bin
     is the length-weighted mean of its cells; a bin off the grid (CRAM slices, counted reads) takes its two edge cells
     for their share of length. A bin with reads but under half of it sequenced in the reference has no value: left
-    out, counted in the header.
-  - *Said in the header* (panel, tab tooltip, bins table, export): on, with the bins and points of the curve; off; or
-    *not applied* when a sample has under 5 points (500 bins), as a scan of very large bins; and the noise per bin,
-    *0.094 (0.114 before GC correction)*.
+    out, counted in the header. A bin without any read stays at 0 whatever its GC value: a homozygous deletion reads
+    as without the correction (the floor against a reference).
+  - *Said in the header* (panel, tab tooltip, bins table, export), never silent: *GC corrected*; *no GC correction*
+    (switched off); or *GC correction not applied* in amber, its reason in the tooltip and the ⓘ, in two cases: a
+    curve of under 5 points (500 bins) in the sample or in any reference, as a scan of very large bins; or a file
+    whose header gives chr1–22, X or Y another length than the table's (*the file's chr1 is 249,250,621 bp, the GRCh38
+    table's 248,956,422: not the same assembly*; chromosomes absent from the file are ignored; a header that cannot be
+    read stops nothing). The sample and every reference are corrected, or none is. And the noise per bin, *0.094
+    (0.114 before GC correction)*.
+  - *The curve's figures* (the ⓘ beside *GC corrected*, with a small plot of the curve, flat ends dashed; and the
+    line *GC curve* of the bins table and of the export): points, GC range, bins behind the fit, lowest and highest
+    value of the curve (log2), bins beyond its ends (held flat), bins without GC value, bin size against the table's
+    cells (flagged when smaller than a cell or off the grid: GC approximate), the table and the settings (classes of
+    1 %, 100 bins, 5 points). To read: they reject nothing.
   - *Limits.* A correction per bin of a bias that acts per fragment, on GC content alone: not QDNAseq's method (a LOESS
-    surface of the counts on GC content and mappability, Scheinin I et al. *Genome Res* 2014;24(12):2022-32). It
+    surface of the counts on GC content and mappability, Scheinin I et al. *Genome Res* 2014;24(12):2022-32).
+    Mappability is not modelled: it is handled by leaving out masked bands, segmental duplications and the blacklist.
+    With the index, the depth is the bytes of compressed reads per bin (indexcov's method), so the curve also absorbs
+    what compression owes to sequence composition; *The reads, counted* gives exact counts. Large or many CNVs can
+    pull the curve (its medians resist isolated ones). Validated on a synthetic genome only so far. It
     removes the GC-related part only, not replication timing nor the other biases of a protocol: a reference sample of
     the same protocol, or several, remains better. The most GC-poor and GC-rich bins (50 to 100 at each end) lie beyond
     the curve's end points and can stay under-corrected. One curve for the whole genome, a chromosome is never centred

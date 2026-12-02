@@ -10,6 +10,17 @@
  * (Scheinin I, Sie D, Bengtsson H, et al. Genome Res 2014;24(12):2022-32). This is NOT that method: a curve on GC
  * content alone (mappability is handled apart: masked bands, segmental duplications, blacklist), medians per 1 % GC
  * class joined by straight lines, lightly smoothed; no fragment model, no LOESS.
+ *
+ * The method is this page's own; the principle is published. Read-depth CNV detection with the count of each window
+ * multiplied by the overall median over the median of the windows of the same G+C percentage (0, 1, ... 100 %): Yoon S,
+ * Xuan Z, Makarov V, Ye K, Sebat J. Genome Res 2009;19(9):1586-92. The same factor on 1 kb bins of genomes, GC content
+ * in 1 % intervals, "based on the approach of Yoon et al.": Garg P, et al. Am J Hum Genet 2026,
+ * doi:10.1016/j.ajhg.2026.04.013. A rolling median of the bins' log2 ratios ordered by GC content, subtracted: CNVkit,
+ * Talevich E, Shain AH, Botton T, Bastian BC. PLoS Comput Biol 2016;12(4):e1004873. Here: the median per 1 % class as
+ * in Yoon et al., on log2 depth, with small classes merged and the points joined into a curve.
+ * Known limits (said in the Methods and the manual): GC only; with the index, the depth is bytes of compressed reads
+ * (the curve also takes what compression owes to sequence composition); flat beyond its ends; large or many CNVs can
+ * pull it; checked on a synthetic genome only.
  * Pure, but for the table decoded on first use.
  */
 import { inflateSync } from 'fflate';
@@ -58,6 +69,25 @@ export function binGc(c: GcChrom | undefined, cell: number, start: number, end: 
 }
 /** the GC fraction of a bin in a build (chr-prefixed names, chr1-22, X, Y; NaN elsewhere) */
 export const gcOfBuild = (build: GenomeBuild) => { const t = gcTable(build); return (chrom: string, start: number, end: number) => binGc(t.chroms.get(chrom), t.cell, start, end); };
+
+/**
+ * The file against the table: the chromosomes (chr1-22, X, Y; with or without `chr`) of an alignment header whose
+ * length differs from the build's table. A difference means another assembly: the GC of a bin would be that of another
+ * sequence, and nothing is to be corrected. Chromosomes absent from the file, or without a length, are ignored.
+ * Null when none differs; else the reason, in words (the first one, and how many others).
+ */
+export function gcAssemblyMismatch(build: GenomeBuild, contigs: { name: string; length: number }[]): string | null {
+  const want = new Map(NAMES.map((c, i) => [c, GC_DATA[build].lengths[i]] as const)), bad: { c: string; got: number }[] = [], seen = new Set<string>();
+  for (const x of contigs) {
+    const c = `chr${x.name.replace(/^chr/i, '').toUpperCase()}`, w = want.get(c);
+    if (w === undefined || seen.has(c) || !(x.length > 0)) continue;
+    seen.add(c);
+    if (x.length !== w) bad.push({ c, got: x.length });
+  }
+  if (!bad.length) return null;
+  const n = (v: number) => v.toLocaleString('en-US');
+  return `the file's ${bad[0].c} is ${n(bad[0].got)} bp, the ${build} table's ${n(want.get(bad[0].c)!)}${bad.length > 1 ? ` (and ${bad.length - 1} other chromosome${bad.length > 2 ? 's' : ''} differ${bad.length > 2 ? '' : 's'})` : ''}: not the same assembly`;
+}
 
 /** GC classes of 1 % */
 export const GC_CLASS = 0.01;
