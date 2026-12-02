@@ -68,6 +68,84 @@ gene name) also takes positions on the transcript drawn: `c.234`, `c.-12`, `c.*3
 descriptions (`c.2033dup`: the change is ignored), `n.412`, `12`, `exon 12`, `exons 3-5`. A position the transcript
 does not have is refused with the reason (often a sign it was written against another transcript).
 
+### Variant files (VCF)
+
+Add a VCF like the other files (*Add › Files…*, or dropped on the page): bgzipped with its tabix (`.tbi`) or CSI
+(`.csi`) index, it is read region by region, whatever its size. Without an index it is read whole once, its records
+kept as the exported pages keep them (columnar blocks, each deflated, inflated only for the window drawn: some 15 to 20
+times smaller than the text): up to 2 GB of text or 400 MB gzipped (gzip or bgzip) for a file of this computer, a note
+counting the records read; up to 200 MB / 50 MB for one at a URL (downloaded whole). A larger file without its index
+is not added, the message (in red) giving the commands (`bgzip`, then `tabix -p vcf` or `bcftools index -t`); an
+index also opens a file at once. Its chip says how it is read, its samples and its annotation.
+
+- **From a web server**: *Add › From URL…* takes a VCF URL as it takes a BAM's, its index found beside it
+  (`x.vcf.gz.tbi`, then `.csi`) or given after it on the same line. An indexed file is read by HTTP Range requests,
+  region by region; one without its index is downloaded whole, within the same limits (and only if the server gives
+  its size). A link takes it too: `?vcf=https://server/run42/family.vcf.gz&locus=chr17:43044295-43125483`.
+- **Sessions** keep the VCFs (name, size, path in the run folder, index; their URLs for those read from a server),
+  the *Protein* switch and the consequence filters. Reopening a session reads the VCFs at URLs again by themselves; those
+  of this computer are found with the samples in the run folder, else the note asks for them.
+- **The HTML export** carries each VCF's records over each view's window and its transcript (at most 20,000 per file
+  and view), with the reference bases around the transcript's exons and its protein's domains: the tracks, the protein
+  view, the panel and the NMD test work in the exported page offline. The records are stored as the reads are: in
+  columns (one per field, per INFO key, per FORMAT key; a VEP / SnpEff annotation nested, a column per sub-field),
+  in deflated blocks the page inflates only for the window it draws, records shared by several views written once,
+  and given back exactly as written. Over BRCA1, gnomAD's 14,701 exome sites take 9.3 MB in the page instead of 189 MB
+  of text, and 1000 Genomes' 2,052 sites × 2,504 samples 0.23 MB instead of 26 MB
+  ([embedded format § 7](embedded-format.md#7-variants-stream-vcf-records-variants-of-the-payload)).
+
+- **One track per sample** (up to 16 per file; a file without sample columns: one track of its sites), under the
+  transcript, above the alignments, which they do not depend on: a VCF is shown on its own, with or without BAM / CRAM.
+  The tracks can be dragged among the panels, hidden (*hide*, shown again from the ⋯ menu).
+- **Lollipops**: a disc per allele the sample carries, half filled when heterozygous, full when homozygous or
+  hemizygous, dashed when its FILTER is not PASS; its colour is its consequence on the transcript shown (stop / start
+  lost, frameshift, splice, missense, in-frame, synonymous, UTR, intron, other). The *VCF* section of the toolbar
+  filters the consequences (with their counts in view; *protein-changing and splice* in one click).
+- **More filters** in the *VCF* section: *min VAF* (sample tracks: the allele's AD count over the sum of AD, else its
+  AF / VAF field; a call without them is kept) and the *gnomAD AF* cursor (all, ≤ 5 %, ≤ 1 %, ≤ 0.1 %, ≤ 0.01 %): the
+  highest population frequency the file gives the allele (VEP `gnomADe_AF` / `gnomADg_AF` / `MAX_AF`, INFO keys such
+  as `gnomAD_AF` or `AF_popmax`); an allele without one (absent from gnomAD, or a file not annotated) is kept. Each
+  track says how many alleles the filters leave out; sessions keep the settings.
+- **gnomAD API** (*VCF › gnomAD API*, on by default, GRCh38 and GRCh37): the alleles in view whose file gives no
+  frequency are looked up in gnomAD through its API: v4.1 on GRCh38 (exomes and genomes joint: all samples), v2.1.1 on
+  GRCh37 (the last release on that build; exomes and genomes together). The filter, the disc's tooltip and the panel
+  (AF, AC / AN, homozygotes, exomes and genomes apart, a link to the variant's gnomAD page; or *Not in gnomAD*) use
+  them. The API allows a few requests a minute and about 10,000 variants a region, so the alleles are looked up by
+  stretches of at most 15 kb around them (a stretch too rich in variants split in two), the requests spaced to stay
+  under the limit, the button counting the stretches read; only the stretches' coordinates are sent, never the alleles
+  or the genotypes. What was read is kept for the page's life, and an HTML export carries it (the exported page needs
+  no network for it). Alleles are matched in their minimal representation (shared end bases trimmed), as gnomAD names
+  them; a symbolic allele (`<DEL>`) is not looked up.
+- **Many alleles** (more than a disc each can hold, as on a whole gene of gnomAD): the track turns into a histogram of
+  4-px bins stacked by consequence class (log height, so that a dense exon does not flatten the rest), with the
+  high-impact alleles (stop, frameshift, splice donor / acceptor) marked by a triangle above their bin. A bin's tooltip
+  counts its alleles by class (and the sample's heterozygous / homozygous ones), a click zooms in to it; a triangle
+  of one allele opens its panel. Zoomed in far enough, the discs come back.
+- **On the protein** (*VCF › Protein*, or *on the protein* in a track): the alleles of the whole transcript shown are
+  drawn on its protein, at their residue, with its domains (InterPro / Pfam, as in the splicing cartoon) and the
+  changes written; a non-coding allele stands at its exon join, a UTR one at the protein's ends.
+- **Consequences**: from the file's own annotation when it has one for the transcript (VEP `CSQ`, SnpEff `ANN`, their
+  sub-fields read from the header), else computed in the page on MANE Select and every other transcript of the gene:
+  the transcript is built from the reference with the allele and translated (the splicing cartoon's model), HGVS c.
+  and p. written from it (indels where the VCF puts them, not shifted 3′). Splice donor / acceptor: the two intronic
+  bases at each exon end; splice region: exon 1–3, intron 3–8 bp (Ensembl's).
+- **The panel** (a click on a disc), docked on the right of the viewer (the plot narrows beside it, and it stays in
+  view while the page scrolls), closed by × or Esc: the call (QUAL, FILTER, GT, DP,
+  GQ, VAF, AD as a bar, PS), the consequence on each transcript (the shown one, MANE Select and those the file
+  annotates first, the others on demand; *VCF* or *calc.* says where each comes from), the scores and frequency the
+  file carries (REVEL, AlphaMissense, CADD, SpliceAI's largest delta and where, PrimateAI, BayesDel, SIFT, PolyPhen,
+  gnomAD AF, ClinVar's significance), every INFO and FORMAT field with the header's description, and links (gnomAD,
+  ClinVar for an rs id).
+- **NMD test** on the transcript chosen (the one shown, or any row clicked): the transcript built with the allele and
+  translated, its premature stop judged by the 50–55-nt rule (in the last exon, within 55 nt of the last junction, or
+  within 150 nt of the start: escapes; else degraded), the protein change and the domains kept, lost or cut. A splice
+  donor or acceptor allele is tested as the skipping of its exon (assumed, and said so: in frame or not, the stop it
+  makes). *Play it in the splicing cartoon* shows it: splicing, the mRNA, translation, the verdict.
+- Checked on BRCA1 (NM_007294.4, minus strand, GRCh38) with the reference from the UCSC API: c.2101A>T p.(Lys701\*) and
+  c.3001del p.(Glu1001Lysfs\*23) degraded by NMD (13 junctions downstream), c.5533del p.(Tyr1845Thrfs\*10) in the last
+  exon escaping it, c.301+1G>T read as the skipping of exon 5 (out of frame, NMD), c.5098_5100del p.(Thr1700del), and
+  a VEP-annotated missense kept as the file writes it.
+
 ## The screen
 
 **App bar**: logo · sample chips · **+ Add** · search box with the *GRCh 38 | 37* build switch · **Save session** /
@@ -483,9 +561,13 @@ lab's benign list); a scan run again replaces the patient.
     UCSC `genomicSuperDups` track (1 kb or more at 90 % identity, Bailey JA et al., *Science* 2002) or `encBlacklist`
     (Amemiya HM et al., *Sci Rep* 2019) is left out; reads map there ambiguously and the depth follows the paralogues'
     copies. About 3,400 of 31,000 bins.
-  - *Calls* need 5 bins (not 3 probes) and a mean |log2| of 0.3 against a reference sample, 0.4 against the sample's
-    own median (an array's 0.25): bins are not independent probes, the waves of GC and mappability span several. A
-    one-copy loss (−1) or gain (+0.58) passes; a mosaic under about 40 % does not.
+  - *Calls* need a number of consecutive bins in one CBS segment (*Calls ≥ n consecutive bins*, 2 to 100, 5 by default,
+    remembered; the smallest call it allows is shown beside it) and a mean |log2| of 0.3 against a reference sample,
+    0.4 against the sample's own median (an array's 0.25): with the index, bins are not independent probes (the waves
+    of GC and mappability span several). A one-copy loss (−1) or gain (+0.58) passes; a mosaic under about 40 % does
+    not. Fewer bins see smaller events and give more false calls: on a simulated 0.1× genome in 20 kb bins, 3 bins
+    added an 80 kb false loss to the three planted events, 5 and 15 bins found these alone. A scan asking for fewer
+    bins than the table's *probes ≥* filter lowers it, so that its calls are listed.
   - HG002: 76 calls before (own median, array settings), 39 with the call settings, 2 with the mask; against HG001,
     26, 13, then 1 (IGL, 22q11.22, the cell lines' own rearrangement).
   - Recurrent CNVs between duplications stay seen, as their unique sequence is kept: the 22q11.2 (LCR22A–D), 7q11.23,
@@ -786,6 +868,7 @@ https://benjamin-cogne.github.io/Sashimi-viewer/#variant=NC_000017.11:g.43094464
 | `build` | `GRCh38` / `GRCh37` (`hg38` / `hg19`), when no accession says it | GRCh38 |
 | `reads` | `1` opens with the reads track on | off |
 | `bam`, `cram`, `file` | A file at a URL, read by Range requests (see [Files from a URL](#files-from-a-url)); repeat for several, the first is the primary sample. Relative to the page's address (`bam=data/P1.bam`). Percent-encode a URL that has its own `?…&…` (a pre-signed link) | none |
+| `vcf` | A VCF at a URL (bgzipped with its `.tbi` / `.csi` beside it, or a small one read whole): one variant track per sample; `index` gives its index when it is not beside it | none |
 | `index` | The index of each file, in the same order, when it is not beside it | `x.bam.bai`, `x.bai` |
 | `name` | The sample name of each file, in the same order | the file name |
 

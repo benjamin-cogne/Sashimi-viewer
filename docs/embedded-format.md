@@ -373,3 +373,55 @@ concerns every read (names, base qualities, full sequence, tags) becomes a per-b
 next to `core` and `pairs`, with one entry per read in block order, so the reader can decode it
 only when a feature needs it. Bump `v` only when a reader of the previous version would
 misread an existing section.
+
+## 7. Variants stream (VCF records, `variants` of the payload)
+
+An exported page carries the records of each VCF file over its views (their windows and the
+transcripts shown, the protein view needing the whole transcript) as one stream per file,
+base64 in `variants[].data`, beside the file's header lines (`variants[].header`, text, so the
+tracks are listed before anything is inflated) and the windows where the file had more records
+than were taken (`capped`). Records several views share are written once. The code is
+`src/standalone/vcfColumnar.ts`; the data lines come back byte for byte as the export wrote them
+(`formatVcfRecord`).
+
+```
+u   v             version (1)
+u   C             chromosomes, C × str (first seen first)
+u   B             blocks, sorted by chromosome then position
+B × ( u chrom, u start, u end - start, u n, u bytes )   0-based span of the block's records (REF length)
+B × bytes         each block deflated on its own: a reader inflates the blocks overlapping its window
+```
+
+A block holds up to 2,000 records, as columns:
+
+```
+u   n
+n × s  POS delta           POS minus the previous record's (the first: minus 0)
+n × u  ID code             0 '.', 1 text (next of the ID column), k ≥ 2: rs(k - 2)
+strs   ID text
+strs   REF, strs ALT       ALT as written (comma-separated)
+n × u  QUAL code           0 '.', 1 text (next of the QUAL column), k ≥ 2: (k - 2) / 100 (when that is its text)
+strs   QUAL text
+strs   FILTER
+strs   INFO pattern        the record's keys in order, ';'-joined, `key=` for a key with a value; '.' for none
+u K, K × ( str key, info column )   the values of each INFO key, over the records (occurrences) that have one
+n × u  columns after INFO  0 none, 1 FORMAT only, 1 + S: FORMAT and S samples
+strs   FORMAT              of the records that have one
+strs   fields              per record with samples, per sample: its number of ':' fields
+u F, F × ( str key, strs )  the values of each FORMAT key over records × samples (field j beyond FORMAT: key `#j`)
+```
+
+`strs` is a column of strings: `u n`, then if `n > 0` a mode: 2, every value an integer written
+canonically (`n × s`); 1, a dictionary when at most half the values are distinct (`u d`, `d × str`,
+`n × u index`); 0, plain (`n × u length`, then the bytes). An `info column` is a mode then: 0, a
+`strs`; 1, nested, for an annotation of `|`-separated entries (VEP `CSQ`, SnpEff `ANN`, gnomAD
+`vep`): the entries per value (`strs` of counts, ',' split), the fields per entry (`strs` of
+counts, '|' split), then one `strs` per field position over the entries that reach it, as
+Parquet stores repeated fields.
+
+Sizes, BRCA1 (chr17, 81 kb), the records as the export writes them:
+
+| file | records | JSON text | stream in the page (base64) | gzip of the text |
+|---|---|---|---|---|
+| gnomAD v4.1 exomes, sites (VEP per transcript) | 14,701 | 189.4 MB | 9.3 MB | 13.2 MB |
+| 1000 Genomes phase 3 (GRCh37), 2,504 samples | 2,052 | 26.1 MB | 0.23 MB | 0.36 MB |

@@ -26,7 +26,7 @@ export const READS_PER_BLOCK = 1000;
 const zz = (v: number) => (v < 0 ? -2 * v - 1 : 2 * v);
 const unzz = (u: number) => (u & 1 ? -(u + 1) / 2 : u / 2);
 
-class Writer {
+export class Writer {
   private buf = new Uint8Array(1 << 16);
   private n = 0;
   private grow(extra: number) {
@@ -51,7 +51,7 @@ class Writer {
   done(): Uint8Array { return this.buf.slice(0, this.n); }
 }
 
-class Reader {
+export class Reader {
   n = 0;
   constructor(private buf: Uint8Array) {}
   u(): number {

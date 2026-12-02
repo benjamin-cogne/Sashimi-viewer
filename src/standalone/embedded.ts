@@ -13,8 +13,11 @@
  * when it is available.
  */
 import type { TrackData } from './annotation';
+import { parseVcfHeader, parseVcfRecord, type GnomadFreq, type VcfHeader, type VcfRecord } from '../components/sashimi/vcfModel';
+import { readVcfBlock, readVcfStream, type VcfBlock, type VcfStream } from './vcfColumnar';
+import { seedGnomad } from './gnomadFreq';
 import { addSiteHaplotypesFromReads } from './haplotypes';
-import type { AlignedRead, PhaseResult, Breakpoint, AllTranscripts, BoundaryHint, BoundarySpanning, ExonUsageResponse, GeneModel, KnownVariant, LibraryEvidence, ReadsResponse, RegionHint, SampleCoverage, StructuralEvidence, TranscriptData } from '../components/sashimi/types';
+import type { AlignedRead, PhaseResult, Breakpoint, AllTranscripts, BoundaryHint, ProteinDomain, ProteinModelRef, BoundarySpanning, ExonUsageResponse, GeneModel, KnownVariant, LibraryEvidence, ReadsResponse, RegionHint, SampleCoverage, StructuralEvidence, TranscriptData } from '../components/sashimi/types';
 import type { CoverageOptions, ReadsOptions, SampleRef, VariantScan, VariantScanOptions } from '../components/sashimi/datasource';
 import { LocalDataSource, type LocalSample, type ReferenceChoice } from './localSource';
 import { READS_PHASE_CAP, answerReads, supportAndCap, thinFragments } from './readsWindow';
@@ -105,6 +108,8 @@ export interface EmbeddedView {
   referenceSeq?: { chrom: string; start: number; seq: string };
   /** each annotation file's entities over the window, for its track (version 5) */
   annotationTracks?: TrackData[];
+  /** with variants: the reference bases around the exons of the model (its consequences computed offline) and its protein's domains */
+  vcfModel?: { chrom: string; parts: { start: number; seq: string }[]; transcriptId: string; domains?: ProteinDomain[] };
   /** minimum MAPQ of the alignments counted (0 = all) */
   minMapq?: number;
   /** secondary alignments counted (the view's Secondary filter on) */
@@ -174,6 +179,13 @@ export interface EmbeddedExport {
   /** the session (views, options, groups) to restore; its sample names match `samples` */
   session: SessionFile;
   views: EmbeddedView[];
+  /**
+   * The VCF files' records over the views (their windows and transcripts), one stream per file (vcfColumnar.ts,
+   * base64) with the file's header lines; `capped`: the windows where the file had more records than were taken.
+   */
+  variants?: { file: string; header: string[]; data: string; capped?: { chrom: string; start: number; end: number }[] }[];
+  /** the gnomAD frequencies the page had read from the gnomAD API for those records: the stretches read, the alleles found */
+  gnomad?: { chrom: string; regions: [number, number][]; freqs: Record<string, GnomadFreq> }[];
   knownVariants: KnownVariant[];
 }
 
@@ -258,6 +270,7 @@ export class EmbeddedDataSource extends LocalDataSource {
     this.payload = payload;
     for (const s of payload.samples) this.names.set(s.id, s.name);
     this.knownVariants = payload.knownVariants ?? [];
+    for (const g of payload.gnomad ?? []) seedGnomad(payload.build, g);
   }
   isEmbedded(id: number) { return this.names.has(id); }
 
@@ -368,6 +381,41 @@ export class EmbeddedDataSource extends LocalDataSource {
     for (const t of await super.getAnnotationTracks(chrom, start, end)) if (!byFile.has(t.file)) byFile.set(t.file, t);
     return [...byFile.values()].map(t => ({ ...t, items: [...t.items].sort((a, b) => a.start - b.start) }));
   }
+  /** the exported VCF files: their header parsed, their stream's directory, the blocks inflated (as records) */
+  private vcfStreams = new Map<string, { header: VcfHeader; stream: VcfStream; blocks: Map<VcfBlock, Promise<VcfRecord[]>> }>();
+  private vcfOf(file: string) {
+    let v = this.vcfStreams.get(file);
+    if (!v) {
+      const e = this.payload.variants?.find(x => x.file === file);
+      if (!e) return null;
+      this.vcfStreams.set(file, v = { header: parseVcfHeader(e.header), stream: readVcfStream(fromBase64(e.data)), blocks: new Map() });
+    }
+    return v;
+  }
+  /** the VCF files exported, then the reader's own */
+  override vcfTrackFiles() {
+    const out: { file: string; samples: string[]; annotation: string | null }[] = [];
+    for (const x of this.payload.variants ?? []) {
+      const h = this.vcfOf(x.file)!.header;
+      out.push({ file: x.file, samples: h.samples, annotation: h.csq ? `${h.csq.key} (${h.csq.tool})` : h.info.has('SpliceAI') ? 'SpliceAI' : null });
+    }
+    for (const f of super.vcfTrackFiles()) if (!out.some(o => o.file === f.file)) out.push(f);
+    return out;
+  }
+  /** an exported file's records over the window: only its blocks overlapping it are inflated; else the reader's file */
+  override async getVcfRecords(file: string, chrom: string, start: number, end: number) {
+    const v = this.vcfOf(file);
+    if (!v) return super.getVcfRecords(file, chrom, start, end);
+    const records: VcfRecord[] = [];
+    for (const b of v.stream.blocks) {
+      if (!sameChrom(b.chrom, chrom) || b.end <= start || b.start >= end) continue;
+      let p = v.blocks.get(b);
+      if (!p) v.blocks.set(b, p = readVcfBlock(v.stream, b).then(ls => ls.map(l => parseVcfRecord(l)!)));
+      for (const r of await p) if (r.pos - 1 < end && r.pos - 1 + Math.max(1, r.ref.length) > start) records.push(r);
+    }
+    const capped = !!this.payload.variants!.find(x => x.file === file)!.capped?.some(c => sameChrom(c.chrom, chrom) && c.end > start && c.start < end);
+    return { header: v.header, records, capped };
+  }
   /** the contigs of the samples' headers, else those the views stand on (their windows: the page has no header) */
   override async getContigs(): Promise<{ name: string; length: number }[]> {
     const own = await super.getContigs();
@@ -384,6 +432,11 @@ export class EmbeddedDataSource extends LocalDataSource {
       const r = v.referenceSeq;
       if (r && sameChrom(r.chrom, chrom) && r.start <= start && r.start + r.seq.length >= end) { this.lastReferenceSource = 'fasta'; return r.seq.slice(start - r.start, end - r.start); }
     }
+    for (const v of this.payload.views) {
+      if (!v.vcfModel || !sameChrom(v.vcfModel.chrom, chrom)) continue;
+      const r = v.vcfModel.parts.find(x => x.start <= start && x.start + x.seq.length >= end);
+      if (r) return r.seq.slice(start - r.start, end - r.start);
+    }
     const s = await super.getReferenceSeq(chrom, start, end);
     if (s != null) return s;
     // a request wider than the windows exported (the viewer asks for margins): their bases where they reach, N elsewhere
@@ -399,6 +452,11 @@ export class EmbeddedDataSource extends LocalDataSource {
     if (!any) return null;
     this.lastReferenceSource = 'fasta';
     return out.join('');
+  }
+  /** the domains of a model exported with variants; else the APIs */
+  override async getProteinDomains(model: ProteinModelRef): Promise<ProteinDomain[]> {
+    const v = this.payload.views.find(x => x.vcfModel?.domains && x.vcfModel.transcriptId === model.transcriptId);
+    return v ? structuredClone(v.vcfModel!.domains!) : super.getProteinDomains(model);
   }
   override async getTranscript(geneName: string, geneId?: string, hint?: RegionHint): Promise<TranscriptData> {
     const v = this.viewsOfGene(geneName, geneId).find(x => x.transcript);

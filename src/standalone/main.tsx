@@ -16,6 +16,13 @@ import { buildSession, defaultSessionName, matchSession, parseSession, viewerSet
 import { FOLDER_MAX_FILES, fileInFolder, filesFromDrop, filesFromFolderInput, filesInFolder, hasFileSystemAccess, permitted, pickFiles, pickFolder, recallFile, recallFolder, rememberFiles, rememberFolder, type FSDirHandle, type FSHandle, type PathedFile } from './handles';
 import { LocalDataSource, METHYL_MAX_BP, type LocalSample } from './localSource';
 import { DepthScanButton, type CnvScan } from './DepthScan';
+import { formatVcfRecord } from '../components/sashimi/vcfModel';
+import { txWindows } from '../components/sashimi/vcfConsequence';
+import { encodeVcf } from './vcfColumnar';
+import { gnomadExport } from './gnomadFreq';
+import { toBase64 } from './columnar';
+import type { ProteinDomain } from '../components/sashimi/types';
+import { VCF_EXT, VCF_MAX_RECORDS, VcfFile, pairVcfFiles, type VcfFileInfo } from './vcf';
 import { CnvScanPanel } from './CnvScanPanel';
 import { READS_PHASE_CAP } from './readsWindow';
 import { exportedCall, thresholdAt, type MethylWindow } from './methylation';
@@ -247,6 +254,10 @@ function App() {
   const annotationsRef = useRef(annotations);
   const [annotInfo, setAnnotInfo] = useState<AnnotationFileInfo[]>([]);
   const [annotLoading, setAnnotLoading] = useState(false);
+  /** the VCF files added (vcf.ts): one variant track per sample under the transcript */
+  const [vcfInfo, setVcfInfo] = useState<VcfFileInfo[]>([]);
+  const vcfRef = useRef<VcfFile[]>([]);
+  const [vcfLoading, setVcfLoading] = useState(false);
   /** the "From URL…" form of the Add menu is open, and what is typed in it */
   const [urlForm, setUrlForm] = useState(false);
   const [urlText, setUrlText] = useState('');
@@ -299,6 +310,31 @@ function App() {
     attachVariantWorker(dsRef.current);
   }
   const ds = dsRef.current;
+  /** VCF files (and their indexes) opened and added; one of the same name replaces the one there */
+  const addVcfs = useCallback(async (pairs: { vcf: SampleFile; index?: SampleFile; path?: string; indexPath?: string }[]): Promise<string[]> => {
+    if (!pairs.length) return [];
+    setVcfLoading(true);
+    const msgs: string[] = [];
+    const opened = await Promise.all(pairs.map(async p => {
+      try {
+        return await new VcfFile(p.vcf, p.index, p.path, p.indexPath).open((n, f) => setIntake(`Reading ${p.vcf.name}: ${n.toLocaleString('en-US')} records${f != null ? ` (${Math.round(f * 100)} %)` : ''}…`));
+      } catch (e: any) { msgs.push(`VCF not added: ${e?.message || e}`); return null; }
+    }));
+    const ok = opened.filter((v): v is VcfFile => !!v);
+    for (const v of ok) msgs.push(`Variants: ${v.info.name}${v.info.url ? ' (from its URL)' : ''} (${v.info.mode === 'whole' ? `read whole, ${(v.info.records ?? 0).toLocaleString('en-US')} records` : `bgzipped, read by region through its ${v.info.mode === 'csi' ? '.csi' : '.tbi'} index`}; ${v.info.samples.length ? `${v.info.samples.length} sample${v.info.samples.length === 1 ? '' : 's'}: ${v.info.samples.slice(0, 6).join(', ')}${v.info.samples.length > 6 ? '…' : ''}` : 'no sample columns: one track of its sites'}; consequences ${v.info.annotation ? `from its ${v.info.annotation} annotation` : 'computed on the transcripts'})`);
+    const next = [...vcfRef.current.filter(v => !ok.some(o => o.info.name === v.info.name)), ...ok];
+    vcfRef.current = next; ds.setVcfFiles(next); setVcfInfo(next.map(v => v.info));
+    setVcfLoading(false); setIntake(null);
+    if (msgs.length) setNotes(n => [...n, ...msgs]);
+    // a file refused is said where it is seen (the notes are easy to miss)
+    const refused = msgs.filter(m => m.startsWith('VCF not added'));
+    if (refused.length) setError(refused.join('\n'));
+    return msgs;
+  }, [ds]);
+  const removeVcf = useCallback((name: string) => {
+    const next = vcfRef.current.filter(v => v.info.name !== name);
+    vcfRef.current = next; ds.setVcfFiles(next); setVcfInfo(next.map(v => v.info));
+  }, [ds]);
   /** the screen recorder (Export menu) */
   const recorder = useRef<RecorderHandle>(null);
   const [recording, setRecording] = useState(false);
@@ -444,20 +480,43 @@ function App() {
       void applyAnnotations([...now, ...newAnnots]);
     }
     admit(paired);
+    // VCF files (variants): with their .tbi / .csi when given, else read whole when small
+    void addVcfs(pairVcfFiles(files.map(x => (x instanceof File ? { file: x } : x))));
     if (unmatched.length) msgs.push(`No index found for ${unmatched.join(', ')} (add the .bai / .crai file together with it)`);
     if (fa) { setFasta(fa); ds.setReference({ build, fasta: fa }); msgs.push(`Reference FASTA: ${fa.fa.name}`); }
     if (fastaMissing) msgs.push(`${fastaMissing} needs its .fai index${fastaMissing.toLowerCase().endsWith('.gz') ? ' and .gzi' : ''}`);
     setNotes(msgs);
-  }, [ds, build, admit, applyAnnotations]);
+  }, [ds, build, admit, applyAnnotations, addVcfs]);
 
   /**
    * Alignment files at URLs (remote.ts), each with its index URL and sample name when given; without an index URL the
    * index is looked for beside the file (x.bam.bai, x.bai; x.cram.crai, x.crai). Each URL is checked (Range support,
    * CORS, size) before the sample is added; what fails is said, file by file.
    */
-  const addUrlItems = useCallback(async (items: LinkFile[]): Promise<{ added: number; msgs: string[]; failed: LinkFile[] }> => {
-    if (!items.length) return { added: 0, msgs: [], failed: [] };
-    setIntake(`Checking ${items.length === 1 ? 'the URL' : `${items.length} URLs`}…`);
+  const addUrlItems = useCallback(async (all: LinkFile[]): Promise<{ added: number; msgs: string[]; failed: LinkFile[] }> => {
+    if (!all.length) return { added: 0, msgs: [], failed: [] };
+    setIntake(`Checking ${all.length === 1 ? 'the URL' : `${all.length} URLs`}…`);
+    // VCF files (variants): with their index beside them (x.vcf.gz.tbi, .csi) or after their URL; a plain or small one without
+    const isVcf = (u: string) => VCF_EXT.test(u.replace(/[?#].*$/, ''));
+    const vcfItems = all.filter(it => isVcf(it.url)), items = all.filter(it => !isVcf(it.url));
+    const vcfFailed: LinkFile[] = [], vcfMsgs: string[] = [];
+    let vcfAdded = 0;
+    if (vcfItems.length) {
+      const pairs = await Promise.all(vcfItems.map(async it => {
+        try {
+          const file = await probeUrl(it.url);
+          const gz = /\.(gz|bgz)$/i.test(file.name);
+          const index = it.index ? await probeUrl(it.index) : gz ? await findIndexUrl(file, ['.tbi', '.csi'], /\.vcf\.(gz|bgz)$/i) : null;
+          return { vcf: file as SampleFile, index: (index ?? undefined) as SampleFile | undefined };
+        } catch (e: any) { vcfFailed.push(it); vcfMsgs.push(e?.message || String(e)); return null; }
+      }));
+      const ok = pairs.filter((x): x is { vcf: SampleFile; index: SampleFile | undefined } => !!x);
+      const res = await addVcfs(ok);
+      const notAdded = res.filter(m => m.startsWith('VCF not added'));
+      vcfAdded = ok.length - notAdded.length; vcfMsgs.push(...notAdded);
+      vcfItems.forEach((it, i) => { if (pairs[i] && notAdded.some(m => m.includes(pairs[i]!.vcf.name)) && !vcfFailed.includes(it)) vcfFailed.push(it); });
+    }
+    if (!items.length) { setIntake(null); if (vcfMsgs.length) setNotes(n => [...n, ...vcfMsgs]); return { added: vcfAdded, msgs: vcfMsgs, failed: vcfFailed }; }
     try {
       // checked side by side, added in the order given (the first is the primary sample)
       const results = await Promise.all(items.map(async (it): Promise<PairedSample | Error> => {
@@ -483,10 +542,11 @@ function App() {
       const added = admit(paired);
       const again = paired.length - added.length;
       if (again) msgs.push(`${again === 1 ? 'One URL is' : `${again} URLs are`} already in the list`);
-      setNotes(msgs);
-      return { added: added.length, msgs, failed };
+      msgs.push(...vcfMsgs);
+      setNotes(n => [...msgs, ...n.filter(x => x.startsWith('Variants: '))]);
+      return { added: added.length + vcfAdded, msgs, failed: [...failed, ...vcfFailed] };
     } finally { setIntake(null); }
-  }, [admit]);
+  }, [admit, addVcfs]);
   /** The lines of the "From URL…" box: a file URL, then its index URL when it is not beside the file. */
   const addUrls = useCallback(async (text: string): Promise<{ added: number; msgs: string[]; failed: string[] }> => {
     const items = text.split(/\n/).map(l => l.trim()).filter(l => l && !l.startsWith('#')).map(l => { const [url, index] = l.split(/\s+/); return { url, index }; });
@@ -834,7 +894,7 @@ function App() {
   // viewer being remounted (a sample added, the build changed)
   const viewerInit: Partial<ViewerSettings> | undefined = pendingSettingsRef.current ?? (viewerStateRef.current ? { ...viewerStateRef.current } : undefined);
   // order-independent: promoting another sample to primary keeps the viewer (and its view) mounted
-  const viewerKey = useMemo(() => `${activeId}|${opened?.geneName}|${opened?.view ? `${opened.view.start}-${opened.view.end}` : ''}|${opened?.mark ? `${opened.mark.start}-${opened.mark.end}` : ''}|${[...samples.map(s => s.id)].sort((a, b) => a - b).join(',')}|${build}|${fasta?.fa.name || ''}|${annotInfo.map(i => i.file).join(',')}|${sessionSeq}`, [activeId, opened, samples, build, fasta, annotInfo, sessionSeq]);
+  const viewerKey = useMemo(() => `${activeId}|${opened?.geneName}|${opened?.view ? `${opened.view.start}-${opened.view.end}` : ''}|${opened?.mark ? `${opened.mark.start}-${opened.mark.end}` : ''}|${[...samples.map(s => s.id)].sort((a, b) => a - b).join(',')}|${build}|${fasta?.fa.name || ''}|${annotInfo.map(i => i.file).join(',')}|${vcfInfo.map(v => v.name).join(',')}|${sessionSeq}`, [activeId, opened, samples, build, fasta, annotInfo, vcfInfo, sessionSeq]);
   /**
    * Where the viewer starts when it is mounted. A tab opened or reopened (or a loaded session) starts at its region. The
    * same tab's viewer remounted (a sample added or removed, the build or the FASTA changed) starts where it was: its gene,
@@ -858,7 +918,7 @@ function App() {
   // ---- Save / load a session (JSON) ----
   const saveSession = useCallback(() => {
     const { tabs, activeIndex } = currentViews();
-    const session = buildSession({ build, folder: runFolder?.name ?? null, samples, fasta, annotations, state: opened ? viewerStateRef.current : null, views: tabs.map(t => ({ label: t.label, state: t.state! })), activeView: activeIndex, knownVariants: knownVars });
+    const session = buildSession({ build, folder: runFolder?.name ?? null, samples, fasta, annotations, vcfs: vcfRef.current.map(v => ({ file: { name: v.file.name, size: v.file.size, url: isRemote(v.file) ? v.file.url : undefined }, path: v.path, index: v.index ? { name: v.index.name, url: isRemote(v.index) ? v.index.url : undefined } : undefined, indexPath: v.indexPath })), state: opened ? viewerStateRef.current : null, views: tabs.map(t => ({ label: t.label, state: t.state! })), activeView: activeIndex, knownVariants: knownVars });
     if (hasFileSystemAccess()) {
       const entries = [...samples.flatMap(s => [s.file, s.index]), ...(fasta ? [fasta.fa, fasta.fai, ...(fasta.gzi ? [fasta.gzi] : [])] : []), ...annotations.flatMap(a => (a.index ? [a.file, a.index] : [a.file]))]
         .map(f => ({ name: f.name, size: f.size, handle: fileHandlesRef.current.get(f.name)! })).filter(e => e.handle);
@@ -877,7 +937,9 @@ function App() {
     let nReads = 0, nReadSets = 0;
     const skipped: string[] = [];
     /** views whose annotation tracks were cut */
-    const annCut: string[] = [];
+    const annCut: string[] = [], vcfCut: string[] = [];
+    const gnomadOut: NonNullable<EmbeddedExport['gnomad']> = [];
+    const vcfOut = new Map<string, { header: string[]; lines: string[]; capped: { chrom: string; start: number; end: number }[] }>();
     let done = 0, total = 1;
     const progress = (step: string) => setExportProgress({ title: 'Exporting HTML…', step, done, total });
     try {
@@ -887,7 +949,7 @@ function App() {
       const dnaSamples = samples.filter(s => s.lib?.type === 'dna');
       total = 1 + tabs.reduce((n, t) => n + 1 + samples.length + (t.state!.reads && t.state!.view.end - t.state!.view.start + 1 <= readsWindowOfView(t.state!) ? samples.length : 0) + (t.state!.methylation ? dnaSamples.length : 0), 0);
       progress('Preparing…');
-      const session = buildSession({ build, folder: null, samples, fasta, annotations, state: tabs[activeIndex].state, views: tabs.map(t => ({ label: t.label, state: t.state! })), activeView: activeIndex, knownVariants: knownVars });
+      const session = buildSession({ build, folder: null, samples, fasta, annotations, vcfs: vcfRef.current.map(v => ({ file: { name: v.file.name, size: v.file.size, url: isRemote(v.file) ? v.file.url : undefined }, path: v.path, index: v.index ? { name: v.index.name, url: isRemote(v.index) ? v.index.url : undefined } : undefined, indexPath: v.indexPath })), state: tabs[activeIndex].state, views: tabs.map(t => ({ label: t.label, state: t.state! })), activeView: activeIndex, knownVariants: knownVars });
       const evs: EmbeddedView[] = [];
       for (const t of tabs) {
         const st = t.state!;
@@ -907,6 +969,39 @@ function App() {
           const all = await ds.getAnnotationTracks(st.gene.chrom, ws, we).catch(() => [] as NonNullable<EmbeddedView['annotationTracks']>);
           let room = EXPORT_ANN_MAX_ITEMS;
           annotationTracks = all.map(tr => { const items = tr.items.slice(0, Math.max(0, room)); room -= items.length; if (items.length < tr.items.length) annCut.push(`${t.label}: ${tr.file} (${(tr.items.length - items.length).toLocaleString('en-US')} entities past the first ${EXPORT_ANN_MAX_ITEMS.toLocaleString('en-US')})`); return { ...tr, items }; });
+        }
+        // the VCF records over the window and the gene model (the protein view draws the whole protein): gathered by
+        // file over the views, written as one columnar stream per file below
+        let hasVcf = false;
+        const vcfAlleles: { pos: number; ref: string; alt: string }[] = [];
+        if (vcfRef.current.length) {
+          const lo = Math.min(ws, transcript ? transcript.start - 1 : ws), hi = Math.max(we, transcript?.end ?? we);
+          for (const v of vcfRef.current) {
+            try {
+              const { records, capped } = await v.records(st.gene.chrom, lo, hi);
+              let o = vcfOut.get(v.info.name); if (!o) vcfOut.set(v.info.name, o = { header: v.header.raw, lines: [], capped: [] });
+              for (const r of records) { o.lines.push(formatVcfRecord(r)); for (const alt of r.alts) if (/^[ACGTN]+$/.test(alt)) vcfAlleles.push({ pos: r.pos, ref: r.ref, alt }); }
+              hasVcf = true;
+              if (capped) { o.capped.push({ chrom: st.gene.chrom, start: lo, end: hi }); vcfCut.push(`${t.label}: ${v.info.name} (only its first ${VCF_MAX_RECORDS.toLocaleString('en-US')} records)`); }
+            } catch (e: any) { vcfCut.push(`${t.label}: ${v.info.name} not exported (${e?.message || e})`); }
+          }
+        }
+        // the gnomAD frequencies read from its API for these alleles (the page then needs no network for them)
+        if (vcfAlleles.length && build !== 'custom') {
+          const lo = Math.min(ws, transcript ? transcript.start - 1 : ws), hi = Math.max(we, transcript?.end ?? we);
+          const g = gnomadExport(build, st.gene.chrom, lo, hi, vcfAlleles);
+          if (g) gnomadOut.push(g);
+        }
+        // the bases around the model's exons and its protein's domains: consequences and the protein view work offline
+        let vcfModel: EmbeddedView['vcfModel'];
+        if (hasVcf && transcript && transcript.cds_start != null && transcript.cds_end != null) {
+          const m = toTxModel(transcript), chrom = transcript.chrom || st.gene.chrom;
+          const parts = await Promise.all(txWindows(m).map(async ([x, y]) => ({ start: x, seq: await ds.getReference(chrom, x, y).catch(() => null) })));
+          if (parts.every(x => x.seq)) {
+            let domains: ProteinDomain[] | undefined;
+            if (build !== 'custom') try { domains = await ds.getProteinDomains({ transcriptId: m.transcriptId, translationId: m.translationId, chrom, strand: m.strand, exons: m.exons, cdsStart: m.cdsStart!, cdsEnd: m.cdsEnd! }); } catch { /* the protein drawn without them */ }
+            vcfModel = { chrom, parts: parts.map(x => ({ start: x.start, seq: x.seq! })), transcriptId: m.transcriptId, ...(domains ? { domains } : {}) };
+          }
         }
         // a custom genome's bases go with the page: the reader has no FASTA and no API serves them
         let referenceSeq: EmbeddedView['referenceSeq'];
@@ -1013,12 +1108,19 @@ function App() {
             }
           }
         }
-        evs.push({ label: t.label, gene: { name: st.gene.name, id: st.gene.id, chrom: st.gene.chrom, start: st.gene.start, end: st.gene.end }, ...(transcript ? { transcript } : {}), allTranscripts, regionGenes, window: { chrom: st.gene.chrom, start: ws, end: we }, ...(referenceSeq ? { referenceSeq } : {}), ...(annotationTracks?.length ? { annotationTracks } : {}), minMapq: st.minMapq, ...(st.secondary ? { secondary: true } : {}), ...(st.minReadLength ? { minReadLength: st.minReadLength } : {}), coverage, reads, ...(Object.keys(readsNotExported).length ? { readsNotExported } : {}), ...(phase ? { phase } : {}), ...(methylation ? { methylation } : {}) });
+        evs.push({ label: t.label, gene: { name: st.gene.name, id: st.gene.id, chrom: st.gene.chrom, start: st.gene.start, end: st.gene.end }, ...(transcript ? { transcript } : {}), allTranscripts, regionGenes, window: { chrom: st.gene.chrom, start: ws, end: we }, ...(referenceSeq ? { referenceSeq } : {}), ...(annotationTracks?.length ? { annotationTracks } : {}), ...(vcfModel ? { vcfModel } : {}), minMapq: st.minMapq, ...(st.secondary ? { secondary: true } : {}), ...(st.minReadLength ? { minReadLength: st.minReadLength } : {}), coverage, reads, ...(Object.keys(readsNotExported).length ? { readsNotExported } : {}), ...(phase ? { phase } : {}), ...(methylation ? { methylation } : {}) });
+      }
+      // each VCF file's records over every view, deduplicated, as a columnar stream (vcfColumnar.ts)
+      const variants: NonNullable<EmbeddedExport['variants']> = [];
+      for (const [file, o] of vcfOut) {
+        if (!o.lines.length && !o.capped.length) continue;
+        progress(`Writing the variants of ${file}…`);
+        variants.push({ file, header: o.header, data: toBase64(await encodeVcf(o.lines)), ...(o.capped.length ? { capped: o.capped } : {}) });
       }
       const payload: EmbeddedExport = {
         app: EMBEDDED_APP, version: EMBEDDED_VERSION, saved: new Date().toISOString(), build,
         samples: samples.map(s => ({ id: s.id, name: s.name, kind: s.kind, file: s.file.name, index: s.index.name, library: s.lib })),
-        session, views: evs, knownVariants: knownVars,
+        session, views: evs, knownVariants: knownVars, ...(variants.length ? { variants } : {}), ...(gnomadOut.length ? { gnomad: gnomadOut } : {}),
       };
       progress('Writing the file…');
       const html = await buildExportHtml(payload);
@@ -1031,6 +1133,7 @@ function App() {
         `Exported ${name} (${(html.length / 1048576).toFixed(1)} MB): ${evs.length} view${evs.length === 1 ? '' : 's'}, ${samples.length} sample${samples.length === 1 ? '' : 's'}${nReadSets ? `, ${nReads.toLocaleString('en-US')} reads in ${nReadSets} reads track${nReadSets === 1 ? '' : 's'} (with reference bases and mismatches; read names replaced by numbers)` : ''}. The file opens in any browser without the alignment files.`,
         ...(skipped.length ? [`Reads not exported for ${skipped.join('; ')}`] : []),
         ...(annCut.length ? [`Annotation tracks cut in ${annCut.join('; ')}: zoom the view in to embed all its entities`] : []),
+        ...(vcfCut.length ? [`Variants cut in ${vcfCut.join('; ')}`] : []),
       ]);
     } catch (e: any) {
       setError(`Export failed: ${e?.message || String(e)}`);
@@ -1122,7 +1225,9 @@ function App() {
       ? ` The session used the reference ${session.fasta.file}, not loaded here: add it (with ${session.fasta.index}) for the same bases${session.build === 'custom' ? '' : ', else they come from the UCSC / Ensembl APIs'}.` : '';
     const annMissing = EMBEDDED ? [] : (session.annotations ?? []).filter(a => !annotationsRef.current.some(x => x.file.name === a.file)).map(a => a.file);
     const annNote = annMissing.length ? ` Its gene models ${annMissing.join(', ')} ${annMissing.length === 1 ? 'is' : 'are'} not loaded here: add ${annMissing.length === 1 ? 'it' : 'them'} for the same genes.` : '';
-    setNotes([`Session loaded: ${matched.length}/${session.samples.length} sample${session.samples.length === 1 ? '' : 's'}, ${tabs.length} view${tabs.length === 1 ? '' : 's'}.${faNote}${annNote}`]);
+    const vcfMissing = EMBEDDED ? [] : (session.vcfs ?? []).filter(v => !vcfRef.current.some(x => x.file.name === v.file)).map(v => v.file);
+    const vcfNote = vcfMissing.length ? ` Its variant file${vcfMissing.length === 1 ? '' : 's'} ${vcfMissing.join(', ')} ${vcfMissing.length === 1 ? 'is' : 'are'} not loaded (yet): add ${vcfMissing.length === 1 ? 'it' : 'them'}${session.vcfs?.some(v => v.index && vcfMissing.includes(v.file)) ? ' with ' + (vcfMissing.length === 1 ? 'its index' : 'their indexes') : ''} for the same variant tracks.` : '';
+    setNotes(n => [`Session loaded: ${matched.length}/${session.samples.length} sample${session.samples.length === 1 ? '' : 's'}, ${tabs.length} view${tabs.length === 1 ? '' : 's'}.${faNote}${annNote}${vcfNote}`, ...n.filter(x => x.startsWith('Variants: '))]);
   }, [samples, ds]);
 
   /**
@@ -1142,6 +1247,10 @@ function App() {
     for (const a of session.annotations ?? []) if (!annotationsRef.current.some(x => x.file.name === a.file)) {
       extra.push({ file: a.file, path: a.path, size: a.size });
       if (a.index) extra.push({ file: a.index, path: a.indexPath });
+    }
+    for (const v of session.vcfs ?? []) if (!v.url && !vcfRef.current.some(x => x.file.name === v.file)) {
+      extra.push({ file: v.file, path: v.path, size: v.size });
+      if (v.index) extra.push({ file: v.index, path: v.indexPath });
     }
     if (!missing.length && !extra.length) return;
     const out: PathedFile[] = [];
@@ -1213,10 +1322,11 @@ function App() {
       setSessionName(file.name); setSessionNameEdited(true);
       buildChosen.current = true;
       if (session.build !== build) { setBuild(session.build); ds.setReference({ build: session.build, fasta: fastaRef.current }); setLiftTo(null); }
-      setPendingSession({ file: session, name: file.name });
-      // the samples read from URLs are opened again from them, then the files of this computer are looked for
-      const remote = matchSession(session, samplesRef.current).missing.filter(m => m.url);
+      // the samples and variants read from URLs are opened again from them, then the files of this computer are looked for
+      const remote = [...matchSession(session, samplesRef.current).missing.filter(m => m.url),
+        ...(session.vcfs ?? []).filter(v => v.url && !vcfRef.current.some(x => x.file.name === v.file))];
       if (remote.length) await addUrls(remote.map(m => (m.indexUrl ? `${m.url} ${m.indexUrl}` : m.url)).join('\n'));
+      setPendingSession({ file: session, name: file.name });
       void reopenSession(session, true);
     } catch (e: any) {
       setError(`Could not load the session ${file.name}: ${e.message}`);
@@ -1383,6 +1493,14 @@ function App() {
                 );
               })}
               {annotLoading && <span className="inline-flex items-center h-7 px-2.5 rounded-full text-[12px] border border-sky-200 bg-sky-50 text-sky-800 animate-pulse whitespace-nowrap">reading gene models…</span>}
+              {vcfInfo.map(v => (
+                <span key={v.name} data-vcf-chip className="group inline-flex items-center gap-1 h-7 pl-2.5 pr-1.5 rounded-full text-[12px] border whitespace-nowrap bg-violet-50 border-violet-200 text-violet-900"
+                  title={`Variants from ${v.name} (${v.mode === 'whole' ? 'read whole' : `bgzipped, read by region through its ${v.mode === 'csi' ? 'CSI' : 'tabix'} index`}): ${v.samples.length ? `${v.samples.length} sample${v.samples.length === 1 ? '' : 's'} (${v.samples.slice(0, 8).join(', ')}${v.samples.length > 8 ? '…' : ''}), a track each under the transcript` : 'no sample column: one track of its sites'}; consequences ${v.annotation ? `from its ${v.annotation} annotation` : 'computed on MANE Select and the other transcripts'}.`}>
+                  variants · {v.name} · {v.samples.length || 'sites'}{v.samples.length ? ` sample${v.samples.length === 1 ? '' : 's'}` : ''}{v.mode !== 'whole' ? ' · indexed' : ''}
+                  <button onClick={() => removeVcf(v.name)} className="text-slate-400 hover:text-red-500" title="Remove these variants" aria-label="Remove"><Icon name="x" size={13} /></button>
+                </span>
+              ))}
+              {vcfLoading && <span className="inline-flex items-center h-7 px-2.5 rounded-full text-[12px] border border-violet-200 bg-violet-50 text-violet-900 animate-pulse whitespace-nowrap">reading variants…</span>}
               <Popover width={300} title="Add alignment files, a run folder or a reference FASTA (or drop them anywhere on the page)"
                 buttonClass="inline-flex items-center gap-1 h-7 px-2.5 rounded-full text-[12.5px] border border-dashed border-bar-line text-bar-muted hover:text-bar-text hover:border-accent-300 whitespace-nowrap"
                 button={<><Icon name="plus" size={13} />{samples.length ? 'Add' : 'Add files'}</>}>
@@ -1391,16 +1509,16 @@ function App() {
                     <MenuItem icon="folder" label={runFolder ? `Run folder · ${runFolder.name}` : 'Run folder…'} onClick={() => { close(); void chooseFolder(); }}
                       hint="Every BAM/CRAM (with its index) and FASTA inside it is listed; sessions record the files by their path in it"
                       title="Choose the run folder: every BAM/CRAM (with its index) and FASTA inside it is listed, without being read, and sessions record the files by their path inside this folder. Chrome and Edge remember the folder so a session reopens it after one click. Nothing is uploaded: if the browser's dialog says so, that is its own wording for letting this page read the files." />
-                    <MenuItem icon="file" label="Files…" hint="BAM/CRAM with their .bai/.crai, a FASTA with its .fai (and .gzi), gene models (GFF3, GTF, BED; a large one bgzipped with its .tbi)" onClick={() => { close(); void chooseFiles(); }}
+                    <MenuItem icon="file" label="Files…" hint="BAM/CRAM with their .bai/.crai, a FASTA with its .fai (and .gzi), gene models (GFF3, GTF, BED; a large one bgzipped with its .tbi), variants (VCF; a large one bgzipped with its .tbi / .csi)" onClick={() => { close(); void chooseFiles(); }}
                       title="Add individual files: BAM/CRAM with their .bai/.crai, a FASTA with its .fai (and .gzi)" />
                     {!urlForm ? (
-                      <MenuItem icon="globe" label="From URL…" hint="BAM/CRAM on a web server, read in parts: nothing is downloaded whole" onClick={() => setUrlForm(true)}
-                        title="Add alignment files from a web server (http/https): only the header, the index and the regions shown are fetched, with HTTP Range requests. The server must allow this page (CORS) unless the page is served from the same server." />
+                      <MenuItem icon="globe" label="From URL…" hint="BAM/CRAM or VCF on a web server, read in parts: nothing is downloaded whole" onClick={() => setUrlForm(true)}
+                        title="Add alignment or variant files from a web server (http/https): only the header, the index and the regions shown are fetched, with HTTP Range requests. The server must allow this page (CORS) unless the page is served from the same server." />
                     ) : (
                       <form className="mx-1 my-1 p-1.5 rounded-lg bg-slate-50 border border-slate-200 space-y-1.5"
                         onSubmit={e => { e.preventDefault(); const text = urlText; setUrlErrors([]); void addUrls(text).then(r => { if (!r.msgs.length) { setUrlText(''); setUrlForm(false); close(); } else { setUrlText(r.failed.join('\n')); setUrlErrors(r.msgs); } }); }}>
-                        <label className="block text-[11.5px] text-slate-500">One BAM/CRAM URL per line (its index URL after it, on the same line, if it is not beside it)
-                          <textarea value={urlText} onChange={e => setUrlText(e.target.value)} rows={3} spellCheck={false} autoFocus aria-label="Alignment file URLs"
+                        <label className="block text-[11.5px] text-slate-500">One BAM, CRAM or VCF URL per line (its index URL after it, on the same line, if it is not beside it)
+                          <textarea value={urlText} onChange={e => setUrlText(e.target.value)} rows={3} spellCheck={false} autoFocus aria-label="File URLs"
                             placeholder="https://server/run42/patient1.bam"
                             onKeyDown={e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); (e.currentTarget.form as HTMLFormElement).requestSubmit(); } }}
                             className="mt-1 w-full border border-slate-200 rounded-md px-2 py-1.5 text-[11.5px] bg-white font-mono text-slate-800 outline-none focus:border-accent-300 resize-y" />
@@ -1484,7 +1602,7 @@ function App() {
           </div>
         </div>
         <input ref={folderInputRef} type="file" className="hidden" {...({ webkitdirectory: '', directory: '' } as any)} onChange={e => { if (e.target.files) onFolderInput(e.target.files); e.target.value = ''; }} />
-        <input ref={fileInputRef} type="file" multiple className="hidden" accept={['.bam', '.bai', '.cram', '.crai', ...kindExtensions(), '.fa', '.fasta', '.fna', '.gz', '.fai', '.gzi', '.gff', '.gff3', '.gtf', '.bed', '.tbi', '.csi'].join(',')} onChange={e => { if (e.target.files) addFiles(e.target.files); e.target.value = ''; }} />
+        <input ref={fileInputRef} type="file" multiple className="hidden" accept={['.bam', '.bai', '.cram', '.crai', ...kindExtensions(), '.fa', '.fasta', '.fna', '.gz', '.fai', '.gzi', '.gff', '.gff3', '.gtf', '.bed', '.vcf', '.bgz', '.tbi', '.csi'].join(',')} onChange={e => { if (e.target.files) addFiles(e.target.files); e.target.value = ''; }} />
         {!panelHidden && (
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-5 pb-2.5">
             {(views.length > 1 || !!cnvTab) && (

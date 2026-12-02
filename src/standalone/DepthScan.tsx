@@ -6,7 +6,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Icon, Popover } from '../components/sashimi/controls';
 import { cgh } from '../components/sashimi/cghStore';
-import { depthProfile, scanOpts, scanTable, sexOfDepth, type Band, type DepthBins, type ScanSex } from '../components/sashimi/depthScan';
+import { SCAN_MIN_BINS, depthProfile, scanOpts, scanTable, sexOfDepth, type Band, type DepthBins, type ScanSex } from '../components/sashimi/depthScan';
 import type { GenomeBuild } from './ensembl';
 import type { IndexDepth, LocalDataSource, LocalSample } from './localSource';
 import { isRemote } from './remote';
@@ -15,7 +15,7 @@ const MAIN = /^chr([1-9]|1\d|2[0-2]|X|Y)$/;
 /** bins asked for: about 100 kb over the genome (30,000 "probes", a 60k array's spacing), 16 kb on one chromosome */
 const BIN_GENOME = 6 * 16384, BIN_CHROM = 16384;
 const canon = (c: string) => { const b = c.replace(/^chr/i, '').toUpperCase(); return `chr${b === 'MT' ? 'M' : b}`; };
-const AUTO_KEY = 'sashimi.cnvAutoCheck';
+const AUTO_KEY = 'sashimi.cnvAutoCheck', MIN_BINS_KEY = 'sashimi.cnvMinBins';
 /** the reads scan: past this many bytes of reads to decode it is not shallow sequencing (the index scan reads a 30× genome in seconds) */
 const READS_MAX_BYTES = 4e9;
 const gb = (b: number) => (b >= 1e9 ? `${(b / 1e9).toFixed(1)} GB` : `${Math.max(1, Math.round(b / 1e6))} MB`);
@@ -67,6 +67,9 @@ export function DepthScanButton({ ds, samples, build, chromOfView, onResult }: {
   const [source, setSource] = useState<'index' | 'reads'>('index');
   const [binKb, setBinKb] = useState(100);
   const [minMapq, setMinMapq] = useState(20);
+  /** consecutive bins a call needs (CBS's segment of that many bins or more), remembered in this browser */
+  const [minBins, setMinBinsState] = useState(() => { try { const v = Number(localStorage.getItem(MIN_BINS_KEY)); return v >= 2 && v <= 100 ? v : SCAN_MIN_BINS; } catch { return SCAN_MIN_BINS; } });
+  const setMinBins = (v: number) => { const n = Math.max(2, Math.min(100, Math.round(v) || SCAN_MIN_BINS)); setMinBinsState(n); try { localStorage.setItem(MIN_BINS_KEY, String(n)); } catch { /* storage blocked */ } };
   /** what the reads scan would decode, by the indexes */
   const [estimate, setEstimate] = useState<{ key: string; bytes: number } | null>(null);
   const chrom = (() => { const c = chromOfView(); return c && MAIN.test(canon(c)) ? canon(c) : null; })();
@@ -138,7 +141,9 @@ export function DepthScanButton({ ds, samples, build, chromOfView, onResult }: {
       const normText = !refsOf.length ? 'the sample\'s own autosomal median' : refsOf.length === 1 ? `${refsOf[0].name} (same bins)` : `the median of ${refsOf.map(s => s.name).join(', ')}`;
       const src = source === 'reads' ? `reads of MAPQ ≥ ${minMapq}, counted (shallow sequencing)` : sample.kind === 'cram' ? 'CRAI slices' : 'BAI linear index';
       const sexText = `${sex}${sexPick === 'auto' ? ` (from the depth: X ${guess[0].x.toFixed(2)}, Y ${guess[0].y.toFixed(2)} of the autosomes)` : ' (chosen)'}`;
-      const o = scanOpts(refsOf.length > 0);
+      const o = scanOpts(refsOf.length > 0, minBins);
+      // the array-CGH table hides calls of fewer probes than its filter: a scan asking for fewer bins lowers it
+      if (cgh.get().filter.minProbes > o.minProbes) cgh.setFilter({ minProbes: o.minProbes });
       const hardText = maskHard ? (hardFailed ? 'segmental duplications / blacklist not read (offline): not left out' : `${r.difficult} bins half in segmental duplications or the ENCODE blacklist left out`) : 'segmental duplications and blacklist kept';
       const lines = [
         source === 'reads' ? `Read depth from the reads of ${sample.file.name}: ${readsText}; each read counted where it starts (primary alignments; duplicates, QC failures, supplementary records left out)${sc === 'chrom' ? '; the whole genome counted, its autosomes the level of the chromosome shown' : ''}` : `Read depth from the index of ${sample.file.name} (${src}), not from the reads`,
@@ -220,6 +225,14 @@ export function DepthScanButton({ ds, samples, build, chromOfView, onResult }: {
             </div>
           )}
         </div>
+        <label className="flex items-center gap-2" title="A call needs this many consecutive bins in one segment (CBS) with a mean |log2| of 0.3 or more against a reference sample, 0.4 without. Fewer bins see smaller events and give more false calls; with the index, bins are not independent (GC and mappability waves span several), 5 by default">
+          <span className="w-16 text-slate-500">Calls</span>
+          <span className="text-slate-500">≥</span>
+          <input type="number" min={2} max={100} step={1} value={minBins} onChange={e => setMinBins(Number(e.target.value))} aria-label="Consecutive bins a call needs"
+            className="w-12 border border-slate-200 rounded-md px-1.5 py-0.5 bg-white text-[12px] tabular-nums" />
+          <span className="text-slate-500">consecutive bins</span>
+          <span className="text-slate-400 tabular-nums" data-min-call-size>≈ {(() => { const b = source === 'reads' ? binKb * 1000 : sc === 'chrom' ? BIN_CHROM : BIN_GENOME, v = b * minBins; return v >= 1e6 ? `${(v / 1e6).toFixed(1)} Mb` : `${Math.round(v / 1000)} kb`; })()}{source === 'index' && sample.kind === 'cram' ? '+' : ''}</span>
+        </label>
         <label className="flex items-center gap-2">
           <span className="w-16 text-slate-500">Normalise</span>
           <select value={norm} onChange={e => setNorm(e.target.value)} aria-label="Normalise by"
@@ -248,7 +261,7 @@ export function DepthScanButton({ ds, samples, build, chromOfView, onResult }: {
         </label>
         <div className="text-[11px] text-slate-500 leading-snug">
           {source === 'index' ? <>An estimate from the index: the bytes of the reads in each bin (BAI, indexcov's method) or the CRAM slices of a fixed number of reads per bp (CRAI). No read is decoded, so a 30× genome takes seconds, even from a URL.</> : <>Every read is decoded and counted: exact depth for shallow sequencing. The whole genome is counted (the level of a chromosome shown alone, and the sex, come from the others).</>}
-          Calls need 5 bins and |log2| 0.3 with a reference sample (0.4 without). They open above the tracks in the array-CGH view (annotation, ISCN, classification); a click on a call opens it in the viewer, and each call can be checked with its reads (mapping quality).
+          Calls need the bins given above and |log2| 0.3 with a reference sample (0.4 without). They open above the tracks in the array-CGH view (annotation, ISCN, classification); a click on a call opens it in the viewer, and each call can be checked with its reads (mapping quality).
         </div>
         {/* the error, the progress and the button stay in sight at the panel's foot when it scrolls */}
         <div className="sticky -bottom-2 -mx-2 -mb-2 px-2 pb-2 pt-1.5 bg-white border-t border-slate-100 space-y-1.5" data-depth-scan-foot>

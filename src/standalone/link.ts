@@ -63,18 +63,18 @@ function readParams(hash: string, search: string): URLSearchParams {
   return p;
 }
 /** a fragment holding one of these is the link (else the query string is) */
-const LINK_KEYS = ['variant', 'variants', 'locus', 'region', 'pos', 'bam', 'cram', 'file'];
+const LINK_KEYS = ['variant', 'variants', 'locus', 'region', 'pos', 'bam', 'cram', 'vcf', 'file'];
 
 /** An alignment file named by a link: its URL as written (relative or absolute), its index and sample name when given. */
 export interface LinkFile { url: string; index?: string; name?: string }
 
-/** The files a link names (`bam`, `cram`, `file`, in their order; `index` and `name` matched by position). */
+/** The files a link names (`bam`, `cram`, `vcf`, `file`, in their order; `index` and `name` matched by position). */
 export function parseLinkFiles(hash: string, search: string): LinkFile[] {
   // read without the `+` repair of params(): a `+` in a URL is the URL's own
   const h = hash.replace(/^#\/?/, '');
   let p = new URLSearchParams(h.includes('=') ? h : '');
   if (!LINK_KEYS.some(k => p.has(k))) p = new URLSearchParams(search.replace(/^\?/, ''));
-  const urls = [...p.entries()].filter(([k, v]) => (k === 'bam' || k === 'cram' || k === 'file') && v.trim()).map(([, v]) => v.trim());
+  const urls = [...p.entries()].filter(([k, v]) => (k === 'bam' || k === 'cram' || k === 'vcf' || k === 'file') && v.trim()).map(([, v]) => v.trim());
   const indexes = p.getAll('index').map(s => s.trim()), names = p.getAll('name').map(s => s.trim());
   return urls.map((url, i) => ({ url, index: indexes[i] || undefined, name: names[i] || undefined }));
 }

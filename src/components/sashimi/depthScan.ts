@@ -70,7 +70,8 @@ export interface ScanResult {
  * (GC and mappability waves span several), so 5 bins; and a log ratio of 0.3 with a reference sample, 0.4 without
  * (its own median keeps the waves): a one-copy loss (−1) or gain (+0.58) passes, a mosaic under ~40 % does not.
  */
-export const scanOpts = (withRef: boolean) => ({ minProbes: 5, minLr: withRef ? 0.3 : 0.4 });
+export const SCAN_MIN_BINS = 5;
+export const scanOpts = (withRef: boolean, minBins = SCAN_MIN_BINS) => ({ minProbes: Math.max(2, Math.round(minBins)), minLr: withRef ? 0.3 : 0.4 });
 
 /** the floor of a log ratio: a bin with no read inside a covered stretch (a homozygous deletion) */
 export const LR_FLOOR = -4;

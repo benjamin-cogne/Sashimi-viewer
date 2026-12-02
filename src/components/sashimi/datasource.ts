@@ -122,6 +122,15 @@ export interface SashimiDataSource {
   contigs?(): { name: string; length: number }[] | null;
   /** The user's annotation files, by name: one track each under the ruler (absent: none). */
   annotationTrackFiles?(): string[];
+  /** The user's VCF files: each one's name, samples (a track each; none: one track of its sites) and annotation found. */
+  vcfTrackFiles?(): { file: string; samples: string[]; annotation: string | null }[];
+  /** A VCF file's header and its records overlapping a 0-based half-open window (`capped`: more were left unread). */
+  getVcfRecords?(file: string, chrom: string, start: number, end: number): Promise<{ header: import('./vcfModel').VcfHeader; records: import('./vcfModel').VcfRecord[]; capped: boolean }>;
+  /**
+   * gnomAD frequencies of alleles (1-based VCF positions) from the gnomAD API, keyed by alleleKey(); null for an allele
+   * gnomAD does not have. A human build only; onPartial reports the stretches read so far.
+   */
+  getGnomadFrequencies?(chrom: string, alleles: { pos: number; ref: string; alt: string }[], opts?: { signal?: AbortSignal; onPartial?: (done: number, total: number, found: Map<string, import('./vcfModel').GnomadFreq | null>) => void }): Promise<Map<string, import('./vcfModel').GnomadFreq | null>>;
   /** Every entity of each annotation file overlapping a 0-based half-open window, file by file. */
   getAnnotationTracks?(chrom: string, start: number, end: number): Promise<TrackData[]>;
   /** Gene names of the user's annotation files starting with a typed prefix (the gene box). */
