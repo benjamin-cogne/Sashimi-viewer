@@ -82,9 +82,14 @@ gzipped one up to 50 MB is read whole. A larger file without its index is not ad
 - **Sessions** keep the VCFs (name, size, path in the run folder, index; their URLs for those read from a server),
   the *Protein* switch and the consequence filters. Reopening a session reads the VCFs at URLs again by themselves; those
   of this computer are found with the samples in the run folder, else the note asks for them.
-- **The HTML export** carries each VCF's records over each view's window and its transcript (header lines and records
-  as VCF text, at most 20,000 per file and view), with the reference bases around the transcript's exons and its
-  protein's domains: the tracks, the protein view, the panel and the NMD test work in the exported page offline.
+- **The HTML export** carries each VCF's records over each view's window and its transcript (at most 20,000 per file
+  and view), with the reference bases around the transcript's exons and its protein's domains: the tracks, the protein
+  view, the panel and the NMD test work in the exported page offline. The records are stored as the reads are: in
+  columns (one per field, per INFO key, per FORMAT key; a VEP / SnpEff annotation nested, a column per sub-field),
+  in deflated blocks the page inflates only for the window it draws, records shared by several views written once,
+  and given back exactly as written. Over BRCA1, gnomAD's 14,701 exome sites take 9.3 MB in the page instead of 189 MB
+  of text, and 1000 Genomes' 2,052 sites × 2,504 samples 0.23 MB instead of 26 MB
+  ([embedded format § 7](embedded-format.md#7-variants-stream-vcf-records-variants-of-the-payload)).
 
 - **One track per sample** (up to 16 per file; a file without sample columns: one track of its sites), under the
   transcript, above the alignments, which they do not depend on: a VCF is shown on its own, with or without BAM / CRAM.

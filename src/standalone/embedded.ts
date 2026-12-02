@@ -14,6 +14,7 @@
  */
 import type { TrackData } from './annotation';
 import { parseVcfHeader, parseVcfRecord, type VcfHeader, type VcfRecord } from '../components/sashimi/vcfModel';
+import { readVcfBlock, readVcfStream, type VcfBlock, type VcfStream } from './vcfColumnar';
 import { addSiteHaplotypesFromReads } from './haplotypes';
 import type { AlignedRead, PhaseResult, Breakpoint, AllTranscripts, BoundaryHint, ProteinDomain, ProteinModelRef, BoundarySpanning, ExonUsageResponse, GeneModel, KnownVariant, LibraryEvidence, ReadsResponse, RegionHint, SampleCoverage, StructuralEvidence, TranscriptData } from '../components/sashimi/types';
 import type { CoverageOptions, ReadsOptions, SampleRef, VariantScan, VariantScanOptions } from '../components/sashimi/datasource';
@@ -106,8 +107,6 @@ export interface EmbeddedView {
   referenceSeq?: { chrom: string; start: number; seq: string };
   /** each annotation file's entities over the window, for its track (version 5) */
   annotationTracks?: TrackData[];
-  /** each VCF file's records over the window (and the gene model), as VCF text: its header lines, then its records */
-  vcf?: { file: string; header: string[]; lines: string[]; capped?: boolean }[];
   /** with variants: the reference bases around the exons of the model (its consequences computed offline) and its protein's domains */
   vcfModel?: { chrom: string; parts: { start: number; seq: string }[]; transcriptId: string; domains?: ProteinDomain[] };
   /** minimum MAPQ of the alignments counted (0 = all) */
@@ -179,6 +178,11 @@ export interface EmbeddedExport {
   /** the session (views, options, groups) to restore; its sample names match `samples` */
   session: SessionFile;
   views: EmbeddedView[];
+  /**
+   * The VCF files' records over the views (their windows and transcripts), one stream per file (vcfColumnar.ts,
+   * base64) with the file's header lines; `capped`: the windows where the file had more records than were taken.
+   */
+  variants?: { file: string; header: string[]; data: string; capped?: { chrom: string; start: number; end: number }[] }[];
   knownVariants: KnownVariant[];
 }
 
@@ -373,47 +377,40 @@ export class EmbeddedDataSource extends LocalDataSource {
     for (const t of await super.getAnnotationTracks(chrom, start, end)) if (!byFile.has(t.file)) byFile.set(t.file, t);
     return [...byFile.values()].map(t => ({ ...t, items: [...t.items].sort((a, b) => a.start - b.start) }));
   }
-  private vcfHeaders = new Map<string, VcfHeader>();
-  private vcfHeaderOf(file: string): VcfHeader | null {
-    let h = this.vcfHeaders.get(file);
-    if (!h) {
-      const e = this.payload.views.flatMap(v => v.vcf ?? []).find(x => x.file === file);
+  /** the exported VCF files: their header parsed, their stream's directory, the blocks inflated (as records) */
+  private vcfStreams = new Map<string, { header: VcfHeader; stream: VcfStream; blocks: Map<VcfBlock, Promise<VcfRecord[]>> }>();
+  private vcfOf(file: string) {
+    let v = this.vcfStreams.get(file);
+    if (!v) {
+      const e = this.payload.variants?.find(x => x.file === file);
       if (!e) return null;
-      this.vcfHeaders.set(file, h = parseVcfHeader(e.header));
+      this.vcfStreams.set(file, v = { header: parseVcfHeader(e.header), stream: readVcfStream(fromBase64(e.data)), blocks: new Map() });
     }
-    return h;
+    return v;
   }
-  /** the VCF files the views carry, then the reader's own */
+  /** the VCF files exported, then the reader's own */
   override vcfTrackFiles() {
     const out: { file: string; samples: string[]; annotation: string | null }[] = [];
-    for (const v of this.payload.views) for (const x of v.vcf ?? []) if (!out.some(o => o.file === x.file)) {
-      const h = this.vcfHeaderOf(x.file)!;
+    for (const x of this.payload.variants ?? []) {
+      const h = this.vcfOf(x.file)!.header;
       out.push({ file: x.file, samples: h.samples, annotation: h.csq ? `${h.csq.key} (${h.csq.tool})` : h.info.has('SpliceAI') ? 'SpliceAI' : null });
     }
     for (const f of super.vcfTrackFiles()) if (!out.some(o => o.file === f.file)) out.push(f);
     return out;
   }
-  /** an embedded file's records: those of the views overlapping the window; else the reader's file */
+  /** an exported file's records over the window: only its blocks overlapping it are inflated; else the reader's file */
   override async getVcfRecords(file: string, chrom: string, start: number, end: number) {
-    const header = this.vcfHeaderOf(file);
-    if (!header) return super.getVcfRecords(file, chrom, start, end);
-    const seen = new Set<string>(), records: VcfRecord[] = [];
-    let capped = false;
-    for (const v of this.payload.views) {
-      if (!sameChrom(v.window.chrom, chrom) || v.window.end <= start || v.window.start >= end) continue;
-      const e = v.vcf?.find(x => x.file === file);
-      if (!e) continue;
-      if (e.capped) capped = true;
-      for (const line of e.lines) {
-        const r = parseVcfRecord(line);
-        if (!r || r.pos - 1 >= end || r.pos - 1 + Math.max(1, r.ref.length) <= start) continue;
-        const k = `${r.pos}\t${r.ref}\t${r.alts.join(',')}`;
-        if (seen.has(k)) continue;
-        seen.add(k); records.push(r);
-      }
+    const v = this.vcfOf(file);
+    if (!v) return super.getVcfRecords(file, chrom, start, end);
+    const records: VcfRecord[] = [];
+    for (const b of v.stream.blocks) {
+      if (!sameChrom(b.chrom, chrom) || b.end <= start || b.start >= end) continue;
+      let p = v.blocks.get(b);
+      if (!p) v.blocks.set(b, p = readVcfBlock(v.stream, b).then(ls => ls.map(l => parseVcfRecord(l)!)));
+      for (const r of await p) if (r.pos - 1 < end && r.pos - 1 + Math.max(1, r.ref.length) > start) records.push(r);
     }
-    records.sort((a, b) => a.pos - b.pos);
-    return { header, records, capped };
+    const capped = !!this.payload.variants!.find(x => x.file === file)!.capped?.some(c => sameChrom(c.chrom, chrom) && c.end > start && c.start < end);
+    return { header: v.header, records, capped };
   }
   /** the contigs of the samples' headers, else those the views stand on (their windows: the page has no header) */
   override async getContigs(): Promise<{ name: string; length: number }[]> {

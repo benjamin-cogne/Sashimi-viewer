@@ -18,6 +18,8 @@ import { LocalDataSource, METHYL_MAX_BP, type LocalSample } from './localSource'
 import { DepthScanButton, type CnvScan } from './DepthScan';
 import { formatVcfRecord } from '../components/sashimi/vcfModel';
 import { txWindows } from '../components/sashimi/vcfConsequence';
+import { encodeVcf } from './vcfColumnar';
+import { toBase64 } from './columnar';
 import type { ProteinDomain } from '../components/sashimi/types';
 import { VCF_EXT, VCF_MAX_RECORDS, VcfFile, pairVcfFiles, type VcfFileInfo } from './vcf';
 import { CnvScanPanel } from './CnvScanPanel';
@@ -930,6 +932,7 @@ function App() {
     const skipped: string[] = [];
     /** views whose annotation tracks were cut */
     const annCut: string[] = [], vcfCut: string[] = [];
+    const vcfOut = new Map<string, { header: string[]; lines: string[]; capped: { chrom: string; start: number; end: number }[] }>();
     let done = 0, total = 1;
     const progress = (step: string) => setExportProgress({ title: 'Exporting HTML…', step, done, total });
     try {
@@ -960,22 +963,24 @@ function App() {
           let room = EXPORT_ANN_MAX_ITEMS;
           annotationTracks = all.map(tr => { const items = tr.items.slice(0, Math.max(0, room)); room -= items.length; if (items.length < tr.items.length) annCut.push(`${t.label}: ${tr.file} (${(tr.items.length - items.length).toLocaleString('en-US')} entities past the first ${EXPORT_ANN_MAX_ITEMS.toLocaleString('en-US')})`); return { ...tr, items }; });
         }
-        // the VCF records over the window and the gene model (the protein view draws the whole protein), as text
-        let vcf: EmbeddedView['vcf'];
+        // the VCF records over the window and the gene model (the protein view draws the whole protein): gathered by
+        // file over the views, written as one columnar stream per file below
+        let hasVcf = false;
         if (vcfRef.current.length) {
           const lo = Math.min(ws, transcript ? transcript.start - 1 : ws), hi = Math.max(we, transcript?.end ?? we);
-          vcf = [];
           for (const v of vcfRef.current) {
             try {
               const { records, capped } = await v.records(st.gene.chrom, lo, hi);
-              vcf.push({ file: v.info.name, header: v.header.raw, lines: records.map(formatVcfRecord), ...(capped ? { capped: true } : {}) });
-              if (capped) vcfCut.push(`${t.label}: ${v.info.name} (only its first ${VCF_MAX_RECORDS.toLocaleString('en-US')} records)`);
+              let o = vcfOut.get(v.info.name); if (!o) vcfOut.set(v.info.name, o = { header: v.header.raw, lines: [], capped: [] });
+              for (const r of records) o.lines.push(formatVcfRecord(r));
+              hasVcf = true;
+              if (capped) { o.capped.push({ chrom: st.gene.chrom, start: lo, end: hi }); vcfCut.push(`${t.label}: ${v.info.name} (only its first ${VCF_MAX_RECORDS.toLocaleString('en-US')} records)`); }
             } catch (e: any) { vcfCut.push(`${t.label}: ${v.info.name} not exported (${e?.message || e})`); }
           }
         }
         // the bases around the model's exons and its protein's domains: consequences and the protein view work offline
         let vcfModel: EmbeddedView['vcfModel'];
-        if (vcf?.length && transcript && transcript.cds_start != null && transcript.cds_end != null) {
+        if (hasVcf && transcript && transcript.cds_start != null && transcript.cds_end != null) {
           const m = toTxModel(transcript), chrom = transcript.chrom || st.gene.chrom;
           const parts = await Promise.all(txWindows(m).map(async ([x, y]) => ({ start: x, seq: await ds.getReference(chrom, x, y).catch(() => null) })));
           if (parts.every(x => x.seq)) {
@@ -1089,12 +1094,19 @@ function App() {
             }
           }
         }
-        evs.push({ label: t.label, gene: { name: st.gene.name, id: st.gene.id, chrom: st.gene.chrom, start: st.gene.start, end: st.gene.end }, ...(transcript ? { transcript } : {}), allTranscripts, regionGenes, window: { chrom: st.gene.chrom, start: ws, end: we }, ...(referenceSeq ? { referenceSeq } : {}), ...(annotationTracks?.length ? { annotationTracks } : {}), ...(vcf?.length ? { vcf } : {}), ...(vcfModel ? { vcfModel } : {}), minMapq: st.minMapq, ...(st.secondary ? { secondary: true } : {}), ...(st.minReadLength ? { minReadLength: st.minReadLength } : {}), coverage, reads, ...(Object.keys(readsNotExported).length ? { readsNotExported } : {}), ...(phase ? { phase } : {}), ...(methylation ? { methylation } : {}) });
+        evs.push({ label: t.label, gene: { name: st.gene.name, id: st.gene.id, chrom: st.gene.chrom, start: st.gene.start, end: st.gene.end }, ...(transcript ? { transcript } : {}), allTranscripts, regionGenes, window: { chrom: st.gene.chrom, start: ws, end: we }, ...(referenceSeq ? { referenceSeq } : {}), ...(annotationTracks?.length ? { annotationTracks } : {}), ...(vcfModel ? { vcfModel } : {}), minMapq: st.minMapq, ...(st.secondary ? { secondary: true } : {}), ...(st.minReadLength ? { minReadLength: st.minReadLength } : {}), coverage, reads, ...(Object.keys(readsNotExported).length ? { readsNotExported } : {}), ...(phase ? { phase } : {}), ...(methylation ? { methylation } : {}) });
+      }
+      // each VCF file's records over every view, deduplicated, as a columnar stream (vcfColumnar.ts)
+      const variants: NonNullable<EmbeddedExport['variants']> = [];
+      for (const [file, o] of vcfOut) {
+        if (!o.lines.length && !o.capped.length) continue;
+        progress(`Writing the variants of ${file}…`);
+        variants.push({ file, header: o.header, data: toBase64(await encodeVcf(o.lines)), ...(o.capped.length ? { capped: o.capped } : {}) });
       }
       const payload: EmbeddedExport = {
         app: EMBEDDED_APP, version: EMBEDDED_VERSION, saved: new Date().toISOString(), build,
         samples: samples.map(s => ({ id: s.id, name: s.name, kind: s.kind, file: s.file.name, index: s.index.name, library: s.lib })),
-        session, views: evs, knownVariants: knownVars,
+        session, views: evs, knownVariants: knownVars, ...(variants.length ? { variants } : {}),
       };
       progress('Writing the file…');
       const html = await buildExportHtml(payload);
