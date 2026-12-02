@@ -93,6 +93,8 @@ export interface CghFile {
   fallback?: string;
   /** rows not read (unreadable, or a Type value set to ignore) and the first reason; whether a remembered mapping was used */
   skipped: number; firstSkip: string | null; remembered?: boolean;
+  /** a patient made by a read-depth scan (cgh.addComputed), not from a probe file: its bin size (bp) and its own detection settings */
+  scan?: { bin: number | null; minProbes?: number; minLr?: number };
 }
 
 /** chr1, 1, CHR1, Chr1, chrX, X, 23, 24 → chr1, chrX, chrY; chrM for M / MT (skipped by the readers); null for anything else */

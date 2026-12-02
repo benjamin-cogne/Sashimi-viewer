@@ -15,7 +15,7 @@ import { CghMapDialog } from './CghMapDialog';
 import { decodeText } from './cghFormats';
 import { Icon, Stepper, Segmented, Pill, Popover } from './controls';
 import { CGH_EXAMPLES, loadExamples } from './cghExamples';
-import { cgh, useCgh, passes, classOf, noteOf, isAnalysed, activeGroups, groupsOf, refMismatch, largestFirst, CGH_ACCEPT, CGH_FILES_TEXT, CGH_MIN_PROBES_DEFAULT, CGH_MAX_ANNOTATED, SERIES_OPS, type SeriesOp, type CghState } from './cghStore';
+import { cgh, useCgh, probeOptsOf, passes, classOf, noteOf, isAnalysed, activeGroups, groupsOf, refMismatch, largestFirst, CGH_ACCEPT, CGH_FILES_TEXT, CGH_MIN_PROBES_DEFAULT, CGH_MAX_ANNOTATED, SERIES_OPS, type SeriesOp, type CghState } from './cghStore';
 import { fmtBp as fmt, sizeText, CGH_CLASSES, classColor, cnvHubUrl, copyText, exportCghFile, type CghCnv, type CghFile, type CghSample, type CghSex } from './cghIntervals';
 import { annotate, retry, viewOf, CGH_SOURCES, type CghSource, bandOfCall, PANEL_SOURCE, PANELAPP_MAX_GENES, DGV_COVER, type DgvRelation } from './cghAnnotate';
 import { LEVEL_RANK, LEVEL_STYLE, type CnvGene, type GeneView, type Level, type RegionHit } from './cghScore';
@@ -26,7 +26,7 @@ import { ProbeCallsBar, ProbeSettings, segProblem, segShort, NO_CNV } from './Cg
 import { Info, Warn } from './CghInfo';
 import { DgvIcon, DGV_REL } from './CghMethods';
 import { coverageText } from './cghSegment';
-import { exportProbeCalls, isProbeOnly, PROBE_ONLY_WARNING } from './cghProbeOnly';
+import { binsText, exportProbeCalls, isProbeOnly, isScan, optsText, PROBE_ONLY_WARNING, SCAN_WARNING } from './cghProbeOnly';
 import { CallIscnText, CopyButton, PatientIscn, iscnOfCall, iscnOfGroup, iscnTip } from './CghIscnView';
 import { MISMATCH_TIP, type CnvGroup } from './cghGroups';
 import { bandSpan, callIscn, iscnBandOf } from './cghIscn';
@@ -352,7 +352,8 @@ export function CghFrame({ onShow, dropping, loadersFor }: { onShow: (c: CghCnv,
     let text: string;
     if (isProbeOnly(fl)) {
       const bands = await bandsOf(fl), band = (c: CghCnv) => s.ann[c.id]?.band ?? bands.get(c.id);
-      text = exportProbeCalls(fl, s.probeOpts, new Date(), { band: c => band(c) || bandOfCall(c, s.ann[c.id]), copies: c => (refMismatch(s, c) ? (refMismatch(s, c) === 'top' ? 'x1 = normal male (female reference?)' : '') : estCopies(c, s.sex[c.sampleKey], fl.build)?.text ?? (w => (w ? `N/A (${w})` : ''))(estWhyNot(c, s.sex[c.sampleKey], fl.build))),
+      // the settings its calls were detected with (a scan's own bins and log2 over the page's)
+      text = exportProbeCalls(fl, fl.samples[0] ? probeOptsOf(fl.samples[0].key) : s.probeOpts, new Date(), { band: c => band(c) || bandOfCall(c, s.ann[c.id]), copies: c => (refMismatch(s, c) ? (refMismatch(s, c) === 'top' ? 'x1 = normal male (female reference?)' : '') : estCopies(c, s.sex[c.sampleKey], fl.build)?.text ?? (w => (w ? `N/A (${w})` : ''))(estWhyNot(c, s.sex[c.sampleKey], fl.build))),
         iscn: c => callIscn(c, fl.build ?? 'GRCh37', iscnBandOf(c, band(c)), s.sex[c.sampleKey], s.ann[c.id]?.topo?.span === 'chr').text ?? '', cls: c => s.classes[c.id] ?? '', note: c => noteOf(s, c), group: groupText },
         fl.samples.map(x => { const r = cgh.probeCallsOf(x.key), bad = segProblem(x.key); return bad ? `${bad}${r ? `; ${coverageText(r)}` : ''} (an empty table is not a normal result)` : r ? `completed; ${coverageText(r)}${r.events.length ? '' : `; ${NO_CNV}`}` : ''; }).join(' | '));
     } else text = exportCghFile(fl, c => s.classes[c.id] ?? c.classification, c => noteOf(s, c), iscn, groupText);
@@ -424,7 +425,9 @@ export function CghFrame({ onShow, dropping, loadersFor }: { onShow: (c: CghCnv,
         {samples.map(({ x, f: fl }) => {
           const n = x.cnvs.filter(c => passes(s, c)).length, on = s.sample === x.key || samples.length === 1;
           return <span key={x.key} role="tab" aria-selected={on} className={tab(on)}>
-            <button onClick={() => cgh.setSample(x.key)} title={`${fl.name}${fl.meta.length ? `\n${fl.meta.map(([k, v]) => `${k}: ${v}`).join('\n')}` : ''}${cgh.hasProbes(x.key) && cgh.probes(x.key) ? `\nDLRS: ${dlrsNum(cgh.probes(x.key)!.dlrs)}${cgh.probes(x.key)!.dlrs != null ? ` (${dlrsWord(cgh.probes(x.key)!.dlrs!)})` : ''}` : ''}`}>{x.name}{s.sex[x.key] ? <span className="ml-0.5 text-slate-500" title={s.sex[x.key]}>{SEX_MARK[s.sex[x.key]]}</span> : null}<ArrayChipTag info={arrayOfSample(x, fl)} />{isProbeOnly(fl) && <span className="ml-1 px-1 rounded bg-amber-100 text-amber-800 text-[9.5px] font-semibold align-[1px]" title={PROBE_ONLY_WARNING} data-cgh-probeonly-tag>probes only</span>} <span className="text-slate-400 font-normal tabular-nums">{n}/{x.cnvs.length}</span></button>
+            <button onClick={() => cgh.setSample(x.key)} title={`${fl.name}${fl.meta.length ? `\n${fl.meta.map(([k, v]) => `${k}: ${v}`).join('\n')}` : ''}${cgh.hasProbes(x.key) && cgh.probes(x.key) ? `\nDLRS: ${dlrsNum(cgh.probes(x.key)!.dlrs)}${cgh.probes(x.key)!.dlrs != null ? ` (${dlrsWord(cgh.probes(x.key)!.dlrs!)})` : ''}` : ''}`}>{x.name}{s.sex[x.key] ? <span className="ml-0.5 text-slate-500" title={s.sex[x.key]}>{SEX_MARK[s.sex[x.key]]}</span> : null}{isScan(fl) ? (fl.scan!.bin ? <span data-cgh-scan-bins title={`Read-depth scan of an alignment: bins of ${fl.scan!.bin.toLocaleString('en-US')} bp, one "probe" per bin (not an array)`} className={`ml-1 px-1 rounded border text-[9.5px] font-bold align-[1px] whitespace-nowrap ${CHIP_STYLE.other}`}>{binsText(fl.scan!.bin)}</span> : null) : <ArrayChipTag info={arrayOfSample(x, fl)} />}{isProbeOnly(fl) && (isScan(fl)
+              ? <span className="ml-1 px-1 rounded bg-amber-100 text-amber-800 text-[9.5px] font-semibold align-[1px]" title={SCAN_WARNING} data-cgh-scan-tag>depth scan</span>
+              : <span className="ml-1 px-1 rounded bg-amber-100 text-amber-800 text-[9.5px] font-semibold align-[1px]" title={PROBE_ONLY_WARNING} data-cgh-probeonly-tag>probes only</span>)} <span className="text-slate-400 font-normal tabular-nums">{n}/{x.cnvs.length}</span></button>
             <button className="text-slate-400 hover:text-red-600 leading-none text-sm px-0.5" title="Take this patient off the list"
               onClick={() => { if (!s.dirtyKeys[x.key] || confirm(`${x.name}: the classes and notes given here are not exported yet and will be lost.`)) cgh.remove(x.key); }}>×</button>
           </span>;
@@ -493,8 +496,18 @@ export function CghFrame({ onShow, dropping, loadersFor }: { onShow: (c: CghCnv,
           {notAnn.length > 0 && <span data-cgh-notann> · {notAnn.length} not annotated · <button className="text-accent-700 hover:underline font-medium" onClick={() => annotateNow(notAnn)}
             title={`Annotate the listed calls not annotated yet (up to ${CGH_MAX_ANNOTATED} a click, the largest first)`}>annotate</button></span>}</span>
       </div>
-      {listed.some(e => isProbeOnly(e.f)) && <div className="mx-5 mb-1.5 flex items-center gap-1.5" data-cgh-probeonly-banner>
-        <Warn title={`${listed.length > 1 ? `${listed.filter(e => isProbeOnly(e.f)).map(e => e.x.name).join(', ')}\n` : ''}${PROBE_ONLY_WARNING}`}>Probes only{listed.length > 1 ? ` (${listed.filter(e => isProbeOnly(e.f)).length} patient${listed.filter(e => isProbeOnly(e.f)).length > 1 ? 's' : ''})` : ''}: calls detected by this page, not CytoGenomics{listed.some(e => isProbeOnly(e.f) && !cgh.probeCallsOf(e.x.key)) ? ' · detecting…' : ''}</Warn>
+      {(() => {
+        // a read-depth scan has its own words: its "probes" are bins of an alignment, and no CytoGenomics table was ever expected
+        const sc = listed.filter(e => isScan(e.f));
+        if (!sc.length) return null;
+        return <div className="mx-5 mb-1.5 flex items-center gap-1.5" data-cgh-scan-banner>
+          <Warn title={`${listed.length > 1 ? `${sc.map(e => e.x.name).join(', ')}\n` : ''}${SCAN_WARNING}\n${sc.map(e => `${listed.length > 1 ? `${e.x.name}: ` : ''}${optsText(probeOptsOf(e.x.key), true)}`).join('\n')}`}>Read-depth scan{listed.length > 1 ? ` (${sc.length} patient${sc.length > 1 ? 's' : ''})` : ''}: calls detected by this page from the read depth; to confirm by another method{sc.some(e => !cgh.probeCallsOf(e.x.key)) ? ' · detecting…' : ''}</Warn>
+          <Info label="Read-depth scan" section="probe-calls"><div>{SCAN_WARNING}</div><div>Made by the CNV screen from an alignment's read depth: one bin is one "probe", its log ratio log2 of the depth over the expected depth. The tab's tooltip says how (source, bins, normalisation, GC correction, noise).</div>
+            {sc.map(e => <div key={e.x.key} data-cgh-scan-settings>{listed.length > 1 ? `${e.x.name}: ` : ''}Detected with {optsText(probeOptsOf(e.x.key), true)}. The bins and |log2| are the scan's own (set when scanning), not the page's <i>probes ≥</i> and <i>|log ratio| ≥</i>; the sensitivity and the sex are the page's.</div>)}
+            <div>Exported as a new .probe-calls.txt, with these settings in its header.</div></Info></div>;
+      })()}
+      {listed.some(e => isProbeOnly(e.f) && !isScan(e.f)) && <div className="mx-5 mb-1.5 flex items-center gap-1.5" data-cgh-probeonly-banner>
+        <Warn title={`${listed.length > 1 ? `${listed.filter(e => isProbeOnly(e.f) && !isScan(e.f)).map(e => e.x.name).join(', ')}\n` : ''}${PROBE_ONLY_WARNING}`}>Probes only{listed.length > 1 ? ` (${listed.filter(e => isProbeOnly(e.f) && !isScan(e.f)).length} patient${listed.filter(e => isProbeOnly(e.f) && !isScan(e.f)).length > 1 ? 's' : ''})` : ''}: calls detected by this page, not CytoGenomics{listed.some(e => isProbeOnly(e.f) && !isScan(e.f) && !cgh.probeCallsOf(e.x.key)) ? ' · detecting…' : ''}</Warn>
         <Info label="Probes only" section="probe-calls"><div>{PROBE_ONLY_WARNING}</div><div>A probe file added without its table: its calls are the page's probe calls, with the current settings and sex. Exported as a new .probe-calls.txt.</div></Info></div>}
       <ProbeCallsBar listed={listed} shown={s.shown} onShow={onShow} />
       {(() => { const one = s.sample ? s.files.flatMap(fl => fl.samples.map(x => ({ x, fl }))).find(y => y.x.key === s.sample) : null; return one ? <PatientIscn x={one.x} build={one.fl.build ?? 'GRCh37'} /> : null; })()}

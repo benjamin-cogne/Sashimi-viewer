@@ -558,6 +558,43 @@ to the view the scan was made from, moved to the call; *← <view>* goes back to
 screen's tab comes back to the scan without running it again (the viewer stays as it was behind it). Opening another
 view shows it; × on the tab closes the CNV screen. *CNVs page ›* opens the page itself with the same patient and the
 same call view (export, CNV groups, the lab's benign list); a scan run again replaces the patient.
+On the CNVs page a scan patient has its own words, an array's probe file keeps its own: the tab carries *depth scan*
+and the bin size (*98 kb bins*; no array format is deduced), the banner reads *Read-depth scan: calls detected by this
+page from the read depth; to confirm by another method*, and the export's header gives the scan (source, region, bins,
+normalisation, GC correction, sex, noise) and the settings its calls were detected with (*bins >= 5, |mean log2| >= 0.4*).
+These minimums are the scan's own, set when scanning: the page's *settings* (*probes ≥*, *|log ratio| ≥*) do not change
+them (its popover says so); its sensitivity and the sex do, and the calls are then detected again.
+- **GC correction** (*Correct for GC content*, on by default, remembered). Fragments of extreme GC content are
+  under-represented, each library with its own curve (Benjamini Y, Speed TP. *Nucleic Acids Res* 2012;40(10):e72), so
+  the depth follows the GC content: waves along the genome, and GC-rich chromosomes (16, 17, 19, 22, distal 1p) below
+  the others when a sample is normalised by its own median.
+  - *What is done*, each sample by itself: on its autosomal bins that are kept (not masked, not difficult, with reads
+    and a GC value), the median of log2(depth / autosomal median) per 1 % GC class; classes under 100 bins are merged
+    with their neighbours (a median of 100 bins errs by an eighth of the noise per bin; one event cannot hold half a
+    class); each point is smoothed with its two neighbours; straight lines between the points, flat beyond the first
+    and the last. Each bin's depth, chrX and chrY included, is divided by 2^curve(GC) before the normalisation. With
+    reference samples, the sample and each reference are corrected by their own curve before the ratio. The sex is
+    still guessed from the uncorrected depth.
+  - *GC content*: G+C over A+C+G+T of the reference sequence in cells of 16,384 bp (the BAI grid), embedded in the page
+    for GRCh38 (Broad `Homo_sapiens_assembly38.fasta`) and GRCh37 (Broad `Homo_sapiens_assembly19.fasta`, b37). A bin
+    is the length-weighted mean of its cells; a bin off the grid (CRAM slices, counted reads) takes its two edge cells
+    for their share of length. A bin with reads but under half of it sequenced in the reference has no value: left
+    out, counted in the header.
+  - *Said in the header* (panel, tab tooltip, bins table, export): on, with the bins and points of the curve; off; or
+    *not applied* when a sample has under 5 points (500 bins), as a scan of very large bins; and the noise per bin,
+    *0.094 (0.114 before GC correction)*.
+  - *Limits.* A correction per bin of a bias that acts per fragment, on GC content alone: not QDNAseq's method (a LOESS
+    surface of the counts on GC content and mappability, Scheinin I et al. *Genome Res* 2014;24(12):2022-32). It
+    removes the GC-related part only, not replication timing nor the other biases of a protocol: a reference sample of
+    the same protocol, or several, remains better. The most GC-poor and GC-rich bins (50 to 100 at each end) lie beyond
+    the curve's end points and can stay under-corrected. One curve for the whole genome, a chromosome is never centred
+    on itself: a trisomy keeps its level (a trisomy of a GC-rich chromosome fills part of the top classes and reads
+    slightly low: +0.55 for +0.58 on simulated bins).
+  - *On a simulated genome* (invented reads over GRCh38, their density following the GC table through a curve falling
+    on both sides of 42 % GC; 98 kb bins from the BAI, own median, 5 bins, |log2| 0.4): 56 calls without the
+    correction, 53 of them false, mostly losses on chr16, 17, 19, 22 and at GC-rich chromosome ends; 4 with it: the
+    planted 2 Mb loss (−0.95), 3 Mb gain (+0.53) and trisomy 21 (+0.56), and one false 688 kb loss at the GC-rich end
+    of 16p (−0.46). Noise per bin 0.114, then 0.094.
 - **Reads at the call.** A track under the call's bins, for a patient made by a scan (a patient from imported files
   has none): the depth, and the junctions the reads show as arcs, with the viewer's own evidence (split reads,
   discordant pairs; every read counts, as in the viewer by default).

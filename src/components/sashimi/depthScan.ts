@@ -5,10 +5,12 @@
  * AR. GigaScience 2017;6:1-6): the compressed bytes per bp of each bin, normalised by the sample's own autosomal
  * median, or by other samples' depth at the same bins (which also takes out the GC and mappability waves, the same in
  * every sample of a protocol: the reference of a CNV caller such as CNVkit, Talevich E et al. PLoS Comput Biol 2016).
+ * Each sample's depth can first be corrected for the GC content of its bins (`ScanOpts.gc`, gcContent.ts).
  * Pure: no React, no store.
  */
 import type { GenomeBuild } from '../../standalone/ensembl';
 import { parOf } from './cghMosaic';
+import { GC_MIN_CLASS, GC_MIN_POINTS, gcAt, gcFit, type GcCurve } from './gcContent';
 
 /** a sample's depth per bin: bytes per bp (any unit: only ratios are used) */
 export interface DepthBins { bin: number; chroms: { chrom: string; v: Float64Array }[] }
@@ -55,6 +57,23 @@ export interface ScanOpts {
   only?: string[];
   /** stretches where depth misleads (segmental duplications, blacklist), per chromosome: a bin half covered or more is left out */
   difficult?: Map<string, { start: number; end: number }[]>;
+  /**
+   * The GC fraction of a bin (gcContent.ts `gcOfBuild`; NaN: none): given, each sample's depth (the sample's, each
+   * reference's) is first divided by the depth its own bins show at that GC content. Absent: no GC correction.
+   */
+  gc?: (chrom: string, start: number, end: number) => number;
+}
+/** what the GC correction did */
+export interface ScanGc {
+  applied: boolean;
+  /** not applied: why */
+  why?: string;
+  /** the sample's curve (log2 depth over its autosomal median by GC fraction) and the bins behind it */
+  curve?: GcCurve;
+  /** bins with reads but no GC value (under half sequenced in the reference), left out */
+  noGc: number;
+  /** the noise per bin without the correction */
+  noiseBefore: number;
 }
 export interface ScanRow { chrom: string; start: number; end: number; depth: number; lr: number }
 export interface ScanResult {
@@ -63,6 +82,8 @@ export interface ScanResult {
   n: number; masked: number; difficult: number;
   /** robust spread of the log ratios of consecutive bins (the noise per bin, as the array's DLRS) */
   noise: number;
+  /** the GC correction, when asked (ScanOpts.gc) */
+  gc?: ScanGc;
 }
 
 /**
@@ -82,6 +103,17 @@ export const LR_FLOOR = -4;
  * array reference), then over the reference's median at that bin when there is one, then centred on the autosomes.
  * Left out (NaN): masked bands, the PARs (their reads split between X and Y by the aligner), a female's chrY, bins with no
  * read in the reference, and, without a reference, bins with no read at all (assembly gaps cannot be told apart).
+ *
+ * GC correction (`o.gc`), before all this, each sample by itself (the sample, each reference): on its autosomal bins
+ * that are kept (not masked, not difficult, with reads and a GC value), log2 of the depth over its autosomal median as
+ * a function of the bin's GC content (gcFit: the median per 1 % class, classes under GC_MIN_CLASS bins merged, smoothed,
+ * straight lines between the points, flat beyond the first and the last); every bin's depth, chrX and chrY included (the
+ * autosomes' curve), is divided by 2^curve(GC). The curve is one for the whole genome: a chromosome is never centred on
+ * itself, so a trisomy keeps its level. A bin with reads but no GC value (under half of it sequenced in the reference:
+ * the edge of a gap) is left out, counted (`gc.noGc`): beside corrected neighbours its uncorrected depth would stand
+ * off by the whole correction. Under GC_MIN_POINTS points in a sample's curve (GC_MIN_POINTS × GC_MIN_CLASS bins),
+ * nothing is corrected (`gc.why`). The sex is guessed elsewhere from the uncorrected depth (sexOfDepth: its threshold,
+ * 0.75 of the autosomes, stands far from a male's 0.5 and a female's 1, whatever the bias).
  */
 export function depthProfile(d: DepthBins, o: ScanOpts): ScanResult {
   const pars = parOf(o.build), B = d.bin;
@@ -106,8 +138,40 @@ export function depthProfile(d: DepthBins, o: ScanOpts): ScanResult {
     hard.set(c.chrom, f);
   }
   let difficult = 0;
+  let sameBin = (o.refs ?? []).filter(r => r.d.bin === B);
+  // GC correction: each sample's depth over what its own bins show at that GC content
+  let gc: ScanGc | undefined, noGcAt: ((chrom: string, b: number) => boolean) | undefined;
+  if (o.gc) {
+    const cache = new Map<string, Float64Array>();
+    const gcOf = (chrom: string, n: number) => {
+      let a = cache.get(chrom);
+      if (!a || a.length < n) { a = new Float64Array(n); for (let b = 0; b < n; b++) a[b] = o.gc!(chrom, b * B, (b + 1) * B); cache.set(chrom, a); }
+      return a;
+    };
+    const fit = (x: DepthBins) => {
+      const med = autosomalMedian(x), g: number[] = [], y: number[] = [];
+      if (med > 0) for (const c of x.chroms) {
+        if (!isAutosome(c.chrom)) continue;
+        const gs = gcOf(c.chrom, c.v.length), h = hard.get(c.chrom);
+        for (let b = 0; b < c.v.length; b++) if (c.v[b] > 0 && Number.isFinite(gs[b]) && !((h?.[b] ?? 0) >= 0.5) && !masks(c.chrom, b * B, (b + 1) * B)) { g.push(gs[b]); y.push(Math.log2(c.v[b] / med)); }
+      }
+      return { curve: gcFit(g, y), bins: g.length };
+    };
+    const fits = [d, ...sameBin.map(r => r.d)].map(fit), bad = fits.findIndex(f => !f.curve);
+    if (bad >= 0) gc = { applied: false, noGc: 0, noiseBefore: NaN,
+      why: `${bad ? 'a reference sample has' : 'the sample has'} ${fits[bad].bins.toLocaleString('en-US')} autosomal bins with reads and a GC value: too few for a curve (${GC_MIN_POINTS} points of ${GC_MIN_CLASS} bins or more)` };
+    else {
+      const fix = (x: DepthBins, curve: GcCurve): DepthBins => ({ bin: x.bin, chroms: x.chroms.map(c => { const gs = gcOf(c.chrom, c.v.length); return { chrom: c.chrom, v: c.v.map((v, b) => (Number.isFinite(gs[b]) ? v / 2 ** gcAt(curve, gs[b]) : NaN)) }; }) });
+      const raw0 = d;
+      gc = { applied: true, curve: fits[0].curve!, noGc: 0, noiseBefore: depthProfile(d, { ...o, gc: undefined }).noise };
+      d = fix(d, fits[0].curve!);
+      sameBin = sameBin.map((r, i) => ({ d: fix(r.d, fits[i + 1].curve!), sex: r.sex }));
+      const rawOf = new Map(raw0.chroms.map(c => [c.chrom, c.v] as const));
+      // a bin with reads and no GC value: left out, counted
+      noGcAt = (chrom, b) => !Number.isFinite(gcOf(chrom, b + 1)[b]) && (rawOf.get(chrom)?.[b] ?? 0) > 0;
+    }
+  }
   const own = diploid(d, o.sex);
-  const sameBin = (o.refs ?? []).filter(r => r.d.bin === B);
   // chrY against male references only (a female's chrY is reads of X-transposed and repeated stretches, not a copy); none: the sample's own median
   const refs = sameBin.map(r => diploid(r.d, r.sex)), refsY = sameBin.filter(r => r.sex === 'male').map(r => diploid(r.d, r.sex));
   const raw: ScanRow[] = [];
@@ -121,7 +185,10 @@ export function depthProfile(d: DepthBins, o: ScanOpts): ScanResult {
       let lr = NaN;
       const isHard = (hard.get(c.chrom)?.[b] ?? 0) >= 0.5;
       if (isHard && keep) difficult++;
-      if (!(c.chrom === 'chrY' && o.sex === 'female') && !masks(c.chrom, s, e) && !isHard) {
+      const out = (c.chrom === 'chrY' && o.sex === 'female') || masks(c.chrom, s, e) || isHard;
+      // corrected depth without a GC value: NaN (never read as "no read")
+      if (!out && gc?.applied && !Number.isFinite(v[b])) { if (keep && noGcAt?.(c.chrom, b)) gc.noGc++; }
+      else if (!out) {
         if (rs.length) {
           const r = median(rs.map(m => m.get(c.chrom)?.[b] ?? NaN).filter(Number.isFinite));
           // a bin the reference has (almost) no read in: a gap or a stretch no read maps to, nothing to compare with
@@ -139,7 +206,7 @@ export function depthProfile(d: DepthBins, o: ScanOpts): ScanResult {
   const rows = raw.map(r => ({ ...r, lr: Number.isFinite(r.lr) ? Math.max(LR_FLOOR, r.lr - shift) : NaN }));
   const diffs: number[] = [];
   for (let i = 1; i < rows.length; i++) if (rows[i].chrom === rows[i - 1].chrom && Number.isFinite(rows[i].lr) && Number.isFinite(rows[i - 1].lr)) diffs.push(Math.abs(rows[i].lr - rows[i - 1].lr));
-  return { rows, n: rows.length, masked, difficult, noise: (median(diffs) * 1.4826) / Math.SQRT2 };
+  return { rows, n: rows.length, masked, difficult, noise: (median(diffs) * 1.4826) / Math.SQRT2, ...(gc ? { gc } : {}) };
 }
 
 /**

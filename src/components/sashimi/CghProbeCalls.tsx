@@ -3,13 +3,13 @@
  * call, a second opinion listed per patient on demand, drawn like a call when clicked, never exported. Their settings
  * (fewest probes, |mean log ratio|, sensitivity) in one popover.
  */
-import { cgh, useCgh, probeCnv } from './cghStore';
+import { cgh, useCgh, probeCnv, probeOptsOf } from './cghStore';
 import { agrees, coverageText, SENSITIVITY, SEG_DEFAULTS, INCLUDE_Y_LABEL, type ProbeCalls, type Sensitivity } from './cghSegment';
 import { estCopies, estTip, estWhyNot } from './cghMosaic';
 import { Stepper, Popover } from './controls';
 import { fmtBp as fmt, sizeText, type CghCnv, type CghFile, type CghSample } from './cghIntervals';
 import type { GenomeBuild } from '../../standalone/ensembl';
-import { isProbeOnly } from './cghProbeOnly';
+import { isProbeOnly, isScan } from './cghProbeOnly';
 import { Info, Warn } from './CghInfo';
 
 const sensOf = (t: number): Sensitivity => (t <= SENSITIVITY.high ? 'high' : t >= SENSITIVITY.low ? 'low' : 'normal');
@@ -34,7 +34,9 @@ export const segProblem = (key: string): string | null => { const r = cgh.probeC
 
 
 export function ProbeSettings() {
-  const o = useCgh().probeOpts, sens = sensOf(o.t);
+  const st = useCgh(), o = st.probeOpts, sens = sensOf(o.t);
+  // read-depth scans keep their own bins and log2 (cghStore optsOver): said here, where the page's values are set
+  const scans = st.files.filter(isScan).flatMap(f => f.samples.map(x => ({ x, o: probeOptsOf(x.key) })));
   const def = o.minProbes === SEG_DEFAULTS.minProbes && o.minLr === SEG_DEFAULTS.minLr && o.t === SEG_DEFAULTS.t && !o.includeY;
   return (
     <Popover width={300} title={HOW} label="Probe calls settings"
@@ -49,6 +51,7 @@ export function ProbeSettings() {
         <label className="inline-flex items-start gap-1.5 text-slate-600 cursor-pointer" data-cgh-include-y title="Off by default: chrY is read only for a patient declared male (elsewhere its probes give many false events). On: chrY is also segmented for a patient not declared male, by the same path, to see Y material in an atypical constitution; its events are listed with no copy number and no mosaic estimate (no Y baseline is assumed for the declared sex).">
           <input type="checkbox" className="mt-0.5" checked={!!o.includeY} onChange={e => cgh.setProbeOpts({ includeY: e.target.checked })} />{INCLUDE_Y_LABEL}</label>
         {!def && <button className="text-accent-700 hover:underline" onClick={() => cgh.setProbeOpts(SEG_DEFAULTS)}>back to the defaults</button>}
+        {scans.length > 0 && <span className="text-[11px] text-amber-800 leading-4" data-cgh-scan-settings-note>Read-depth scans keep their own minimums, set when scanning ({scans.map(y => `${y.x.name}: bins ≥ ${y.o.minProbes}, |log2| ≥ ${y.o.minLr}`).join('; ')}): <i>probes ≥</i> and <i>|log ratio| ≥</i> here do not change them; the sensitivity and the chrY option do.</span>}
         <span className="text-[11px] text-slate-500 leading-4" data-cgh-tuned>{TUNED} Probe calls not in a file are never exported.</span>
       </div>
     </Popover>
@@ -77,7 +80,7 @@ export function ProbeCallsBar({ listed, shown, onShow }: { listed: { x: CghSampl
           const part = bad && <Warn key={x.key + 'part'} data-cgh-seg-status="partial" title={`${bad}${r ? `\n${coverageText(r)}` : ''}`}>{many ? `${x.name}: ` : ''}{segShort(r)}</Warn>;
           // a probes-only patient: its probe calls are its table's rows
           if (isProbeOnly(f)) return <span key={x.key} className="contents">{part}<span className="h-[22px] inline-flex items-center px-1.5 rounded border border-amber-200 bg-amber-50 text-amber-800" data-cgh-probe-toggle={x.key}
-            title={`No call table: the probe calls are this patient's calls, listed in the table${r ? `\n${coverageText(r)}` : ''}`}>{many ? `${x.name}: ` : ''}{!r ? 'computing…' : r.events.length ? `${r.events.length} call${r.events.length === 1 ? '' : 's'} (the table)` : r.status === 'completed' ? NO_CNV : 'no call in the chromosomes analysed'}</span></span>;
+            title={`${isScan(f) ? `A read-depth scan: its calls are detected from its bins (bins ≥ ${probeOptsOf(x.key).minProbes}, |log2| ≥ ${probeOptsOf(x.key).minLr}: the scan's own, not the settings' probes ≥ and |log ratio| ≥), listed in the table` : 'No call table: the probe calls are this patient\'s calls, listed in the table'}${r ? `\n${coverageText(r)}` : ''}`}>{many ? `${x.name}: ` : ''}{!r ? 'computing…' : r.events.length ? `${r.events.length} call${r.events.length === 1 ? '' : 's'} (the table)` : r.status === 'completed' ? NO_CNV : 'no call in the chromosomes analysed'}</span></span>;
           const n = r ? extrasOf(r, x, f.build).length : null, open = !!s.probeOpen[x.key];
           return <span key={x.key} className="contents">{part}<button disabled={n == null} onClick={() => cgh.setProbeOpen(x.key, !open)} data-cgh-probe-toggle={x.key}
             className={`h-[22px] px-1.5 rounded border text-[11px] ${open ? 'border-accent-300 bg-accent-50 text-accent-800' : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300'} disabled:text-slate-400`}

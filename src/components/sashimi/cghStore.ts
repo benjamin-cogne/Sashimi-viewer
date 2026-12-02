@@ -533,12 +533,14 @@ export const cgh = {
    * the page opened on it.
    */
   addComputed(p: { name: string; sample: string; build: GenomeBuild; text: string; sex: CghSex | null; meta?: [string, string][]; /** the chromosome to open in the whole-genome panel (a scan of one) */ chrom?: string;
-    /** its own detection settings over the page's */ opts?: Partial<SegOpts>; /** the array-CGH page opened on it (default); false: shown elsewhere (the viewer) */ open?: boolean }): string {
+    /** its own detection settings over the page's */ opts?: Partial<SegOpts>; /** its bins' size (bp) */ bin?: number; /** the array-CGH page opened on it (default); false: shown elsewhere (the viewer) */ open?: boolean }): string {
     const bytes = new TextEncoder().encode(p.text), headerRow = p.text.split('\n').findIndex(l => l && l[0] !== '#');
     const spec: ProbeSpec = { delim: '\t', headerRow, chrom: 0, start: 1, end: 2, name: 3, lr: 5, sample: p.sample, zeroBased: true, build: p.build, layout: 'read depth', signal: 'log2' };
     for (const f of state.files.filter(x => isProbeOnly(x) && x.name === p.name)) for (const x of f.samples) cgh.remove(x.key);
     const po = probeOnlyOf({ name: p.name, sample: p.sample, bytes, spec });
-    po.meta = [...po.meta, ...(p.meta ?? [])];
+    // not a probe file: the first header line names the scan's table of bins
+    po.meta = [['Bins table', p.name], ...(p.meta ?? [])];
+    po.scan = { bin: p.bin ?? null, minProbes: p.opts?.minProbes, minLr: p.opts?.minLr };
     const key = po.samples[0].key, sex = { ...state.sex };
     if (p.sex) sex[key] = p.sex; else delete sex[key];
     const probeCalls = { ...state.probeCalls }; delete probeCalls[key];
