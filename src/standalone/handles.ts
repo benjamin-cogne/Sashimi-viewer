@@ -163,14 +163,31 @@ export async function filesFromDrop(dt: DataTransfer): Promise<{ folder: string 
     if (e.isDirectory) { if (depth < MAX_DEPTH) for (const c of await readDir(e as FileSystemDirectoryEntry)) await walk(c, `${prefix}${e.name}/`, depth + 1); }
     else if (keep(e.name)) files.push({ file: await toFile(e as FileSystemFileEntry), path: `${prefix}${e.name}` });
   };
-  const handles = await Promise.all(handlePromises);
+  // the handles (Chromium) are waited for a moment only: a drop never hangs on one that does not come
+  const handles = await Promise.race([
+    Promise.all(handlePromises),
+    new Promise<null[]>(res => setTimeout(() => res(items.map(() => null)), 3000)),
+  ]);
   for (let i = 0; i < items.length; i++) {
     const e = entries[i], h = handles[i];
-    if (e?.isDirectory) {
-      folder = folder ?? e.name;
+    if (e?.isDirectory || h?.kind === 'directory') {
+      const name = e?.name ?? h!.name;
+      folder = folder ?? name;
       if (h && h.kind === 'directory' && !folderHandle) folderHandle = h as FSDirHandle;
-      // paths are relative to the dropped folder itself
-      for (const c of await readDir(e as FileSystemDirectoryEntry)) await walk(c, '', 0);
+      // paths are relative to the dropped folder itself. Listed through its handle where the browser gives one
+      // (Chromium): the entry API's readEntries() fails there now and then (EncodingError, seen on folders that a drop
+      // hands over while the entries' file system is not ready), the handle does not. The entries otherwise (Firefox,
+      // Safari), and as the fallback.
+      const before = files.length;
+      let failure: unknown = null;
+      if (h && h.kind === 'directory') {
+        try { files.push(...await filesInFolder(h as FSDirHandle)); } catch (err) { failure = err; files.length = before; }
+      }
+      if ((!h || h.kind !== 'directory' || failure) && e?.isDirectory) {
+        try { for (const c of await readDir(e as FileSystemDirectoryEntry)) await walk(c, '', 0); failure = null; }
+        catch (err) { failure = failure ?? err; files.length = before; }
+      }
+      if (failure) throw new Error(`the folder ${name} could not be listed (${(failure as Error)?.message || failure}): drop it again, or choose it with Add › Folder…`);
     } else {
       const f = plain[i];
       if (!f) continue;
