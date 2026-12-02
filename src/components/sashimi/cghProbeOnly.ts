@@ -18,12 +18,12 @@ export const SCAN_WARNING = 'Calls detected by this page from the read depth of 
 /** a scan's bins in words: 98 kb bins */
 export const binsText = (bp: number) => `${bp >= 1e6 ? `${+(bp / 1e6).toFixed(1)} Mb` : `${+(bp / 1000).toFixed(bp < 10_000 ? 1 : 0)} kb`} bins`;
 
-/** how a patient's measurements are named: an array's probes, a read-depth scan's bins; patients of both kinds shown together: "probes / bins" */
+/** how a patient's measurements are named: an array's probes, a read-depth scan's or a WisecondorX patient's bins; patients of both kinds shown together: "probes / bins" */
 export interface UnitWords { one: string; many: string; Many: string }
 export const PROBE_WORDS: UnitWords = { one: 'probe', many: 'probes', Many: 'Probes' }, BIN_WORDS: UnitWords = { one: 'bin', many: 'bins', Many: 'Bins' },
   MIXED_WORDS: UnitWords = { one: 'probe / bin', many: 'probes / bins', Many: 'Probes / bins' };
 export const unitWords = (files: (CghFile | undefined)[]): UnitWords => {
-  const fs = files.filter((f): f is CghFile => !!f), n = fs.filter(isScan).length;
+  const fs = files.filter((f): f is CghFile => !!f), n = fs.filter(f => isScan(f) || !!f.wcx).length;
   return !n ? PROBE_WORDS : n === fs.length ? BIN_WORDS : MIXED_WORDS;
 };
 /** the words of one patient (its key in the store) */

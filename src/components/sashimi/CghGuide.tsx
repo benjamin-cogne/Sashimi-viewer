@@ -48,7 +48,7 @@ const moreOpen = () => moreBtn()?.getAttribute('aria-expanded') === 'true';
 const closeMore = () => { if (moreOpen()) moreBtn()?.click(); };
 const STEPS: Step[] = [
   { title: 'Input files', target: () => q('[data-cgh-input]')?.parentElement ?? null,
-    body: <>Add <B>CytoGenomics interval tables</B> (.txt), its <B>automated workflow zip</B> (IntervalBasedReport with <B>CGH_Log_Ratio.txt</B>: the probes), other probe tables (Illumina, ChAS-like, CNVkit) or any table of calls, BED, VCF. An odd file opens a <B>column dialog</B>. Everything is read here, never sent.</> },
+    body: <>Add <B>CytoGenomics interval tables</B> (.txt), its <B>automated workflow zip</B> (IntervalBasedReport with <B>CGH_Log_Ratio.txt</B>: the probes), other probe tables (Illumina, ChAS-like, CNVkit) or any table of calls, BED, VCF. A shallow genome comes as <B>WisecondorX files</B> (_bins.bed, _aberrations.bed: the build is asked). An odd file opens a <B>column dialog</B>. Everything is read here, never sent.</> },
   { title: 'The examples', target: () => q('button[aria-label="Examples"]'),
     body: <><B>Examples ▾</B> adds invented patients with their probes: four tables and one probe file alone. Next loads the five of them for this tour.</> },
   { title: 'The import question', target: () => q('[data-cgh-question]'), maxH: 440,

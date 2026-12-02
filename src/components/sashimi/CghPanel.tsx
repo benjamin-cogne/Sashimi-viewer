@@ -14,7 +14,7 @@ import { arrayInfo, designOfMeta, CHIP_STYLE, type ArrayInfo } from './cghArray'
 import { CghMapDialog } from './CghMapDialog';
 import { decodeText } from './cghFormats';
 import { Icon, Stepper, Segmented, Pill, Popover } from './controls';
-import { CGH_EXAMPLES, loadExamples } from './cghExamples';
+import { CGH_EXAMPLES, WGS_EXAMPLE, loadExamples } from './cghExamples';
 import { cgh, useCgh, probeOptsOf, passes, classOf, noteOf, isAnalysed, activeGroups, groupsOf, refMismatch, largestFirst, CGH_ACCEPT, CGH_FILES_TEXT, CGH_MIN_PROBES_DEFAULT, CGH_MAX_ANNOTATED, SERIES_OPS, type SeriesOp, type CghState } from './cghStore';
 import { fmtBp as fmt, sizeText, CGH_CLASSES, classColor, cnvHubUrl, copyText, exportCghFile, type CghCnv, type CghFile, type CghSample, type CghSex } from './cghIntervals';
 import { annotate, retry, viewOf, CGH_SOURCES, type CghSource, bandOfCall, PANEL_SOURCE, PANELAPP_MAX_GENES, DGV_COVER, type DgvRelation } from './cghAnnotate';
@@ -33,6 +33,8 @@ import { MISMATCH_TIP, type CnvGroup } from './cghGroups';
 import { bandSpan, callIscn, iscnBandOf } from './cghIscn';
 import type { GenomeBuild } from '../../standalone/ensembl';
 import type { MoiClass } from '../../standalone/panelapp';
+import { WcxChip, WcxLines, BIN_NOISE_TIP } from './CghWcxLines';
+import { exportWcx, WCX } from './cghWisecondor';
 
 /** the outline of a CNV group: its summary row on top, its calls inside */
 const GRP_SIDE = '[&>td:first-child]:border-l-2 [&>td:first-child]:border-l-violet-500 [&>td:last-child]:border-r-2 [&>td:last-child]:border-r-violet-500';
@@ -65,6 +67,9 @@ export function CghExamplesMenu({ compact }: { compact?: boolean }) {
         {CGH_EXAMPLES.map(x => <button key={x.id} data-cgh-example={x.id} onClick={() => pick(x.id)} className="block w-full text-left px-1.5 py-1 rounded hover:bg-slate-50">
           <span className="text-accent-700 font-medium">{x.name}</span> <span className="text-slate-700">{x.label}</span>
           <span className="block text-[10.5px] text-slate-500">{x.hint}</span></button>)}
+        <button data-cgh-example={WGS_EXAMPLE.id} onClick={() => pick(WGS_EXAMPLE.id)} className="block w-full text-left px-1.5 py-1 rounded hover:bg-slate-50 border-t border-slate-100 mt-0.5">
+          <span className="text-accent-700 font-medium">{WGS_EXAMPLE.name}</span> <span className="text-slate-700">{WGS_EXAMPLE.label}</span>
+          <span className="block text-[10.5px] text-slate-500">{WGS_EXAMPLE.hint}</span></button>
         <button data-cgh-example="all" onClick={() => pick('all')} className="block w-full text-left px-1.5 py-1 rounded hover:bg-slate-50 text-accent-700 font-semibold border-t border-slate-100 mt-0.5">All (five)</button>
       </div>
     </Popover>
@@ -150,20 +155,22 @@ function ProbeQuestion({ p, init, initKb, loaded }: { p: NonNullable<CghState['p
   // probes-only patients: their calls computed now, again when the detection settings change
   const s = useCgh(), probeOnly = samples.filter(({ f }) => isProbeOnly(f)).map(({ x }) => x.key);
   useEffect(() => { cgh.runProbeCalls(probeOnly); }, [s.probeOpts, probeOnly.join()]); // eslint-disable-line react-hooks/exhaustive-deps
+  // WisecondorX patients: bins, their noise (no DLRS), and a build to choose (their files state none)
+  const QU = unitWords(p.files), anyWcx = p.files.some(f => f.wcx), allWcx = anyWcx && p.files.every(f => f.wcx), needBuild = p.files.some(f => f.wcx && !f.build);
   return (
     <div className="fixed inset-0 z-[80] bg-black/40 flex items-start justify-center p-6" role="dialog" aria-modal="true" aria-label="Minimum number of probes"
       onKeyDown={e => { if (e.key === 'Escape') { e.stopPropagation(); cgh.cancel(); } if (e.key === 'Enter' && samples.length && !/^(SELECT|BUTTON|A)$/.test((e.target as HTMLElement).tagName)) cgh.accept(n, sexes, kb); }}>
       <div data-cgh-question className="bg-white rounded-xl shadow-2xl border border-slate-200 w-full max-w-[760px] text-slate-900 text-xs mt-16 outline-none flex flex-col max-h-[calc(100vh-112px)]" tabIndex={-1} ref={el => { if (el && !el.contains(document.activeElement)) el.focus(); }}>
         <div className="px-4 pt-3 pb-2 border-b border-slate-200">
-          <div className="font-bold text-sm">Array-CGH samples</div>
+          <div className="font-bold text-sm">{allWcx ? `Shallow WGS samples (${WCX} files)` : !samples.length && p.notes.some(n => n.includes(WCX)) ? `${WCX} files` : 'Array-CGH samples'}</div>
           <div className="text-[11px] text-slate-500 mt-0.5 flex items-center gap-1.5">{!samples.length ? 'No new sample: see below.' : <>Calls under these minimums are not analysed.
             <Info label="Minimums">{counted ? <div>Calls with fewer probes, or smaller, than this are not analysed: neither listed nor annotated (both can be changed in the list afterwards).</div> : <div>Calls smaller than this are not analysed: neither listed nor annotated (can be changed in the list afterwards). The file gives no probe count: no minimum of probes.</div>}<div>The sex changes the priority of X-linked genes and the copies read on chrX / chrY.</div><div>More in the page's Methods panel (Inputs).</div></Info></>}</div>
         </div>
         {/* the notes may be long (five examples, a zip): the body scrolls, the buttons stay in view */}
         <div className="px-4 py-3 space-y-3 overflow-y-auto min-h-0" data-cgh-question-body>
           {counted && <div className="flex items-center gap-2">
-            <span className="font-semibold">Minimum number of probes</span>
-            <Stepper value={n} onChange={setN} min={1} max={500} title="Calls with fewer probes are not analysed" ariaLabel="Minimum number of probes" />
+            <span className="font-semibold">Minimum number of {QU.many}</span>
+            <Stepper value={n} onChange={setN} min={1} max={500} title={`Calls with fewer ${QU.many} are not analysed`} ariaLabel={`Minimum number of ${QU.many}`} />
             {n !== CGH_MIN_PROBES_DEFAULT && <button className="text-accent-700 hover:underline" onClick={() => setN(CGH_MIN_PROBES_DEFAULT)}>back to {CGH_MIN_PROBES_DEFAULT}</button>}
           </div>}
           {samples.length > 0 && <div className="flex items-center gap-2">
@@ -173,29 +180,31 @@ function ProbeQuestion({ p, init, initKb, loaded }: { p: NonNullable<CghState['p
           {many && <Warn wide data-cgh-count title={`${every.length.toLocaleString('en-US')} calls in all (this tab's patients and these). The calls with ${n}+ probes${kb ? ` and of ${sizeWord(kb)} or more` : ''} are listed and annotated (genes, PanelApp, ClinGen, gnomAD, DGV Gold); the others are listed per patient on demand.${over ? ` ${kept.toLocaleString('en-US')} calls pass the minimums: the ${CGH_MAX_ANNOTATED} largest are annotated now, the others on demand.` : ` ${kept.toLocaleString('en-US')} will be.`}`}>
             {every.length.toLocaleString('en-US')} calls · {kept.toLocaleString('en-US')} pass the minimums{over ? ` · the ${CGH_MAX_ANNOTATED} largest annotated now, the others on demand` : ''}</Warn>}
           {samples.length > 0 && <table className="w-full text-[11.5px]">
-            <thead><tr className="text-left text-slate-500 border-b border-slate-200 [&>th]:pr-2 [&>th:last-child]:pr-0"><th className="py-1 font-medium">Sample</th><th className="font-medium">File</th><th className="font-medium">Build</th><th className="font-medium">Sex</th><th className="font-medium" title="The array format deduced from the probe file (its probes), and the design ids the files give">Array</th><th className="font-medium text-right" title={DLRS_TIP}>DLRS</th><th className="font-medium text-right">Calls</th><th className="font-medium text-right">Analysed</th></tr></thead>
+            <thead><tr className="text-left text-slate-500 border-b border-slate-200 [&>th]:pr-2 [&>th:last-child]:pr-0"><th className="py-1 font-medium">Sample</th><th className="font-medium">File</th><th className="font-medium">Build</th><th className="font-medium">Sex</th><th className="font-medium" title={allWcx ? 'Shallow whole-genome sequencing: the bin size read from the bins file' : 'The array format deduced from the probe file (its probes), and the design ids the files give'}>{allWcx ? 'Source' : 'Array'}</th><th className="font-medium text-right" title={allWcx ? BIN_NOISE_TIP : DLRS_TIP}>{allWcx ? 'Bin noise' : anyWcx ? 'DLRS / bin noise' : 'DLRS'}</th><th className="font-medium text-right">Calls</th><th className="font-medium text-right">Analysed</th></tr></thead>
             <tbody>{samples.map(({ x, f }) => {
               const kept = x.cnvs.filter(c => isAnalysed(c, n, kb)).length;
-              const has = cgh.hasProbes(x.key), pr = has ? cgh.probes(x.key) : null, d = pr?.dlrs, bad = pr?.badCoords ?? 0, ai = arrayOfSample(x, f);
+              const has = cgh.hasProbes(x.key), pr = has ? cgh.probes(x.key) : null, d = pr?.dlrs, bad = pr?.badCoords ?? 0, ai = f.wcx ? null : arrayOfSample(x, f);
               return <tr key={x.key} className="border-b border-slate-100 align-middle [&>td]:py-1 [&>td]:pr-2 [&>td:last-child]:pr-0">
                 <td className="font-semibold">{x.name}{isProbeOnly(f) && <span className="ml-1 px-1 rounded bg-amber-100 text-amber-800 text-[10px] font-semibold whitespace-nowrap" title={PROBE_ONLY_WARNING} data-cgh-probeonly-tag>probes only</span>}
                   {(pr?.signal || bad > 0) && <span className="mt-0.5 flex flex-wrap gap-1 font-normal">
                     {pr?.signal && <Warn data-cgh-signal title={`Values given as ${signalWord(pr.signal)}, converted to log2 at reading`}>{signalWord(pr.signal)} → log2</Warn>}
                     {bad > 0 && <Warn data-cgh-bad-coords title="Rows whose start or end is empty, not a whole number, negative, after its end, or beyond the chromosome's end for the file's build: left out, never repaired">{bad.toLocaleString('en-US')} row{bad > 1 ? 's' : ''} ignored</Warn>}</span>}</td>
                 <td className="text-slate-500 truncate max-w-[130px]" title={f.name}>{f.name}</td>
-                <td className={f.build && !f.buildPicked ? '' : 'text-amber-700'} title={f.buildText ? `the file says Genome ${f.buildText}` : f.buildFrom === 'probes' ? `The table states no build: ${f.build} is taken from its probe file, which states it. Change it here if it is wrong (nothing is lifted over; probes of another build are not attached: they are kept as a separate probes-only patient).` : 'The file states no build: GRCh37 is assumed, not known. Choose the build here if you know it (nothing is lifted over; a probe file of another build is not attached: it is kept as a separate probes-only patient).'}>
+                <td className={f.build && !f.buildPicked ? '' : 'text-amber-700'} title={f.wcx ? (f.build && !f.buildPicked ? `the exported table says ${f.build}` : 'WisecondorX files do not state the genome build: choose the build of the reference set the sample was run against. Nothing is assumed, nothing is lifted over.') : f.buildText ? `the file says Genome ${f.buildText}` : f.buildFrom === 'probes' ? `The table states no build: ${f.build} is taken from its probe file, which states it. Change it here if it is wrong (nothing is lifted over; probes of another build are not attached: they are kept as a separate probes-only patient).` : 'The file states no build: GRCh37 is assumed, not known. Choose the build here if you know it (nothing is lifted over; a probe file of another build is not attached: it is kept as a separate probes-only patient).'}>
                   {f.build && !f.buildPicked ? f.build : <select value={f.build ?? ''} onChange={e => cgh.setPendingBuild(f.id, (e.target.value || null) as GenomeBuild | null)} aria-label={`Genome build of ${f.name}`} data-cgh-build-select
-                    className="h-[22px] w-[116px] rounded border border-amber-300 bg-amber-50 text-[11px] text-amber-900 outline-none cursor-pointer"><option value="">{f.samples.some(x => cgh.probeBuildOf(x.key)) ? 'as the probe file' : 'GRCh37 assumed'}</option><option value="GRCh37">GRCh37</option><option value="GRCh38">GRCh38</option></select>}
+                    className="h-[22px] w-[116px] rounded border border-amber-300 bg-amber-50 text-[11px] text-amber-900 outline-none cursor-pointer"><option value="">{f.wcx ? 'choose the build…' : f.samples.some(x => cgh.probeBuildOf(x.key)) ? 'as the probe file' : 'GRCh37 assumed'}</option><option value="GRCh37">GRCh37</option><option value="GRCh38">GRCh38</option></select>}
                   {f.buildFrom === 'probes' && <div className="text-[10px] leading-tight text-amber-800 whitespace-nowrap" data-cgh-build-from>build taken from the probe file</div>}</td>
                 <td><SexSelect value={sexes[x.key] ?? null} onChange={v => setSexes(m => ({ ...m, [x.key]: v }))} title={x.sex ? `the file says ${x.sex}` : undefined} /></td>
-                <td className="whitespace-nowrap" title={ai ? `${ai.text}\n${ai.how}` : 'No probe file and no design id: nothing to deduce the format from'} data-cgh-array-line>{ai?.chip ? <ArrayChipTag info={ai} /> : <span className="text-slate-400">{ai ? 'design only' : '–'}</span>}</td>
-                <td className="text-right tabular-nums whitespace-nowrap" title={has ? `${DLRS_TIP}${d != null ? `\n${dlrsNum(d)}: ${dlrsWord(d)}` : ''}` : 'No probe file: no DLRS'} data-cgh-dlrs={has ? '' : undefined}>{!has ? <span className="text-slate-400">–</span> : pr ? <><b className={d != null && dlrsWord(d) === 'poor' ? 'text-amber-700' : ''}>{dlrsNum(d)}</b>{d != null && dlrsWord(d) === 'poor' ? ' poor' : ''}</> : cgh.probesReading(x.key) ? <span className="text-slate-400">…</span> : <span className="text-amber-700" title="The probe file could not be read">unreadable</span>}</td>
+                <td className="whitespace-nowrap" title={f.wcx ? undefined : ai ? `${ai.text}\n${ai.how}` : 'No probe file and no design id: nothing to deduce the format from'} data-cgh-array-line>{f.wcx ? <WcxChip f={f} /> : ai?.chip ? <ArrayChipTag info={ai} /> : <span className="text-slate-400">{ai ? 'design only' : '–'}</span>}</td>
+                {f.wcx ? <td className="text-right tabular-nums whitespace-nowrap" title={has ? BIN_NOISE_TIP : 'No bins file: no bin noise'} data-cgh-bin-noise>{!has ? <span className="text-slate-400">–</span> : pr ? <b>{cgh.binStats(x.key)?.noise?.toFixed(3) ?? 'N/A'}</b> : cgh.probesReading(x.key) ? <span className="text-slate-400">…</span> : <span className="text-amber-700" title="The bins file could not be read">unreadable</span>}</td> :
+                <td className="text-right tabular-nums whitespace-nowrap" title={has ? `${DLRS_TIP}${d != null ? `\n${dlrsNum(d)}: ${dlrsWord(d)}` : ''}` : 'No probe file: no DLRS'} data-cgh-dlrs={has ? '' : undefined}>{!has ? <span className="text-slate-400">–</span> : pr ? <><b className={d != null && dlrsWord(d) === 'poor' ? 'text-amber-700' : ''}>{dlrsNum(d)}</b>{d != null && dlrsWord(d) === 'poor' ? ' poor' : ''}</> : cgh.probesReading(x.key) ? <span className="text-slate-400">…</span> : <span className="text-amber-700" title="The probe file could not be read">unreadable</span>}</td>}
                 {isProbeOnly(f) && !cgh.probeCallsOf(x.key) && !cgh.probeErrorOf(x.key) ? <td colSpan={2} className="text-right text-slate-400">detecting…</td>
                   : isProbeOnly(f) && cgh.probeCallsOf(x.key)?.status !== 'completed' ? <td colSpan={2} className="text-right text-amber-800 font-semibold" title={segProblem(x.key) ?? undefined} data-cgh-seg-status="question">{cgh.probeErrorOf(x.key) ? 'failed' : cgh.probeCallsOf(x.key)?.status === 'partial' ? `partial: ${x.cnvs.length}` : 'not segmented'}</td>
                   : <><td className="text-right tabular-nums">{x.cnvs.length}</td><td className="text-right tabular-nums font-semibold">{kept}</td></>}
               </tr>;
             })}</tbody>
           </table>}
+          <WcxLines listed={samples} question />
           {probeOnly.length > 0 && <div className="flex flex-wrap items-center gap-x-2 gap-y-1" data-cgh-probeonly-question>
             <Warn title={`${PROBE_ONLY_WARNING}\nNo call table; the calls are detected from the probes by this page (CBS) with these settings, again when they or the sex change.`}>Probes only: calls detected by this page, not CytoGenomics</Warn>
             <ProbeSettings />
@@ -215,7 +224,8 @@ function ProbeQuestion({ p, init, initKb, loaded }: { p: NonNullable<CghState['p
         </div>
         <div className="px-4 py-2.5 border-t border-slate-200 flex justify-end gap-2">
           <button onClick={() => cgh.cancel()} className="h-[30px] px-3 rounded-[6px] border border-slate-200 text-slate-700 hover:bg-slate-50">{samples.length ? 'Cancel' : 'OK'}</button>
-          {samples.length > 0 && <button data-cgh-analyse autoFocus onClick={() => cgh.accept(n, sexes, kb)} className="h-[30px] px-4 rounded-[6px] bg-accent-600 text-white font-semibold hover:bg-accent-700 disabled:opacity-40 disabled:cursor-not-allowed">Analyse {samples.length} sample{samples.length > 1 ? 's' : ''}</button>}
+          {needBuild && <span className="self-center mr-auto text-[11.5px] font-semibold text-amber-800" data-cgh-need-build>Choose the genome build first (Build column): the WisecondorX files state none.</span>}
+          {samples.length > 0 && <button data-cgh-analyse autoFocus disabled={needBuild} title={needBuild ? 'Choose the genome build of the WisecondorX files first (Build column)' : undefined} onClick={() => cgh.accept(n, sexes, kb)} className="h-[30px] px-4 rounded-[6px] bg-accent-600 text-white font-semibold hover:bg-accent-700 disabled:opacity-40 disabled:cursor-not-allowed">Analyse {samples.length} sample{samples.length > 1 ? 's' : ''}</button>}
         </div>
       </div>
     </div>
@@ -316,7 +326,9 @@ export function CghFrame({ onShow, dropping, loadersFor }: { onShow: (c: CghCnv,
   // a column the files leave empty (a BED: no probe count, no log ratio) is not shown
   const hasProbeCol = all.some(({ c }) => c.probes != null), hasLrCol = all.some(({ c }) => c.logRatio != null);
   const withSample = !s.sample && samples.length > 1;
-  const nCols = 10 + (withSample ? 1 : 0) + (hasProbeCol ? 1 : 0) + (hasLrCol ? 1 : 0) + (samples.length > 1 ? 1 : 0);
+  // WisecondorX patients listed: the calls' z-score and their source as two more columns; the ratio's own header when no other patient is listed
+  const hasWcx = listed.some(e => e.f.wcx), onlyWcx = hasWcx && listed.every(e => e.f.wcx), SPAN = hasWcx ? 16 : 14;
+  const nCols = 10 + (withSample ? 1 : 0) + (hasProbeCol ? 1 : 0) + (hasLrCol ? 1 : 0) + (samples.length > 1 ? 1 : 0) + (hasWcx ? 2 : 0);
   // per column, each listed patient's calls (PanelApp: genes) to ask again; the control is hidden when none failed
   const retryOf = (col: RetryCol): RetryGroup[] => listed.map(({ x }) => {
     const cs = rows.filter(r => r.c.sampleKey === x.key).map(r => r.c), src = RETRY_SRC[col];
@@ -359,6 +371,11 @@ export function CghFrame({ onShow, dropping, loadersFor }: { onShow: (c: CghCnv,
       text = exportProbeCalls(fl, fl.samples[0] ? probeOptsOf(fl.samples[0].key) : s.probeOpts, new Date(), { band: c => band(c) || bandOfCall(c, s.ann[c.id]), copies: c => (refMismatch(s, c) ? (refMismatch(s, c) === 'top' ? 'x1 = normal male (female reference?)' : '') : estCopies(c, s.sex[c.sampleKey], fl.build)?.text ?? (w => (w ? `N/A (${w})` : ''))(estWhyNot(c, s.sex[c.sampleKey], fl.build))),
         iscn: c => callIscn(c, fl.build ?? 'GRCh37', iscnBandOf(c, band(c)), s.sex[c.sampleKey], s.ann[c.id]?.topo?.span === 'chr').text ?? '', cls: c => s.classes[c.id] ?? '', note: c => noteOf(s, c), group: groupText },
         fl.samples.map(x => { const r = cgh.probeCallsOf(x.key), bad = segProblem(x.key); return bad ? `${bad}${r ? `; ${coverageText(r)}` : ''} (an empty table is not a normal result)` : r ? `completed; ${coverageText(r)}${r.events.length ? '' : `; ${NO_CNV}`}` : ''; }).join(' | '));
+    } else if (fl.wcx) {
+      const bands = await bandsOf(fl), band = (c: CghCnv) => s.ann[c.id]?.band ?? bands.get(c.id), k0 = fl.samples[0]?.key ?? '';
+      text = exportWcx(fl, new Date(), { stats: cgh.hasProbes(k0) && cgh.probes(k0) ? cgh.binStats(k0) : null, sex: s.sex[k0] ?? null }, { band: c => band(c) || bandOfCall(c, s.ann[c.id]),
+        copies: c => (refMismatch(s, c) ? '' : estCopies(c, s.sex[c.sampleKey], fl.build)?.text ?? (w => (w ? `N/A (${w})` : ''))(estWhyNot(c, s.sex[c.sampleKey], fl.build))),
+        iscn: c => callIscn(c, fl.build ?? 'GRCh37', iscnBandOf(c, band(c)), s.sex[c.sampleKey], s.ann[c.id]?.topo?.span === 'chr').text ?? '', cls: c => classOf(s, c), note: c => noteOf(s, c), group: groupText });
     } else text = exportCghFile(fl, c => s.classes[c.id] ?? c.classification, c => noteOf(s, c), iscn, groupText);
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([text], { type: 'text/plain;charset=utf-8' }));
@@ -389,8 +406,9 @@ export function CghFrame({ onShow, dropping, loadersFor }: { onShow: (c: CghCnv,
           title="Copies of the group: the calls' own when they agree, else from its weighted log ratio (nearest log2(n/2)); mosaic fraction by the AChro-Puce formula when a one-copy change is below 80 %">{k.word} {g.copiesText}</span></td>
         {hasProbeCol && <td className="px-1.5 py-1 text-right tabular-nums whitespace-nowrap" title={`${U.Many} of the group${nested ? `, the ${nested} nested call${nested > 1 ? 's' : ''} not counted again` : ''}`}>{g.probes ?? '?'}</td>}
         {hasLrCol && <td className="px-1.5 py-1 text-right tabular-nums whitespace-nowrap" title={`Mean log ratio of the calls weighted by their ${U.many}${nested ? ' (nested calls left out)' : ''}`}><span className="block text-[9.5px] leading-[11px] font-semibold text-violet-700">weighted</span>{g.logRatio != null ? g.logRatio.toFixed(2) : '–'}</td>}
+        {hasWcx && <td />}
         {samples.length > 1 && <td />}
-        <td colSpan={4} className="px-1.5 py-1 text-[11.5px] text-slate-700 leading-[16px]" data-cgh-group-suggestion
+        <td colSpan={hasWcx ? 5 : 4} className="px-1.5 py-1 text-[11.5px] text-slate-700 leading-[16px]" data-cgh-group-suggestion
           title={`Suggestion (a hint, never a class): ${g.suggestion}\n${g.label} · ${g.arms.map(a => `${a.arm} ${Math.round(a.cover * 100)} %`).join(', ')} covered · ${g.members.length} calls${nested ? ` (${nested} nested)` : ''}${g.manual.size ? ` (${g.manual.size} added by hand)` : ''}${folded ? ' · folded' : ''}`}><div className="max-w-[460px] min-w-[260px] whitespace-normal">
           <b className="text-violet-800">{g.suggestion}</b>
           <span className="text-slate-500"> · {g.members.length} calls{folded ? ' (folded)' : ''}</span>
@@ -428,7 +446,7 @@ export function CghFrame({ onShow, dropping, loadersFor }: { onShow: (c: CghCnv,
         {samples.map(({ x, f: fl }) => {
           const n = x.cnvs.filter(c => passes(s, c)).length, on = s.sample === x.key || samples.length === 1;
           return <span key={x.key} role="tab" aria-selected={on} className={tab(on)}>
-            <button onClick={() => cgh.setSample(x.key)} title={`${fl.name}${fl.meta.length ? `\n${fl.meta.map(([k, v]) => `${k}: ${v}`).join('\n')}` : ''}${cgh.hasProbes(x.key) && cgh.probes(x.key) ? `\nDLRS: ${dlrsNum(cgh.probes(x.key)!.dlrs)}${cgh.probes(x.key)!.dlrs != null ? ` (${dlrsWord(cgh.probes(x.key)!.dlrs!)})` : ''}` : ''}`}>{x.name}{s.sex[x.key] ? <span className="ml-0.5 text-slate-500" title={s.sex[x.key]}>{SEX_MARK[s.sex[x.key]]}</span> : null}{isScan(fl) ? (fl.scan!.bin ? <span data-cgh-scan-bins title={`Read-depth scan of an alignment: bins of ${fl.scan!.bin.toLocaleString('en-US')} bp (not an array)`} className={`ml-1 px-1 rounded border text-[9.5px] font-bold align-[1px] whitespace-nowrap ${CHIP_STYLE.other}`}>{binsText(fl.scan!.bin)}</span> : null) : <ArrayChipTag info={arrayOfSample(x, fl)} />}{isProbeOnly(fl) && (isScan(fl)
+            <button onClick={() => cgh.setSample(x.key)} title={`${fl.name}${fl.meta.length ? `\n${fl.meta.map(([k, v]) => `${k}: ${v}`).join('\n')}` : ''}${fl.wcx ? (cgh.hasProbes(x.key) && cgh.probes(x.key) ? `\nBin noise: ${cgh.binStats(x.key)?.noise?.toFixed(3) ?? 'N/A'}` : '') : cgh.hasProbes(x.key) && cgh.probes(x.key) ? `\nDLRS: ${dlrsNum(cgh.probes(x.key)!.dlrs)}${cgh.probes(x.key)!.dlrs != null ? ` (${dlrsWord(cgh.probes(x.key)!.dlrs!)})` : ''}` : ''}`}>{x.name}{s.sex[x.key] ? <span className="ml-0.5 text-slate-500" title={s.sex[x.key]}>{SEX_MARK[s.sex[x.key]]}</span> : null}{isScan(fl) ? (fl.scan!.bin ? <span data-cgh-scan-bins title={`Read-depth scan of an alignment: bins of ${fl.scan!.bin.toLocaleString('en-US')} bp (not an array)`} className={`ml-1 px-1 rounded border text-[9.5px] font-bold align-[1px] whitespace-nowrap ${CHIP_STYLE.other}`}>{binsText(fl.scan!.bin)}</span> : null) : fl.wcx ? <WcxChip f={fl} /> : <ArrayChipTag info={arrayOfSample(x, fl)} />}{isProbeOnly(fl) && (isScan(fl)
               ? <span className="ml-1 px-1 rounded bg-amber-100 text-amber-800 text-[9.5px] font-semibold align-[1px]" title={SCAN_WARNING} data-cgh-scan-tag>depth scan</span>
               : <span className="ml-1 px-1 rounded bg-amber-100 text-amber-800 text-[9.5px] font-semibold align-[1px]" title={PROBE_ONLY_WARNING} data-cgh-probeonly-tag>probes only</span>)} <span className="text-slate-400 font-normal tabular-nums">{n}/{x.cnvs.length}</span></button>
             <button className="text-slate-400 hover:text-red-600 leading-none text-sm px-0.5" title="Take this patient off the list"
@@ -514,23 +532,26 @@ export function CghFrame({ onShow, dropping, loadersFor }: { onShow: (c: CghCnv,
       {listed.some(e => isProbeOnly(e.f) && !isScan(e.f)) && <div className="mx-5 mb-1.5 flex items-center gap-1.5" data-cgh-probeonly-banner>
         <Warn title={`${listed.length > 1 ? `${listed.filter(e => isProbeOnly(e.f) && !isScan(e.f)).map(e => e.x.name).join(', ')}\n` : ''}${PROBE_ONLY_WARNING}`}>Probes only{listed.length > 1 ? ` (${listed.filter(e => isProbeOnly(e.f) && !isScan(e.f)).length} patient${listed.filter(e => isProbeOnly(e.f) && !isScan(e.f)).length > 1 ? 's' : ''})` : ''}: calls detected by this page, not CytoGenomics{listed.some(e => isProbeOnly(e.f) && !isScan(e.f) && !cgh.probeCallsOf(e.x.key)) ? ' · detecting…' : ''}</Warn>
         <Info label="Probes only" section="probe-calls"><div>{PROBE_ONLY_WARNING}</div><div>A probe file added without its table: its calls are the page's probe calls, with the current settings and sex. Exported as a new .probe-calls.txt.</div></Info></div>}
+      <WcxLines listed={listed} />
       <ProbeCallsBar listed={listed} shown={s.shown} onShow={onShow} />
       {(() => { const one = s.sample ? s.files.flatMap(fl => fl.samples.map(x => ({ x, fl }))).find(y => y.x.key === s.sample) : null; return one ? <PatientIscn x={one.x} build={one.fl.build ?? 'GRCh37'} /> : null; })()}
       <div ref={tableBox} style={{ maxHeight: 'max(250px, 40vh)' }} className="mx-5 mb-1.5 border border-[#9db6d6] rounded-lg overflow-auto outline-none focus:ring-2 focus:ring-accent-100 bg-[#eef4fb]" tabIndex={0} aria-label="Array-CGH calls (↑ ↓ to go from one to the next)"
         onKeyDown={e => { if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && !/^(SELECT|INPUT|TEXTAREA)$/.test((e.target as HTMLElement).tagName)) { e.preventDefault(); e.stopPropagation(); show(Math.max(0, Math.min(rows.length - 1, at < 0 ? 0 : at + (e.key === 'ArrowDown' ? 1 : -1)))); } }}>
-        <table className={`text-[11.5px] border-collapse ${cols.fixed ? '[&_td]:overflow-hidden [&_td]:text-ellipsis' : 'w-full'}`} style={cols.tableStyle([...(!s.sample && samples.length > 1 ? ['sample'] : []), 'band', 'pos', 'size', 'type', ...(hasProbeCol ? ['probes'] : []), ...(hasLrCol ? ['logr'] : []), ...(samples.length > 1 ? ['series'] : []), 'genes', 'panelapp', 'dosage', 'priority', 'class', 'links'])} data-cgh-table>
+        <table className={`text-[11.5px] border-collapse ${cols.fixed ? '[&_td]:overflow-hidden [&_td]:text-ellipsis' : 'w-full'}`} style={cols.tableStyle([...(!s.sample && samples.length > 1 ? ['sample'] : []), 'band', 'pos', 'size', 'type', ...(hasProbeCol ? ['probes'] : []), ...(hasLrCol ? ['logr'] : []), ...(hasWcx ? ['zscore'] : []), ...(samples.length > 1 ? ['series'] : []), 'genes', 'panelapp', 'dosage', 'priority', ...(hasWcx ? ['source'] : []), 'class', 'links'])} data-cgh-table>
           <thead data-cgh-thead className="sticky top-0 z-10 bg-[#24456f] text-[#f1f5f9] text-left whitespace-nowrap">
             <tr className="border-b border-[#13253b]">
               {!s.sample && samples.length > 1 && <th {...cols.th('sample')} className="relative px-1.5 py-0.5 font-medium">Sample{cols.grip('sample')}</th>}
               <th {...cols.th('band')} className="relative px-1.5 py-0.5 font-medium">Band{rc('bands')}{cols.grip('band')}</th><th {...cols.th('pos')} className="relative px-1.5 py-0.5 font-medium">Position ({filesBuilds.join(' / ') || 'GRCh37'}){cols.grip('pos')}</th>
               <th {...cols.th('size')} className="relative px-1.5 py-0.5 font-medium text-right">Size{cols.grip('size')}</th><th {...cols.th('type')} className="relative px-1.5 py-0.5 font-medium">Type{rc('dgv')}{cols.grip('type')}</th>
               {hasProbeCol && <th {...cols.th('probes')} className="relative px-1.5 py-0.5 font-medium text-right" title={`Number of ${U.many} of the call`} data-cgh-th-probes>{U.Many}{cols.grip('probes')}</th>}
-              {hasLrCol && <th {...cols.th('logr')} className="relative px-1.5 py-0.5 font-medium text-right" title="Mean log ratio of the call (the file's); a mosaic estimate beside it">Log R{cols.grip('logr')}</th>}
+              {hasLrCol && <th {...cols.th('logr')} className="relative px-1.5 py-0.5 font-medium text-right" title={onlyWcx ? "The call's ratio (log2) as WisecondorX gives it; a mosaic estimate beside it (indicative)" : "Mean log ratio of the call (the file's); a mosaic estimate beside it"}>{onlyWcx ? 'Ratio (log2)' : 'Log R'}{cols.grip('logr')}</th>}
+              {hasWcx && <th {...cols.th('zscore')} className="relative px-1.5 py-0.5 font-medium text-right" title="The call's z-score as WisecondorX gives it (its aberrations file); not recomputed" data-cgh-th-z>z-score{cols.grip('zscore')}</th>}
               {samples.length > 1 && <th {...cols.th('series')} className="relative px-1.5 py-0.5 font-medium text-right" title={`Recurrence in the loaded series: other patients with a call of the same type on the same chromosome (reciprocal overlap ≥ ${Math.round(SERIES_OVERLAP * 100)} %) / other patients loaded. Every call counts, those under the minimums too.`}>Series{cols.grip('series')}</th>}
               <th {...cols.th('genes')} className="relative px-1.5 py-0.5 font-medium" title="RefSeq NM_ genes of the interval (UCSC, the file's build); the file's Gene Name only when they cannot be read">Genes{rc('genes')}{cols.grip('genes')}</th>
               <th {...cols.th('panelapp')} className="relative px-1.5 py-0.5 font-medium" title={`${PANEL_SOURCE.label}, every panel: the genes by their best rating, green first (with their mode of inheritance), then amber, then red`}>PanelApp{rc('panelapp')}{cols.grip('panelapp')}</th>
               <th {...cols.th('dosage')} className="relative px-1.5 py-0.5 font-medium" title="ClinGen dosage scores (haploinsufficiency for a loss, triplosensitivity for a gain; 3 sufficient, 2 some evidence) and the lowest gnomAD LOEUF">Dosage{rc('dosage')}{cols.grip('dosage')}</th>
               <th {...cols.th('priority')} className="relative px-1.5 py-0.5 font-medium" title="A priority for the review from the genes' scores (the rules are listed under the table); not a classification">Priority{cols.grip('priority')}</th>
+              {hasWcx && <th {...cols.th('source')} className="relative px-1.5 py-0.5 font-medium" title="Where the call comes from" data-cgh-th-source>Source{cols.grip('source')}</th>}
               <th {...cols.th('class')} className="px-1.5 py-0.5 font-medium sticky right-[72px] z-[1] bg-[#24456f] shadow-[-6px_0_6px_-6px_rgba(15,23,42,0.18)]">Classification</th><th {...cols.th('links')} className="px-1.5 py-0.5 font-medium sticky right-0 z-[1] bg-[#24456f] w-[72px] min-w-[72px]">Links</th>
             </tr>
           </thead>
@@ -545,7 +566,7 @@ export function CghFrame({ onShow, dropping, loadersFor }: { onShow: (c: CghCnv,
               if ('group' in it) return groupRows(it.group, it.f);
               if ('more' in it) {
                 const m = it.more;
-                return <tr key={`more-${m.key}-${m.n}`} data-cgh-more className="border-b border-[#d3e0f0] bg-[#e3ecf7]"><td colSpan={14} className="px-2 py-0.5 text-[11px]">
+                return <tr key={`more-${m.key}-${m.n}`} data-cgh-more className="border-b border-[#d3e0f0] bg-[#e3ecf7]"><td colSpan={SPAN} className="px-2 py-0.5 text-[11px]">
                   {m.n < 0 ? <button className="text-accent-700 hover:underline" onClick={() => cgh.setRevealed(m.key, false)}>− hide</button>
                     : m.open ? <span className="text-slate-500" title={`Under the minimums: ${minWords}. Annotated on demand.`}>{m.n} call{m.n > 1 ? 's' : ''} of {m.name} under minimums</span>
                     : <button className="text-accent-700 hover:underline" title={`Under the minimums (${minWords}): list them, and annotate up to ${CGH_MAX_ANNOTATED} (the largest first)`}
@@ -564,10 +585,11 @@ export function CghFrame({ onShow, dropping, loadersFor }: { onShow: (c: CghCnv,
                   {!s.sample && samples.length > 1 && <td className="px-1.5 py-0.5 text-slate-600 whitespace-nowrap">{c.sample}{s.sex[c.sampleKey] ? ` ${SEX_MARK[s.sex[c.sampleKey]]}` : ''}</td>}
                   <td className="px-1.5 py-0.5 font-semibold whitespace-nowrap" title={!c.cytoband && v.ann?.band ? 'Band read from the cytogenetic bands (the file gives none)' : undefined}>{grp && <span className={`mr-1 font-normal ${grp.g.nested.has(c.id) ? 'text-violet-400' : 'text-violet-600'}`} title={grp.g.nested.has(c.id) ? `Nested in a larger call of the group: not counted in its ${U.many} nor weighted in its log ratio` : 'A call of the CNV group above'}>{grp.g.nested.has(c.id) ? '└╴' : '│'}</span>}{c.chrom.replace(/^chr/, '')}{bandOfCall(c, v.ann).replace(/\s+/g, '')}{grp?.g.manual.has(c.id) && <span data-cgh-manual className="ml-1 px-1 rounded border border-violet-300 bg-violet-50 text-violet-700 text-[9.5px] font-semibold align-middle" title="Added to the group by hand (this session); “remove from group” in its detail takes it out">manual</span>}<TopoTag c={c} v={v} hints={hints.get(c.id)} /></td>
                   <td className="px-1.5 py-0.5 font-mono text-[10.5px] text-slate-700 whitespace-nowrap">{c.chrom}:{fmt(c.start)}-{fmt(c.end)}</td>
-                  <td className="px-1.5 py-0.5 text-right tabular-nums whitespace-nowrap">{sizeText(c.sizeKb)}{low && !hasProbeCol && <BelowTag c={c} minProbes={f.minProbes} minKb={f.minKb} U={isScan(fl) ? unitWords([fl]) : PROBE_WORDS} />}</td>
+                  <td className="px-1.5 py-0.5 text-right tabular-nums whitespace-nowrap">{sizeText(c.sizeKb)}{low && !hasProbeCol && <BelowTag c={c} minProbes={f.minProbes} minKb={f.minKb} U={isScan(fl) || fl.wcx ? unitWords([fl]) : PROBE_WORDS} />}</td>
                   <td className="px-1.5 py-0.5 whitespace-nowrap"><span className="inline-flex items-center gap-[3px] rounded px-1.5 text-[10.5px] font-bold whitespace-nowrap" style={{ color: k.color, background: k.bg }} title={c.typeText}>{k.word}{' '}<EstCn c={c} sex={s.sex[c.sampleKey]} build={fl.build} mm={refMismatch(s, c)} /></span><DgvMedal v={v} /><LabTag hit={lab.get(c.id)} /></td>
-                  {hasProbeCol && <td className="px-1.5 py-0.5 text-right tabular-nums whitespace-nowrap"><span className={c.probes == null ? 'text-slate-400' : ''}>{c.probes ?? '?'}</span>{low && <BelowTag c={c} minProbes={f.minProbes} minKb={f.minKb} U={isScan(fl) ? unitWords([fl]) : PROBE_WORDS} />}</td>}
+                  {hasProbeCol && <td className="px-1.5 py-0.5 text-right tabular-nums whitespace-nowrap"><span className={c.probes == null ? 'text-slate-400' : ''}>{c.probes ?? '?'}</span>{low && <BelowTag c={c} minProbes={f.minProbes} minKb={f.minKb} U={isScan(fl) || fl.wcx ? unitWords([fl]) : PROBE_WORDS} />}</td>}
                   {hasLrCol && <td className="px-1.5 py-0.5 text-right tabular-nums whitespace-nowrap">{c.logRatio != null ? <span className="text-slate-600">{c.logRatio.toFixed(2)}</span> : <span className="text-slate-400">–</span>}<MosaicTag c={c} sex={s.sex[c.sampleKey]} build={fl.build} mm={refMismatch(s, c)} /></td>}
+                  {hasWcx && <td className="px-1.5 py-0.5 text-right tabular-nums whitespace-nowrap" data-cgh-z>{c.z != null ? <span className="text-slate-600">{c.z > 0 ? '+' : ''}{c.z.toFixed(1)}</span> : <span className="text-slate-400">–</span>}</td>}
                   {samples.length > 1 && <SeriesCell info={series.get(c.id)} />}
                   {na ? <><NotAnnCell /><NotAnnCell /><NotAnnCell /><td className="px-1.5 py-0.5 whitespace-nowrap" onClick={e => e.stopPropagation()}>
                     <button className="px-1 rounded border border-slate-300 bg-white text-[10px] font-semibold text-slate-600 hover:bg-slate-50" onClick={() => annotateNow([c])} title="Annotate this call (genes, PanelApp, ClinGen, gnomAD, DGV Gold)">annotate</button></td></>
@@ -575,6 +597,7 @@ export function CghFrame({ onShow, dropping, loadersFor }: { onShow: (c: CghCnv,
                   <PanelCell v={v} />
                   <DosageCell c={c} v={v} />
                   <td className="px-1.5 py-0.5 whitespace-nowrap" data-cgh-priority><PriorityBadge v={v} /></td></>}
+                  {hasWcx && <td className="px-1.5 py-0.5 whitespace-nowrap text-[10.5px] text-slate-600" data-cgh-source title={fl.wcx ? `${WCX} aberrations file: ${fl.wcx.calls ?? ''}` : fl.name}>{fl.wcx ? `${WCX} aberrations` : isProbeOnly(fl) ? 'this page' : 'file'}</td>}
                   <td data-cgh-class className="px-1.5 py-0.5 whitespace-nowrap sticky right-[72px] z-[1] bg-inherit shadow-[-6px_0_6px_-6px_rgba(15,23,42,0.18)]" onClick={e => e.stopPropagation()}>
                     <select value={inList ? cls : ''} aria-label={`Classification of ${c.chrom}:${c.start}-${c.end}`} style={{ borderLeftColor: inList ? col ?? '#d3dbe5' : '#d3dbe5' }}
                       title={!inList && cls ? `The file says “${cls}”: kept in the export unless a class is chosen` : 'The class written in the export'}
@@ -592,15 +615,15 @@ export function CghFrame({ onShow, dropping, loadersFor }: { onShow: (c: CghCnv,
                       : <span className="text-slate-300" title="CNV-Hub pages are known for hg19 (GRCh37) only">CNV-Hub</span>}
                   </td>
                 </tr>,
-                on && !folded && <tr key={`${c.id}-detail`}><td colSpan={14} className="p-0 border-x-2 border-b-2 border-accent-600"><CnvDetail c={c} v={v} build={buildOf.get(c.id) ?? 'GRCh37'} onRetry={srcs => retryNow([c], srcs)} lab={lab.get(c.id)} hints={hints.get(c.id) ?? []} sex={s.sex[c.sampleKey]} series={series.get(c.id)} note={note} focusNote={noteFocus === c.id} onNoteFocused={() => setNoteFocus(null)} /></td></tr>,
+                on && !folded && <tr key={`${c.id}-detail`}><td colSpan={SPAN} className="p-0 border-x-2 border-b-2 border-accent-600"><CnvDetail c={c} v={v} build={buildOf.get(c.id) ?? 'GRCh37'} onRetry={srcs => retryNow([c], srcs)} lab={lab.get(c.id)} hints={hints.get(c.id) ?? []} sex={s.sex[c.sampleKey]} series={series.get(c.id)} note={note} focusNote={noteFocus === c.id} onNoteFocused={() => setNoteFocus(null)} /></td></tr>,
               ];
             })}
             {!rows.length && (() => {
               // probes-only patients: an empty table is a result only when their segmentation completed
               const po = listed.filter(e => isProbeOnly(e.f)), bad = po.map(e => ({ e, why: segProblem(e.x.key) })).filter(y => y.why);
-              if (bad.length) return <tr><td colSpan={14} className="px-3 py-3" data-cgh-empty="not-performed"><div className="space-y-1">{bad.map(y => /being computed/.test(y.why!) ? <div key={y.e.x.key} className="text-slate-400">{listed.length > 1 ? `${y.e.x.name}: ` : ''}computing…</div>
+              if (bad.length) return <tr><td colSpan={SPAN} className="px-3 py-3" data-cgh-empty="not-performed"><div className="space-y-1">{bad.map(y => /being computed/.test(y.why!) ? <div key={y.e.x.key} className="text-slate-400">{listed.length > 1 ? `${y.e.x.name}: ` : ''}computing…</div>
                 : <Warn key={y.e.x.key} wide wrap level={segShort(cgh.probeCallsOf(y.e.x.key), cgh.probeErrorOf(y.e.x.key)) === 'Partial analysis' ? 'caution' : 'block'}>{listed.length > 1 ? `${y.e.x.name}: ` : ''}{y.why} — no result, not a normal one.</Warn>)}</div></td></tr>;
-              return <tr><td colSpan={14} className="px-3 py-3 text-slate-400" data-cgh-empty>{po.length === listed.length && po.length > 0 && !all.length ? `${NO_CNV}.` : 'No call passes the filter.'}</td></tr>;
+              return <tr><td colSpan={SPAN} className="px-3 py-3 text-slate-400" data-cgh-empty>{po.length === listed.length && po.length > 0 && !all.length ? `${NO_CNV}.` : onlyWcx && !all.length ? (listed.some(e => !e.f.wcx!.calls) ? 'No call listed: no WisecondorX aberrations file was given for this patient (its bins are drawn below). Add its _aberrations.bed to list the calls.' : 'The WisecondorX aberrations file lists no call.') : 'No call passes the filter.'}</td></tr>;
             })()}
           </tbody>
         </table>
@@ -948,7 +971,7 @@ function InCall({ g }: { g: CnvGene }) {
  * border is dragged; then every column fixed at its width (the others measured at that moment); double-click: automatic again */
 const COLS_KEY = 'sashimi.cghColumns', COL_MIN = 36;
 /** the least each column may take (its header or content badge stays readable); Genes keeps room so the row does not reflow when the genes arrive */
-const COL_MINS: Record<string, number> = { sample: 70, band: 56, pos: 150, size: 56, type: 70, probes: 52, logr: 52, series: 52, genes: 130, panelapp: 70, dosage: 70, priority: 64, class: 150, links: 72 };
+const COL_MINS: Record<string, number> = { sample: 70, band: 56, pos: 150, size: 56, type: 70, probes: 52, logr: 52, series: 52, genes: 130, panelapp: 70, dosage: 70, priority: 64, class: 150, links: 72, zscore: 56, source: 178 };
 const minOf = (id: string) => COL_MINS[id] ?? COL_MIN;
 function useColWidths(box: React.RefObject<HTMLDivElement | null>) {
   const [widths, setWidths] = useState<Record<string, number> | null>(() => { try { return JSON.parse(localStorage.getItem(COLS_KEY) ?? 'null') as Record<string, number> | null; } catch { return null; } });

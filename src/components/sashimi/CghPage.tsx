@@ -29,6 +29,7 @@ import { CallIscnText, iscnOfCall } from './CghIscnView';
 import { Info, Warn } from './CghInfo';
 import { CghMethods } from './CghMethods';
 import { copyText } from './cghIntervals';
+import { BIN_NOISE_TIP } from './CghWcxLines';
 
 
 const FONT = '"Inter Viewer", Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
@@ -79,7 +80,8 @@ export default function CghPage({ loadersFor, onBack }: { loadersFor: (b: Genome
   const cnvTracks = useCnvRegionTracks(drawn?.build ?? 'GRCh37', { clinGenOn: true });
   /** a call clicked: DEL / DUP over its positions, on the file's build (GRCh37 when it states none) */
   const show = (c: CghCnv, f: CghFile) => {
-    setGenome(false);
+    // a WisecondorX patient keeps its whole genome above the call window (both are read together); any other folds it
+    if (!f.wcx) setGenome(false);
     try { setDrawn(drawOf(c, f)); setError(null); } catch (e) { setError(`${c.chrom}:${c.start}-${c.end}: ${(e as Error).message}`); }
   };
   const loaders = useMemo(() => (drawn ? loadersFor(drawn.build) : null), [drawn?.build, loadersFor]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -107,6 +109,8 @@ export default function CghPage({ loadersFor, onBack }: { loadersFor: (b: Genome
   const estNa = c && !est && !mm ? estWhyNot(c, s.sex[c.sampleKey], drawn?.build) : null;
   // an array's probes, a read-depth scan's bins
   const U = unitOfKey(s.files, c?.sampleKey), scan = U.one === 'bin';
+  // a WisecondorX patient: its bins' noise is not a DLRS (no quality word), its call has a z-score
+  const wx = c ? s.files.some(f => f.wcx && f.samples.some(x => x.key === c.sampleKey)) : false;
   const noIscn = !c ? '' : c.fromProbes ? 'From probes: not in the file, not exported. No ISCN: the band and the copy number are both needed to write one.' : mm ? "No ISCN: a normal male's X / Y against a female reference?" : 'The file gives no ISCN, and not both the band and the copy number to write one.';
   // a probe call's elementary segments (before merging), for its card; a file's call has none
   const subs = c && (c.fromProbes || c.id.startsWith('pc|')) ? subSegments(cgh.probeCallsOf(c.sampleKey), c) : [];
@@ -150,9 +154,9 @@ export default function CghPage({ loadersFor, onBack }: { loadersFor: (b: Genome
         <CghFrame onShow={show} dropping={over} loadersFor={loadersFor} />
         {error && <div className="mx-4 mt-2 text-[12px] text-red-700">{error}</div>}
         {s.files.length > 0 && <CghGenomePanel open={genome} onToggle={() => setGenome(g => !g)} onOpen={show} loadersFor={loadersFor} />}
-        {genome && drawn && rec && full && c && <button onClick={() => setGenome(false)} data-cgh-call-strip className="mx-4 mt-3 block w-[calc(100%-2rem)] text-left px-5 py-1.5 bg-white border border-slate-200 rounded-xl shadow-sm text-xs font-semibold text-slate-800 hover:border-accent-300"
+        {genome && !wx && drawn && rec && full && c && <button onClick={() => setGenome(false)} data-cgh-call-strip className="mx-4 mt-3 block w-[calc(100%-2rem)] text-left px-5 py-1.5 bg-white border border-slate-200 rounded-xl shadow-sm text-xs font-semibold text-slate-800 hover:border-accent-300"
           title="Show the call window again (folds the whole genome)">▸ Call — {c.sample} · {c.chrom}:{c.start.toLocaleString('en-US')}-{c.end.toLocaleString('en-US')} ({c.kind})</button>}
-        {!genome && drawn && rec && full && c && (
+        {(!genome || wx) && drawn && rec && full && c && (
           <div data-cgh-browser className="mx-4 mt-3 bg-white border border-slate-200 rounded-xl shadow-sm pb-2 overflow-hidden">
             <div className="px-5 pt-2 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs" data-cgh-card>
               <span className="text-sm font-bold">{c.sample}</span>
@@ -161,19 +165,21 @@ export default function CghPage({ loadersFor, onBack }: { loadersFor: (b: Genome
                 ? <span title="Array ISCN as in ISCN 2024, written from the band (the cytogenetic bands at sub-band precision, else the file's), the positions and the copy number (the file's, else from the log ratio), with the mosaic fraction when the log ratio says mosaic; the file's own ISCN beside when it differs"><CallIscnText i={isc!} /></span>
                 : <span className="font-mono text-[12px] text-slate-800" title={noIscn}>{c.chrom}:{c.start.toLocaleString('en-US')}-{c.end.toLocaleString('en-US')} <span className="font-sans text-slate-500">({c.kind})</span></span>}
               {c.fromProbes && <span className="px-1 rounded border border-fuchsia-200 bg-fuchsia-50 text-fuchsia-800 text-[11px] font-medium" title="A probe call: found in the probes by this page, not in the file, never exported" data-cgh-from-probes>from probes</span>}
-              <span className="text-slate-600 tabular-nums">· {c.sizeKb >= 1000 ? `${(c.sizeKb / 1000).toFixed(2)} Mb` : `${c.sizeKb.toFixed(1)} kb`}{c.probes != null ? ` · ${c.probes} ${U.many}` : ''}{c.logRatio != null ? ` · log R ${c.logRatio.toFixed(2)}` : ''}</span>
+              <span className="text-slate-600 tabular-nums">· {c.sizeKb >= 1000 ? `${(c.sizeKb / 1000).toFixed(2)} Mb` : `${c.sizeKb.toFixed(1)} kb`}{c.probes != null ? ` · ${c.probes} ${U.many}` : ''}{c.logRatio != null ? ` · log R ${c.logRatio.toFixed(2)}` : ''}{c.z != null ? ` · z ${c.z > 0 ? '+' : ''}${c.z.toFixed(1)}` : ''}</span>
               {mm && <Warn title={MISMATCH_TIP} data-cgh-mismatch>{mm === 'top' ? 'Female reference? Copies x1?' : 'Female reference? No copy estimate'}</Warn>}
               {est ? <span className="font-semibold text-slate-700" title={estTip(est, c.logRatio!)} data-cgh-est>· copies {est.text}</span>
                 : !mm && estNa ? <span className="font-semibold text-slate-500" title={`No copy number estimated from the log ratio: ${estNa}`} data-cgh-est-na>· copies N/A</span>
                 : !mm && c.copies != null ? <span className="font-semibold text-slate-700" title="The copy number the file gives" data-cgh-copies>· copies {copyText(c)}</span> : null}
-              {probes?.dlrs != null && dlrsWord(probes.dlrs) === 'poor' && <Warn title={DLRS_TIP} data-cgh-dlrs-poor>DLRS {dlrsNum(probes.dlrs)} poor</Warn>}
+              {!wx && probes?.dlrs != null && dlrsWord(probes.dlrs) === 'poor' && <Warn title={DLRS_TIP} data-cgh-dlrs-poor>DLRS {dlrsNum(probes.dlrs)} poor</Warn>}
               <Info label="This call" section="drawing">
                 {c.pval != null && <div>p-value (the report's): <b>{c.pval.toExponential(1)}</b></div>}
                 <div>Drawn as a {c.kind === 'loss' ? 'deletion' : `tandem duplication (${scan ? 'the read depth' : 'array-CGH'} gives the copy number, not where the extra copy lies)`}{one ? ', with one copy (male, chrX / chrY outside the PARs)' : c.copies === 0 ? ', homozygous (x0)' : ''}.</div>
                 {est && <div>Copies estimated from the log ratio: {estTip(est, c.logRatio!)}</div>}
                 {!est && !mm && estNa && <div>No copy number estimated from the log ratio: {estNa}.</div>}
                 {!iscn && <div>{noIscn}</div>}
-                {probes && <div data-cgh-dlrs title={DLRS_TIP}>DLRS of the patient: <b>{dlrsNum(probes.dlrs)}</b>{probes.dlrs != null ? ` (${dlrsWord(probes.dlrs)})` : ''}, {scan ? "the bins' noise" : "the array's noise"}.</div>}
+                {wx && c.z != null && <div>Ratio (log2) and z-score as WisecondorX gives them for this call; not recomputed.</div>}
+                {wx && probes && <div data-cgh-bin-noise title={BIN_NOISE_TIP}>Bin noise of the patient: <b>{cgh.binStats(c.sampleKey)?.noise?.toFixed(3) ?? 'N/A'}</b> (MAD of the differences between neighbouring bins × 1.4826 / √2).</div>}
+                {!wx && probes && <div data-cgh-dlrs title={DLRS_TIP}>DLRS of the patient: <b>{dlrsNum(probes.dlrs)}</b>{probes.dlrs != null ? ` (${dlrsWord(probes.dlrs)})` : ''}, {scan ? "the bins' noise" : "the array's noise"}.</div>}
               </Info>
             </div>
             {/* a probe call made of several segments: listed (bounds, probes, mean), for the detail only */}

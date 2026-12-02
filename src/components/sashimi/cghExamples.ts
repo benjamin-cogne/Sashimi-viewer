@@ -12,7 +12,7 @@
  * calls; EXAMPLE-DEL22Q11's probes also hold a small 3p14.2 loss the table does not list (a probe call *not in the file*).
  */
 import { cgh } from './cghStore';
-import { exampleProbeFile, type ProbeEvent } from './cghExampleProbes';
+import { exampleProbeFile, exampleWgsFiles, type ProbeEvent } from './cghExampleProbes';
 
 const HEAD = 'Chromosome\tStart\tStop\tCytoband\tGene Name\tSize(kb)\tType\t#Probes\tMean Log Ratio\tISCN\tSuppress\tClassification';
 type Row = [chrom: string, start: number, stop: number, band: string, genes: string, kind: 'Deletion' | 'Duplication', probes: number, logR: number];
@@ -55,8 +55,12 @@ export const CGH_EXAMPLES: Example[] = [
 
 /** the examples' sample names, to tell them from the user's patients */
 export const EXAMPLE_NAMES = CGH_EXAMPLES.map(x => x.name);
+/** an invented shallow-WGS sample as WisecondorX files (bins + aberrations): its own entry, not one of "all" (the tour's five) */
+export const WGS_EXAMPLE = { id: 'wgs', name: 'EXAMPLE-WGS', label: 'shallow WGS (WisecondorX files): 7q11.23 loss + 15q11.2 gain', hint: 'bins of 50 kb and the tool\'s calls; the build is asked: choose GRCh37' };
 /** add examples (one id, or all) as files picked: the import question then asks as for any file */
 export function loadExamples(id: string | 'all') {
+  if (id === WGS_EXAMPLE.id) { const w = exampleWgsFiles(WGS_EXAMPLE.name);
+    return cgh.add([new File([w.bins], `${WGS_EXAMPLE.name}_bins.bed`, { type: 'text/plain' }), new File([w.aberrations], `${WGS_EXAMPLE.name}_aberrations.bed`, { type: 'text/plain' })]); }
   const xs = CGH_EXAMPLES.filter(x => id === 'all' || x.id === id);
   // each table with its probe file, as an export gives them (the probe file goes to the sample of its header's name)
   return cgh.add(xs.flatMap(x => [...(x.text ? [new File([x.text], `${x.name}.txt`, { type: 'text/plain' })] : []), new File([x.probes()], `CGH_Log_Ratio_${x.name}.txt`, { type: 'text/plain' })]));

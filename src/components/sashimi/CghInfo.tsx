@@ -7,7 +7,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 
 /** the Methods panel's sections, in its order (CghMethods.tsx) */
 export const METHOD_SECTIONS = [
-  ['inputs', 'Inputs'], ['calls', 'Calls & filters'], ['priority', 'Priority'], ['iscn', 'ISCN'], ['probes', 'Probes & DLRS'], ['probe-calls', 'Probe calls'],
+  ['inputs', 'Inputs'], ['calls', 'Calls & filters'], ['priority', 'Priority'], ['iscn', 'ISCN'], ['probes', 'Probes & DLRS'], ['probe-calls', 'Probe calls'], ['wgs', 'Shallow WGS (WisecondorX files)'],
   ['copies', 'Copies & mosaic'], ['groups', 'CNV groups'], ['array', 'Array format'], ['drawing', 'Drawing'], ['disclaimer', 'Disclaimer'],
 ] as const;
 export type MethodSection = (typeof METHOD_SECTIONS)[number][0];

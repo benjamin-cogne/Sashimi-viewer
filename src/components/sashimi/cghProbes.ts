@@ -10,7 +10,9 @@ import { cghBuild, cghChrom, leafOf } from './cghIntervals';
 import { norm, splitDelimited, lrColumnSample, lrSignalOf, toLog2, type SignalType } from './cghMapping';
 import { chromLength } from '../../standalone/assembly';
 
-export interface CghProbeChrom { start: Uint32Array; end: Uint32Array; lr: Float32Array; name: string[] }
+export interface CghProbeChrom { start: Uint32Array; end: Uint32Array; lr: Float32Array; name: string[];
+  /** a z-score per measure, when the file gives one (WisecondorX bins): NaN where it gives none */
+  z?: Float32Array }
 export interface CghProbes {
   sample: string; build: GenomeBuild | null;
   /** probes read (NaN included) */
@@ -62,14 +64,15 @@ export function parseProbes(bytes: Uint8Array, spec?: ProbeSpec): CghProbes {
   const design = lines.slice(0, hi).map(l => l.match(/^\s*amadid\s*[\t:,;= ]\s*([^\t,; ]+)/i)?.[1]).find(Boolean) ?? null;
   return { ...sorted(acc, sample, build, n), design, badCoords: bad };
 }
-type Acc = Map<string, { s: number[]; e: number[]; v: number[]; p: string[] }>;
+type Acc = Map<string, { s: number[]; e: number[]; v: number[]; p: string[]; z?: number[] }>;
 const CHR_RANK = (c: string) => { const x = c.slice(3); return x === 'X' ? 23 : x === 'Y' ? 24 : Number(x); };
 /** each chromosome's probes sorted by start; `ordered`: the chromosomes too (chr1…chr22, X, Y), for a file in any order */
 function sorted(acc: Acc, sample: string, build: GenomeBuild | null, n: number, ordered = false): CghProbes {
   const byChrom = new Map<string, CghProbeChrom>();
   for (const [chrom, a] of ordered ? [...acc].sort((x, y) => CHR_RANK(x[0]) - CHR_RANK(y[0])) : acc) {
     const order = a.s.map((_, i) => i).sort((x, y) => a.s[x] - a.s[y]);
-    byChrom.set(chrom, { start: Uint32Array.from(order, i => a.s[i]), end: Uint32Array.from(order, i => a.e[i]), lr: Float32Array.from(order, i => a.v[i]), name: order.map(i => a.p[i]) });
+    const z = a.z;
+    byChrom.set(chrom, { start: Uint32Array.from(order, i => a.s[i]), end: Uint32Array.from(order, i => a.e[i]), lr: Float32Array.from(order, i => a.v[i]), name: order.map(i => a.p[i]), ...(z ? { z: Float32Array.from(order, i => z[i]) } : {}) });
   }
   return { sample, build, n, byChrom, dlrs: dlrsOf(byChrom) };
 }
@@ -81,7 +84,9 @@ function sorted(acc: Acc, sample: string, build: GenomeBuild | null, n: number, 
  */
 export interface ProbeSpec { delim: string; headerRow: number; chrom: number; start: number; end: number; lr: number; name: number; sample: string; zeroBased: boolean; build: GenomeBuild | null; layout: string;
   /** what the log-ratio column holds (cghMapping.ts `SignalType`): converted to log2 once here. Absent: log2 (a layout read by itself whose header does not state it is asked first, `needsSignal`) */
-  signal?: SignalType }
+  signal?: SignalType;
+  /** a z-score column (WisecondorX bins), kept beside the log ratio */
+  z?: number }
 /** a layout recognised by its header whose log-ratio column does not state its base (`lrSignalOf`: a bare LogRatio, log10 in Agilent Feature Extraction's feature files): asked in the column dialog, never read silently as log2 */
 export const needsSignal = (specs: ProbeSpec[]) => specs.some(x => !x.signal);
 /** a log ratio as a cell writes it: empty, NA, NaN, null, '.' are NaN (a probe left out); a decimal comma when the delimiter is not one */
@@ -102,7 +107,8 @@ function parseBySpec(bytes: Uint8Array, sp: ProbeSpec): CghProbes {
     // as written: a 0 start is a place only in a 0-based layout (moved to 1); a start after its end, or a place beyond the chromosome, is left out, counted
     const s1 = s + shift, e1 = Math.max(s1, e + (sp.end >= 0 ? 0 : shift));
     if (!(e >= s) || !placeOk(chrom, s1, e1, sp.build)) { bad++; continue; }
-    let a = acc.get(chrom); if (!a) acc.set(chrom, a = { s: [], e: [], v: [], p: [] });
+    let a = acc.get(chrom); if (!a) acc.set(chrom, a = { s: [], e: [], v: [], p: [], ...(sp.z != null ? { z: [] } : {}) });
+    if (sp.z != null) a.z!.push(lrOf(f[sp.z] ?? '', dec));
     a.s.push(s1); a.e.push(e1); a.v.push(toLog2(lrOf(f[sp.lr] ?? '', dec), sp.signal)); a.p.push(sp.name >= 0 ? (f[sp.name] ?? '').replace(/^"|"$/g, '') : ''); n++;
   }
   return { ...sorted(acc, sp.sample, sp.build, n, true), badCoords: bad, ...(sp.signal && sp.signal !== 'log2' ? { signal: sp.signal } : {}) };
