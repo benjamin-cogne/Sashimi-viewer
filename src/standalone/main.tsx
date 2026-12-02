@@ -604,7 +604,7 @@ function App() {
       if (files.length >= FOLDER_MAX_FILES) setNotes(n => [...n, `Only the first ${FOLDER_MAX_FILES.toLocaleString('en-US')} alignment files of the drop were listed: drop the folder holding the BAMs themselves (or a run folder) to see them all.`]);
       const session = others.find(f => /\.json$/i.test(f.name));
       if (session) void loadSessionRef.current?.(session);
-      else if (!files.length && !folder && others.length) setNotes([`Nothing usable in the drop (${others.map(f => f.name).join(', ')}): expected BAM/CRAM files with their index, a FASTA, a folder, or a session .json.`]);
+      else if (!files.length && !folder && others.length) setNotes([`Nothing usable in the drop (${others.map(f => f.name).join(', ')}): expected BAM/CRAM files with their index, a FASTA, gene models (GFF3/GTF/BED), a VCF, a folder, or a session .json.`]);
     } catch (e: any) { setError(`Could not read the drop: ${e.message}`); }
     finally { setIntake(null); }
   }, [addFolder, addFiles]);
