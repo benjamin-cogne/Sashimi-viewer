@@ -13,8 +13,9 @@
  * when it is available.
  */
 import type { TrackData } from './annotation';
+import { parseVcfHeader, parseVcfRecord, type VcfHeader, type VcfRecord } from '../components/sashimi/vcfModel';
 import { addSiteHaplotypesFromReads } from './haplotypes';
-import type { AlignedRead, PhaseResult, Breakpoint, AllTranscripts, BoundaryHint, BoundarySpanning, ExonUsageResponse, GeneModel, KnownVariant, LibraryEvidence, ReadsResponse, RegionHint, SampleCoverage, StructuralEvidence, TranscriptData } from '../components/sashimi/types';
+import type { AlignedRead, PhaseResult, Breakpoint, AllTranscripts, BoundaryHint, ProteinDomain, ProteinModelRef, BoundarySpanning, ExonUsageResponse, GeneModel, KnownVariant, LibraryEvidence, ReadsResponse, RegionHint, SampleCoverage, StructuralEvidence, TranscriptData } from '../components/sashimi/types';
 import type { CoverageOptions, ReadsOptions, SampleRef, VariantScan, VariantScanOptions } from '../components/sashimi/datasource';
 import { LocalDataSource, type LocalSample, type ReferenceChoice } from './localSource';
 import { READS_PHASE_CAP, answerReads, supportAndCap, thinFragments } from './readsWindow';
@@ -105,6 +106,10 @@ export interface EmbeddedView {
   referenceSeq?: { chrom: string; start: number; seq: string };
   /** each annotation file's entities over the window, for its track (version 5) */
   annotationTracks?: TrackData[];
+  /** each VCF file's records over the window (and the gene model), as VCF text: its header lines, then its records */
+  vcf?: { file: string; header: string[]; lines: string[]; capped?: boolean }[];
+  /** with variants: the reference bases around the exons of the model (its consequences computed offline) and its protein's domains */
+  vcfModel?: { chrom: string; parts: { start: number; seq: string }[]; transcriptId: string; domains?: ProteinDomain[] };
   /** minimum MAPQ of the alignments counted (0 = all) */
   minMapq?: number;
   /** secondary alignments counted (the view's Secondary filter on) */
@@ -368,6 +373,48 @@ export class EmbeddedDataSource extends LocalDataSource {
     for (const t of await super.getAnnotationTracks(chrom, start, end)) if (!byFile.has(t.file)) byFile.set(t.file, t);
     return [...byFile.values()].map(t => ({ ...t, items: [...t.items].sort((a, b) => a.start - b.start) }));
   }
+  private vcfHeaders = new Map<string, VcfHeader>();
+  private vcfHeaderOf(file: string): VcfHeader | null {
+    let h = this.vcfHeaders.get(file);
+    if (!h) {
+      const e = this.payload.views.flatMap(v => v.vcf ?? []).find(x => x.file === file);
+      if (!e) return null;
+      this.vcfHeaders.set(file, h = parseVcfHeader(e.header));
+    }
+    return h;
+  }
+  /** the VCF files the views carry, then the reader's own */
+  override vcfTrackFiles() {
+    const out: { file: string; samples: string[]; annotation: string | null }[] = [];
+    for (const v of this.payload.views) for (const x of v.vcf ?? []) if (!out.some(o => o.file === x.file)) {
+      const h = this.vcfHeaderOf(x.file)!;
+      out.push({ file: x.file, samples: h.samples, annotation: h.csq ? `${h.csq.key} (${h.csq.tool})` : h.info.has('SpliceAI') ? 'SpliceAI' : null });
+    }
+    for (const f of super.vcfTrackFiles()) if (!out.some(o => o.file === f.file)) out.push(f);
+    return out;
+  }
+  /** an embedded file's records: those of the views overlapping the window; else the reader's file */
+  override async getVcfRecords(file: string, chrom: string, start: number, end: number) {
+    const header = this.vcfHeaderOf(file);
+    if (!header) return super.getVcfRecords(file, chrom, start, end);
+    const seen = new Set<string>(), records: VcfRecord[] = [];
+    let capped = false;
+    for (const v of this.payload.views) {
+      if (!sameChrom(v.window.chrom, chrom) || v.window.end <= start || v.window.start >= end) continue;
+      const e = v.vcf?.find(x => x.file === file);
+      if (!e) continue;
+      if (e.capped) capped = true;
+      for (const line of e.lines) {
+        const r = parseVcfRecord(line);
+        if (!r || r.pos - 1 >= end || r.pos - 1 + Math.max(1, r.ref.length) <= start) continue;
+        const k = `${r.pos}\t${r.ref}\t${r.alts.join(',')}`;
+        if (seen.has(k)) continue;
+        seen.add(k); records.push(r);
+      }
+    }
+    records.sort((a, b) => a.pos - b.pos);
+    return { header, records, capped };
+  }
   /** the contigs of the samples' headers, else those the views stand on (their windows: the page has no header) */
   override async getContigs(): Promise<{ name: string; length: number }[]> {
     const own = await super.getContigs();
@@ -384,6 +431,11 @@ export class EmbeddedDataSource extends LocalDataSource {
       const r = v.referenceSeq;
       if (r && sameChrom(r.chrom, chrom) && r.start <= start && r.start + r.seq.length >= end) { this.lastReferenceSource = 'fasta'; return r.seq.slice(start - r.start, end - r.start); }
     }
+    for (const v of this.payload.views) {
+      if (!v.vcfModel || !sameChrom(v.vcfModel.chrom, chrom)) continue;
+      const r = v.vcfModel.parts.find(x => x.start <= start && x.start + x.seq.length >= end);
+      if (r) return r.seq.slice(start - r.start, end - r.start);
+    }
     const s = await super.getReferenceSeq(chrom, start, end);
     if (s != null) return s;
     // a request wider than the windows exported (the viewer asks for margins): their bases where they reach, N elsewhere
@@ -399,6 +451,11 @@ export class EmbeddedDataSource extends LocalDataSource {
     if (!any) return null;
     this.lastReferenceSource = 'fasta';
     return out.join('');
+  }
+  /** the domains of a model exported with variants; else the APIs */
+  override async getProteinDomains(model: ProteinModelRef): Promise<ProteinDomain[]> {
+    const v = this.payload.views.find(x => x.vcfModel?.domains && x.vcfModel.transcriptId === model.transcriptId);
+    return v ? structuredClone(v.vcfModel!.domains!) : super.getProteinDomains(model);
   }
   override async getTranscript(geneName: string, geneId?: string, hint?: RegionHint): Promise<TranscriptData> {
     const v = this.viewsOfGene(geneName, geneId).find(x => x.transcript);

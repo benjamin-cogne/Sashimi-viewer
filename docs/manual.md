@@ -75,6 +75,17 @@ Add a VCF like the other files (*Add › Files…*, or dropped on the page): bgz
 gzipped one up to 50 MB is read whole. A larger file without its index is not added: the note gives the commands
 (`bgzip`, then `tabix -p vcf` or `bcftools index -t`). Its chip says how it is read, its samples and its annotation.
 
+- **From a web server**: *Add › From URL…* takes a VCF URL as it takes a BAM's, its index found beside it
+  (`x.vcf.gz.tbi`, then `.csi`) or given after it on the same line. An indexed file is read by HTTP Range requests,
+  region by region; one without its index is downloaded whole, within the same limits (and only if the server gives
+  its size). A link takes it too: `?vcf=https://server/run42/family.vcf.gz&locus=chr17:43044295-43125483`.
+- **Sessions** keep the VCFs (name, size, path in the run folder, index; their URLs for those read from a server),
+  the *Protein* switch and the consequence filters. Reopening a session reads the VCFs at URLs again by themselves; those
+  of this computer are found with the samples in the run folder, else the note asks for them.
+- **The HTML export** carries each VCF's records over each view's window and its transcript (header lines and records
+  as VCF text, at most 20,000 per file and view), with the reference bases around the transcript's exons and its
+  protein's domains: the tracks, the protein view, the panel and the NMD test work in the exported page offline.
+
 - **One track per sample** (up to 16 per file; a file without sample columns: one track of its sites), under the
   transcript, above the alignments, which they do not depend on: a VCF is shown on its own, with or without BAM / CRAM.
   The tracks can be dragged among the panels, hidden (*hide*, shown again from the ⋯ menu).
@@ -750,6 +761,7 @@ https://benjamin-cogne.github.io/Sashimi-viewer/#variant=NC_000017.11:g.43094464
 | `build` | `GRCh38` / `GRCh37` (`hg38` / `hg19`), when no accession says it | GRCh38 |
 | `reads` | `1` opens with the reads track on | off |
 | `bam`, `cram`, `file` | A file at a URL, read by Range requests (see [Files from a URL](#files-from-a-url)); repeat for several, the first is the primary sample. Relative to the page's address (`bam=data/P1.bam`). Percent-encode a URL that has its own `?…&…` (a pre-signed link) | none |
+| `vcf` | A VCF at a URL (bgzipped with its `.tbi` / `.csi` beside it, or a small one read whole): one variant track per sample; `index` gives its index when it is not beside it | none |
 | `index` | The index of each file, in the same order, when it is not beside it | `x.bam.bai`, `x.bai` |
 | `name` | The sample name of each file, in the same order | the file name |
 

@@ -14,6 +14,8 @@ export interface VcfHeader {
   csq: { key: string; tool: 'VEP' | 'SnpEff' | 'other'; fields: string[] } | null;
   /** the sequence names the header declares (##contig) */
   contigs: string[];
+  /** the header lines a reader needs again (fileformat, INFO, FORMAT, FILTER, #CHROM: not the contigs), for an exported page */
+  raw: string[];
 }
 
 export interface VcfRecord {
@@ -58,7 +60,8 @@ export function parseVcfHeader(lines: string[]): VcfHeader {
     csq = { key, tool: key === 'ANN' ? 'SnpEff' : key === 'CSQ' || key === 'vep' ? 'VEP' : 'other', fields: m[1].split('|').map(f => f.trim()) };
     break;
   }
-  return { samples, info, format, csq, contigs };
+  const raw = lines.filter(l => /^##(fileformat|INFO|FORMAT|FILTER)=/.test(l) || l.startsWith('#CHROM'));
+  return { samples, info, format, csq, contigs, raw };
 }
 
 /** One data line; null for a malformed one. */
@@ -72,6 +75,12 @@ export function parseVcfRecord(line: string): VcfRecord | null {
   const q = Number(c[5]);
   return { chrom: c[0], pos, id: c[2], ref: c[3].toUpperCase(), alts: c[4] === '.' ? [] : c[4].split(',').map(a => a.toUpperCase()), qual: c[5] === '.' || !Number.isFinite(q) ? null : q,
     filter: c[6] === '.' ? '.' : c[6], info, formatKeys: c[8] ? c[8].split(':') : [], sampleCols: c.slice(9) };
+}
+
+/** A record written back as a VCF data line (an exported page carries its window's records so). */
+export function formatVcfRecord(r: VcfRecord): string {
+  const info = Object.entries(r.info).map(([k, v]) => (v === '' ? k : `${k}=${v}`)).join(';') || '.';
+  return [r.chrom, r.pos, r.id || '.', r.ref, r.alts.join(',') || '.', r.qual ?? '.', r.filter || '.', info, ...(r.formatKeys.length ? [r.formatKeys.join(':'), ...r.sampleCols] : [])].join('\t');
 }
 
 export const filterPassed = (r: VcfRecord) => r.filter === 'PASS' || r.filter === '.';
