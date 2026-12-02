@@ -11,6 +11,7 @@ import { fmtBp as fmt, sizeText, type CghCnv, type CghFile, type CghSample } fro
 import type { GenomeBuild } from '../../standalone/ensembl';
 import { isProbeOnly, isScan, unitWords } from './cghProbeOnly';
 import { Info, Warn } from './CghInfo';
+import { wcxSegText, wcxSegUnder } from './cghWisecondor';
 
 const sensOf = (t: number): Sensitivity => (t <= SENSITIVITY.high ? 'high' : t >= SENSITIVITY.low ? 'low' : 'normal');
 const TUNED = 'The defaults (probes, |log ratio|, sensitivity) were tuned on Agilent 60K arrays; denser formats (180K, 400K, 1M) may need others.';
@@ -109,6 +110,7 @@ export function ProbeCallsBar({ listed, shown, onShow }: { listed: { x: CghSampl
               {many && <th className="px-1.5 py-0.5 font-medium">Sample</th>}
               <th className="px-1.5 py-0.5 font-medium">Position</th><th className="px-1.5 py-0.5 font-medium text-right">Size</th><th className="px-1.5 py-0.5 font-medium">Type</th>
               <th className="px-1.5 py-0.5 font-medium text-right">{U.Many}</th><th className="px-1.5 py-0.5 font-medium text-right">Mean LogR</th><th className="px-1.5 py-0.5 font-medium" title="Estimated from the mean log ratio">Copies</th>
+              {f.wcx?.segs && <th className="px-1.5 py-0.5 font-medium" data-cgh-wcx-seg-head title="The segment of WisecondorX's own segmentation (its segments file) lying under the event: its ratio and its z-score against the tool's reference samples, as written in the file, and the share of the event it covers. A segment the tool did not call has a ratio or a z-score under the tool's cut-off.">WisecondorX segment</th>}
               <th className="px-1.5 py-0.5 font-medium w-full" /></tr></thead>
             <tbody>
               {ev.map(e => {
@@ -122,10 +124,11 @@ export function ProbeCallsBar({ listed, shown, onShow }: { listed: { x: CghSampl
                   <td className="px-1.5 py-0.5 text-right tabular-nums">{e.n}</td>
                   <td className="px-1.5 py-0.5 text-right tabular-nums">{e.mean.toFixed(2)}</td>
                   <td className="px-1.5 py-0.5 whitespace-nowrap" title={est ? estTip(est, e.mean) : na ?? undefined}>{est?.text ?? (na ? 'N/A' : '')}</td>
+                  {f.wcx?.segs && <td className="px-1.5 py-0.5 whitespace-nowrap not-italic tabular-nums" data-cgh-wcx-seg>{wcxSegText(wcxSegUnder(f.wcx.segs.get(c.chrom), c.start, c.end))}</td>}
                   <td className="px-1.5 py-0.5 whitespace-nowrap">from {U.many}{e.noEst ? <span title="Not interpretable with the standard model (no Y expected for the declared sex): no copy number, no mosaic estimate"> · no estimate (chrY)</span> : ''}</td>
                 </tr>;
               })}
-              {!ev.length && <tr><td colSpan={8} className="px-2 py-1">{r.status !== 'completed' ? 'No event not in the file in the chromosomes analysed.' : r.events.length ? 'Every event found in the probes is in the file.' : `${NO_CNV}.`}</td></tr>}
+              {!ev.length && <tr><td colSpan={9} className="px-2 py-1">{r.status !== 'completed' ? 'No event not in the file in the chromosomes analysed.' : r.events.length ? 'Every event found in the probes is in the file.' : `${NO_CNV}.`}</td></tr>}
             </tbody>
           </table>
           <div className="px-2 py-0.5 not-italic text-[10.5px] text-slate-500 border-t border-slate-100" data-cgh-coverage>Coverage: {coverageText(r)}</div>

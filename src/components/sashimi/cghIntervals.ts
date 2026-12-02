@@ -98,7 +98,7 @@ export interface CghFile {
   /** a patient made by a read-depth scan (cgh.addComputed), not from a probe file: its bin size (bp) and its own detection settings */
   scan?: { bin: number | null; minProbes?: number; minLr?: number; /** the depth from the index (its chromosome view opens at ±0.2), or from counted reads (shallow sequencing) */ source?: 'index' | 'reads' };
   /** a patient read from WisecondorX's files (cghWisecondor.ts): the stem its files share, its bin size (bp, null without a bins file), the names of its aberrations and bins files, the tool's segments when given */
-  wcx?: { stem: string; bin: number | null; calls: string | null; bins: string | null; segs?: Map<string, { chrom: string; i0: number; i1: number; start: number; end: number; n: number; mean: number }[]> };
+  wcx?: { stem: string; bin: number | null; calls: string | null; bins: string | null; segs?: Map<string, { chrom: string; i0: number; i1: number; start: number; end: number; n: number; mean: number; /** the tool's z-score of the segment (against its reference samples), null when not given */ z?: number | null }[]> };
 }
 
 /** chr1, 1, CHR1, Chr1, chrX, X, 23, 24 → chr1, chrX, chrY; chrM for M / MT (skipped by the readers); null for anything else */

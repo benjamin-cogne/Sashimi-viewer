@@ -9,7 +9,7 @@ import { cgh } from '../src/components/sashimi/cghStore';
 import { parseProbes } from '../src/components/sashimi/cghProbes';
 import { detect, noiseOf } from '../src/components/sashimi/cghSegment';
 import { wcxKindOf, wcxStem, wcxBinSize, binSizeText, wcxChip, wcxBinsSpec, parseWcxAberrations, parseWcxSegments, countBins, wcxStats, wcxBuildFit, poolBins, poolWidth, wcxWindow,
-  exportWcx, parseWcxExport, POOL_MIN_SHARE } from '../src/components/sashimi/cghWisecondor';
+  exportWcx, parseWcxExport, POOL_MIN_SHARE, wcxSegUnder, wcxSegText } from '../src/components/sashimi/cghWisecondor';
 import { exampleWgsFiles } from '../src/components/sashimi/cghExampleProbes';
 import { unitWords } from '../src/components/sashimi/cghProbeOnly';
 const store = new Map<string, string>();
@@ -103,6 +103,13 @@ const file = (name: string, b: Uint8Array | string) => new File([typeof b === 's
   eq('call id by its place', ab.cnvs[0].id, 'wx|k|chr1:6000001-6400000');
   const sg = parseWcxSegments(segText);
   eq('segments: sorted, nan left out', [sg.get('chr1')!.map(s => s.start), sg.has('chrX')], [[1000001, 6000001], false]);
+  eq('segments: z-score kept', sg.get('chr1')!.map(s => s.z), [0.1, 31.25]);
+  const un = wcxSegUnder(sg.get('chr1'), 5900001, 6100000)!;
+  eq('segment under an event: the one covering most, its share, how many touch', [un.seg.start, un.share, un.n], [1000001, 0.5, 2]);
+  eq('segment under an event: the first wins a tie; text', wcxSegText(un), 'ratio 0.00 · z 0.1 · covers 50 % · 2 segments');
+  eq('segment under an event: inside one segment', wcxSegText(wcxSegUnder(sg.get('chr1'), 6100001, 6200000)), 'ratio 0.58 · z 31.3 · covers 100 %');
+  eq('segment under an event: none', [wcxSegUnder(sg.get('chr1'), 7000001, 7100000), wcxSegText(null), wcxSegUnder(undefined, 1, 2)], [null, 'no segment in the file', null]);
+  eq('segment without z', wcxSegText(wcxSegUnder(parseWcxSegments('chr\tstart\tend\tratio\tzscore\n2\t1\t1000\t-0.4\tnan\n').get('chr2'), 1, 1000)), 'ratio -0.40 · z not given · covers 100 %');
 
   // ---- the store: files in any order, zips, the build asked ----
   const pend = () => cgh.get().pending, pf = () => pend()?.files ?? [];

@@ -85,18 +85,34 @@ function wcxCall(key: string, sample: string, line: number, r: { chrom: string; 
     typeText: `${r.kind === 'loss' ? 'Loss' : 'Gain'} (${WCX})`, probes: r.probes ?? null, logRatio: r.ratio, iscn: null, copies: null, copiesHi: null, amp: false, suppressed: false,
     classification: r.classification ?? '', classRest: '', note: r.note ?? '', line, ...(r.z != null ? { z: r.z } : {}) };
 }
+/** a segment of the tool: its ratio (`mean`) and its z-score against the reference samples */
+export type WcxSeg = ProbeSeg & { z?: number | null };
 /** the segments file's rows, per chromosome, sorted: drawn as lines (their ratio), never called */
-export function parseWcxSegments(text: string): Map<string, ProbeSeg[]> {
-  const out = new Map<string, ProbeSeg[]>(), lines = text.replace(/^﻿/, '').split(/\r\n|\n|\r/), hi = lines.findIndex(l => l.trim() !== '');
+export function parseWcxSegments(text: string): Map<string, WcxSeg[]> {
+  const out = new Map<string, WcxSeg[]>(), lines = text.replace(/^﻿/, '').split(/\r\n|\n|\r/), hi = lines.findIndex(l => l.trim() !== '');
   for (let i = hi + 1; i < lines.length; i++) {
     const f = lines[i].split('\t'), chrom = cghChrom(f[0] ?? ''), start = pos(f[1]), end = pos(f[2]), mean = num(f[3]);
     if (!chrom || chrom === 'chrM' || !(start >= 1 && end >= start) || mean == null) continue;
     let a = out.get(chrom); if (!a) out.set(chrom, a = []);
-    a.push({ chrom, i0: 0, i1: 0, start, end, n: 0, mean });
+    a.push({ chrom, i0: 0, i1: 0, start, end, n: 0, mean, z: num(f[4]) });
   }
   for (const a of out.values()) a.sort((x, y) => x.start - y.start);
   return out;
 }
+
+/**
+ * The tool's segment lying under an interval (an event of the page's own segmentation): the one covering most of it,
+ * with the share of the interval it covers and how many segments touch it. Null when none does.
+ * Nothing is computed from it: the segment's ratio and z-score are the tool's.
+ */
+export function wcxSegUnder(segs: WcxSeg[] | undefined, start: number, end: number): { seg: WcxSeg; share: number; n: number } | null {
+  let best: WcxSeg | null = null, bo = 0, n = 0;
+  for (const s of segs ?? []) { const o = Math.min(end, s.end) - Math.max(start, s.start) + 1; if (o <= 0) continue; n++; if (o > bo) { bo = o; best = s; } }
+  return best ? { seg: best, share: bo / (end - start + 1), n } : null;
+}
+/** that segment in words: `ratio -0.12 · z -1.3 · covers 96 %` (`2 segments` when several touch the interval) */
+export const wcxSegText = (u: { seg: WcxSeg; share: number; n: number } | null): string => (!u ? 'no segment in the file'
+  : `ratio ${(Math.round(u.seg.mean * 100) / 100 || 0).toFixed(2)} · z ${u.seg.z == null ? 'not given' : u.seg.z.toFixed(1)} · covers ${Math.round(Math.min(1, u.share) * 100)} %${u.n > 1 ? ` · ${u.n} segments` : ''}`);
 
 /** a WisecondorX patient: its calls (the aberrations file's, none while only the bins are given), its bins kept by the store as any patient's probes */
 export function wcxFile(stem: string, fileName: string, build: GenomeBuild | null = null): CghFile {
