@@ -68,6 +68,44 @@ gene name) also takes positions on the transcript drawn: `c.234`, `c.-12`, `c.*3
 descriptions (`c.2033dup`: the change is ignored), `n.412`, `12`, `exon 12`, `exons 3-5`. A position the transcript
 does not have is refused with the reason (often a sign it was written against another transcript).
 
+### Variant files (VCF)
+
+Add a VCF like the other files (*Add › Files…*, or dropped on the page): bgzipped with its tabix (`.tbi`) or CSI
+(`.csi`) index, it is read region by region, whatever its size; without an index, a plain `.vcf` up to 200 MB or a
+gzipped one up to 50 MB is read whole. A larger file without its index is not added: the note gives the commands
+(`bgzip`, then `tabix -p vcf` or `bcftools index -t`). Its chip says how it is read, its samples and its annotation.
+
+- **One track per sample** (up to 16 per file; a file without sample columns: one track of its sites), under the
+  transcript, above the alignments, which they do not depend on: a VCF is shown on its own, with or without BAM / CRAM.
+  The tracks can be dragged among the panels, hidden (*hide*, shown again from the ⋯ menu).
+- **Lollipops**: a disc per allele the sample carries, half filled when heterozygous, full when homozygous or
+  hemizygous, dashed when its FILTER is not PASS; its colour is its consequence on the transcript shown (stop / start
+  lost, frameshift, splice, missense, in-frame, synonymous, UTR, intron, other). The *VCF* section of the toolbar
+  filters the consequences (with their counts in view; *protein-changing and splice* in one click).
+- **On the protein** (*VCF › Protein*, or *on the protein* in a track): the alleles of the whole transcript shown are
+  drawn on its protein, at their residue, with its domains (InterPro / Pfam, as in the splicing cartoon) and the
+  changes written; a non-coding allele stands at its exon join, a UTR one at the protein's ends.
+- **Consequences**: from the file's own annotation when it has one for the transcript (VEP `CSQ`, SnpEff `ANN`, their
+  sub-fields read from the header), else computed in the page on MANE Select and every other transcript of the gene:
+  the transcript is built from the reference with the allele and translated (the splicing cartoon's model), HGVS c.
+  and p. written from it (indels where the VCF puts them, not shifted 3′). Splice donor / acceptor: the two intronic
+  bases at each exon end; splice region: exon 1–3, intron 3–8 bp (Ensembl's).
+- **The panel** (a click on a disc), on the right of the window, closed by × or Esc: the call (QUAL, FILTER, GT, DP,
+  GQ, VAF, AD as a bar, PS), the consequence on each transcript (the shown one, MANE Select and those the file
+  annotates first, the others on demand; *VCF* or *calc.* says where each comes from), the scores and frequency the
+  file carries (REVEL, AlphaMissense, CADD, SpliceAI's largest delta and where, PrimateAI, BayesDel, SIFT, PolyPhen,
+  gnomAD AF, ClinVar's significance), every INFO and FORMAT field with the header's description, and links (gnomAD,
+  ClinVar for an rs id).
+- **NMD test** on the transcript chosen (the one shown, or any row clicked): the transcript built with the allele and
+  translated, its premature stop judged by the 50–55-nt rule (in the last exon, within 55 nt of the last junction, or
+  within 150 nt of the start: escapes; else degraded), the protein change and the domains kept, lost or cut. A splice
+  donor or acceptor allele is tested as the skipping of its exon (assumed, and said so: in frame or not, the stop it
+  makes). *Play it in the splicing cartoon* shows it: splicing, the mRNA, translation, the verdict.
+- Checked on BRCA1 (NM_007294.4, minus strand, GRCh38) with the reference from the UCSC API: c.2101A>T p.(Lys701\*) and
+  c.3001del p.(Glu1001Lysfs\*23) degraded by NMD (13 junctions downstream), c.5533del p.(Tyr1845Thrfs\*10) in the last
+  exon escaping it, c.301+1G>T read as the skipping of exon 5 (out of frame, NMD), c.5098_5100del p.(Thr1700del), and
+  a VEP-annotated missense kept as the file writes it.
+
 ## The screen
 
 **App bar**: logo · sample chips · **+ Add** · search box with the *GRCh 38 | 37* build switch · **Save session** /

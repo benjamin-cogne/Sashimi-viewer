@@ -1,0 +1,283 @@
+/**
+ * VCF records as the variant tracks read them (VCF 4.x, hts-specs VCFv4.3/4.4): the header's samples, INFO and FORMAT
+ * definitions and the consequence annotation it declares (VEP's CSQ, SnpEff's ANN: their sub-fields from the header's
+ * Description), each record's alleles, quality, filters, INFO, and each sample's genotype read on demand (a cohort's
+ * columns are not parsed until a sample is drawn). Pure: no file access (vcf.ts reads the files).
+ */
+
+export interface VcfFieldDef { id: string; number: string; type: string; description: string }
+export interface VcfHeader {
+  samples: string[];
+  info: Map<string, VcfFieldDef>;
+  format: Map<string, VcfFieldDef>;
+  /** the INFO key holding per-transcript consequences and its sub-fields, when the file is annotated */
+  csq: { key: string; tool: 'VEP' | 'SnpEff' | 'other'; fields: string[] } | null;
+  /** the sequence names the header declares (##contig) */
+  contigs: string[];
+}
+
+export interface VcfRecord {
+  chrom: string;
+  /** 1-based, as written */
+  pos: number;
+  id: string;
+  ref: string;
+  alts: string[];
+  qual: number | null;
+  filter: string;
+  info: Record<string, string>;
+  /** FORMAT keys, then each sample's raw column (parsed by genotypeOf) */
+  formatKeys: string[];
+  sampleCols: string[];
+}
+
+const unq = (s: string) => s.replace(/^"|"$/g, '');
+function defOf(body: string): VcfFieldDef | null {
+  const id = /(?:^|,)ID=([^,>]+)/.exec(body)?.[1];
+  if (!id) return null;
+  return { id, number: /Number=([^,>]+)/.exec(body)?.[1] ?? '.', type: /Type=([^,>]+)/.exec(body)?.[1] ?? 'String', description: unq(/Description="((?:[^"\\]|\\.)*)"/.exec(body)?.[1] ?? '') };
+}
+
+/** The header lines (## and the #CHROM line). */
+export function parseVcfHeader(lines: string[]): VcfHeader {
+  const info = new Map<string, VcfFieldDef>(), format = new Map<string, VcfFieldDef>(), contigs: string[] = [];
+  let samples: string[] = [];
+  for (const l of lines) {
+    if (l.startsWith('##INFO=<')) { const d = defOf(l.slice(8, -1)); if (d) info.set(d.id, d); }
+    else if (l.startsWith('##FORMAT=<')) { const d = defOf(l.slice(10, -1)); if (d) format.set(d.id, d); }
+    else if (l.startsWith('##contig=<')) { const id = /ID=([^,>]+)/.exec(l)?.[1]; if (id) contigs.push(id); }
+    else if (l.startsWith('#CHROM')) samples = l.split('\t').slice(9).map(s => s.trim()).filter(Boolean);
+  }
+  let csq: VcfHeader['csq'] = null;
+  for (const key of ['CSQ', 'ANN', 'BCSQ', 'vep']) {
+    const d = info.get(key);
+    if (!d) continue;
+    // VEP: "... Format: Allele|Consequence|IMPACT|SYMBOL|..."; SnpEff: "Functional annotations: 'Allele | Annotation | ...'"
+    const m = /Format:\s*([^"]+)$/i.exec(d.description) ?? /annotations:\s*'([^']+)'/i.exec(d.description);
+    if (!m) continue;
+    csq = { key, tool: key === 'ANN' ? 'SnpEff' : key === 'CSQ' || key === 'vep' ? 'VEP' : 'other', fields: m[1].split('|').map(f => f.trim()) };
+    break;
+  }
+  return { samples, info, format, csq, contigs };
+}
+
+/** One data line; null for a malformed one. */
+export function parseVcfRecord(line: string): VcfRecord | null {
+  const c = line.split('\t');
+  if (c.length < 8) return null;
+  const pos = Number(c[1]);
+  if (!Number.isFinite(pos)) return null;
+  const info: Record<string, string> = {};
+  if (c[7] && c[7] !== '.') for (const kv of c[7].split(';')) { const i = kv.indexOf('='); if (i < 0) info[kv] = ''; else info[kv.slice(0, i)] = kv.slice(i + 1); }
+  const q = Number(c[5]);
+  return { chrom: c[0], pos, id: c[2], ref: c[3].toUpperCase(), alts: c[4] === '.' ? [] : c[4].split(',').map(a => a.toUpperCase()), qual: c[5] === '.' || !Number.isFinite(q) ? null : q,
+    filter: c[6] === '.' ? '.' : c[6], info, formatKeys: c[8] ? c[8].split(':') : [], sampleCols: c.slice(9) };
+}
+
+export const filterPassed = (r: VcfRecord) => r.filter === 'PASS' || r.filter === '.';
+
+/** A sample's FORMAT values of a record. */
+export function sampleFields(r: VcfRecord, i: number): Record<string, string> {
+  const col = r.sampleCols[i];
+  if (col == null) return {};
+  const v = col.split(':'), out: Record<string, string> = {};
+  r.formatKeys.forEach((k, j) => { if (v[j] != null) out[k] = v[j]; });
+  return out;
+}
+
+export type Zygosity = 'het' | 'hom' | 'hemi';
+/** Whether sample `i` carries ALT allele `a` (1-based allele index) and how: null when it does not (or no call). */
+export function zygosityOf(r: VcfRecord, i: number, a: number): Zygosity | null {
+  const gt = (r.sampleCols[i] ?? '').split(':')[0];
+  if (!gt || gt === '.') return null;
+  const alleles = gt.split(/[/|]/).map(x => (x === '.' ? -1 : Number(x)));
+  if (!alleles.includes(a)) return null;
+  if (alleles.length === 1) return 'hemi';
+  return alleles.every(x => x === a) ? 'hom' : 'het';
+}
+export const ZYG_TEXT: Record<Zygosity, string> = { het: 'heterozygous', hom: 'homozygous', hemi: 'hemizygous' };
+
+/** An ALT allele trimmed of the bases it shares with REF: where it starts (0-based), what it changes, its kind. */
+export interface Allele {
+  /** 0-based first reference base changed (an insertion: the base after the insertion point) */
+  pos0: number;
+  ref: string;
+  alt: string;
+  kind: 'snv' | 'mnv' | 'del' | 'ins' | 'delins' | 'sv' | 'other';
+  /** the ALT as written (symbolic <DEL>, a breakend, *) */
+  raw: string;
+}
+export function alleleOf(r: VcfRecord, a: number): Allele {
+  const raw = r.alts[a - 1] ?? '';
+  if (/^<|[[\]]|^\*$/.test(raw) || !/^[ACGTN]+$/.test(raw)) {
+    const end = Number(r.info.END);
+    return { pos0: r.pos - 1, ref: r.ref, alt: raw, kind: /^</.test(raw) || Number.isFinite(end) ? 'sv' : 'other', raw };
+  }
+  let ref = r.ref, alt = raw, pos0 = r.pos - 1;
+  // the common suffix, then the common prefix (the VCF anchor base)
+  while (ref.length > 0 && alt.length > 0 && ref[ref.length - 1] === alt[alt.length - 1] && (ref.length > 1 || alt.length > 1)) { ref = ref.slice(0, -1); alt = alt.slice(0, -1); }
+  while (ref.length > 0 && alt.length > 0 && ref[0] === alt[0]) { ref = ref.slice(1); alt = alt.slice(1); pos0++; }
+  const kind = !ref.length && alt.length ? 'ins' : ref.length && !alt.length ? 'del' : ref.length === 1 && alt.length === 1 ? 'snv' : ref.length === alt.length ? 'mnv' : 'delins';
+  return { pos0, ref, alt, kind, raw };
+}
+/** The reference span an allele covers [start, end) (an insertion: the point, start = end). */
+export const alleleSpan = (al: Allele, r: VcfRecord): [number, number] => {
+  if (al.kind === 'sv') { const end = Number(r.info.END); return [r.pos - 1, Number.isFinite(end) ? end : r.pos - 1 + r.ref.length]; }
+  return [al.pos0, al.pos0 + al.ref.length];
+};
+
+// ---- consequences: categories, Sequence Ontology terms and their severity (Ensembl VEP's order) ----
+
+export type ConsCat = 'stop' | 'frameshift' | 'splice' | 'missense' | 'inframe' | 'synonymous' | 'utr' | 'intron' | 'other';
+export const CONS_CATS: { k: ConsCat; label: string; color: string; bg: string; fg: string; hint: string }[] = [
+  { k: 'stop', label: 'stop / start', color: '#9f1239', bg: '#ffe4e6', fg: '#9f1239', hint: 'stop gained, stop lost, start lost' },
+  { k: 'frameshift', label: 'frameshift', color: '#dc2626', bg: '#fee2e2', fg: '#991b1b', hint: 'frameshift' },
+  { k: 'splice', label: 'splice', color: '#7c3aed', bg: '#ede9fe', fg: '#5b21b6', hint: 'splice donor or acceptor (±1–2 bp), splice region (exon 1–3, intron 3–8 bp)' },
+  { k: 'missense', label: 'missense', color: '#2563eb', bg: '#dbeafe', fg: '#1e40af', hint: 'missense, protein-altering' },
+  { k: 'inframe', label: 'in-frame', color: '#d97706', bg: '#fef3c7', fg: '#92400e', hint: 'in-frame insertion or deletion' },
+  { k: 'synonymous', label: 'synonymous', color: '#16a34a', bg: '#dcfce7', fg: '#166534', hint: 'synonymous, stop or start retained' },
+  { k: 'utr', label: 'UTR', color: '#0891b2', bg: '#cffafe', fg: '#155e75', hint: "5′ or 3′ UTR" },
+  { k: 'intron', label: 'intron', color: '#94a3b8', bg: '#f1f5f9', fg: '#334155', hint: 'intron (beyond the splice region)' },
+  { k: 'other', label: 'other', color: '#64748b', bg: '#f1f5f9', fg: '#334155', hint: 'non-coding exon, upstream, downstream, intergenic, structural' },
+];
+export const CONS = Object.fromEntries(CONS_CATS.map(c => [c.k, c])) as Record<ConsCat, (typeof CONS_CATS)[number]>;
+
+const SEVERITY = ['transcript_ablation', 'splice_acceptor_variant', 'splice_donor_variant', 'stop_gained', 'frameshift_variant', 'stop_lost', 'start_lost',
+  'transcript_amplification', 'feature_elongation', 'feature_truncation', 'inframe_insertion', 'inframe_deletion', 'missense_variant', 'protein_altering_variant',
+  'splice_donor_5th_base_variant', 'splice_region_variant', 'splice_donor_region_variant', 'splice_polypyrimidine_tract_variant', 'incomplete_terminal_codon_variant',
+  'start_retained_variant', 'stop_retained_variant', 'synonymous_variant', 'coding_sequence_variant', 'mature_miRNA_variant', '5_prime_UTR_variant',
+  '3_prime_UTR_variant', 'non_coding_transcript_exon_variant', 'intron_variant', 'NMD_transcript_variant', 'non_coding_transcript_variant',
+  'coding_transcript_variant', 'upstream_gene_variant', 'downstream_gene_variant', 'TFBS_ablation', 'TFBS_amplification', 'TF_binding_site_variant',
+  'regulatory_region_ablation', 'regulatory_region_amplification', 'regulatory_region_variant', 'intergenic_variant', 'sequence_variant'];
+const rank = (t: string) => { const i = SEVERITY.indexOf(t); return i < 0 ? SEVERITY.length : i; };
+/** SnpEff writes some terms its own way */
+const ALIAS: Record<string, string> = { '5_prime_UTR_premature_start_codon_gain_variant': '5_prime_UTR_variant', exon_loss_variant: 'transcript_ablation', disruptive_inframe_deletion: 'inframe_deletion',
+  disruptive_inframe_insertion: 'inframe_insertion', conservative_inframe_deletion: 'inframe_deletion', conservative_inframe_insertion: 'inframe_insertion', non_coding_transcript_exon_variant: 'non_coding_transcript_exon_variant',
+  splice_region_variant: 'splice_region_variant', initiator_codon_variant: 'start_lost', start_lost: 'start_lost', stop_lost: 'stop_lost' };
+export const normTerm = (t: string) => ALIAS[t] ?? t;
+/** the most severe term of a list */
+export const worstTerm = (terms: string[]) => terms.map(normTerm).sort((a, b) => rank(a) - rank(b))[0] ?? 'sequence_variant';
+export function catOfTerm(t: string): ConsCat {
+  const n = normTerm(t);
+  if (n === 'stop_gained' || n === 'stop_lost' || n === 'start_lost') return 'stop';
+  if (n === 'frameshift_variant') return 'frameshift';
+  if (/^splice_/.test(n)) return 'splice';
+  if (n === 'missense_variant' || n === 'protein_altering_variant') return 'missense';
+  if (/^inframe_/.test(n)) return 'inframe';
+  if (/synonymous|retained/.test(n)) return 'synonymous';
+  if (/UTR/.test(n)) return 'utr';
+  if (n === 'intron_variant') return 'intron';
+  return 'other';
+}
+export const termText = (t: string) => normTerm(t).replace(/_variant$/, '').replace(/_/g, ' ').replace(/^5 prime/, '5′').replace(/^3 prime/, '3′');
+
+/** One transcript's consequence of one allele, from the file's annotation or computed here. */
+export interface TxConsequence {
+  transcript: string;
+  gene?: string;
+  terms: string[];
+  cat: ConsCat;
+  hgvsc?: string;
+  hgvsp?: string;
+  /** "exon 4/6", "intron 3/5" */
+  where?: string;
+  impact?: string;
+  /** the annotation's other sub-fields (scores, frequencies…) */
+  fields?: Record<string, string>;
+  source: 'file' | 'computed';
+}
+
+const dec = (s: string) => { try { return decodeURIComponent(s); } catch { return s; } };
+/** The file's consequences of ALT allele `a` (VEP CSQ / SnpEff ANN), one per transcript. */
+export function annotatedConsequences(r: VcfRecord, h: VcfHeader, a: number): TxConsequence[] {
+  if (!h.csq) return [];
+  const raw = r.info[h.csq.key];
+  if (!raw) return [];
+  const F = h.csq.fields, at = (names: string[]) => F.findIndex(f => names.includes(f.toLowerCase()));
+  const iAllele = at(['allele']), iCons = at(['consequence', 'annotation']), iImpact = at(['impact', 'annotation_impact']), iGene = at(['symbol', 'gene_name', 'gene']);
+  const iFeat = at(['feature', 'feature_id']), iC = at(['hgvsc', 'hgvs.c']), iP = at(['hgvsp', 'hgvs.p']), iExon = at(['exon', 'rank']), iIntron = at(['intron']), iAlleleNum = at(['allele_num']);
+  const al = alleleOf(r, a), altRaw = r.alts[a - 1] ?? '';
+  // VEP writes the allele trimmed of the anchor base ("-" for a deletion); SnpEff writes it as in ALT
+  const vepAllele = al.kind === 'del' ? '-' : al.alt || '-';
+  const out: TxConsequence[] = [];
+  for (const entry of raw.split(',')) {
+    const v = entry.split('|');
+    if (iAlleleNum >= 0 && v[iAlleleNum]) { if (Number(v[iAlleleNum]) !== a) continue; }
+    else if (iAllele >= 0 && v[iAllele] && v[iAllele] !== altRaw && v[iAllele] !== vepAllele && r.alts.length > 1) continue;
+    const terms = (v[iCons] ?? '').split('&').filter(Boolean);
+    const fields: Record<string, string> = {};
+    F.forEach((f, j) => { if (v[j]) fields[f] = dec(v[j]); });
+    const exon = iExon >= 0 ? v[iExon] : '', intron = iIntron >= 0 ? v[iIntron] : '';
+    out.push({
+      transcript: iFeat >= 0 ? v[iFeat] : '', gene: iGene >= 0 ? v[iGene] : undefined, terms, cat: catOfTerm(worstTerm(terms)),
+      hgvsc: iC >= 0 && v[iC] ? dec(v[iC]) : undefined, hgvsp: iP >= 0 && v[iP] ? dec(v[iP]) : undefined,
+      where: exon ? `exon ${exon}` : intron ? `intron ${intron}` : undefined, impact: iImpact >= 0 ? v[iImpact] : undefined, fields, source: 'file',
+    });
+  }
+  return out;
+}
+/** transcript ids without their version (NM_000059.4 = NM_000059) */
+export const sameTranscript = (a: string, b: string) => !!a && !!b && a.replace(/\.\d+$/, '') === b.replace(/\.\d+$/, '');
+
+// ---- scores and frequencies: from INFO and from the annotation's sub-fields ----
+
+export interface Score { name: string; value: number; text: string; max: number; cut: number | null; higherWorse: boolean; source: string }
+/** known scores: name patterns, scale, and the usual cut-off (REVEL 0.5, AlphaMissense 0.564 likely pathogenic, CADD 20, SpliceAI 0.5) */
+const SCORES: { name: string; re: RegExp; max: number; cut: number | null; higherWorse?: boolean }[] = [
+  { name: 'REVEL', re: /^revel(_score)?$/i, max: 1, cut: 0.5 },
+  { name: 'AlphaMissense', re: /^(alphamissense(_score|_am_pathogenicity)?|am_pathogenicity)$/i, max: 1, cut: 0.564 },
+  { name: 'CADD', re: /^cadd(_phred)?$/i, max: 40, cut: 20 },
+  { name: 'SpliceAI', re: /^spliceai(_pred_ds_max|_max)?$/i, max: 1, cut: 0.5 },
+  { name: 'PrimateAI', re: /^primateai(_score)?$/i, max: 1, cut: 0.8 },
+  { name: 'BayesDel', re: /^bayesdel(_addaf_score|_noaf_score)?$/i, max: 1, cut: 0.13 },
+  { name: 'SIFT', re: /^sift(_score)?$/i, max: 1, cut: 0.05, higherWorse: false },
+  { name: 'PolyPhen', re: /^polyphen(_score|_hvar_score)?$/i, max: 1, cut: 0.909 },
+];
+const FREQS = /^(gnomad(_?[eg])?(_af)?|gnomade_af|gnomadg_af|af_gnomad|max_af|gnomad_af_popmax|af)$/i;
+const num = (s: string | undefined) => { if (s == null || s === '' || s === '.') return NaN; const m = /-?\d+(\.\d+)?(e-?\d+)?/i.exec(s); return m ? Number(m[0]) : NaN; };
+
+/** SpliceAI's INFO (ALLELE|SYMBOL|DS_AG|DS_AL|DS_DG|DS_DL|DP_AG|DP_AL|DP_DG|DP_DL): the largest delta score and where */
+export function spliceAiOf(r: VcfRecord, al: Allele): { max: number; text: string } | null {
+  const raw = r.info.SpliceAI;
+  if (!raw) return null;
+  let best: { max: number; text: string } | null = null;
+  for (const e of raw.split(',')) {
+    const v = e.split('|');
+    if (v.length < 10 || (v[0] !== al.raw && v[0] !== al.alt && r.alts.length > 1)) continue;
+    const ds = [2, 3, 4, 5].map(i => Number(v[i])), names = ['acceptor gain', 'acceptor loss', 'donor gain', 'donor loss'];
+    const k = ds.indexOf(Math.max(...ds));
+    if (!best || ds[k] > best.max) best = { max: ds[k], text: `${names[k]} ${ds[k].toFixed(2)} at ${Number(v[6 + k]) >= 0 ? '+' : ''}${v[6 + k]} bp (${v[1]})` };
+  }
+  return best;
+}
+
+export function scoresOf(r: VcfRecord, al: Allele, c: TxConsequence | null): { scores: Score[]; freq: { name: string; value: number } | null } {
+  const scores: Score[] = [];
+  const seen = new Set<string>();
+  const take = (k: string, v: string, source: string) => {
+    for (const s of SCORES) {
+      if (!s.re.test(k) || seen.has(s.name)) continue;
+      // SIFT / PolyPhen as VEP writes them: "deleterious(0.01)", "probably_damaging(0.998)"
+      const value = num(v);
+      if (!Number.isFinite(value)) continue;
+      seen.add(s.name);
+      scores.push({ name: s.name, value, text: v.length > 24 ? value.toString() : v.replace(/_/g, ' '), max: s.max, cut: s.cut, higherWorse: s.higherWorse !== false, source });
+    }
+  };
+  for (const [k, v] of Object.entries(c?.fields ?? {})) take(k, v, 'annotation');
+  for (const [k, v] of Object.entries(r.info)) take(k, v, 'INFO');
+  const sa = spliceAiOf(r, al);
+  if (sa && !seen.has('SpliceAI')) scores.push({ name: 'SpliceAI', value: sa.max, text: sa.text, max: 1, cut: 0.5, higherWorse: true, source: 'INFO' });
+  let freq: { name: string; value: number } | null = null;
+  for (const [k, v] of [...Object.entries(c?.fields ?? {}), ...Object.entries(r.info)]) {
+    if (!FREQS.test(k) || (k.toUpperCase() === 'AF' && c?.fields?.[k] == null)) continue;
+    const value = num(v);
+    if (Number.isFinite(value) && (!freq || /gnomad/i.test(k))) { freq = { name: k, value }; if (/gnomad/i.test(k)) break; }
+  }
+  return { scores, freq };
+}
+/** ClinVar's significance when the file carries it (ClinVar's own VCF CLNSIG, VEP's CLIN_SIG / ClinVar_CLNSIG) */
+export function clinvarOf(r: VcfRecord, c: TxConsequence | null): string | null {
+  const v = r.info.CLNSIG ?? c?.fields?.CLIN_SIG ?? c?.fields?.ClinVar_CLNSIG ?? r.info.ClinVar_CLNSIG;
+  return v ? dec(v).replace(/_/g, ' ').replace(/&/g, ', ') : null;
+}

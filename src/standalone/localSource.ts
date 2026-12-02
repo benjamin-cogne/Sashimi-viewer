@@ -25,6 +25,7 @@ import type { GenomeBuild, Assembly } from './ensembl';
 import { humanBuild } from './ensembl';
 import type { Annotation, TrackData } from './annotation';
 import { canonicalContig, resolveContig } from '../components/sashimi/geometry';
+import type { VcfFile } from './vcf';
 import { assemblyOfHeader, chromLength, type AssemblyCall } from './assembly';
 import { getAllTranscripts, getProteinDomains, getReference, getRegionGenes, getTranscript, getRegionTranscripts, getDosageScores, getCytobands, getDgvGold, getClinvar, getDifficultRegions } from './ucsc';
 import { parseDgvItem, type PopulationSv } from '../components/sashimi/svPopulation';
@@ -432,6 +433,16 @@ export class LocalDataSource implements SashimiDataSource {
     this.annotation.setReferenceNames(human ? null : this.contigNames(), human ? (c => (/^(chr)?([1-9]|1\d|2[0-2]|X|Y|M|MT)$/i.test(c) && !/^chr/i.test(c) ? `chr${c}` : c)) : undefined);
   }
   annotationTrackFiles(): string[] { return this.annotation?.trackFiles ?? []; }
+  /** the VCF files of the page (vcf.ts), in the order added */
+  private vcfs: VcfFile[] = [];
+  setVcfFiles(files: VcfFile[]) { this.vcfs = files; }
+  vcfTrackFiles() { return this.vcfs.map(v => ({ file: v.info.name, samples: v.info.samples, annotation: v.info.annotation })); }
+  async getVcfRecords(file: string, chrom: string, start: number, end: number) {
+    const v = this.vcfs.find(x => x.info.name === file);
+    if (!v) throw new Error(`${file}: not loaded`);
+    const { records, capped } = await v.records(chrom, start, end);
+    return { header: v.header, records, capped };
+  }
   async getAnnotationTracks(chrom: string, start: number, end: number): Promise<TrackData[]> { return this.annotation ? this.annotation.trackItems(chrom, start, end) : []; }
   /** gene names of the annotation files matching a typed prefix */
   suggestGenes(prefix: string, n?: number): string[] { return this.annotation?.suggest(prefix, n) ?? []; }

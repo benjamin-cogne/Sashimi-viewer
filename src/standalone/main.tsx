@@ -16,6 +16,7 @@ import { buildSession, defaultSessionName, matchSession, parseSession, viewerSet
 import { FOLDER_MAX_FILES, fileInFolder, filesFromDrop, filesFromFolderInput, filesInFolder, hasFileSystemAccess, permitted, pickFiles, pickFolder, recallFile, recallFolder, rememberFiles, rememberFolder, type FSDirHandle, type FSHandle, type PathedFile } from './handles';
 import { LocalDataSource, METHYL_MAX_BP, type LocalSample } from './localSource';
 import { DepthScanButton, type CnvScan } from './DepthScan';
+import { VcfFile, pairVcfFiles, type VcfFileInfo } from './vcf';
 import { CnvScanPanel } from './CnvScanPanel';
 import { READS_PHASE_CAP } from './readsWindow';
 import { exportedCall, thresholdAt, type MethylWindow } from './methylation';
@@ -247,6 +248,10 @@ function App() {
   const annotationsRef = useRef(annotations);
   const [annotInfo, setAnnotInfo] = useState<AnnotationFileInfo[]>([]);
   const [annotLoading, setAnnotLoading] = useState(false);
+  /** the VCF files added (vcf.ts): one variant track per sample under the transcript */
+  const [vcfInfo, setVcfInfo] = useState<VcfFileInfo[]>([]);
+  const vcfRef = useRef<VcfFile[]>([]);
+  const [vcfLoading, setVcfLoading] = useState(false);
   /** the "From URL…" form of the Add menu is open, and what is typed in it */
   const [urlForm, setUrlForm] = useState(false);
   const [urlText, setUrlText] = useState('');
@@ -299,6 +304,25 @@ function App() {
     attachVariantWorker(dsRef.current);
   }
   const ds = dsRef.current;
+  /** VCF files (and their indexes) opened and added; one of the same name replaces the one there */
+  const addVcfs = useCallback(async (pairs: { vcf: File; index?: File }[]) => {
+    if (!pairs.length) return;
+    setVcfLoading(true);
+    const msgs: string[] = [];
+    const opened = await Promise.all(pairs.map(async p => {
+      try { return await new VcfFile(p.vcf, p.index).open(); } catch (e: any) { msgs.push(`VCF not added: ${e?.message || e}`); return null; }
+    }));
+    const ok = opened.filter((v): v is VcfFile => !!v);
+    for (const v of ok) msgs.push(`Variants: ${v.info.name} (${v.info.mode === 'whole' ? `read whole, ${(v.info.records ?? 0).toLocaleString('en-US')} records` : `bgzipped, read by region through its ${v.info.mode === 'csi' ? '.csi' : '.tbi'} index`}; ${v.info.samples.length ? `${v.info.samples.length} sample${v.info.samples.length === 1 ? '' : 's'}: ${v.info.samples.slice(0, 6).join(', ')}${v.info.samples.length > 6 ? '…' : ''}` : 'no sample columns: one track of its sites'}; consequences ${v.info.annotation ? `from its ${v.info.annotation} annotation` : 'computed on the transcripts'})`);
+    const next = [...vcfRef.current.filter(v => !ok.some(o => o.info.name === v.info.name)), ...ok];
+    vcfRef.current = next; ds.setVcfFiles(next); setVcfInfo(next.map(v => v.info));
+    setVcfLoading(false);
+    if (msgs.length) setNotes(n => [...n, ...msgs]);
+  }, [ds]);
+  const removeVcf = useCallback((name: string) => {
+    const next = vcfRef.current.filter(v => v.info.name !== name);
+    vcfRef.current = next; ds.setVcfFiles(next); setVcfInfo(next.map(v => v.info));
+  }, [ds]);
   /** the screen recorder (Export menu) */
   const recorder = useRef<RecorderHandle>(null);
   const [recording, setRecording] = useState(false);
@@ -444,11 +468,13 @@ function App() {
       void applyAnnotations([...now, ...newAnnots]);
     }
     admit(paired);
+    // VCF files (variants): with their .tbi / .csi when given, else read whole when small
+    void addVcfs(pairVcfFiles(files.map(x => (x instanceof File ? { file: x } : x))));
     if (unmatched.length) msgs.push(`No index found for ${unmatched.join(', ')} (add the .bai / .crai file together with it)`);
     if (fa) { setFasta(fa); ds.setReference({ build, fasta: fa }); msgs.push(`Reference FASTA: ${fa.fa.name}`); }
     if (fastaMissing) msgs.push(`${fastaMissing} needs its .fai index${fastaMissing.toLowerCase().endsWith('.gz') ? ' and .gzi' : ''}`);
     setNotes(msgs);
-  }, [ds, build, admit, applyAnnotations]);
+  }, [ds, build, admit, applyAnnotations, addVcfs]);
 
   /**
    * Alignment files at URLs (remote.ts), each with its index URL and sample name when given; without an index URL the
@@ -834,7 +860,7 @@ function App() {
   // viewer being remounted (a sample added, the build changed)
   const viewerInit: Partial<ViewerSettings> | undefined = pendingSettingsRef.current ?? (viewerStateRef.current ? { ...viewerStateRef.current } : undefined);
   // order-independent: promoting another sample to primary keeps the viewer (and its view) mounted
-  const viewerKey = useMemo(() => `${activeId}|${opened?.geneName}|${opened?.view ? `${opened.view.start}-${opened.view.end}` : ''}|${opened?.mark ? `${opened.mark.start}-${opened.mark.end}` : ''}|${[...samples.map(s => s.id)].sort((a, b) => a - b).join(',')}|${build}|${fasta?.fa.name || ''}|${annotInfo.map(i => i.file).join(',')}|${sessionSeq}`, [activeId, opened, samples, build, fasta, annotInfo, sessionSeq]);
+  const viewerKey = useMemo(() => `${activeId}|${opened?.geneName}|${opened?.view ? `${opened.view.start}-${opened.view.end}` : ''}|${opened?.mark ? `${opened.mark.start}-${opened.mark.end}` : ''}|${[...samples.map(s => s.id)].sort((a, b) => a - b).join(',')}|${build}|${fasta?.fa.name || ''}|${annotInfo.map(i => i.file).join(',')}|${vcfInfo.map(v => v.name).join(',')}|${sessionSeq}`, [activeId, opened, samples, build, fasta, annotInfo, vcfInfo, sessionSeq]);
   /**
    * Where the viewer starts when it is mounted. A tab opened or reopened (or a loaded session) starts at its region. The
    * same tab's viewer remounted (a sample added or removed, the build or the FASTA changed) starts where it was: its gene,
@@ -1383,6 +1409,14 @@ function App() {
                 );
               })}
               {annotLoading && <span className="inline-flex items-center h-7 px-2.5 rounded-full text-[12px] border border-sky-200 bg-sky-50 text-sky-800 animate-pulse whitespace-nowrap">reading gene models…</span>}
+              {vcfInfo.map(v => (
+                <span key={v.name} data-vcf-chip className="group inline-flex items-center gap-1 h-7 pl-2.5 pr-1.5 rounded-full text-[12px] border whitespace-nowrap bg-violet-50 border-violet-200 text-violet-900"
+                  title={`Variants from ${v.name} (${v.mode === 'whole' ? 'read whole' : `bgzipped, read by region through its ${v.mode === 'csi' ? 'CSI' : 'tabix'} index`}): ${v.samples.length ? `${v.samples.length} sample${v.samples.length === 1 ? '' : 's'} (${v.samples.slice(0, 8).join(', ')}${v.samples.length > 8 ? '…' : ''}), a track each under the transcript` : 'no sample column: one track of its sites'}; consequences ${v.annotation ? `from its ${v.annotation} annotation` : 'computed on MANE Select and the other transcripts'}.`}>
+                  variants · {v.name} · {v.samples.length || 'sites'}{v.samples.length ? ` sample${v.samples.length === 1 ? '' : 's'}` : ''}{v.mode !== 'whole' ? ' · indexed' : ''}
+                  <button onClick={() => removeVcf(v.name)} className="text-slate-400 hover:text-red-500" title="Remove these variants" aria-label="Remove"><Icon name="x" size={13} /></button>
+                </span>
+              ))}
+              {vcfLoading && <span className="inline-flex items-center h-7 px-2.5 rounded-full text-[12px] border border-violet-200 bg-violet-50 text-violet-900 animate-pulse whitespace-nowrap">reading variants…</span>}
               <Popover width={300} title="Add alignment files, a run folder or a reference FASTA (or drop them anywhere on the page)"
                 buttonClass="inline-flex items-center gap-1 h-7 px-2.5 rounded-full text-[12.5px] border border-dashed border-bar-line text-bar-muted hover:text-bar-text hover:border-accent-300 whitespace-nowrap"
                 button={<><Icon name="plus" size={13} />{samples.length ? 'Add' : 'Add files'}</>}>
@@ -1391,7 +1425,7 @@ function App() {
                     <MenuItem icon="folder" label={runFolder ? `Run folder · ${runFolder.name}` : 'Run folder…'} onClick={() => { close(); void chooseFolder(); }}
                       hint="Every BAM/CRAM (with its index) and FASTA inside it is listed; sessions record the files by their path in it"
                       title="Choose the run folder: every BAM/CRAM (with its index) and FASTA inside it is listed, without being read, and sessions record the files by their path inside this folder. Chrome and Edge remember the folder so a session reopens it after one click. Nothing is uploaded: if the browser's dialog says so, that is its own wording for letting this page read the files." />
-                    <MenuItem icon="file" label="Files…" hint="BAM/CRAM with their .bai/.crai, a FASTA with its .fai (and .gzi), gene models (GFF3, GTF, BED; a large one bgzipped with its .tbi)" onClick={() => { close(); void chooseFiles(); }}
+                    <MenuItem icon="file" label="Files…" hint="BAM/CRAM with their .bai/.crai, a FASTA with its .fai (and .gzi), gene models (GFF3, GTF, BED; a large one bgzipped with its .tbi), variants (VCF; a large one bgzipped with its .tbi / .csi)" onClick={() => { close(); void chooseFiles(); }}
                       title="Add individual files: BAM/CRAM with their .bai/.crai, a FASTA with its .fai (and .gzi)" />
                     {!urlForm ? (
                       <MenuItem icon="globe" label="From URL…" hint="BAM/CRAM on a web server, read in parts: nothing is downloaded whole" onClick={() => setUrlForm(true)}
@@ -1484,7 +1518,7 @@ function App() {
           </div>
         </div>
         <input ref={folderInputRef} type="file" className="hidden" {...({ webkitdirectory: '', directory: '' } as any)} onChange={e => { if (e.target.files) onFolderInput(e.target.files); e.target.value = ''; }} />
-        <input ref={fileInputRef} type="file" multiple className="hidden" accept={['.bam', '.bai', '.cram', '.crai', ...kindExtensions(), '.fa', '.fasta', '.fna', '.gz', '.fai', '.gzi', '.gff', '.gff3', '.gtf', '.bed', '.tbi', '.csi'].join(',')} onChange={e => { if (e.target.files) addFiles(e.target.files); e.target.value = ''; }} />
+        <input ref={fileInputRef} type="file" multiple className="hidden" accept={['.bam', '.bai', '.cram', '.crai', ...kindExtensions(), '.fa', '.fasta', '.fna', '.gz', '.fai', '.gzi', '.gff', '.gff3', '.gtf', '.bed', '.vcf', '.bgz', '.tbi', '.csi'].join(',')} onChange={e => { if (e.target.files) addFiles(e.target.files); e.target.value = ''; }} />
         {!panelHidden && (
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-5 pb-2.5">
             {(views.length > 1 || !!cnvTab) && (

@@ -1,0 +1,264 @@
+/**
+ * The panel of a VCF variant clicked in a variant track, docked on the right of the window: the call (alleles, quality,
+ * filter, the sample's genotype and FORMAT values), its consequence on every transcript of the gene (from the file's VEP
+ * / SnpEff annotation when it has one for that transcript, else computed: vcfConsequence.ts), the scores and frequencies
+ * the file carries, and the NMD test on the transcript chosen, which the splicing cartoon can play.
+ */
+import { useEffect, useMemo, useRef, useState } from 'react';
+import type { SashimiDataSource } from './datasource';
+import type { TranscriptModel } from './types';
+import type { TxModel } from './geometry';
+import type { SpliceStory } from './spliceModel';
+import {
+  CONS, ZYG_TEXT, alleleOf, alleleSpan, annotatedConsequences, clinvarOf, filterPassed, sameTranscript, sampleFields, scoresOf, termText, zygosityOf,
+  type TxConsequence, type VcfHeader, type VcfRecord,
+} from './vcfModel';
+import { computeConsequence, nmdTest, txSequence, txWindows, type NmdTest, type TxSeq } from './vcfConsequence';
+
+export interface VcfSelection { file: string; header: VcfHeader; rec: VcfRecord; a: number; sampleIdx: number | null }
+
+/** a gene's transcript as the viewer models it (0-based half-open, exon ranks in transcription order) */
+export function txModelOf(t: TranscriptModel, chrom: string, geneName: string): TxModel {
+  const sorted = [...t.exons].map(e => ({ start: e.start - 1, end: e.end })).sort((a, b) => a.start - b.start);
+  const coding = t.cds_start != null && t.cds_end != null;
+  return {
+    geneName, transcriptId: t.id, isMane: t.is_mane, modelKind: t.is_mane ? 'mane' : 'chosen', biotype: t.biotype, chrom, strand: t.strand > 0 ? 1 : -1,
+    start: t.start - 1, end: t.end, exons: sorted.map((e, i) => ({ ...e, rank: t.strand > 0 ? i + 1 : sorted.length - i })),
+    cdsStart: coding ? t.cds_start! - 1 : null, cdsEnd: coding ? t.cds_end! : null,
+  };
+}
+
+const Disc = ({ color, z, size = 14, dashed = false }: { color: string; z: 'het' | 'hom' | 'hemi' | null; size?: number; dashed?: boolean }) => (
+  <span aria-hidden="true" className="inline-block shrink-0 rounded-full box-border" style={{ width: size, height: size, border: `2px ${dashed ? 'dashed' : 'solid'} ${color}`,
+    background: dashed ? '#fff' : z === 'het' ? `linear-gradient(90deg, ${color} 50%, #fff 50%)` : color }} />
+);
+/** HGVS without the transcript the annotation prefixes it with (NM_007294.4:p.(…) → p.(…)) */
+export const shortHgvs = (h: string | undefined) => (h ? h.replace(/^[^:]*:/, '') : undefined);
+const H = ({ children }: { children: React.ReactNode }) => <div className="text-[10.5px] font-bold tracking-[.08em] uppercase text-slate-500 mb-1.5">{children}</div>;
+
+export default function VcfVariantPanel({ sel, ds, tx, ts, chrom, build, onClose, onCartoon, onGo }: {
+  sel: VcfSelection; ds: SashimiDataSource; tx: TxModel | null; ts: TxSeq | null; chrom: string; build: string;
+  onClose: () => void;
+  /** play an NMD test in the splicing cartoon */
+  onCartoon: (story: SpliceStory, tx: TxModel, label: string) => void;
+  onGo: (locus: { chrom: string; start: number; end: number }) => void;
+}) {
+  const { rec, header, a, sampleIdx } = sel;
+  const al = useMemo(() => alleleOf(rec, a), [rec, a]);
+  const span = useMemo(() => alleleSpan(al, rec), [al, rec]);
+  const annotated = useMemo(() => annotatedConsequences(rec, header, a), [rec, header, a]);
+  // the gene's transcripts and their sequences (each fetched once), for the consequences the file does not give
+  const [models, setModels] = useState<TxModel[] | null>(null);
+  const seqs = useRef(new Map<string, Promise<TxSeq | null>>());
+  const [seqOf, setSeqOf] = useState<Record<string, TxSeq | null>>({});
+  useEffect(() => {
+    if (!tx) { setModels([]); return; }
+    let off = false;
+    ds.getAllTranscripts(tx.geneName).then(d => {
+      if (off) return;
+      const ms = d.transcripts.map(t => txModelOf(t, chrom, tx.geneName)).filter(m => span[0] < m.end + 5000 && span[1] > m.start - 5000);
+      // the transcript shown first, MANE Select next
+      ms.sort((x, y) => Number(sameTranscript(y.transcriptId, tx.transcriptId)) - Number(sameTranscript(x.transcriptId, tx.transcriptId)) || Number(y.isMane) - Number(x.isMane));
+      setModels(ms.length ? ms : [tx]);
+    }).catch(() => { if (!off) setModels([tx]); });
+    return () => { off = true; };
+  }, [ds, tx, chrom, span]);
+  // one row per transcript: the file's consequence when it lists it, else the one computed here; then the file's other transcripts
+  const rows = useMemo(() => {
+    const out: { model: TxModel | null; c: TxConsequence; shown: boolean; mane: boolean }[] = [];
+    for (const m of models ?? []) {
+      const f = annotated.find(x => sameTranscript(x.transcript, m.transcriptId));
+      const c = f ?? computeConsequence(al, span, m, seqOf[m.transcriptId] ?? null);
+      out.push({ model: m, c, shown: !!tx && sameTranscript(m.transcriptId, tx.transcriptId), mane: m.isMane });
+    }
+    for (const f of annotated) if (!out.some(r => sameTranscript(r.c.transcript, f.transcript))) out.push({ model: null, c: f, shown: false, mane: /MANE/i.test(f.fields?.MANE_SELECT ?? f.fields?.MANE ?? '') });
+    return out;
+  }, [models, annotated, al, span, seqOf, tx]);
+  const main = rows.find(r => r.shown) ?? rows[0];
+  /** the transcript shown, MANE Select, those the file annotates first; the others on demand */
+  const [allRows, setAllRows] = useState(false);
+  const ROWS_SHOWN = 5;
+  const ordered = useMemo(() => [...rows].sort((x, y) => Number(y.shown) - Number(x.shown) || Number(y.mane) - Number(x.mane) || Number(y.c.source === 'file') - Number(x.c.source === 'file')), [rows]);
+  const listed = allRows ? ordered : ordered.slice(0, ROWS_SHOWN);
+  useEffect(() => {
+    // the sequences of the transcripts listed only (a gene may have hundreds: BRCA1 368 in RefSeq)
+    for (const m of listed.map(r => r.model).filter((x): x is TxModel => !!x)) {
+      if (m.cdsStart == null || seqs.current.has(m.transcriptId)) continue;
+      if (ts && tx && sameTranscript(m.transcriptId, tx.transcriptId)) { seqs.current.set(m.transcriptId, Promise.resolve(ts)); setSeqOf(p => ({ ...p, [m.transcriptId]: ts })); continue; }
+      const p = (async () => {
+        const ws = txWindows(m), got = await Promise.all(ws.map(([x, y]) => ds.getReference(chrom, x, y)));
+        if (got.some(g => g == null)) return null;
+        return txSequence(m, (x, y) => { for (let i = 0; i < ws.length; i++) if (x >= ws[i][0] && y <= ws[i][1]) return got[i]!.slice(x - ws[i][0], y - ws[i][0]); return 'N'.repeat(y - x); });
+      })().catch(() => null);
+      seqs.current.set(m.transcriptId, p);
+      void p.then(v => setSeqOf(prev => ({ ...prev, [m.transcriptId]: v })));
+    }
+  }, [listed, ds, chrom, ts, tx]);
+  const cat = main ? CONS[main.c.cat] : CONS.other;
+  const z = sampleIdx != null ? zygosityOf(rec, sampleIdx, a) : null;
+  const fmt = sampleIdx != null ? sampleFields(rec, sampleIdx) : {};
+  const ad = (fmt.AD ?? '').split(',').map(Number);
+  const refN = ad[0], altN = ad[a];
+  const vaf = Number.isFinite(refN) && Number.isFinite(altN) && refN + altN > 0 ? altN / (refN + altN) : null;
+  const { scores, freq } = useMemo(() => scoresOf(rec, al, main?.c.source === 'file' ? main.c : annotated[0] ?? null), [rec, al, main, annotated]);
+  const clin = clinvarOf(rec, annotated[0] ?? null);
+  // the NMD test: on the transcript chosen (the one shown by default)
+  const [nmdTx, setNmdTx] = useState<string | null>(null);
+  const [nmd, setNmd] = useState<{ tx: TxModel; test: NmdTest } | { error: string } | null>(null);
+  const [nmdBusy, setNmdBusy] = useState(false);
+  const nmdModel = (models ?? []).find(m => m.transcriptId === (nmdTx ?? main?.model?.transcriptId)) ?? main?.model ?? null;
+  const runNmd = async () => {
+    if (!nmdModel) return;
+    setNmdBusy(true); setNmd(null);
+    try {
+      if (nmdModel.cdsStart == null || nmdModel.cdsEnd == null) throw new Error(`${nmdModel.transcriptId} is not coding: no NMD test`);
+      const seq = await (seqs.current.get(nmdModel.transcriptId) ?? Promise.resolve(seqOf[nmdModel.transcriptId] ?? null));
+      if (!seq) throw new Error('no reference sequence for this transcript (add a FASTA, or allow the UCSC / Ensembl APIs)');
+      const features = await ds.getProteinDomains({ transcriptId: nmdModel.transcriptId, translationId: nmdModel.translationId, chrom, strand: nmdModel.strand, exons: nmdModel.exons, cdsStart: nmdModel.cdsStart, cdsEnd: nmdModel.cdsEnd }).catch(() => []);
+      // computed on this transcript, whatever the file says: the test reads the same transcript it builds
+      const c = computeConsequence(al, span, nmdModel, seq);
+      setNmd({ tx: nmdModel, test: nmdTest(al, span, nmdModel, seq, c, features) });
+    } catch (e) { setNmd({ error: (e as Error).message }); }
+    setNmdBusy(false);
+  };
+  useEffect(() => { setNmd(null); setNmdTx(null); }, [rec, a]);
+
+  const pass = filterPassed(rec);
+  const gnomadId = `${chrom.replace(/^chr/i, '')}-${rec.pos}-${rec.ref}-${rec.alts[a - 1]}`;
+  const dataset = build === 'GRCh37' ? 'gnomad_r2_1' : 'gnomad_r4';
+  const fieldDesc = (k: string, m: Map<string, { description: string }>) => m.get(k)?.description ?? '';
+  return (
+    <aside className="fixed right-3 top-3 bottom-3 z-50 w-[440px] max-w-[96vw] flex flex-col rounded-xl border border-slate-200 bg-white shadow-2xl text-[12px] text-slate-800" data-vcf-panel aria-label="Variant details">
+      <div className="flex items-start gap-2 px-4 pt-3 pb-2 border-b border-slate-100">
+        <Disc color={cat.color} z={z} size={18} dashed={!pass} />
+        <div className="min-w-0 flex-1">
+          <div className="font-mono text-[15px] font-semibold text-slate-900 truncate" title={main?.c.hgvsp ?? main?.c.hgvsc}>{shortHgvs(main?.c.hgvsp) ?? shortHgvs(main?.c.hgvsc) ?? `${chrom}:${rec.pos}`}</div>
+          <div className="font-mono text-[11px] text-slate-500 truncate">{chrom}:{rec.pos.toLocaleString('en-US')} {rec.ref}&gt;{rec.alts[a - 1]}{rec.id && rec.id !== '.' ? ` · ${rec.id}` : ''}{main?.c.hgvsc ? ` · ${main.c.hgvsc}` : ''}</div>
+          <div className="flex flex-wrap gap-1.5 mt-1.5">
+            <span className="px-1.5 py-0.5 rounded font-semibold text-[11px]" style={{ background: cat.bg, color: cat.fg }}>{main ? termText(main.c.terms[0] ?? '') : 'consequence…'}</span>
+            {main?.c.where && <span className="px-1.5 py-0.5 rounded bg-slate-100 text-[11px]">{main.c.where}</span>}
+            {sampleIdx != null && <span className="px-1.5 py-0.5 rounded bg-slate-100 text-[11px]">{z ? ZYG_TEXT[z] : 'not carried'} · {header.samples[sampleIdx]}</span>}
+            {clin && <span className={`px-1.5 py-0.5 rounded text-[11px] font-semibold ${/pathogenic/i.test(clin) && !/benign/i.test(clin) ? 'bg-red-50 text-red-800' : /benign/i.test(clin) ? 'bg-blue-50 text-blue-800' : 'bg-amber-50 text-amber-800'}`}>ClinVar: {clin}</span>}
+          </div>
+        </div>
+        <button type="button" onClick={onClose} className="w-7 h-7 grid place-items-center rounded-md text-slate-400 hover:text-slate-700 hover:bg-slate-100 text-lg leading-none" title="Close the panel (Esc)" aria-label="Close the variant panel">×</button>
+      </div>
+      <div className="flex-1 overflow-y-auto px-4 py-3 space-y-4">
+        <section>
+          <H>Call · {sel.file}</H>
+          <div className="grid grid-cols-4 gap-1.5">
+            {[['QUAL', rec.qual != null ? String(rec.qual) : '.'], ['FILTER', rec.filter], ['GT', fmt.GT ?? '·'], ['DP', fmt.DP ?? rec.info.DP ?? '·'], ['GQ', fmt.GQ ?? '·'], ['VAF', vaf != null ? `${Math.round(vaf * 100)} %` : fmt.VAF ?? fmt.AF ?? '·'], ['AD', fmt.AD ?? '·'], ['PS', fmt.PS ?? '·']].map(([k, v]) => (
+              <div key={k} className="rounded-md bg-slate-50 px-2 py-1" title={fieldDesc(k, header.format) || fieldDesc(k, header.info)}>
+                <div className="text-[10px] text-slate-500">{k}</div>
+                <div className={`font-semibold font-mono text-[12px] truncate ${k === 'FILTER' && !pass ? 'text-amber-700' : ''}`}>{v}</div>
+              </div>
+            ))}
+          </div>
+          {vaf != null && (
+            <div className="flex items-center gap-2 mt-2">
+              <span className="text-[11px] text-slate-500 w-14">ref / alt</span>
+              <div className="flex-1 flex h-2 rounded overflow-hidden bg-slate-200"><div style={{ width: `${(1 - vaf) * 100}%`, background: '#cbd5e1' }} /><div style={{ width: `${vaf * 100}%`, background: cat.color }} /></div>
+              <span className="font-mono text-[11px] w-16 text-right">{refN}/{altN}</span>
+            </div>
+          )}
+          {rec.alts.length > 1 && <div className="mt-1 text-[11px] text-slate-500">multi-allelic: ALT {a} of {rec.alts.length} ({rec.alts.join(', ')})</div>}
+        </section>
+
+        <section>
+          <H>Consequence per transcript{rows.length > ROWS_SHOWN ? ` · ${listed.length} of ${rows.length}` : ''}</H>
+          {!models && <div className="text-slate-500">reading the gene's transcripts…</div>}
+          <div className="space-y-1">
+            {listed.map(r => {
+              const c = CONS[r.c.cat], picked = (nmdModel && r.model && r.model.transcriptId === nmdModel.transcriptId);
+              return (
+                <button type="button" key={`${r.c.transcript}-${r.c.source}`} onClick={() => r.model && setNmdTx(r.model.transcriptId)} disabled={!r.model}
+                  className={`w-full grid grid-cols-[118px_110px_minmax(0,1fr)] gap-2 items-center text-left px-2 py-1 rounded-md border ${picked ? 'border-violet-300 bg-violet-50' : 'border-transparent hover:bg-slate-50'}`}
+                  title={`${r.c.transcript}${r.mane ? ' · MANE Select' : ''}${r.shown ? ' · the transcript shown' : ''}\n${r.c.terms.map(termText).join(', ')}${r.c.hgvsc ? `\n${r.c.hgvsc}` : ''}${r.c.hgvsp ? ` ${r.c.hgvsp}` : ''}\n${r.c.source === 'file' ? `from the file's ${header.csq?.key} annotation` : 'computed in the page'}${r.model ? '\nclick: the transcript of the NMD test' : ''}`}>
+                  <span className="font-mono text-[10.5px] truncate">{r.c.transcript}{r.mane ? ' ★' : ''}{r.shown ? ' ◂' : ''}</span>
+                  <span className="flex items-center gap-1.5 min-w-0"><span className="w-2 h-2 rounded-full shrink-0" style={{ background: c.color }} /><span className="truncate">{termText(r.c.terms[0] ?? '')}</span></span>
+                  <span className="font-mono text-[10.5px] text-slate-600 truncate">{shortHgvs(r.c.hgvsp) ?? shortHgvs(r.c.hgvsc) ?? r.c.where ?? ''}<span className="ml-1 text-[9.5px] text-slate-400">{r.c.source === 'file' ? 'VCF' : 'calc.'}</span></span>
+                </button>
+              );
+            })}
+          </div>
+          {rows.length > ROWS_SHOWN && <button type="button" className="mt-1 text-[11.5px] underline text-accent-700" onClick={() => setAllRows(v => !v)}>{allRows ? 'the first ones only' : `show all ${rows.length} transcripts`}</button>}
+          <div className="text-[10.5px] text-slate-500 mt-1">★ MANE Select · ◂ the transcript shown · VCF: the file's {header.csq ? `${header.csq.key} (${header.csq.tool})` : ''} annotation · calc.: computed from the reference and the transcript model{header.csq ? ' where the file gives none' : ''}</div>
+        </section>
+
+        <section data-vcf-nmd>
+          <H>NMD test</H>
+          <div className="flex items-center gap-2 flex-wrap">
+            <span className="text-slate-600">on <b className="font-mono text-[11px]">{nmdModel?.transcriptId ?? '…'}</b></span>
+            <button type="button" onClick={() => void runNmd()} disabled={!nmdModel || nmdBusy} data-vcf-nmd-run
+              className="ml-auto h-7 px-3 rounded-md text-[12px] font-semibold bg-violet-700 text-white hover:bg-violet-800 disabled:opacity-40">{nmdBusy ? 'testing…' : 'Test NMD'}</button>
+          </div>
+          {nmd && 'error' in nmd && <div className="mt-2 text-red-600">{nmd.error}</div>}
+          {nmd && 'test' in nmd && (() => {
+            const { story, note, assumed } = nmd.test, v = story.verdict;
+            const tone = v.degraded ? 'border-red-200 bg-red-50 text-red-900' : v.verdict === 'no_ptc' ? 'border-emerald-200 bg-emerald-50 text-emerald-900' : 'border-amber-200 bg-amber-50 text-amber-900';
+            return (
+              <div className="mt-2 space-y-2" data-vcf-nmd-result>
+                <div className={`rounded-lg border px-3 py-2 ${tone}`}>
+                  <div className="font-semibold">{v.headline}{assumed ? ' (assumed)' : ''}</div>
+                  <div className="text-[11.5px] mt-0.5 leading-snug">{v.text}</div>
+                </div>
+                <div className="text-[11.5px] text-slate-700"><b>Protein:</b> {story.diff.text}</div>
+                {note && <div className="text-[11px] text-slate-500">{note}</div>}
+                {story.domains.length > 0 && (
+                  <div className="text-[11.5px]">
+                    <b>Domains:</b> {story.domains.map(d => `${d.domain.description || d.domain.id} ${d.state === 'intact' ? 'kept' : d.state}`).join(' · ')}
+                  </div>
+                )}
+                <button type="button" onClick={() => onCartoon(story, nmd.tx, `${sel.file} · ${shortHgvs(main?.c.hgvsc) ?? ''}`)} className="h-7 px-3 rounded-md text-[12px] font-medium border border-violet-300 text-violet-800 bg-white hover:bg-violet-50">Play it in the splicing cartoon</button>
+              </div>
+            );
+          })()}
+          {!nmd && <div className="mt-1 text-[11px] text-slate-500">The transcript is built from the reference with this allele and translated: a premature stop is judged by the 50–55-nt rule (last exon, last junction, start-proximal); a canonical splice-site allele is tested as the skipping of its exon. Click a transcript above to test another.</div>}
+        </section>
+
+        {(scores.length > 0 || freq) && (
+          <section>
+            <H>Predictions and frequency</H>
+            <div className="space-y-1.5">
+              {scores.map(s => {
+                const bad = s.cut == null ? false : s.higherWorse ? s.value >= s.cut : s.value <= s.cut;
+                return (
+                  <div key={s.name} className="grid grid-cols-[100px_minmax(0,1fr)_64px] gap-2 items-center" title={`${s.name}: ${s.text} (${s.source})${s.cut != null ? `; usual cut-off ${s.cut}` : ''}`}>
+                    <span>{s.name}</span>
+                    <div className="relative h-2 rounded bg-slate-200">
+                      <div className="h-2 rounded" style={{ width: `${Math.min(100, (s.value / s.max) * 100)}%`, background: bad ? (s.name === 'SpliceAI' ? '#7c3aed' : '#b91c1c') : '#94a3b8' }} />
+                      {s.cut != null && <div className="absolute -top-1 w-[1.5px] h-4 bg-slate-900/50" style={{ left: `${(s.cut / s.max) * 100}%` }} />}
+                    </div>
+                    <b className="font-mono text-[11px] text-right">{s.max === 1 ? s.value.toFixed(2) : s.value.toFixed(1)}</b>
+                  </div>
+                );
+              })}
+              {freq && <div className="text-slate-700">{freq.name}: <b className="font-mono">{freq.value < 0.001 && freq.value > 0 ? freq.value.toExponential(1) : freq.value.toFixed(4)}</b></div>}
+            </div>
+          </section>
+        )}
+
+        <section>
+          <details>
+            <summary className="cursor-pointer text-[10.5px] font-bold tracking-[.08em] uppercase text-slate-500">All INFO and FORMAT fields</summary>
+            <div className="mt-2 space-y-0.5 font-mono text-[10.5px]">
+              {Object.entries(rec.info).filter(([k]) => k !== header.csq?.key).map(([k, v]) => (
+                <div key={k} className="grid grid-cols-[110px_minmax(0,1fr)] gap-2" title={fieldDesc(k, header.info)}><span className="text-slate-500 truncate">{k}</span><span className="break-all">{v || '✓'}</span></div>
+              ))}
+              {Object.entries(fmt).map(([k, v]) => (
+                <div key={`f-${k}`} className="grid grid-cols-[110px_minmax(0,1fr)] gap-2" title={fieldDesc(k, header.format)}><span className="text-violet-700 truncate">{k}</span><span className="break-all">{v}</span></div>
+              ))}
+            </div>
+          </details>
+        </section>
+      </div>
+      <div className="flex flex-wrap gap-1.5 px-4 py-2.5 border-t border-slate-100">
+        <button type="button" onClick={() => onGo({ chrom, start: Math.max(1, rec.pos - 40), end: rec.pos + rec.ref.length + 40 })} className="h-7 px-3 rounded-md text-[12px] font-semibold bg-accent-600 text-white hover:bg-accent-700">Zoom to it</button>
+        <button type="button" onClick={() => void navigator.clipboard?.writeText(`${chrom}\t${rec.pos}\t${rec.id}\t${rec.ref}\t${rec.alts[a - 1]}`)} className="h-7 px-3 rounded-md text-[12px] border border-slate-200 hover:bg-slate-50" title="Copy CHROM POS ID REF ALT">Copy VCF line</button>
+        {main?.c.hgvsc && <button type="button" onClick={() => void navigator.clipboard?.writeText(`${main.c.hgvsc}${main.c.hgvsp ? ` ${main.c.hgvsp}` : ''}`)} className="h-7 px-3 rounded-md text-[12px] border border-slate-200 hover:bg-slate-50">Copy HGVS</button>}
+        {build !== 'custom' && <a className="h-7 px-3 rounded-md text-[12px] border border-slate-200 hover:bg-slate-50 inline-flex items-center" href={`https://gnomad.broadinstitute.org/variant/${gnomadId}?dataset=${dataset}`} target="_blank" rel="noreferrer">gnomAD</a>}
+        {rec.id && /^rs\d+$/.test(rec.id) && <a className="h-7 px-3 rounded-md text-[12px] border border-slate-200 hover:bg-slate-50 inline-flex items-center" href={`https://www.ncbi.nlm.nih.gov/clinvar/?term=${rec.id}`} target="_blank" rel="noreferrer">ClinVar</a>}
+      </div>
+    </aside>
+  );
+}
