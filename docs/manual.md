@@ -319,10 +319,10 @@ or stutter, not decided). Categories: FMR1 by ACMG (≤ 44, 45–54, 55–200, >
 36–39, ≥ 40), others by STRchive. Under 20 spanning reads an amber banner warns and reads stopping inside count as
 **lower bounds**: long alleles are spanned less often. Evidence, not a diagnostic call.
 
-**Array-CGH.** (Implemented by Wallid Deb, CHU Nantes: [wallid.deb@chu-nantes.fr](mailto:wallid.deb@chu-nantes.fr).) The SV browser's **Array-CGH ▸** button opens a page of its own, one level down. Esc
+**CNVs (array-CGH).** (Implemented by Wallid Deb, CHU Nantes: [wallid.deb@chu-nantes.fr](mailto:wallid.deb@chu-nantes.fr).) The SV browser's **CNVs ▸** button opens a page of its own, one level down. Esc
 first clears the view (no call selected, its detail and call window closed, the whole genome folded back to its strip;
 filters, tab, sort and the table's scroll kept). The call window follows the tab: a patient's tab shows that patient's
-last call clicked, or none; *All patients* keeps the call clicked; Esc again, or **← SV browser**, asks *Leave Array-CGH and go back to the
+last call clicked, or none; *All patients* keeps the call clicked; Esc again, or **← SV browser**, asks *Leave CNVs and go back to the
 SV browser?* (**Cancel** focused, Esc = Cancel; it counts the patients with unexported changes). The samples, classes and
 notes stay while the tab is open; export to keep them in a file. An open menu, the quick guide and the import / column
 questions take Esc first; in a search or note field Esc only leaves the field. **Reading the page.** Data stay in view, explanations come on demand: a small round **i** button beside a line or a
@@ -547,15 +547,38 @@ not carried over (Cancel to export them first).
 
 **CNV screen** (button of the viewer's toolbar, beside *Basket*, GRCh38 / GRCh37). The read depth of a BAM or CRAM
 sample along the chromosome of the view, or along chr1–22, X and Y, made into an array: one "probe" per bin, its log
-ratio log2 of the sample's depth over the expected depth. The scan is a probes-only patient of the Array-CGH page,
-`<sample> · depth` (above), and its array-CGH view opens as a view of its own: a **CNV screen · <sample>** tab after
-the views' tabs, shown in place of the viewer. It holds the whole-genome and chromosome probe plots (a scan of one
-chromosome opens on it), the patient's tab, the calls' table with their band, copies, ISCN, genes, dosage, DGV,
-PanelApp, priority and classification, the call's detail under its row. A click on a call (its bar or its row) goes
-back to the view the scan was made from, moved to the call; *← <view>* goes back to it as it was left, and the CNV
+ratio log2 of the sample's depth over the expected depth. The scan is a probes-only patient of the CNVs page,
+`<sample> · depth` (above), and the CNVs module's view of it opens as a view of its own: a **CNV screen · <sample>** tab
+after the views' tabs, shown in place of the viewer. From top to bottom: the patient's tab and the calls' table with
+their band, copies, ISCN, genes, dosage, DGV, PanelApp, priority and classification (the call's detail under its row);
+the whole-genome and chromosome plots (a scan of one chromosome opens on it); and, once a call is clicked (its row, or
+its bar in a plot), the **call view**: the bins around the call and, under them on the same window and x-axis, the
+**reads at the call** (below). A click on a call stays in the CNV screen; *Open in the viewer* (in the call view) goes
+to the view the scan was made from, moved to the call; *← <view>* goes back to that view as it was left, and the CNV
 screen's tab comes back to the scan without running it again (the viewer stays as it was behind it). Opening another
-view shows it; × on the tab closes the CNV screen. *Array-CGH page ›* opens the page itself (export, CNV groups, the
-lab's benign list); a scan run again replaces the patient.
+view shows it; × on the tab closes the CNV screen. *CNVs page ›* opens the page itself with the same patient and the
+same call view (export, CNV groups, the lab's benign list); a scan run again replaces the patient.
+- **Reads at the call.** A track under the call's bins, for a patient made by a scan (a patient from imported files
+  has none): the depth, and the junctions the reads show as arcs, with the viewer's own evidence (split reads,
+  discordant pairs; every read counts, as in the viewer by default).
+  - *What is loaded.* Only what the call needs: the call with its margins when that is 300 kb or less; else two windows,
+    one around each end of the call, each ± 1.5 bins (10 kb at least, 250 kb wide at most; two windows closer than the
+    reader's own gap, 100 kb or a window's width, are read as one). A call's ends are known to ± one bin, so the
+    breakpoints lie in these windows. The part not read is hatched. Files of this computer are read when the call is
+    clicked; for a file at a URL the cost is shown (from the index) and *Load reads* reads it. Another call clicked
+    stops the reading; what was read is kept until the page is closed.
+  - *Drawing.* Arcs join the two ends of a junction, from one window to the other when need be: red deletion-type, green
+    tandem duplication-type, blue inversion; the number is the split reads plus the discordant pairs behind the arc
+    (3 or more shown, 1 or more for a shallow scan; ends 1 kb or more apart); dashed when pairs alone carry it (ends
+    within an insert size). Marks under the arcs: clipped reads not placed, mates or split reads on another chromosome.
+    Tooltips give the class, the coordinates, the size and the counts.
+  - *Breakpoints from the reads.* Under the track: among the junctions of the call's type (loss: deletion-type; gain:
+    tandem duplication-type) whose two ends each lie within 1.5 bins of the call's ends, the best supported, with its
+    coordinates, size and counts, and a *copy* button. Shown only: the call keeps its coordinates, copies, ISCN and
+    class. *No junction found* is common and says little by itself: ends in repeats or segmental duplications, a gain
+    not in tandem (inserted elsewhere), too few reads across the junction (a shallow scan rarely shows one), ends
+    outside the windows read. A junction of the call's type with one end only near the call's is named beside (a call
+    cut short by its bins, or another event). Evidence for the reviewer, to check in the viewer.
 - **Specificity.** Two things keep the false calls of read depth away, both measured on GIAB HG002 (60×, whole genome):
   - *Leave out segmental duplications and the ENCODE blacklist* (on by default): a bin half covered or more by the
     UCSC `genomicSuperDups` track (1 kb or more at 90 % identity, Bailey JA et al., *Science* 2002) or `encBlacklist`
@@ -610,7 +633,7 @@ lab's benign list); a scan run again replaces the patient.
   - The whole genome is counted even when one chromosome is shown: the other chromosomes give its level (a trisomy
     stays at +0.58) and the sex. The cost, from the indexes, is shown before scanning (*n MB of reads to decode*);
     past 4 GB it is not shallow sequencing and the index scan is the way.
-  - Normalisation, masks, calls and the array-CGH view are the index scan's. The read check is not offered: the
+  - Normalisation, masks, calls and the CNVs view are the index scan's. The read check is not offered: the
     counts are the reads' already, with their mapping quality.
   - Measured on two simulated 0.1× GRCh38 genomes (2 million reads each, 5 % of MAPQ 0): a male patient with a trisomy
     21, a 22q11.2 deletion (2.55 Mb) and a 7q11.23 duplication (1.42 Mb), and a female reference. In 100 kb bins, on
@@ -898,9 +921,9 @@ genomic `chr2:g.60461323del` or on a transcript `NM_022893.4:c.1592del`, moved t
 or by Ensembl's Variant Recoder when VariantValidator fails or gives no answer in 10 s: marked on the reference, no rebuilt chromosome, the view on its gene, ClinVar variants each at its place),
 coordinates (opened with
 a quarter of the interval on each side, the interval highlighted), a chromosome or a gene. `build=GRCh37` for hg19
-positions. `#sv` alone opens the SV browser without a search, and `#cgh` its **Array-CGH** page (also typed in the
+positions. `#sv` alone opens the SV browser without a search, and `#cgh` its **CNVs** page (also typed in the
 address bar while the viewer is open). The address follows the page shown: `#sv=…` with the SV browser's last search
-(or `#sv`), `#cgh` on the Array-CGH page, nothing once back in the viewer; it can be bookmarked, and **🔗 copy link**
+(or `#sv`), `#cgh` on the CNVs page, nothing once back in the viewer; it can be bookmarked, and **🔗 copy link**
 copies it.
 
 ```

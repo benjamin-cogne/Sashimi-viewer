@@ -18,7 +18,8 @@ import { bandOfCall } from './cghAnnotate';
 import ContactLink from '../ContactLink';
 import { useCnvRegionTracks } from './PanelAppCnvTrack';
 import { CghGuide, CghGuideButton } from './CghGuide';
-import { CghProbePanel, callMargin } from './CghProbePanel';
+import { callMargin } from './CghProbePanel';
+import { CghCallPlots } from './CghReadsTrack';
 import { DLRS_TIP, dlrsWord, dlrsNum } from './cghProbes';
 import { estCopies, estTip, estWhyNot, parOf } from './cghMosaic';
 import { subSegments } from './cghSegment';
@@ -52,8 +53,8 @@ export function CghOpenButton() {
   const n = s.files.reduce((k, f) => k + f.samples.length, 0);
   return (
     <button onClick={() => cgh.setOpen(true)} className="ml-auto inline-flex items-center gap-1.5 h-[28px] px-2.5 rounded-[6px] border text-[12px] font-medium bg-white border-slate-200 text-slate-700 hover:border-accent-300 hover:bg-accent-50"
-      title="Array-CGH: the calls of your patients (CytoGenomics interval tables, other tables, .xlsx, BED, VCF or zip), each call classified and drawn in this browser (GRCh37)">
-      Array-CGH{n ? <span className="text-[10.5px] font-bold leading-4 px-1.5 rounded-full bg-accent-600 text-white">{n}</span> : null} ▸</button>
+      title="CNVs: the calls of your patients (array-CGH: CytoGenomics interval tables, other tables, .xlsx, BED, VCF or zip), each call classified and drawn in this browser (GRCh37)">
+      CNVs{n ? <span className="text-[10.5px] font-bold leading-4 px-1.5 rounded-full bg-accent-600 text-white">{n}</span> : null} ▸</button>
   );
 }
 export function CghPageSlot({ loadersFor }: { loadersFor: (b: GenomeBuild) => Loaders }) {
@@ -125,7 +126,7 @@ export default function CghPage({ loadersFor, onBack }: { loadersFor: (b: Genome
         <div className="sticky top-0 z-30 flex items-center gap-3 px-4 h-12 bg-bar border-b border-bar-line">
           <button onClick={onBack} className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg text-xs font-medium border bg-bar-ctrl border-bar-line text-bar-text hover:border-accent-300" title="Back to the SV browser (asks first; the patients stay in this tab)">← SV browser</button>
           <span className="text-bar-muted">/</span>
-          <span className="text-sm font-semibold text-bar-text">Array-CGH</span>
+          <span className="text-sm font-semibold text-bar-text">CNVs</span>
           <CghGuideButton />
           <span className="text-[11px] text-bar-muted">
             CGH-array support implemented by Wallid Deb (CHU Nantes) · <ContactLink email="wallid.deb@chu-nantes.fr" subject="Sashimi viewer — Array-CGH" className="hover:text-bar-text" />
@@ -175,7 +176,7 @@ export default function CghPage({ loadersFor, onBack }: { loadersFor: (b: Genome
               <span className="font-semibold text-slate-800">{subs.length} segments merged</span>
               {subs.map(g => <span key={g.i0} className="ml-2 whitespace-nowrap"><span className="font-mono text-[10.5px]">{g.start.toLocaleString('en-US')}-{g.end.toLocaleString('en-US')}</span> · {g.n} probe{g.n === 1 ? '' : 's'} · mean <b className="text-slate-800">{g.mean.toFixed(2)}</b>;</span>)}
             </div>}
-            {probes && <CghProbePanel key={c.id} c={c} chromLen={chromLength(drawn.build, c.chrom) ?? 0} segs={cgh.probeCallsOf(c.sampleKey)?.segs.get(c.chrom)} getBands={full.getCytobands} />}
+            {probes && <CghCallPlots key={c.id} c={c} chromLen={chromLength(drawn.build, c.chrom) ?? 0} segs={cgh.probeCallsOf(c.sampleKey)?.segs.get(c.chrom)} getBands={full.getCytobands} />}
             <div className="[&>div:first-child]:mt-2" data-cgh-svb>
               <Browser key={`${drawn.build}|${c.id}`} rec={rec} chrom={c.chrom} window={drawn.parsed.window} segColors={colors} flankCopies={one ? 1 : 2}
                 zygosity={!one && c.copies === 0 ? 'hom' : 'het'} build={drawn.build} loaders={full} rebuild={drawn.parsed.rebuild} strongEvent extraTracks={cnvTracks} />
@@ -191,7 +192,7 @@ export default function CghPage({ loadersFor, onBack }: { loadersFor: (b: Genome
   );
 }
 
-/** "Leave Array-CGH?": Cancel focused (Esc = Cancel, Enter = the focused button); the patients stay in the store */
+/** "Leave CNVs?": Cancel focused (Esc = Cancel, Enter = the focused button); the patients stay in the store */
 function LeaveDialog() {
   const s = useCgh();
   const cancelBtn = useRef<HTMLButtonElement>(null);
@@ -208,9 +209,9 @@ function LeaveDialog() {
   return (
     <div className="fixed inset-0 z-[90] bg-slate-900/30 flex items-center justify-center p-4" onClick={e => { if (e.target === e.currentTarget) cancel(); }} data-cgh-leave>
       <div role="alertdialog" aria-modal="true" aria-labelledby="cgh-leave-title" aria-describedby="cgh-leave-note" className="w-full max-w-[420px] bg-white rounded-xl shadow-xl border border-slate-200 px-5 py-4">
-        <div id="cgh-leave-title" className="text-[14px] font-bold text-slate-900">Leave Array-CGH and go back to the SV browser?</div>
+        <div id="cgh-leave-title" className="text-[14px] font-bold text-slate-900">Leave CNVs and go back to the SV browser?</div>
         <div id="cgh-leave-note" className="mt-1.5 text-[12px] text-slate-600 leading-5">
-          The loaded patients, their classes and notes stay in this tab (Array-CGH ▸ brings them back) until the tab is closed or reloaded; export first to keep them in a file.
+          The loaded patients, their classes and notes stay in this tab (CNVs ▸ brings them back) until the tab is closed or reloaded; export first to keep them in a file.
           {n > 0 && <div className="mt-1 font-semibold text-amber-700" data-cgh-leave-dirty>{n} patient{n > 1 ? 's' : ''} with unexported changes.</div>}
         </div>
         <div className="mt-4 flex justify-end gap-2">

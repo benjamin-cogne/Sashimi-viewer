@@ -475,7 +475,7 @@ function exportVcf(file: CghFile, out: string[], byLine: Map<number, CghCnv>, cl
     out[i] = f.join('\t');
   }
   const h = out.findIndex(l => l.startsWith('#CHROM'));
-  const add = [['CGH_CLASS', 'Classification given in the array-CGH page'], ['CGH_NOTE', 'Note given in the array-CGH page'], ...(iscnOf ? [['CGH_ISCN', 'Array ISCN (ISCN 2024) written in the array-CGH page']] : []), ...(groupOf ? [['CGH_GROUP', 'CNV group of the call in the array-CGH page (calls covering a whole arm or chromosome): label, suggestion, class']] : [])]
+  const add = [['CGH_CLASS', 'Classification given in the CNVs page'], ['CGH_NOTE', 'Note given in the CNVs page'], ...(iscnOf ? [['CGH_ISCN', 'Array ISCN (ISCN 2024) written in the CNVs page']] : []), ...(groupOf ? [['CGH_GROUP', 'CNV group of the call in the CNVs page (calls covering a whole arm or chromosome): label, suggestion, class']] : [])]
     .filter(([id]) => !out.some(l => l.startsWith(`##INFO=<ID=${id},`)))
     .map(([id, d]) => `##INFO=<ID=${id},Number=1,Type=String,Description="${d} (percent-encoded)">`);
   if (h >= 0) out.splice(h, 0, ...add);

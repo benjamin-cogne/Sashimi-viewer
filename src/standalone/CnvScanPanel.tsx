@@ -1,8 +1,9 @@
 /**
- * The CNV screen, a tab of its own beside the views (main.tsx), shown in place of the viewer: the array-CGH view of the scan's probes-only patient (its tab, the
- * calls' table with their annotation, band, copies, ISCN and classification, the whole-genome and chromosome plots),
- * the array-CGH page's own components (CghFrame, CghGenomePanel), where a call clicked opens in the view the scan was
- * made from, instead of the SV browser. Each call can be checked with its reads (judgeCall: the reads of mapping quality 20 or more inside
+ * The CNV screen, a tab of its own beside the views (main.tsx), shown in place of the viewer: the CNVs module's view of the scan's probes-only patient (its tab, the
+ * calls' table with their annotation, band, copies, ISCN and classification, under it the whole-genome and chromosome plots),
+ * the CNVs page's own components (CghFrame, CghGenomePanel, CghCallPlots). A call clicked stays here: its bins and, under
+ * them, the reads at its ends (the module's reads track, fed by the scan's reads source: cnvReads.ts); "Open in the viewer"
+ * goes to the view the scan was made from. Each call can be checked with its reads (judgeCall: the reads of mapping quality 20 or more inside
  * it against its flanks, over the same in the reference samples), the check the index cannot make; the verdict is
  * written in the call's note (kept with the classification and exported).
  */
@@ -10,6 +11,8 @@ import { useEffect, useRef, useState } from 'react';
 import { Icon } from '../components/sashimi/controls';
 import { CghFrame } from '../components/sashimi/CghPanel';
 import { CghGenomePanel } from '../components/sashimi/CghGenome';
+import { CghCallPlots } from '../components/sashimi/CghReadsTrack';
+import { chromLength } from './assembly';
 import { cgh, noteOf, useCgh } from '../components/sashimi/cghStore';
 import type { CghCnv } from '../components/sashimi/cghIntervals';
 import type { SvGeneLoaders } from '../components/sashimi/SvGenomeBrowser';
@@ -18,7 +21,6 @@ import type { GenomeBuild } from './ensembl';
 import type { CnvScan } from './DepthScan';
 import type { LocalDataSource } from './localSource';
 
-type Locus = { chrom: string; start: number; end: number };
 /** the notes the check writes start so (a note of the user's own is never overwritten) */
 const NOTE = `reads MAPQ≥${CHECK_MAPQ}:`;
 const size = (bp: number) => (bp >= 1e6 ? `${(bp / 1e6).toFixed(2)} Mb` : `${(bp / 1e3).toFixed(0)} kb`);
@@ -31,12 +33,12 @@ const WINDOWS = CHECK_IN + 2 * CHECK_FLANK;
 export const AUTO_REMOTE_MAX = 300e6;
 const mb = (b: number) => (b >= 1e9 ? `${(b / 1e9).toFixed(1)} GB` : `${Math.max(1, Math.round(b / 1e6))} MB`);
 
-export function CnvScanPanel({ scan, ds, goTo, onClose, onFullPage, loadersFor, from, onBack }: {
+export function CnvScanPanel({ scan, ds, onClose, onFullPage, loadersFor, from, onBack }: {
   scan: CnvScan; ds: LocalDataSource;
   /** the view the scan was made from (its tab's label; null: closed since), and the way back to it */
   from: string | null; onBack: () => void;
-  goTo: (l: Locus, pad?: number) => void; onClose: () => void;
-  /** the array-CGH page itself (export, groups, lab benign list) */
+  onClose: () => void;
+  /** the CNVs page itself (export, groups, lab benign list) */
   onFullPage: () => void;
   loadersFor: (b: GenomeBuild) => Omit<SvGeneLoaders, 'fallback'>;
 }) {
@@ -54,7 +56,11 @@ export function CnvScanPanel({ scan, ds, goTo, onClose, onFullPage, loadersFor, 
   useEffect(() => { cgh.setSample(scan.cghKey); abort.current?.abort(); setChecking(null); }, [scan.cghKey]);
   useEffect(() => () => abort.current?.abort(), []);
 
-  const open = (c: CghCnv) => goTo({ chrom: c.chrom, start: c.start, end: c.end }, Math.round((c.end - c.start) * 0.15));
+  /** the call clicked (its row, or its bar in a plot): its view opens under the plots, in this screen */
+  const callBox = useRef<HTMLDivElement>(null);
+  const open = (_c: CghCnv) => { requestAnimationFrame(() => requestAnimationFrame(() => callBox.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }))); };
+  // the call shown: the one selected in the store (kept when the screen is left and shown again, and on the CNVs page)
+  const shown = calls.find(c => c.id === s.shown) ?? null;
   const masked = (chrom: string) => (st: number, e: number) =>
     (scan.bands.get(chrom) ?? []).some(b => MASKED_STAINS.has(b.stain) && st < b.end && e > b.start) || (scan.difficult.get(chrom) ?? []).some(b => st < b.end && e > b.start);
   const unchecked = calls.filter(c => !noteOf(s, c).startsWith(NOTE));
@@ -113,7 +119,7 @@ export function CnvScanPanel({ scan, ds, goTo, onClose, onFullPage, loadersFor, 
           {autoSkipped && !verdicts.length && !checking && <> · <span className="text-slate-500" title={`The read check runs by itself up to ${mb(AUTO_REMOTE_MAX)} from URLs`}>read check not run by itself: ~{mb(remoteCost)} from URLs</span></>}
         </span>
         <span className="ml-auto flex flex-wrap items-center gap-1.5">
-          <button className={btn} onClick={onBack} data-cnv-back title={from ? `Back to the view ${from}, as it was left (a click on a call goes there too, at the call)` : 'Back to the viewer'}>← {from ?? 'viewer'}</button>
+          <button className={btn} onClick={onBack} data-cnv-back title={from ? `Back to the view ${from}, as it was left` : 'Back to the viewer'}>← {from ?? 'viewer'}</button>
           {scan.source === 'reads'
             ? <span className="text-[11px] text-slate-500" title="The depth was counted from the reads themselves, with their mapping quality: no read check to make (its 2 kb windows of a shallow genome would hold a read or two)">reads counted, MAPQ ≥ {scan.minMapq}</span>
             : checking
@@ -121,13 +127,27 @@ export function CnvScanPanel({ scan, ds, goTo, onClose, onFullPage, loadersFor, 
             : <button className={btn} onClick={() => void check()} disabled={busy || !unchecked.length} data-cnv-check
                 title={`Check each call with its reads: the reads of mapping quality ${CHECK_MAPQ} or more in 8 windows of 2 kb inside it against 4 on each side${scan.refs.length ? `, over the same in ${scan.refs.map(x => x.name).join(', ')}` : ''} (the index counts every read, multi-mapping ones too). Confirmed when the change reaches half a copy and stands 3 standard errors from none (the windows' spread). The verdict goes in the call's note (a note of yours is kept). Seconds per call from disk${remotePerCall ? `; from URLs about ${mb(remotePerCall)} per call (${scan.cost.filter(x => x.remote).map(x => `${x.name} ${mb(x.windowBytes * WINDOWS)}`).join(', ')}), ${mb(remoteCost)} for the ${unchecked.length} calls left` : ''}`}>
                 <Icon name="reads" size={13} />Check with reads (MAPQ ≥ {CHECK_MAPQ}){remoteCost > 0 && unchecked.length ? ` · ~${mb(remoteCost)}` : ''}</button>}
-          <button className={btn} onClick={onFullPage} title="The array-CGH page: the same patient, with export, CNV groups, the lab's benign list, the SV browser's call window">Array-CGH page ›</button>
-          <button className="w-[26px] h-[26px] grid place-items-center rounded-[6px] text-slate-500 hover:bg-slate-100" onClick={() => { abort.current?.abort(); onClose(); }} title="Close the CNV screen (its patient stays on the array-CGH page)" aria-label="Close this CNV screen"><Icon name="x" size={14} /></button>
+          <button className={btn} onClick={onFullPage} title="The CNVs page: the same patient and call view, with export, CNV groups, the lab's benign list, the SV browser's call window" data-cnv-full>CNVs page ›</button>
+          <button className="w-[26px] h-[26px] grid place-items-center rounded-[6px] text-slate-500 hover:bg-slate-100" onClick={() => { abort.current?.abort(); onClose(); }} title="Close the CNV screen (its patient stays on the CNVs page)" aria-label="Close this CNV screen"><Icon name="x" size={14} /></button>
         </span>
       </div>
       <div className="text-slate-900 [&_.mx-4]:mx-2" data-cnv-cgh>
-        <CghGenomePanel open={genome} onToggle={() => setGenome(g => !g)} onOpen={c => open(c)} loadersFor={loadersFor} />
         <CghFrame onShow={c => open(c)} loadersFor={loadersFor} />
+        <CghGenomePanel open={genome} onToggle={() => setGenome(g => !g)} onOpen={c => open(c)} loadersFor={loadersFor} />
+        {shown && (
+          <div ref={callBox} className="mx-2 mt-3 bg-white border border-slate-200 rounded-xl shadow-sm pb-2" data-cnv-call>
+            <div className="px-5 pt-2 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
+              <span className="text-sm font-bold">Call</span>
+              <span className="font-mono text-[12px] text-slate-800">{shown.chrom}:{shown.start.toLocaleString('en-US')}-{shown.end.toLocaleString('en-US')}</span>
+              <span className={shown.kind === 'loss' ? 'font-semibold text-red-700' : 'font-semibold text-blue-700'}>{shown.kind}</span>
+              <span className="text-slate-600 tabular-nums">· {size(shown.sizeKb * 1000)}{shown.probes != null ? ` · ${shown.probes} bins` : ''}{shown.logRatio != null ? ` · log2 ${shown.logRatio.toFixed(2)}` : ''}</span>
+              <span className="ml-auto flex items-center gap-1.5">
+                <button className="w-[26px] h-[26px] grid place-items-center rounded-[6px] text-slate-500 hover:bg-slate-100" onClick={() => cgh.setShown(null)} title="Close this call's view" aria-label="Close the call's view"><Icon name="x" size={14} /></button>
+              </span>
+            </div>
+            <CghCallPlots key={shown.id} c={shown} chromLen={chromLength(scan.build, shown.chrom) ?? scan.lengths.get(shown.chrom) ?? 0} segs={cgh.probeCallsOf(scan.cghKey)?.segs.get(shown.chrom)} getBands={loadersFor(scan.build).getCytobands} />
+          </div>
+        )}
       </div>
     </div>
   );

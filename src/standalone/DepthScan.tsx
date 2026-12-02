@@ -38,7 +38,7 @@ export interface CnvScan {
   /** the depth from the index, or from the reads counted (shallow sequencing: no read check, its counts are the reads') */
   source: 'index' | 'reads'; minMapq: number;
   /** what a window of the read check costs per file, the sample's first then the references' (from their index), and whether it comes from a URL */
-  cost: { name: string; remote: boolean; windowBytes: number }[];
+  cost: { name: string; remote: boolean; windowBytes: number; /** the compressed bytes of each chromosome's reads, by the index */ bytes: Map<string, number> }[];
 }
 
 
@@ -163,7 +163,7 @@ export function DepthScanButton({ ds, samples, build, chromOfView, onResult }: {
         about: { src, norm: normText, sex: sexText, bins: r.n, masked: r.masked, hard: r.difficult, noise: r.noise, ...o },
         // the reads scan counted the reads already (MAPQ filtered); its windows of a shallow genome hold a read or two
         autoCheck: autoCheck && refsOf.length > 0 && source === 'index', source, minMapq,
-        cost: [sample, ...refsOf].map((x, i) => ({ name: x.name, remote: isRemote(x.file), windowBytes: all[i].windowBytes })) });
+        cost: [sample, ...refsOf].map((x, i) => ({ name: x.name, remote: isRemote(x.file), windowBytes: all[i].windowBytes, bytes: all[i].bytes })) });
       setBusy(null); setOpen(false);
     } catch (e) {
       if (ac.signal.aborted) return;
@@ -196,7 +196,7 @@ export function DepthScanButton({ ds, samples, build, chromOfView, onResult }: {
         <div>
           <div className="text-slate-500 mb-0.5">Region</div>
           {choice(sc === 'chrom', <>This chromosome{chrom ? <> · <b>{chrom}</b></> : ' (no view open)'} <span className="text-slate-400">{source === 'reads' ? `bins of ${binKb} kb` : 'bins of 16 kb'}</span></>, 'The chromosome of the view, in bins of 16 kb (BAM; a CRAM\'s follow its slices); the depth is normalised over the whole genome all the same', () => setScope('chrom'), !chrom)}
-          {choice(sc === 'genome', <>All main chromosomes · chr1–22, X, Y <span className="text-slate-400">{source === 'reads' ? `bins of ${binKb} kb` : 'bins of ~100 kb'}</span></>, 'Every primary chromosome, in bins of 98 kb (about 30,000 bins): the whole-genome view of the array-CGH page', () => setScope('genome'))}
+          {choice(sc === 'genome', <>All main chromosomes · chr1–22, X, Y <span className="text-slate-400">{source === 'reads' ? `bins of ${binKb} kb` : 'bins of ~100 kb'}</span></>, 'Every primary chromosome, in bins of 98 kb (about 30,000 bins): the whole-genome view of the CNVs page', () => setScope('genome'))}
         </div>
         <div>
           <div className="text-slate-500 mb-0.5">Depth from</div>
@@ -261,7 +261,7 @@ export function DepthScanButton({ ds, samples, build, chromOfView, onResult }: {
         </label>
         <div className="text-[11px] text-slate-500 leading-snug">
           {source === 'index' ? <>An estimate from the index: the bytes of the reads in each bin (BAI, indexcov's method) or the CRAM slices of a fixed number of reads per bp (CRAI). No read is decoded, so a 30× genome takes seconds, even from a URL.</> : <>Every read is decoded and counted: exact depth for shallow sequencing. The whole genome is counted (the level of a chromosome shown alone, and the sex, come from the others).</>}
-          Calls need the bins given above and |log2| 0.3 with a reference sample (0.4 without). They open above the tracks in the array-CGH view (annotation, ISCN, classification); a click on a call opens it in the viewer, and each call can be checked with its reads (mapping quality).
+          Calls need the bins given above and |log2| 0.3 with a reference sample (0.4 without). They open in the CNVs view (annotation, ISCN, classification); a call clicked shows its bins and the reads at its ends, and each call can be checked with its reads (mapping quality).
         </div>
         {/* the error, the progress and the button stay in sight at the panel's foot when it scrolls */}
         <div className="sticky -bottom-2 -mx-2 -mb-2 px-2 pb-2 pt-1.5 bg-white border-t border-slate-100 space-y-1.5" data-depth-scan-foot>

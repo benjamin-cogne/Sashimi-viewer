@@ -417,7 +417,7 @@ export function CghFrame({ onShow, dropping, loadersFor }: { onShow: (c: CghCnv,
     <div className={`mx-4 mt-3 bg-white border rounded-xl shadow-sm ${dropping ? 'border-accent-400 ring-2 ring-accent-100' : 'border-slate-200'}`} data-cgh-frame>
       {/* one tab per patient, and all of them in one table */}
       <div className="px-5 pt-2 flex flex-wrap items-end gap-1 border-b border-slate-200">
-        <div className="text-base font-bold mr-2 self-center">Array-CGH</div>
+        <div className="text-base font-bold mr-2 self-center">CNVs</div>
         <div className="flex flex-wrap items-end gap-1" role="tablist" aria-label="Patients">
         {samples.length > 1 && <button role="tab" aria-selected={!s.sample} className={tab(!s.sample)} onClick={() => cgh.setSample(null)}
           title="Every patient in one table, the sample as a column">All patients <span className="text-slate-400 font-normal tabular-nums">{samples.reduce((n, e) => n + e.x.cnvs.filter(c => passes(s, c)).length, 0)}</span></button>}

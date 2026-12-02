@@ -24,6 +24,7 @@ import { toBase64 } from './columnar';
 import type { ProteinDomain } from '../components/sashimi/types';
 import { VCF_EXT, VCF_MAX_RECORDS, VcfFile, pairVcfFiles, type VcfFileInfo } from './vcf';
 import { CnvScanPanel } from './CnvScanPanel';
+import { registerScanReads } from './cnvReads';
 import { READS_PHASE_CAP } from './readsWindow';
 import { exportedCall, thresholdAt, type MethylWindow } from './methylation';
 import { fileKindOf, kindExtensions, kindLabel, type SampleKind } from './fileKinds';
@@ -1390,22 +1391,24 @@ function App() {
   );
   /** The registered views as tabs: click one to reopen it, × to forget it. */
   /** a call of the CNV screen clicked: back to the view it was made from, moved to the call */
-  const cnvGoTo = (l: { chrom: string; start: number; end: number }, pad?: number) => {
+  const cnvGoTo = (l: { chrom: string; start: number; end: number }, pad?: number, fromTab: number | null | undefined = cnvScan?.fromTab) => {
     setCnvShown(false);
-    const from = cnvScan?.fromTab;
+    const from = fromTab;
     if (from != null && from !== activeIdRef.current && views.some(v => v.id === from)) { pendingNav.current = { l, pad }; navRef.current = null; activateTab(from); }
     else navRef.current?.(l, pad);
   };
   const closeCnv = () => { setCnvShown(false); setCnvScan(null); };
+  // "Open in the viewer" of a scan's call, from the CNV screen or from the CNVs page (closed first): the latest handler
+  const cnvOpenRef = useRef(cnvGoTo); cnvOpenRef.current = cnvGoTo;
   /** back to the view the scan was made from, as it was left */
   const cnvBack = () => { setCnvShown(false); const from = cnvScan?.fromTab; if (from != null && from !== activeIdRef.current && views.some(v => v.id === from)) activateTab(from); };
-  /** the CNV screen's tab, after the views: shown in place of the viewer; × closes it (its patient stays on the array-CGH page) */
+  /** the CNV screen's tab, after the views: shown in place of the viewer; × closes it (its patient stays on the CNVs page) */
   const cnvTab = cnvScan && build !== 'custom' ? (
     <span key="cnv" onClick={() => setCnvShown(true)} data-cnv-tab
       className={`inline-flex items-center gap-1.5 h-7 pl-2.5 pr-1.5 rounded-lg text-xs font-medium border cursor-pointer whitespace-nowrap ${cnvShown ? 'bg-accent-600 border-accent-600 text-white' : 'bg-bar-ctrl border-bar-line text-bar-text hover:border-accent-300'}`}
-      title={`CNV screen of ${cnvScan.sample.name} (${cnvScan.chrom ?? 'whole genome'}), made from the view ${views.find(v => v.id === cnvScan.fromTab)?.label ?? '(closed)'}: a click on a call goes back to that view, at the call`}>
+      title={`CNV screen of ${cnvScan.sample.name} (${cnvScan.chrom ?? 'whole genome'}), made from the view ${views.find(v => v.id === cnvScan.fromTab)?.label ?? '(closed)'}: a call clicked shows its bins and reads here; "Open in the viewer" goes back to that view, at the call`}>
       <Icon name="depth" size={12} />CNV screen · {cnvScan.sample.name}
-      <button onClick={e => { e.stopPropagation(); closeCnv(); }} className={`w-4 h-4 grid place-items-center rounded ${cnvShown ? 'text-accent-100 hover:text-white' : 'text-bar-muted hover:text-red-400'}`} title="Close the CNV screen (its patient stays on the array-CGH page)" aria-label="Close the CNV screen"><Icon name="x" size={12} /></button>
+      <button onClick={e => { e.stopPropagation(); closeCnv(); }} className={`w-4 h-4 grid place-items-center rounded ${cnvShown ? 'text-accent-100 hover:text-white' : 'text-bar-muted hover:text-red-400'}`} title="Close the CNV screen (its patient stays on the CNVs page)" aria-label="Close the CNV screen"><Icon name="x" size={12} /></button>
     </span>
   ) : null;
   const viewTabs = [...views.map(v => (
@@ -1723,14 +1726,18 @@ function App() {
         <div className="p-4">
           {cnvShown && cnvScan && build !== 'custom' && (
             <div className="bg-white border border-slate-200 rounded-[11px] overflow-hidden shadow-[0_1px_2px_rgba(15,23,42,.06)] pt-3" data-cnv-view>
-              <CnvScanPanel scan={cnvScan} ds={ds} goTo={cnvGoTo} onClose={closeCnv} onFullPage={() => { setSvBrowser(true); cgh.setOpen(true); }} loadersFor={svLoadersFor}
+              <CnvScanPanel scan={cnvScan} ds={ds} onClose={closeCnv} onFullPage={() => { setSvBrowser(true); cgh.setOpen(true); }} loadersFor={svLoadersFor}
                 from={views.find(v => v.id === cnvScan.fromTab)?.label ?? null} onBack={cnvBack} />
             </div>
           )}
           <div className={`bg-white border border-slate-200 rounded-[11px] overflow-hidden shadow-[0_1px_2px_rgba(15,23,42,.06)] ${cnvShown && cnvScan ? 'hidden' : ''}`}>
           <SashimiViewer key={viewerKey} geneName={shown!.geneName} geneId={shown!.geneId} chrom={shown!.chrom} geneStart={shown!.start} geneEnd={shown!.end}
             sampleId={samples[0]?.id ?? 0} sampleName={samples[0]?.name ?? ''} runId={0} darkMode={false} onClose={() => { if (activeId != null) closeTab(activeId); }} embedded dataSource={ds}
-            toolbarExtra={build !== 'custom' ? <DepthScanButton ds={ds} samples={samples} build={build} chromOfView={() => viewerStateRef.current?.view.chrom ?? shown?.chrom ?? null} onResult={r => { setCnvScan({ ...r, fromTab: activeIdRef.current }); setCnvShown(true); }} /> : undefined}
+            toolbarExtra={build !== 'custom' ? <DepthScanButton ds={ds} samples={samples} build={build} chromOfView={() => viewerStateRef.current?.view.chrom ?? shown?.chrom ?? null} onResult={r => {
+              const fromTab = activeIdRef.current;
+              registerScanReads(r, ds, (l, pad) => { cgh.setOpen(false); setSvBrowser(false); cnvOpenRef.current(l, pad, fromTab); });
+              setCnvScan({ ...r, fromTab }); setCnvShown(true);
+            }} /> : undefined}
             onNavigator={onNavigator} allowPrimarySwitch onPrimaryChange={makePrimary} initialView={shown!.view} initialMark={shown!.mark} initialReads={shown!.reads} sampleNames={sampleNames} knownVariantsVersion={knownSeq.current} sampleTypes={sampleTypes} onLibraryEvidence={onLibraryEvidence} sampleStrands={sampleStrands} onStrandEvidence={onStrandEvidence} liftover={liftover} build={build}
             initialSettings={viewerInit} onStateChange={s => { viewerStateRef.current = s; pendingSettingsRef.current = undefined; }} />
           </div>

@@ -27,13 +27,18 @@ const around = (c: CghCnv): [number, number] => { const pad = callMargin(c); ret
 
 /** `segs`: the chromosome's segments from the probe calls (cghSegment.ts), drawn as a thin purple line */
 type Bar = { x: number; y: number; w: number; h: number; c: CghCnv };
-export function CghProbePanel({ c, at, chromLen, segs, calls, onCall, getBands }: { c?: CghCnv; at?: { sampleKey: string; chrom: string }; chromLen: number; segs?: ProbeSeg[]; calls?: CghCnv[]; onCall?: (c: CghCnv) => void; getBands?: (chrom: string) => Promise<Cytoband[]> }) {
+/** the plot's left and right margins, and the window a call opens on: for a track drawn under it on the same x-axis (CghReadsTrack.tsx) */
+export const PLOT_L = L, PLOT_R = R;
+export const callWindow = (c: CghCnv): [number, number] => around(c);
+/** `win`, `onWin`: the window held by the parent (a track under the plot follows it); without them the panel keeps its own */
+export function CghProbePanel({ c, at, chromLen, segs, calls, onCall, getBands, win: winProp, onWin }: { c?: CghCnv; at?: { sampleKey: string; chrom: string }; chromLen: number; segs?: ProbeSeg[]; calls?: CghCnv[]; onCall?: (c: CghCnv) => void; getBands?: (chrom: string) => Promise<Cytoband[]>; win?: [number, number]; onWin?: (w: [number, number]) => void }) {
   const sk = c?.sampleKey ?? at?.sampleKey ?? '', chrom = c?.chrom ?? at?.chrom ?? '';
   // call bars above the plot: file calls (loss red, gain blue), then probe calls (purple)
   const T = calls ? T0 + 22 : T0, H = H0 + T - T0;
   // read on first view (61k probes: some tens of ms), then kept
   const gen = cgh.probeGen(sk), p = useMemo(() => cgh.probes(sk)?.byChrom.get(chrom) ?? null, [sk, chrom, gen]); // eslint-disable-line react-hooks/exhaustive-deps
-  const [win, setWin] = useState<[number, number]>(() => (c ? around(c) : [0, chromLen]));
+  const [ownWin, setOwnWin] = useState<[number, number]>(() => (c ? around(c) : [0, chromLen]));
+  const win = winProp ?? ownWin, setWin = onWin ?? setOwnWin;
   const bars = useRef<Bar[]>([]), drag = useRef<{ x: number; from: number; to: number; moved: boolean } | null>(null);
   const [w, setW] = useState(0);
   const [hover, setHover] = useState<{ x: number; y: number; i: number } | null>(null);

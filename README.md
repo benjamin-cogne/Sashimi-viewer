@@ -99,7 +99,7 @@ a bookmark to the run folder.
   with its genes; a small variant (under 50 bp, `chr2:g.60461323del`, or on a transcript, `NM_022893.4:c.1592del`,
   placed on the genome by VariantValidator, else Ensembl's Variant Recoder) is marked on the reference with each ClinVar variant around it, (LOEUF, ClinGen dosage, PanelApp mode of inheritance and diseases) over DGV Gold population CNVs,
   AChro-Puce recurrent CNVs and ClinVar pathogenic / likely pathogenic SVs and SNVs.
-- **Array-CGH**, a page under the SV browser: the interval tables of CytoGenomics, BED or zip files (one patient each),
+- **CNVs** (array-CGH), a page under the SV browser: the interval tables of CytoGenomics, BED or zip files (one patient each),
   one tab per patient or all in one table, filtered on a minimum number of probes (3 by default). Each call with its
   RefSeq genes (GRCh37), PanelApp green genes and modes of inheritance, ClinGen HI / TS and LOEUF, a review priority
   (HIGH / MODERATE / LOW, from listed rules), a classification, its CNV-Hub page, and drawn in the browser when clicked;
@@ -122,7 +122,7 @@ a bookmark to the run folder.
 - **Deep links** from another tool: `#variant=NC_000017.11:g.43094464G>A&label=BRCA1`. Other parameters are
   `locus`, `pad`, `gene`, `build`, `reads=1`, and `bam` / `cram` / `file` to open files from a URL
   (`&bam=data/P1.bam&name=P1`; `index` when it is not beside the file). `#sv=DEL%2020:399240-599326` opens the SV browser
-  on a rearrangement (or coordinates, a chromosome, a gene); `#sv` opens the SV browser, `#cgh` its Array-CGH page.
+  on a rearrangement (or coordinates, a chromosome, a gene); `#sv` opens the SV browser, `#cgh` its CNVs page.
 
 [Full manual](docs/manual.md) ·
 [Methods and validation](docs/algorithms.md) ·
@@ -152,7 +152,7 @@ Requirements and the layout of the sources are in the [manual](docs/manual.md#bu
 Cogné B. *Sashimi viewer: in-browser Sashimi plots from BAM/CRAM files.* Version 1.4, 2026.
 https://github.com/benjamin-cogne/Sashimi-viewer — see [`CITATION.cff`](CITATION.cff).
 
-Contact: Benjamin Cogné (CHU Nantes), [benjamin.cogne@chu-nantes.fr](mailto:benjamin.cogne@chu-nantes.fr). Array-CGH page: Wallid Deb
+Contact: Benjamin Cogné (CHU Nantes), [benjamin.cogne@chu-nantes.fr](mailto:benjamin.cogne@chu-nantes.fr). CNVs page (array-CGH): Wallid Deb
 (CHU Nantes), [wallid.deb@chu-nantes.fr](mailto:wallid.deb@chu-nantes.fr).
 
 ## Licence
