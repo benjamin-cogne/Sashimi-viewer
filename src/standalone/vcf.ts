@@ -1,19 +1,25 @@
 /**
  * VCF files, of this computer or at URLs (remote.ts, read by ranges): bgzipped with their tabix (.tbi) or CSI index,
- * read by region (any size); or, without an
- * index, read whole when small (plain text up to 200 MB, gzipped up to 50 MB), their records kept by chromosome. A larger
- * file without its index is refused, with the commands that index it.
+ * read by region (any size); or, without an index, read whole once and kept in memory as the exported pages keep them
+ * (vcfColumnar.ts): columnar blocks of records, each deflated, inflated only for the window drawn: some 15 to 20 times
+ * smaller than the text, so a file of this computer is read up to 2 GB of text (400 MB gzipped), one at a URL (fetched
+ * whole) up to 200 MB (50 MB gzipped). A larger file without its index is refused, with the commands that index it.
  */
 import { TabixIndexedFile } from '@gmod/tabix';
 import { readLines } from './annotationScan';
 import { handleOf, isRemote, readBytes, type SampleFile } from './remote';
 import { resolveContig } from '../components/sashimi/geometry';
 import { parseVcfHeader, parseVcfRecord, type VcfHeader, type VcfRecord } from '../components/sashimi/vcfModel';
+import { encodeVcf, readVcfBlock, readVcfStream, type VcfBlock, type VcfStream } from './vcfColumnar';
 
 export const VCF_EXT = /\.vcf(\.gz|\.bgz)?$/i;
 export const VCF_INDEX_EXT = /\.vcf(\.gz|\.bgz)?\.(tbi|csi)$/i;
 /** a VCF read whole without an index: up to this size (plain text), and gzipped (its text several times larger) */
-export const VCF_WHOLE_MAX_BYTES = 200 * 1024 * 1024, VCF_WHOLE_GZ_MAX_BYTES = 50 * 1024 * 1024;
+export const VCF_WHOLE_MAX_BYTES = 2048 * 1024 * 1024, VCF_WHOLE_GZ_MAX_BYTES = 400 * 1024 * 1024;
+/** a VCF at a URL without its index is downloaded whole: up to this size */
+export const VCF_REMOTE_WHOLE_MAX_BYTES = 200 * 1024 * 1024, VCF_REMOTE_WHOLE_GZ_MAX_BYTES = 50 * 1024 * 1024;
+/** records encoded together (a chromosome's run), in blocks of 2,000 */
+const VCF_CHUNK = 20000;
 /** records read for one window at most (a window of a large cohort or a gVCF) */
 export const VCF_MAX_RECORDS = 20000;
 
@@ -33,12 +39,15 @@ export class VcfFile {
   header!: VcfHeader;
   info!: VcfFileInfo;
   private tbx: TabixIndexedFile | null = null;
-  private byChrom: Map<string, VcfRecord[]> | null = null;
+  /** a file read whole: its records as columnar blocks (vcfColumnar), each block's records parsed when first drawn */
+  private blocks: { chrom: string; block: VcfBlock; stream: VcfStream }[] | null = null;
+  private parsed = new Map<VcfBlock, Promise<VcfRecord[]>>();
   private names: string[] = [];
   /** the file and its index: of this computer or at URLs; their paths in the run folder when known (sessions) */
   constructor(readonly file: SampleFile, readonly index?: SampleFile, readonly path?: string, readonly indexPath?: string) {}
 
-  async open(): Promise<this> {
+  /** onProgress: the records read so far, and the fraction of the file when it can tell (plain text) */
+  async open(onProgress?: (records: number, fraction: number | null) => void): Promise<this> {
     const url = isRemote(this.file) ? this.file.url : undefined;
     if (this.index) {
       const csi = /\.csi$/i.test(this.index.name);
@@ -52,24 +61,39 @@ export class VcfFile {
     const head2 = await readBytes(this.file, 0, 2);
     const gz = /\.(gz|bgz)$/i.test(this.file.name) || (head2[0] === 0x1f && head2[1] === 0x8b);
     if (!Number.isFinite(this.file.size)) throw new Error(`${this.file.name}: the server does not tell its size, so it cannot be read whole: give its index (.tbi / .csi) beside it or after its URL`);
-    if (this.file.size > (gz ? VCF_WHOLE_GZ_MAX_BYTES : VCF_WHOLE_MAX_BYTES)) {
-      throw new Error(`${this.file.name} (${(this.file.size / 1e6).toFixed(0)} MB) needs its index to be read by region: ${gz ? '' : `bgzip it (bgzip ${this.file.name}), then `}index it (tabix -p vcf ${this.file.name}${gz ? '' : '.gz'}, or bcftools index -t) and add both files`);
+    const remote = isRemote(this.file);
+    const max = remote ? (gz ? VCF_REMOTE_WHOLE_GZ_MAX_BYTES : VCF_REMOTE_WHOLE_MAX_BYTES) : (gz ? VCF_WHOLE_GZ_MAX_BYTES : VCF_WHOLE_MAX_BYTES);
+    if (this.file.size > max) {
+      throw new Error(`${this.file.name} (${(this.file.size / 1e6).toFixed(0)} MB) is too large to be read whole${remote ? ' from its URL' : ''} (up to ${(max / 1048576).toFixed(0)} MB ${gz ? 'gzipped' : 'of text'}): give its index to read it by region: ${gz ? '' : `bgzip it (bgzip ${this.file.name}), then `}index it (tabix -p vcf ${this.file.name}${gz ? '' : '.gz'}, or bcftools index -t) and add both files${gz ? ' (a file gzipped with gzip, not bgzip: zcat it | bgzip > new.vcf.gz first)' : ''}`);
     }
-    const blob = isRemote(this.file) ? new Blob([await readBytes(this.file, 0, this.file.size) as BlobPart]) : this.file;
-    const head: string[] = [], by = new Map<string, VcfRecord[]>();
-    let n = 0;
+    const blob = remote ? new Blob([await readBytes(this.file, 0, this.file.size) as BlobPart]) : this.file;
+    const head: string[] = [], pending = new Map<string, string[]>(), blocks: NonNullable<VcfFile['blocks']> = [], names: string[] = [];
+    let n = 0, chars = 0, lastReport = 0;
+    const flush = async (chrom: string) => {
+      const lines = pending.get(chrom);
+      if (!lines?.length) return;
+      pending.set(chrom, []);
+      const stream = readVcfStream(await encodeVcf(lines));
+      for (const block of stream.blocks) blocks.push({ chrom, block, stream });
+    };
     for await (const line of readLines(blob, gz)) {
+      chars += line.length + 1;
       if (!line) continue;
-      if (line[0] === '#') { head.push(line); continue; }
-      const r = parseVcfRecord(line);
-      if (!r) continue;
-      let l = by.get(r.chrom); if (!l) by.set(r.chrom, l = []);
-      l.push(r); n++;
+      if (line[0] === '#') { head.push(line.replace(/\r$/, '')); continue; }
+      const tab = line.indexOf('\t');
+      if (tab <= 0) continue;
+      const chrom = line.slice(0, tab);
+      let l = pending.get(chrom);
+      if (!l) { pending.set(chrom, l = []); names.push(chrom); }
+      l.push(line.replace(/\r$/, ''));
+      n++;
+      if (l.length >= VCF_CHUNK) await flush(chrom);
+      if (onProgress && n - lastReport >= 50000) { lastReport = n; onProgress(n, gz ? null : Math.min(1, chars / Math.max(1, this.file.size))); }
     }
-    for (const l of by.values()) l.sort((a, b) => a.pos - b.pos);
+    for (const c of pending.keys()) await flush(c);
     this.header = parseVcfHeader(head);
-    this.byChrom = by;
-    this.names = [...by.keys()];
+    this.blocks = blocks;
+    this.names = names;
     this.info = { name: this.file.name, url, samples: this.header.samples, mode: 'whole', annotation: this.annotationName(), records: n };
     return this;
   }
@@ -82,19 +106,24 @@ export class VcfFile {
   async records(chrom: string, start: number, end: number, signal?: AbortSignal): Promise<{ records: VcfRecord[]; capped: boolean }> {
     const name = resolveContig(this.names, chrom);
     if (!name) return { records: [], capped: false };
-    if (this.byChrom) {
-      const l = this.byChrom.get(name) ?? [];
-      // the first record that may reach the window (a deletion starting a little before it)
-      let lo = 0, hi = l.length;
-      while (lo < hi) { const m = (lo + hi) >> 1; if (l[m].pos - 1 + 1000 < start) lo = m + 1; else hi = m; }
+    if (this.blocks) {
       const out: VcfRecord[] = [];
-      for (let i = lo; i < l.length && l[i].pos - 1 < end; i++) {
-        const r = l[i];
-        if (r.pos - 1 + Math.max(1, r.ref.length) <= start) continue;
-        out.push(r);
-        if (out.length >= VCF_MAX_RECORDS) return { records: out, capped: true };
+      for (const b of this.blocks) {
+        if (b.chrom !== name || b.block.end <= start || b.block.start >= end) continue;
+        let p = this.parsed.get(b.block);
+        if (!p) {
+          p = readVcfBlock(b.stream, b.block).then(ls => ls.map(l => parseVcfRecord(l)).filter((r): r is VcfRecord => !!r));
+          this.parsed.set(b.block, p);
+          // the blocks parsed last kept (a few windows' worth), the others dropped: memory stays that of the compressed blocks
+          if (this.parsed.size > 64) this.parsed.delete(this.parsed.keys().next().value!);
+        }
+        for (const r of await p) {
+          if (r.pos - 1 >= end || r.pos - 1 + Math.max(1, r.ref.length) <= start) continue;
+          out.push(r);
+          if (out.length >= VCF_MAX_RECORDS) return { records: out.sort((a, b) => a.pos - b.pos), capped: true };
+        }
       }
-      return { records: out, capped: false };
+      return { records: out.sort((a, b) => a.pos - b.pos), capped: false };
     }
     const out: VcfRecord[] = [];
     let capped = false;

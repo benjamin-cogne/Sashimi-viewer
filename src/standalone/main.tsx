@@ -316,14 +316,19 @@ function App() {
     setVcfLoading(true);
     const msgs: string[] = [];
     const opened = await Promise.all(pairs.map(async p => {
-      try { return await new VcfFile(p.vcf, p.index, p.path, p.indexPath).open(); } catch (e: any) { msgs.push(`VCF not added: ${e?.message || e}`); return null; }
+      try {
+        return await new VcfFile(p.vcf, p.index, p.path, p.indexPath).open((n, f) => setIntake(`Reading ${p.vcf.name}: ${n.toLocaleString('en-US')} records${f != null ? ` (${Math.round(f * 100)} %)` : ''}…`));
+      } catch (e: any) { msgs.push(`VCF not added: ${e?.message || e}`); return null; }
     }));
     const ok = opened.filter((v): v is VcfFile => !!v);
     for (const v of ok) msgs.push(`Variants: ${v.info.name}${v.info.url ? ' (from its URL)' : ''} (${v.info.mode === 'whole' ? `read whole, ${(v.info.records ?? 0).toLocaleString('en-US')} records` : `bgzipped, read by region through its ${v.info.mode === 'csi' ? '.csi' : '.tbi'} index`}; ${v.info.samples.length ? `${v.info.samples.length} sample${v.info.samples.length === 1 ? '' : 's'}: ${v.info.samples.slice(0, 6).join(', ')}${v.info.samples.length > 6 ? '…' : ''}` : 'no sample columns: one track of its sites'}; consequences ${v.info.annotation ? `from its ${v.info.annotation} annotation` : 'computed on the transcripts'})`);
     const next = [...vcfRef.current.filter(v => !ok.some(o => o.info.name === v.info.name)), ...ok];
     vcfRef.current = next; ds.setVcfFiles(next); setVcfInfo(next.map(v => v.info));
-    setVcfLoading(false);
+    setVcfLoading(false); setIntake(null);
     if (msgs.length) setNotes(n => [...n, ...msgs]);
+    // a file refused is said where it is seen (the notes are easy to miss)
+    const refused = msgs.filter(m => m.startsWith('VCF not added'));
+    if (refused.length) setError(refused.join('\n'));
     return msgs;
   }, [ds]);
   const removeVcf = useCallback((name: string) => {

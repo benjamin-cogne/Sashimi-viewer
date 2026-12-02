@@ -71,9 +71,12 @@ does not have is refused with the reason (often a sign it was written against an
 ### Variant files (VCF)
 
 Add a VCF like the other files (*Add › Files…*, or dropped on the page): bgzipped with its tabix (`.tbi`) or CSI
-(`.csi`) index, it is read region by region, whatever its size; without an index, a plain `.vcf` up to 200 MB or a
-gzipped one up to 50 MB is read whole. A larger file without its index is not added: the note gives the commands
-(`bgzip`, then `tabix -p vcf` or `bcftools index -t`). Its chip says how it is read, its samples and its annotation.
+(`.csi`) index, it is read region by region, whatever its size. Without an index it is read whole once, its records
+kept as the exported pages keep them (columnar blocks, each deflated, inflated only for the window drawn: some 15 to 20
+times smaller than the text): up to 2 GB of text or 400 MB gzipped (gzip or bgzip) for a file of this computer, a note
+counting the records read; up to 200 MB / 50 MB for one at a URL (downloaded whole). A larger file without its index
+is not added, the message (in red) giving the commands (`bgzip`, then `tabix -p vcf` or `bcftools index -t`); an
+index also opens a file at once. Its chip says how it is read, its samples and its annotation.
 
 - **From a web server**: *Add › From URL…* takes a VCF URL as it takes a BAM's, its index found beside it
   (`x.vcf.gz.tbi`, then `.csi`) or given after it on the same line. An indexed file is read by HTTP Range requests,
