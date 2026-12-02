@@ -1,12 +1,13 @@
 /**
  * The CNV screen button of the viewer's toolbar: a sample's read depth along the chromosome of the view, or along every primary
  * chromosome, from its index alone (LocalDataSource.indexDepth, depthScan.ts), made a probes-only patient of the
- * array-CGH store (calls by its CBS, annotation, ISCN, classification) and shown in the viewer (CnvScanPanel.tsx).
+ * CNVs store (calls by its CBS, annotation, ISCN, classification): the CNVs page opens on it (main.tsx), with the scan's
+ * own strip (CnvScanStrip.tsx).
  */
 import { useEffect, useRef, useState } from 'react';
 import { Icon, Popover } from '../components/sashimi/controls';
 import { cgh } from '../components/sashimi/cghStore';
-import { SCAN_MIN_BINS, depthProfile, gcCurveLine, scanOpts, scanTable, sexOfDepth, type Band, type DepthBins, type ScanGc, type ScanSex } from '../components/sashimi/depthScan';
+import { CHECK_MAPQ, SCAN_MIN_BINS, depthProfile, gcCurveLine, scanOpts, scanTable, sexOfDepth, type Band, type DepthBins, type ScanGc, type ScanSex } from '../components/sashimi/depthScan';
 import { gcAssemblyMismatch, gcOfBuild } from '../components/sashimi/gcContent';
 import { GC_CELL } from '../components/sashimi/gcContentData';
 import type { GenomeBuild } from './ensembl';
@@ -23,7 +24,16 @@ const READS_MAX_BYTES = 4e9;
 const gb = (b: number) => (b >= 1e9 ? `${(b / 1e9).toFixed(1)} GB` : `${Math.max(1, Math.round(b / 1e6))} MB`);
 const kb = (n: number) => `${(n / 1000).toFixed(n < 100_000 ? 1 : 0)} kb`;
 
-/** a scan done: a probes-only patient of the array-CGH store (cghKey), shown in the viewer (CnvScanPanel.tsx) */
+/** how a scan was made (its patient's strip on the CNVs page) */
+export interface ScanAbout { src: string; norm: string; sex: string; bins: number; masked: number; hard: number; noise: number; minProbes: number; minLr: number;
+  /** the GC correction: applied, asked but not applied (`gcText` says why), or off; the noise without it when applied; what it did (curve, figures) */
+  gc: 'on' | 'not applied' | 'off'; gcText: string; noiseBefore: number | null; gcInfo?: ScanGc; gcLine?: string }
+/** a scan's bins under one state of the GC correction: the table of bins, the patient's header lines, the strip's figures */
+export interface ScanVariant { text: string; meta: [string, string][]; about: ScanAbout; /** a bin with a log ratio */ any: boolean; lengths: Map<string, number> }
+/** the notes the read check writes start so (a note of the user's own is never overwritten) */
+export const CHECK_NOTE = `reads MAPQ≥${CHECK_MAPQ}:`;
+
+/** a scan done: a probes-only patient of the CNVs store (cghKey), shown on the CNVs page with its own strip (CnvScanStrip.tsx) */
 export interface CnvScan {
   /** its patient on the array-CGH store */
   cghKey: string;
@@ -34,9 +44,11 @@ export interface CnvScan {
   /** chromosome lengths covered by the bins */
   lengths: Map<string, number>;
   /** how it was made (the panel's header) */
-  about: { src: string; norm: string; sex: string; bins: number; masked: number; hard: number; noise: number; minProbes: number; minLr: number;
-    /** the GC correction: applied, asked but not applied (`gcText` says why), or off; the noise without it when applied; what it did (curve, figures) */
-    gc: 'on' | 'not applied' | 'off'; gcText: string; noiseBefore: number | null; gcInfo?: ScanGc; gcLine?: string };
+  about: ScanAbout;
+  /** the same scan's bins with (true) or without the GC correction, from the raw depth bins kept (the patient's switch) */
+  variant: (gc: boolean) => ScanVariant;
+  /** why the GC correction cannot be applied to this scan at all (its file is of another assembly), known when scanning */
+  gcBlocked?: string;
   /** the read check run by itself once the calls are made (asked with a reference sample) */
   autoCheck: boolean;
   /** the depth from the index, or from the reads counted (shallow sequencing: no read check, its counts are the reads') */
@@ -50,7 +62,7 @@ export function DepthScanButton({ ds, samples, build, chromOfView, onResult }: {
   ds: LocalDataSource; samples: LocalSample[]; build: GenomeBuild;
   /** the chromosome of the view shown (read when the panel opens) */
   chromOfView: () => string | null;
-  /** a scan done: shown in the viewer */
+  /** a scan done: its patient is on the CNVs store */
   onResult: (s: CnvScan) => void;
 }) {
   const usable = samples.filter(s => (s.kind === 'bam' || s.kind === 'cram') && !s.embedded && !s.pending);
@@ -144,47 +156,56 @@ export function DepthScanButton({ ds, samples, build, chromOfView, onResult }: {
       const sex = sexPick === 'auto' ? guess[0].sex : sexPick;
       const refSex = (i: number) => guess[i + 1].sex;
       // the GC table is the build's: a file whose header gives other chromosome lengths is of another assembly, and is not corrected
+      // (looked for whatever the checkbox says: the patient's own switch may ask for the correction later)
       let gcSkip: string | undefined;
-      if (gcOn) for (const s of [sample, ...refsOf]) {
-        const why = gcAssemblyMismatch(build, await ds.sampleContigs(s.id));
+      for (const s of [sample, ...refsOf]) {
+        let why: string | null | undefined;
+        // not asked for this scan: a header that cannot be read does not stop it
+        try { why = gcAssemblyMismatch(build, await ds.sampleContigs(s.id)); } catch (e) { if (gcOn) throw e; }
         if (why) { gcSkip = refsOf.length ? `${s.name}: ${why}` : why; break; }
       }
       if (ac.signal.aborted) return;
-      const r = depthProfile(bins[0], { build, sex, bands, difficult, refs: bins.slice(1).map((d, i) => ({ d, sex: refSex(i) })), only: sc === 'chrom' ? [chrom!] : undefined,
-        gc: gcOn ? gcOfBuild(build) : undefined, gcCell: GC_CELL, gcSkip });
-      if (!r.rows.some(x => Number.isFinite(x.lr))) throw new Error(`${sample.name}: no read ${source === 'reads' ? `of MAPQ ${minMapq} or more` : 'in the index'}${sc === 'chrom' ? ` on ${chrom}` : ''}`);
       const normText = !refsOf.length ? 'the sample\'s own autosomal median' : refsOf.length === 1 ? `${refsOf[0].name} (same bins)` : `the median of ${refsOf.map(s => s.name).join(', ')}`;
       const src = source === 'reads' ? `reads of MAPQ ≥ ${minMapq}, counted (shallow sequencing)` : sample.kind === 'cram' ? 'CRAI slices' : 'BAI linear index';
       const sexText = `${sex}${sexPick === 'auto' ? ` (from the depth: X ${guess[0].x.toFixed(2)}, Y ${guess[0].y.toFixed(2)} of the autosomes)` : ' (chosen)'}`;
       const o = scanOpts(refsOf.length > 0, minBins);
+      const name = `${sample.name} · depth`, only = sc === 'chrom' ? [chrom!] : undefined, region = sc === 'chrom' ? chrom! : 'chr1-22, X, Y';
+      /** the scan's bins with or without the GC correction (the raw depth bins are kept: the patient's switch asks for the other) */
+      const variant = (gc: boolean): ScanVariant => {
+        const r = depthProfile(bins[0], { build, sex, bands, difficult, refs: bins.slice(1).map((d, i) => ({ d, sex: refSex(i) })), only,
+          gc: gc ? gcOfBuild(build) : undefined, gcCell: GC_CELL, gcSkip });
+        const hardText = maskHard ? (hardFailed ? 'segmental duplications / blacklist not read (offline): not left out' : `${r.difficult} bins half in segmental duplications or the ENCODE blacklist left out`) : 'segmental duplications and blacklist kept';
+        // the GC correction: what was done, in words; the noise per bin with and without it
+        const g = r.gc, gcLine = g ? gcCurveLine(g, build) : null;
+        const gcState: 'on' | 'not applied' | 'off' = !g ? 'off' : g.applied ? 'on' : 'not applied';
+        const gcText = !g ? 'off' : !g.applied ? `not applied: ${g.why}`
+          : `on: ${refsOf.length ? 'each sample\'s depth (the sample\'s, each reference\'s)' : 'the depth'} divided by the depth expected at the bin's GC content, from the sample's own kept autosomal bins (median per 1 % GC class, a curve; reference ${build})`;
+        const noiseText = `${r.noise.toFixed(3)}${g?.applied && Number.isFinite(g.noiseBefore) ? ` (${g.noiseBefore.toFixed(3)} before GC correction)` : ''}`;
+        const lines = [
+          source === 'reads' ? `Read depth from the reads of ${sample.file.name}: ${readsText}; each read counted where it starts (primary alignments; duplicates, QC failures, supplementary records left out)${sc === 'chrom' ? '; the whole genome counted, its autosomes the level of the chromosome shown' : ''}` : `Read depth from the index of ${sample.file.name} (${src}), not from the reads`,
+          `Region: ${region}; bins of ${B} bp (${r.n} bins, ${r.masked} left out: centromeres, heterochromatin, PARs, no reads; ${hardText})`,
+          `Normalised by: ${normText}; log2 of the depth ratio, centred on the autosomes; sex ${sexText}`,
+          `GC correction: ${gcText}`,
+          ...(gcLine ? [`GC curve: ${gcLine}`] : []),
+          `Noise per bin (log2): ${noiseText}`,
+          `Calls: CBS, ${o.minProbes} bins or more, |mean log2| ${o.minLr} or more`,
+        ];
+        const lengths = new Map<string, number>();
+        for (const x of r.rows) lengths.set(x.chrom, Math.max(lengths.get(x.chrom) ?? 0, x.end));
+        return {
+          text: scanTable(r, { sample: name, build, lines }), any: r.rows.some(x => Number.isFinite(x.lr)), lengths,
+          meta: [['Read depth from', `${sample.file.name} (${src})`], ['Region', region], ['Bins', `${kb(B)} (${r.n}; ${r.masked} left out)`], ['Difficult regions', hardText], ['Normalised by', normText], ['GC correction', gcText], ...(gcLine ? [['GC curve', gcLine] as [string, string]] : []), ['Sex', sexText], ['Noise per bin (log2)', noiseText], ['Calls', `CBS, >= ${o.minProbes} bins, |log2| >= ${o.minLr}`]],
+          about: { src, norm: normText, sex: sexText, bins: r.n, masked: r.masked, hard: r.difficult, noise: r.noise, ...o, gc: gcState, gcText, noiseBefore: g?.applied && Number.isFinite(g.noiseBefore) ? g.noiseBefore : null, ...(g ? { gcInfo: g } : {}), ...(gcLine ? { gcLine } : {}) },
+        };
+      };
+      const v = variant(gcOn);
+      if (!v.any) throw new Error(`${sample.name}: no read ${source === 'reads' ? `of MAPQ ${minMapq} or more` : 'in the index'}${sc === 'chrom' ? ` on ${chrom}` : ''}`);
       // the array-CGH table hides calls of fewer probes than its filter: a scan asking for fewer bins lowers it
       if (cgh.get().filter.minProbes > o.minProbes) cgh.setFilter({ minProbes: o.minProbes });
-      const hardText = maskHard ? (hardFailed ? 'segmental duplications / blacklist not read (offline): not left out' : `${r.difficult} bins half in segmental duplications or the ENCODE blacklist left out`) : 'segmental duplications and blacklist kept';
-      // the GC correction: what was done, in words; the noise per bin with and without it
-      const g = r.gc, gcLine = g ? gcCurveLine(g, build) : null;
-      const gcState: 'on' | 'not applied' | 'off' = !g ? 'off' : g.applied ? 'on' : 'not applied';
-      const gcText = !g ? 'off' : !g.applied ? `not applied: ${g.why}`
-        : `on: ${refsOf.length ? 'each sample\'s depth (the sample\'s, each reference\'s)' : 'the depth'} divided by the depth expected at the bin's GC content, from the sample's own kept autosomal bins (median per 1 % GC class, a curve; reference ${build})`;
-      const noiseText = `${r.noise.toFixed(3)}${g?.applied && Number.isFinite(g.noiseBefore) ? ` (${g.noiseBefore.toFixed(3)} before GC correction)` : ''}`;
-      const lines = [
-        source === 'reads' ? `Read depth from the reads of ${sample.file.name}: ${readsText}; each read counted where it starts (primary alignments; duplicates, QC failures, supplementary records left out)${sc === 'chrom' ? '; the whole genome counted, its autosomes the level of the chromosome shown' : ''}` : `Read depth from the index of ${sample.file.name} (${src}), not from the reads`,
-        `Region: ${sc === 'chrom' ? chrom : 'chr1-22, X, Y'}; bins of ${B} bp (${r.n} bins, ${r.masked} left out: centromeres, heterochromatin, PARs, no reads; ${hardText})`,
-        `Normalised by: ${normText}; log2 of the depth ratio, centred on the autosomes; sex ${sexText}`,
-        `GC correction: ${gcText}`,
-        ...(gcLine ? [`GC curve: ${gcLine}`] : []),
-        `Noise per bin (log2): ${noiseText}`,
-        `Calls: CBS, ${o.minProbes} bins or more, |mean log2| ${o.minLr} or more`,
-      ];
-      const name = `${sample.name} · depth`;
-      const text = scanTable(r, { sample: name, build, lines });
-      const cghKey = cgh.addComputed({
-        name: `${sample.name}.depth-scan.tsv`, sample: name, build, text, sex, open: false, opts: o, bin: B, chrom: sc === 'chrom' ? chrom! : undefined,
-        meta: [['Read depth from', `${sample.file.name} (${src})`], ['Region', sc === 'chrom' ? chrom! : 'chr1-22, X, Y'], ['Bins', `${kb(B)} (${r.n}; ${r.masked} left out)`], ['Difficult regions', hardText], ['Normalised by', normText], ['GC correction', gcText], ...(gcLine ? [['GC curve', gcLine] as [string, string]] : []), ['Sex', sexText], ['Noise per bin (log2)', noiseText], ['Calls', `CBS, >= ${o.minProbes} bins, |log2| >= ${o.minLr}`]],
-      });
-      const lengths = new Map<string, number>();
-      for (const x of r.rows) lengths.set(x.chrom, Math.max(lengths.get(x.chrom) ?? 0, x.end));
-      onResult({ cghKey, sample, refs: refsOf, build, sex, chrom: sc === 'chrom' ? chrom : null, bin: B, bands, difficult, lengths,
-        about: { src, norm: normText, sex: sexText, bins: r.n, masked: r.masked, hard: r.difficult, noise: r.noise, ...o, gc: gcState, gcText, noiseBefore: g?.applied && Number.isFinite(g.noiseBefore) ? g.noiseBefore : null, ...(g ? { gcInfo: g } : {}), ...(gcLine ? { gcLine } : {}) },
+      // a scan run again replaces its patient: the classes and the notes typed stay on the calls of the same coordinates; the read check's own notes are made again
+      const cghKey = cgh.addComputed({ name: `${sample.name}.depth-scan.tsv`, sample: name, build, text: v.text, sex, open: false, opts: o, bin: B, source, chrom: sc === 'chrom' ? chrom! : undefined, meta: v.meta,
+        keepNote: n => !n.startsWith(CHECK_NOTE) });
+      onResult({ cghKey, sample, refs: refsOf, build, sex, chrom: sc === 'chrom' ? chrom : null, bin: B, bands, difficult, lengths: v.lengths, about: v.about, variant, ...(gcSkip ? { gcBlocked: gcSkip } : {}),
         // the reads scan counted the reads already (MAPQ filtered); its windows of a shallow genome hold a read or two
         autoCheck: autoCheck && refsOf.length > 0 && source === 'index', source, minMapq,
         cost: [sample, ...refsOf].map((x, i) => ({ name: x.name, remote: isRemote(x.file), windowBytes: all[i].windowBytes, bytes: all[i].bytes })) });
@@ -289,7 +310,7 @@ export function DepthScanButton({ ds, samples, build, chromOfView, onResult }: {
         </label>
         <div className="text-[11px] text-slate-500 leading-snug">
           {source === 'index' ? <>An estimate from the index: the bytes of the reads in each bin (BAI, indexcov's method) or the CRAM slices of a fixed number of reads per bp (CRAI). No read is decoded, so a 30× genome takes seconds, even from a URL.</> : <>Every read is decoded and counted: exact depth for shallow sequencing. The whole genome is counted (the level of a chromosome shown alone, and the sex, come from the others).</>}
-          {gcOn ? ' The depth is corrected for GC content: each bin over the depth the sample\'s own bins show at its GC content.' : ''} Calls need the bins given above and |log2| 0.3 with a reference sample (0.4 without). They open in the CNVs view (annotation, ISCN, classification); a call clicked shows its bins and the reads at its ends, and each call can be checked with its reads (mapping quality).
+          {gcOn ? ' The depth is corrected for GC content: each bin over the depth the sample\'s own bins show at its GC content.' : ''} Calls need the bins given above and |log2| 0.3 with a reference sample (0.4 without). The CNVs page opens on them (annotation, ISCN, classification); a call clicked shows its bins and the reads at its ends, and each call can be checked with its reads (mapping quality).
         </div>
         {/* the error, the progress and the button stay in sight at the panel's foot when it scrolls */}
         <div className="sticky -bottom-2 -mx-2 -mb-2 px-2 pb-2 pt-1.5 bg-white border-t border-slate-100 space-y-1.5" data-depth-scan-foot>

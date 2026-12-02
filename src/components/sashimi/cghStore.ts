@@ -78,6 +78,8 @@ export interface CghState {
   help: boolean;
   /** the question "Leave Array-CGH?" is open (the bar's ← SV browser, or Esc on the page's base view) */
   leaving: boolean;
+  /** where the page was opened from when not from the SV browser (a view of the reads viewer, after a CNV screen): its back control goes there */
+  back: { label: string; go: () => void } | null;
   /** counts the page's views cleared by Esc: the page's parts fold what they hold open when it changes */
   viewReset: number;
   /** the settings of the probe calls (cghSegment.ts), kept in localStorage */
@@ -100,14 +102,16 @@ export interface CghState {
 /** `iscnClasses`: the classes whose calls make the patient's ISCN */
 /** a probe log-ratio file not given with a table read by itself (alone, or in a zip whose table waits for its columns) */
 export type LooseProbes = { name: string; sample: string; bytes: Uint8Array; /** a layout other than CGH_Log_Ratio.txt: its columns */ spec?: ProbeSpec; /** why it was not attached to the table of its name (builds differ): said on its probes-only patient */ clash?: string };
-export interface CghView { layout: 'horizontal' | 'vertical'; scale: number; iscnClasses: string[]; /** the probes drawn as dots (off: the median line, segments and calls only) */ dots: boolean; /** probes in the moving median of the probe plots (3 by default), shared by every probe panel */ median: number }
+export interface CghView { layout: 'horizontal' | 'vertical'; scale: number; /** the chromosome view's own range for a read-depth scan made from the index (±0.2 by default; an array's and a counted-reads scan's chromosome view follow `scale`) */ scanChromScale: number; iscnClasses: string[]; /** the probes drawn as dots (off: the median line, segments and calls only) */ dots: boolean; /** probes in the moving median of the probe plots (3 by default), shared by every probe panel */ median: number }
 /** the log-ratio ranges (±): presets ±0.5, ±1 (default), ±2; ⊖ goes further out */
 export const LR_SCALES = [0.5, 1, 2, 3, 4, 6, 8];
 export const LR_PRESETS = [0.5, 1, 2];
+/** the chromosome view of a read-depth scan made from the index: its bins lie within a few tenths, ±0.2 added */
+export const SCAN_CHROM_SCALES = [0.2, ...LR_SCALES], SCAN_CHROM_PRESETS = [0.2, ...LR_PRESETS];
 const VIEW_KEY = 'sashimi.cghView';
 const loadView = (): CghView => {
-  const d: CghView = { layout: 'horizontal', scale: 1, iscnClasses: ['Pathogenic', 'Likely pathogenic', 'Uncertain significance'], dots: true, median: 3 };
-  try { const v = { ...d, ...(JSON.parse(localStorage.getItem(VIEW_KEY) ?? 'null') as Partial<CghView> | null) }; return { layout: v.layout === 'vertical' ? 'vertical' : 'horizontal', scale: LR_SCALES.includes(v.scale) ? v.scale : 1, iscnClasses: Array.isArray(v.iscnClasses) ? v.iscnClasses.filter(x => typeof x === 'string') : d.iscnClasses, dots: v.dots !== false, median: [3, 7, 15].includes(v.median) ? v.median : 3 }; } catch { return d; }
+  const d: CghView = { layout: 'horizontal', scale: 1, scanChromScale: 0.2, iscnClasses: ['Pathogenic', 'Likely pathogenic', 'Uncertain significance'], dots: true, median: 3 };
+  try { const v = { ...d, ...(JSON.parse(localStorage.getItem(VIEW_KEY) ?? 'null') as Partial<CghView> | null) }; return { layout: v.layout === 'vertical' ? 'vertical' : 'horizontal', scale: LR_SCALES.includes(v.scale) ? v.scale : 1, scanChromScale: SCAN_CHROM_SCALES.includes(v.scanChromScale) ? v.scanChromScale : 0.2, iscnClasses: Array.isArray(v.iscnClasses) ? v.iscnClasses.filter(x => typeof x === 'string') : d.iscnClasses, dots: v.dots !== false, median: [3, 7, 15].includes(v.median) ? v.median : 3 }; } catch { return d; }
 };
 
 const FILTER_KEY = 'sashimi.cghFilter';
@@ -125,7 +129,7 @@ const loadFilter = (): CghFilter => {
   try { const v = JSON.parse(localStorage.getItem(FILTER_KEY) ?? 'null') as Partial<CghFilter> | null; return v ? { ...d, ...v, query: '', series: 'any', lab: 'any' } : d; } catch { return d; }
 };
 
-let state: CghState = { files: [], classes: {}, sample: null, filter: loadFilter(), shown: null, pending: null, toMap: [], dirty: false, dirtyKeys: {}, open: false, ann: {}, modes: {}, sex: {}, notes: {}, lab: loadStoredLab(), labStored: true, revealed: {}, help: false, leaving: false, viewReset: 0, probeOpts: loadProbeOpts(), probeCalls: {}, probeErrors: {}, probeOpen: {}, view: loadView(), ungrouped: {}, manual: {}, collapsed: {} };
+let state: CghState = { files: [], classes: {}, sample: null, filter: loadFilter(), shown: null, pending: null, toMap: [], dirty: false, dirtyKeys: {}, open: false, ann: {}, modes: {}, sex: {}, notes: {}, lab: loadStoredLab(), labStored: true, revealed: {}, help: false, leaving: false, back: null, viewReset: 0, probeOpts: loadProbeOpts(), probeCalls: {}, probeErrors: {}, probeOpen: {}, view: loadView(), ungrouped: {}, manual: {}, collapsed: {} };
 const subs = new Set<() => void>();
 const set = (patch: Partial<CghState>) => { state = { ...state, ...patch }; subs.forEach(f => f()); };
 const subscribe = (f: () => void) => { subs.add(f); return () => { subs.delete(f); }; };
@@ -353,6 +357,7 @@ export const probeCnv = (e: ProbeEvent, sampleKey: string, sample: string): CghC
 const someNames = (names: string[]) => names.map(n => leafOf(n)).slice(0, 4).join(', ') + (names.length > 4 ? ', …' : '');
 const exportedOf = (keys: string[]) => { const dirtyKeys = { ...state.dirtyKeys }; for (const k of keys) delete dirtyKeys[k]; return { dirtyKeys, dirty: Object.keys(dirtyKeys).length > 0 }; };
 
+export interface ComputedSnap { read: CghProbes; calls: ProbeCalls & { key: string } }
 /** whether the page holds something open beyond its base view (a call drawn, the whole genome expanded): told by the page */
 let viewBusy: () => boolean = () => false;
 /** the chromosome the whole-genome panel opens with (addComputed) */
@@ -360,7 +365,13 @@ let focusChrom: string | null = null;
 
 export const cgh = {
   get: () => state,
-  setOpen(open: boolean) { set({ open, leaving: false }); },
+  /** told at each change of the state (who is not a component: the scan's own check of its calls) */
+  subscribe,
+  setOpen(open: boolean) { set({ open, leaving: false, back: null }); },
+  /** the page opened on a patient from elsewhere than the SV browser: its back control is `← label` and runs `go` (no question: the patients stay) */
+  openFrom(key: string | null, back: { label: string; go: () => void }) { set({ open: true, leaving: false, back, ...(key && state.files.some(f => f.samples.some(x => x.key === key)) ? { sample: key } : {}) }); },
+  /** the page left: back to where it was opened from, else to the SV browser under it */
+  leave() { const b = state.back; set({ open: false, leaving: false, back: null }); b?.go(); },
   setViewBusy(f: (() => boolean) | null) { viewBusy = f ?? (() => false); },
   /** Esc on the page: back to its base view (the list, no call selected, the whole genome folded, no call window); there, the question to leave */
   escape() {
@@ -533,25 +544,56 @@ export const cgh = {
    * the page opened on it.
    */
   addComputed(p: { name: string; sample: string; build: GenomeBuild; text: string; sex: CghSex | null; meta?: [string, string][]; /** the chromosome to open in the whole-genome panel (a scan of one) */ chrom?: string;
-    /** its own detection settings over the page's */ opts?: Partial<SegOpts>; /** its bins' size (bp) */ bin?: number; /** the array-CGH page opened on it (default); false: shown elsewhere (the viewer) */ open?: boolean }): string {
+    /** its own detection settings over the page's */ opts?: Partial<SegOpts>; /** its bins' size (bp) */ bin?: number; /** the depth from the index, or from counted reads */ source?: 'index' | 'reads'; /** the array-CGH page opened on it (default); false: opened by the caller */ open?: boolean;
+    /** of the patient replaced, a call's note is carried over only when this says so (a note the scan wrote itself is made again) */ keepNote?: (note: string) => boolean }): string {
     const bytes = new TextEncoder().encode(p.text), headerRow = p.text.split('\n').findIndex(l => l && l[0] !== '#');
     const spec: ProbeSpec = { delim: '\t', headerRow, chrom: 0, start: 1, end: 2, name: 3, lr: 5, sample: p.sample, zeroBased: true, build: p.build, layout: 'read depth', signal: 'log2' };
-    for (const f of state.files.filter(x => isProbeOnly(x) && x.name === p.name)) for (const x of f.samples) cgh.remove(x.key);
+    const old = state.files.filter(x => isProbeOnly(x) && x.name === p.name).flatMap(f => f.samples.map(x => x.key)), wasDirty = old.some(k => state.dirtyKeys[k]);
+    for (const k of old) cgh.remove(k);
     const po = probeOnlyOf({ name: p.name, sample: p.sample, bytes, spec });
     // not a probe file: the first header line names the scan's table of bins
     po.meta = [['Bins table', p.name], ...(p.meta ?? [])];
-    po.scan = { bin: p.bin ?? null, minProbes: p.opts?.minProbes, minLr: p.opts?.minLr };
+    po.scan = { bin: p.bin ?? null, minProbes: p.opts?.minProbes, minLr: p.opts?.minLr, ...(p.source ? { source: p.source } : {}) };
     const key = po.samples[0].key, sex = { ...state.sex };
     if (p.sex) sex[key] = p.sex; else delete sex[key];
     const probeCalls = { ...state.probeCalls }; delete probeCalls[key];
     if (p.opts) optsOver.set(key, p.opts); else optsOver.delete(key);
-    set({ files: [...state.files, po], sample: key, sex, probeCalls, shown: null, ...(p.open === false ? {} : { open: true, leaving: false }) });
+    // the patient replaced (a scan run again): the classes and notes of its calls follow to the calls of the same
+    // coordinates (ids by position: pc|key|chr:start-end), the others are dropped with their calls
+    const classes = { ...state.classes }, notes = { ...state.notes };
+    let carried = 0;
+    for (const k of old) for (const [m, keep] of [[classes, undefined], [notes, p.keepNote]] as const) for (const id of Object.keys(m)) {
+      if (!id.startsWith(`pc|${k}|`)) continue;
+      const v = m[id]; delete m[id];
+      if (v && (!keep || keep(v))) { m[`pc|${key}|${id.slice(k.length + 4)}`] = v; carried++; }
+    }
+    set({ files: [...state.files, po], sample: key, sex, probeCalls, shown: null, classes, notes, ...(carried && wasDirty ? touched(key) : {}), ...(p.open === false ? {} : { open: true, leaving: false, back: null }) });
     cgh.runProbeCalls([key]);
     // the chromosome opened: by the panel shown (its event), or by the panel when it mounts (takeChrom)
     focusChrom = p.chrom ?? null;
     if (p.chrom) setTimeout(() => window.dispatchEvent(new CustomEvent('cgh-chrom', { detail: p.chrom })), 0);
     return key;
   },
+  /**
+   * A computed patient's bins replaced by the same scan under another setting (its GC correction switched): same key, so
+   * the classes and notes stay on the calls whose coordinates do not change (ids by position); the calls are detected
+   * again. `snap`: what `computedSnapshot` gave for these very bins before (nothing is read or detected again).
+   */
+  replaceComputed(key: string, p: { text: string; meta?: [string, string][]; snap?: ComputedSnap | null }) {
+    const f = state.files.find(x => isProbeOnly(x) && x.samples.some(y => y.key === key)); if (!f) return;
+    const spec = probeSpec.get(key), name = probeName.get(key);
+    const files = state.files.map(x => (x === f ? { ...x, meta: [x.meta[0], ...(p.meta ?? x.meta.slice(1))] } : x));
+    const probeCalls = { ...state.probeCalls }, probeErrors = { ...state.probeErrors }; delete probeCalls[key]; delete probeErrors[key];
+    callsQueue = callsQueue.filter(k => k !== key);
+    if (p.snap) { probeBytes.delete(key); probeParsing.delete(key); probeRead.set(key, p.snap.read); if (p.snap.calls.key === callsKey(key)) probeCalls[key] = p.snap.calls; }
+    else { probeRead.delete(key); probeParsing.delete(key); probeBytes.set(key, new TextEncoder().encode(p.text)); }
+    if (spec) probeSpec.set(key, spec); if (name) probeName.set(key, name);
+    bump(key);
+    set({ files, probeCalls, probeErrors });
+    if (probeCalls[key]) applyProbeOnly(key); else cgh.runProbeCalls([key]);
+  },
+  /** a computed patient's bins as read and its calls as detected, to put back later (replaceComputed); null while either is not there */
+  computedSnapshot(key: string): ComputedSnap | null { const read = probeRead.get(key), calls = cgh.probeCallsOf(key); return read && calls ? { read, calls: state.probeCalls[key] } : null; },
   /** the chromosome a scan asked to open, once */
   takeChrom() { const c = focusChrom; focusChrom = null; return c; },
   /** the table at the head of the queue read with the columns chosen (null: skipped, or kept as it was) */

@@ -12,7 +12,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { BTN, CghTip } from './CghGenome';
 import { Info, Legend, Swatch } from './CghInfo';
 import { CopyButton } from './CghIscnView';
-import { CghProbePanel, PLOT_L as L, PLOT_R as R, callMargin, callWindow } from './CghProbePanel';
+import { CghProbePanel, PLOT_L as L, PLOT_R as R, callMargin, callWindow, clampWindow, plotWheel } from './CghProbePanel';
 import type { CghCnv } from './cghIntervals';
 import type { ProbeSeg } from './cghSegment';
 import type { Cytoband } from './svNomenclature';
@@ -28,7 +28,7 @@ export function CghCallPlots({ c, chromLen, segs, getBands }: { c: CghCnv; chrom
   if (!src) return <CghProbePanel c={c} chromLen={chromLen} segs={segs} getBands={getBands} />;
   return <>
     <CghProbePanel c={c} chromLen={chromLen} segs={segs} getBands={getBands} win={win} onWin={setWin} />
-    <CghReadsTrack c={c} src={src} win={win} chromLen={chromLen} />
+    <CghReadsTrack c={c} src={src} win={win} onWin={setWin} chromLen={chromLen} />
   </>;
 }
 
@@ -48,7 +48,8 @@ const fmtPos = (bp: number, step: number) => (step >= 1e6 ? `${(bp / 1e6).toFixe
 type Geo = { a: ReadArc; x1: number; x2: number; h: number };
 type Mark = { x: number; kind: 'clip' | 'else'; text: string };
 
-export function CghReadsTrack({ c, src, win, chromLen }: { c: CghCnv; src: CghReadsSource; win: [number, number]; chromLen: number }) {
+/** `win`, `onWin`: the window shared with the bins above; a drag, a wheel on either moves both */
+export function CghReadsTrack({ c, src, win, onWin, chromLen }: { c: CghCnv; src: CghReadsSource; win: [number, number]; onWin?: (w: [number, number]) => void; chromLen: number }) {
   const wins = useMemo(() => readWindows(c, src.bin, callMargin(c), chromLen), [c, src, chromLen]);
   const bp = wins.reduce((t, x) => t + x.end - x.start, 0);
   // the whole call: its window, what it holds by the index, and whether it may be read
@@ -100,6 +101,27 @@ export function CghReadsTrack({ c, src, win, chromLen }: { c: CghCnv; src: CghRe
     return () => ro.disconnect();
   }, []);
   const [from, to] = win, span = to - from;
+  // the bins' gestures (CghProbePanel): drag to move, Ctrl / ⌘ + wheel or a pinch to zoom around the pointer, a sideways
+  // swipe or Shift + wheel to move; kept from the page (a plain vertical wheel scrolls it)
+  const len = Math.max(chromLen, to), drag = useRef<{ x: number; from: number; to: number; moved: boolean; id: number } | null>(null);
+  const live = useRef({ from, to, len, w, setWin: onWin ?? (() => {}) }); live.current = { from, to, len, w, setWin: onWin ?? (() => {}) };
+  const root = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = box.current, all = root.current; if (!el || !all || !onWin) return;
+    const f = (e: WheelEvent) => plotWheel(e, el, live.current, true);
+    // elsewhere in the call's reads (the reconstruction, between the panels): Ctrl / ⌘ + wheel does not zoom the page
+    const guard = (e: WheelEvent) => { if ((e.ctrlKey || e.metaKey) && !e.defaultPrevented) e.preventDefault(); };
+    el.addEventListener('wheel', f, { passive: false }); all.addEventListener('wheel', guard, { passive: false });
+    return () => { el.removeEventListener('wheel', f); all.removeEventListener('wheel', guard); };
+  }, [!!onWin]); // eslint-disable-line react-hooks/exhaustive-deps
+  const onDown = (e: React.PointerEvent) => { if (e.button !== 0 || !onWin) return; drag.current = { x: e.clientX, from, to, moved: false, id: e.pointerId }; };
+  const onDrag = (e: React.PointerEvent) => {
+    const d = drag.current; if (!d || d.id !== e.pointerId || !(e.buttons & 1)) return false;
+    const dx = e.clientX - d.x;
+    if (!d.moved && Math.abs(dx) > 3) { d.moved = true; e.currentTarget.setPointerCapture(e.pointerId); setTip(null); }
+    if (d.moved) { const sh = -dx * (d.to - d.from) / (w - L - R); onWin?.(clampWindow(d.from + sh, d.to + sh, len)); }
+    return d.moved;
+  };
 
   useEffect(() => {
     const el = cv.current; if (!el || !w) return;
@@ -206,7 +228,8 @@ export function CghReadsTrack({ c, src, win, chromLen }: { c: CghCnv; src: CghRe
     el.setAttribute('data-index', idx ? (cal ? 'scaled' : 'own') : idx === null ? 'none' : 'reading'); el.setAttribute('data-gaps', String(gaps.length));
   }, [w, from, to, data, arcs, busy, c, src, wins, minSupport, idx, cal]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const onMove = (e: React.MouseEvent) => {
+  const onMove = (e: React.PointerEvent) => {
+    if (onDrag(e)) return;
     const rc = e.currentTarget.getBoundingClientRect(), x = e.clientX - rc.left, y = e.clientY - rc.top;
     let hit: { d: number; title: string; lines: string[] } | null = null;
     if (y > AB + 1 && y < MB + 4) for (const m of marks.current) {
@@ -241,7 +264,7 @@ export function CghReadsTrack({ c, src, win, chromLen }: { c: CghCnv; src: CghRe
   const endsBytes = src.remote ? 2 * src.cost(c.chrom, 2 * END_HALF) : 0;
   const ends = [{ side: 'L', name: 'Left end', pos: best ? best.start : c.start - 1 }, { side: 'R', name: 'Right end', pos: best ? best.end : c.end }];
   return (
-    <div className="mx-5 mt-2" data-cgh-reads>
+    <div ref={root} className="mx-5 mt-2" data-cgh-reads>
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-slate-600">
         <span className="font-semibold text-slate-900 text-xs">Reads at the call</span>
         <span className="truncate max-w-[280px]" title={src.label}>{src.label}</span>
@@ -270,13 +293,14 @@ export function CghReadsTrack({ c, src, win, chromLen }: { c: CghCnv; src: CghRe
         <Swatch kind="dot" color={ELSE_COLOR} label="other chromosome" title="Mates or split reads on another chromosome" />
         {idx === null && <Swatch kind="area" color="#f1f5f9" label="not loaded" title="No read loaded there, and the index gives no depth (a .csi index has none)" />}
         <Info label="Reads at the call" width={350}>
-          <div>Same window as the bins above. Read from the alignment: the call with its margins when that is {bpText(300_000)} or less; else only its two ends, each ± {REBUILD_BINS} bins (10 kb at least, 250 kb wide at most). A call's ends are known to ± one bin, so the breakpoints lie there.</div>
+          <div>Same window as the bins above, moved together: drag either, Ctrl / ⌘ + wheel or a pinch zooms around the pointer, a sideways swipe or Shift + wheel moves. Read from the alignment: the call with its margins when that is {bpText(300_000)} or less; else only its two ends, each ± {REBUILD_BINS} bins (10 kb at least, 250 kb wide at most). A call's ends are known to ± one bin, so the breakpoints lie there.</div>
           <div><b>Depth from the index</b> (lighter), where no read was loaded: the bytes of reads in each bin of the index{idx ? ` (${bpText(idx.bin)})` : ''}, no read decoded. Put on the same × axis by the windows read: the mean depth counted there over the mean index value there{cal ? ` (${cal.bins} bins)` : ''}. An estimate, not counted reads.</div>
           <div><b>Load all reads</b> reads the call with its margins ({bpText(LOAD_ALL_MARGIN_MAX)} each side at most): exact depth and junctions everywhere. Offered up to {mb(LOAD_ALL_MAX_BYTES)} of reads by the index and {bpText(LOAD_ALL_MAX_BP)}; never by itself.</div>
           <div>An arc joins the two ends of a junction; its number is the split reads plus the discordant pairs behind it ({minSupport} or more shown, 1 kb or more apart). Dashed: pairs only.</div>
           <div>Every read counts (no mapping-quality filter), as in the viewer. Evidence for the reviewer: nothing here changes the call.</div>
         </Info></Legend></div>
-      <div ref={box} className="relative mt-1 select-none" onMouseMove={onMove} onMouseLeave={() => setTip(null)} data-cgh-reads-plot>
+      <div ref={box} className={`relative mt-1 select-none ${onWin ? 'cursor-grab' : ''}`} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={() => { drag.current = null; }} onPointerCancel={() => { drag.current = null; }} onPointerLeave={() => setTip(null)} data-cgh-reads-plot
+        data-win={`${Math.round(from)}-${Math.round(to)}`}>
         <canvas ref={cv} style={{ width: '100%', height: H, display: 'block' }} />
         {tip && <CghTip x={tip.x} y={tip.y} w={w} title={tip.title} lines={tip.lines} />}
       </div>

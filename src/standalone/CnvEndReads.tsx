@@ -5,7 +5,7 @@
  * source (cnvReads.ts): the module does not import the viewer. The viewer reads only its window (and what its own
  * margins add), and stops when the panel goes (another call).
  */
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import SashimiViewer from '../components/SashimiViewer';
 import type { LibraryType } from '../components/sashimi/types';
 import type { LocalDataSource, LocalSample } from './localSource';
@@ -32,8 +32,16 @@ export function CnvEndReads({ ds, sample, build, type, id, title, chrom, center,
   const [view, setView] = useState<{ start: number; end: number }>({ start: s0, end: e0 });
   const go = (a: number, b: number) => { const w = Math.max(100, Math.round(b - a)), s = Math.max(1, Math.round((a + b) / 2 - w / 2)); nav.current?.({ chrom, start: s, end: s + w - 1 }, 0); };
   const mid = (view.start + view.end) / 2, span = view.end - view.start + 1;
+  // Ctrl / ⌘ + wheel or a pinch: the viewer's plot zooms on it (its own listener); elsewhere in the panel it does nothing, and never zooms the page
+  const root = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = root.current; if (!el) return;
+    const f = (e: WheelEvent) => { if ((e.ctrlKey || e.metaKey) && !e.defaultPrevented) e.preventDefault(); };
+    el.addEventListener('wheel', f, { passive: false });
+    return () => el.removeEventListener('wheel', f);
+  }, []);
   return (
-    <div className="border border-slate-200 rounded-lg overflow-hidden bg-white min-w-0" data-cnv-end-reads={id}>
+    <div ref={root} className="border border-slate-200 rounded-lg overflow-hidden bg-white min-w-0" data-cnv-end-reads={id}>
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1 px-2 py-1 bg-slate-50 border-b border-slate-200 text-[11px] text-slate-600">
         <span className="font-semibold text-slate-900">{title}</span>
         <span className="font-mono text-[10.5px] tabular-nums" data-cnv-end-locus>{chrom}:{fmt(view.start)}-{fmt(view.end)}</span>

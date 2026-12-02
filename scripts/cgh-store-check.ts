@@ -25,7 +25,7 @@ const W = { delay: 30, mode: 'ok' as 'ok' | 'err' | 'bad' };
     setTimeout(() => {
       let data: unknown;
       if (m.parse) {
-        const p = parseProbes(m.parse);
+        const p = parseProbes(m.parse, m.spec);
         data = { id: m.id, result: { ...p, byChrom: new Map([...p.byChrom].map(([c, x]) => [c, W.mode === 'bad' ? { ...x, lr: undefined, name: '' } : { ...x, name: x.name.join('\n') }])) } };
       } else data = W.mode === 'ok' ? { id: m.id, result: detect({ sample: '', build: m.build, n: 0, byChrom: m.byChrom, dlrs: null }, m.opts, m.male) } : { id: m.id, error: 'boom' };
       this.onmessage?.({ data });
@@ -200,5 +200,43 @@ const spec = { cols: { chrom: 0, start: 1, stop: 2, pos: -1, type: 3, copies: -1
   await loadExamples('all');
   eq('R3 the five examples: no dialog, five patients', [cgh.get().toMap.length, cgh.get().pending?.files.length, cgh.get().pending?.errors.length], [0, 5, 0]);
   cgh.cancel();
+  // a computed patient (a read-depth scan): run again, its classes and notes follow to the calls of the same coordinates;
+  // its bins replaced under another setting (replaceComputed): same key, same rule; a snapshot put back at once
+  W.mode = 'ok'; W.delay = 5;
+  const bins = (lossAt: number, second: boolean) => ['# scan', 'chromosome\tstart\tend\tgene\tdepth\tlog2',
+    ...Array.from({ length: 600 }, (_, i) => `chr2\t${i * 100000}\t${(i + 1) * 100000}\tb${i}\t30\t${(gauss() * 0.03 + (i >= lossAt && i < lossAt + 20 ? -0.9 : second && i >= 500 && i < 520 ? 0.55 : 0)).toFixed(4)}`)].join('\n') + '\n';
+  const scanArgs = (text: string) => ({ name: 'S.depth-scan.tsv', sample: 'S · depth', build: 'GRCh38' as const, text, sex: 'female' as const, open: false, opts: { minProbes: 5, minLr: 0.4 }, bin: 100000, source: 'index' as const,
+    meta: [['GC correction', 'on']] as [string, string][], keepNote: (n: string) => !n.startsWith('reads MAPQ') });
+  const callsOf = (k: string) => cgh.get().files.flatMap(f => f.samples).find(x => x.key === k)?.cnvs ?? [];
+  const settle = async (k: string) => { for (let i = 0; i < 200 && !(cgh.probeCallsOf(k) && callsOf(k).length); i++) await wait(10); };
+  const kA = cgh.addComputed(scanArgs(bins(100, true))); await settle(kA);
+  const cA = callsOf(kA);
+  eq('scan: two calls, the page not opened, its source kept', [cA.map(c => `${c.start}-${c.end}`), cgh.get().open, cgh.get().files.find(f => f.samples[0].key === kA)?.scan?.source], [['10000001-12000000', '50000001-52000000'], false, 'index']);
+  cgh.setClass(cA[0], 'Pathogenic'); cgh.setNote(cA[0], 'seen in the father'); cgh.setClass(cA[1], 'Benign'); cgh.setNote(cA[1], 'reads MAPQ≥20: confirmed');
+  // the GC switch: the first call unchanged, the second gone
+  const snapA = cgh.computedSnapshot(kA);
+  cgh.replaceComputed(kA, { text: bins(100, false), meta: [['GC correction', 'off']] }); await wait(1);
+  eq('replaceComputed: calls asked again, the old ones shown meanwhile', [!!cgh.probeCallsOf(kA), callsOf(kA).length], [false, 2]);
+  for (let i = 0; i < 200 && !cgh.probeCallsOf(kA); i++) await wait(10);
+  const cB = callsOf(kA), sB = cgh.get();
+  eq('replaceComputed: same key, one call left, its class and note kept, header line changed', [cB.map(c => c.id), sB.classes[cB[0].id], sB.notes[cB[0].id], sB.files.find(f => f.samples[0].key === kA)?.meta.map(m => m.join('=')).join(';')], [[cA[0].id], 'Pathogenic', 'seen in the father', 'Bins table=S.depth-scan.tsv;GC correction=off']);
+  cgh.replaceComputed(kA, { text: bins(100, true), meta: [['GC correction', 'on']], snap: snapA });
+  const cC = callsOf(kA), sC = cgh.get();
+  eq('replaceComputed with a snapshot: at once, both calls back with their classes and notes', [!!cgh.probeCallsOf(kA), cC.map(c => c.id), cC.map(c => sC.classes[c.id]), sC.notes[cC[1].id]], [true, cA.map(c => c.id), ['Pathogenic', 'Benign'], 'reads MAPQ≥20: confirmed']);
+  // the scan run again: a new patient replaces it
+  const kB = cgh.addComputed(scanArgs(bins(100, true))); await settle(kB);
+  const cD = callsOf(kB), sD = cgh.get();
+  eq('scan again: one patient, a new key, classes carried to the same coordinates, the check\'s own note dropped, the typed one kept, still to export',
+    [kB !== kA, sD.files.filter(f => f.name === 'S.depth-scan.tsv').length, cD.map(c => sD.classes[c.id]), cD.map(c => sD.notes[c.id] ?? null), !!sD.dirtyKeys[kB], Object.keys(sD.classes).some(id => id.includes(`|${kA}|`))],
+    [true, 1, ['Pathogenic', 'Benign'], ['seen in the father', null], true, false]);
+  const kC = cgh.addComputed(scanArgs(bins(300, false))); await settle(kC);
+  eq('scan again with the call elsewhere: its call has no class; the two classes wait under the new key for a call of their coordinates (the GC switch may bring it back)', [callsOf(kC).map(c => cgh.get().classes[c.id] ?? null), Object.keys(cgh.get().classes).filter(id => id.startsWith('pc|')).map(id => id.startsWith(`pc|${kC}|`))], [[null], [true, true]]);
+  // the page opened from a view: its back control, cleared when opened from the SV browser
+  let went = 0;
+  cgh.openFrom(kC, { label: 'GENE', go: () => { went++; } });
+  eq('openFrom: open, on the patient, back kept', [cgh.get().open, cgh.get().sample === kC, cgh.get().back?.label], [true, true, 'GENE']);
+  cgh.leave(); eq('leave: closed, gone back once', [cgh.get().open, went, cgh.get().back], [false, 1, null]);
+  cgh.setOpen(true); eq('setOpen (the SV browser): no back', [cgh.get().open, cgh.get().back], [true, null]); cgh.leave(); eq('leave without back: closed only', [cgh.get().open, went], [false, 1]);
+  cgh.remove(kC);
   console.log(bad ? `${bad} FAILED` : 'all ok'); process.exit(bad ? 1 : 0);
 })();

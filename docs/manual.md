@@ -548,23 +548,46 @@ not carried over (Cancel to export them first).
 **CNV screen** (button of the viewer's toolbar, beside *Basket*, GRCh38 / GRCh37). The read depth of a BAM or CRAM
 sample along the chromosome of the view, or along chr1–22, X and Y, made into an array: one "probe" per bin, its log
 ratio log2 of the sample's depth over the expected depth. The scan is a probes-only patient of the CNVs page,
-`<sample> · depth` (above), and the CNVs module's view of it opens as a view of its own: a **CNV screen · <sample>** tab
-after the views' tabs, shown in place of the viewer. From top to bottom: the patient's tab and the calls' table with
-their band, copies, ISCN, genes, dosage, DGV, PanelApp, priority and classification (the call's detail under its row);
-the whole-genome and chromosome plots (a scan of one chromosome opens on it); and, once a call is clicked (its row, or
-its bar in a plot), the **call view**: the bins around the call and, under them on the same window and x-axis, the
-**reads at the call** (below). A click on a call stays in the CNV screen; *Open in the viewer* (in the call view) goes
-to the view the scan was made from, moved to the call; *← <view>* goes back to that view as it was left, and the CNV
-screen's tab comes back to the scan without running it again (the viewer stays as it was behind it). Opening another
-view shows it; × on the tab closes the CNV screen. *CNVs page ›* opens the page itself with the same patient and the
-same call view (export, CNV groups, the lab's benign list); a scan run again replaces the patient.
+`<sample> · depth` (above), and that page is the only place it is shown: once the scan is done the **CNVs page opens
+on the patient's tab** (not the SV browser first). From top to bottom: the patient's tab and its **scan strip**
+(below), the calls' table with their band, copies, ISCN, genes, dosage, DGV, PanelApp, priority and classification
+(the call's detail under its row); the whole-genome and chromosome plots (a scan of one chromosome opens on it); and,
+once a call is clicked (its row, or its bar in a plot), the **call view**: the bins around the call and, under them on
+the same window and x-axis, the **reads at the call** (below), then the page's call window.
+- *Getting there and back.* The page's back control reads *← <view>* and returns to the view the scan was made from, as
+  it was left, without a question (Esc on the page's base view still asks, naming the view); opened from the SV
+  browser (*CNVs ▸*) the page goes back to the SV browser as before. A shortcut stays in the views bar,
+  **CNV screen · <sample> ›**: a click opens the page on the patient again, without scanning; × removes the shortcut
+  (the patient stays on the page). *Open in the viewer* (in the call view) closes the page and moves that view to the
+  call.
+- *The scan strip*, on the patient's own tab: region, bin size, normalisation, sex, noise per bin, difficult bins left
+  out, the calls' minimums, the number of calls, and the read check's counts (the whole in its tooltip); the **GC
+  correction** switch (below) with its ⓘ; and *Check with reads (MAPQ ≥ 20)* with its progress (the check goes on when
+  the page is left).
+- *A scan run again* replaces the patient. The classes and the notes typed stay on the calls whose coordinates are
+  unchanged (same chromosome, start and end); those of calls that no longer exist go with them, and the read check's
+  own notes are made again. A CNV group's class is not carried over.
+- *Pan and zoom in the call view.* The bins and the reads track share one window and move together: drag either;
+  Ctrl / ⌘ + wheel, or a pinch, zooms around the pointer; a sideways swipe or Shift + wheel moves; the buttons, the
+  slider and the ideogram as on an array's panel. These gestures do not reach the page (no page zoom); a plain
+  vertical wheel scrolls the page, as over the call window. Over a scan patient's whole genome, its chromosome view,
+  the reconstruction and the reads panels, Ctrl / ⌘ + wheel never zooms the page (the chromosome view and the reads
+  panels zoom themselves).
+- *Chromosome view.* For a scan made from the index its log-ratio range is its own, **±0.2** by default (presets ±0.2 /
+  ±0.5 / ±1 / ±2, kept in the browser); bins beyond are triangles at the edge. The whole genome and the call's bins
+  keep the shared range (±1 by default), as do every view of an array patient and of a scan from counted reads.
 On the CNVs page a scan patient has its own words, an array's probe file keeps its own: the tab carries *depth scan*
 and the bin size (*98 kb bins*; no array format is deduced), the banner reads *Read-depth scan: calls detected by this
 page from the read depth; to confirm by another method*, and the export's header gives the scan (source, region, bins,
 normalisation, GC correction, sex, noise) and the settings its calls were detected with (*bins >= 5, |mean log2| >= 0.4*).
 These minimums are the scan's own, set when scanning: the page's *settings* (*probes ≥*, *|log ratio| ≥*) do not change
 them (its popover says so); its sensitivity and the sex do, and the calls are then detected again.
-- **GC correction** (*Correct for GC content*, on by default, remembered). Fragments of extreme GC content are
+- **GC correction** (*Correct for GC content*, on by default, remembered). The checkbox decides the state a scan
+  starts in; on the patient's strip, **GC correction: on | off** then shows the same scan with or without it (log
+  ratios, noise, calls, export), without scanning again: the scan's depth bins are kept, the profile is made again
+  and the calls detected again (about half a second for the whole genome the first time; a state seen before comes
+  back at once). Classes and notes stay on the calls whose coordinates do not change. When the correction cannot be
+  applied the switch is off and disabled, with the reason. Fragments of extreme GC content are
   under-represented, each library with its own curve (Benjamini Y, Speed TP. *Nucleic Acids Res* 2012;40(10):e72), so
   the depth follows the GC content: waves along the genome, and GC-rich chromosomes (16, 17, 19, 22, distal 1p) below
   the others when a sample is normalised by its own median. The method is this page's own and stands on published
@@ -586,14 +609,14 @@ them (its popover says so); its sensitivity and the sex do, and the calls are th
     for their share of length. A bin with reads but under half of it sequenced in the reference has no value: left
     out, counted in the header. A bin without any read stays at 0 whatever its GC value: a homozygous deletion reads
     as without the correction (the floor against a reference).
-  - *Said in the header* (panel, tab tooltip, bins table, export), never silent: *GC corrected*; *no GC correction*
-    (switched off); or *GC correction not applied* in amber, its reason in the tooltip and the ⓘ, in two cases: a
+  - *Said on the strip and in the header* (tab tooltip, bins table, export), never silent: the switch *on*; *off*;
+    or *not applied* in amber (switch disabled), its reason in the tooltip and the ⓘ, in two cases: a
     curve of under 5 points (500 bins) in the sample or in any reference, as a scan of very large bins; or a file
     whose header gives chr1–22, X or Y another length than the table's (*the file's chr1 is 249,250,621 bp, the GRCh38
     table's 248,956,422: not the same assembly*; chromosomes absent from the file are ignored; a header that cannot be
     read stops nothing). The sample and every reference are corrected, or none is. And the noise per bin, *0.094
     (0.114 before GC correction)*.
-  - *The curve's figures* (the ⓘ beside *GC corrected*, with a small plot of the curve, flat ends dashed; and the
+  - *The curve's figures* (the ⓘ beside the switch, with a small plot of the curve, flat ends dashed; and the
     line *GC curve* of the bins table and of the export): points, GC range, bins behind the fit, lowest and highest
     value of the curve (log2), bins beyond its ends (held flat), bins without GC value, bin size against the table's
     cells (flagged when smaller than a cell or off the grid: GC approximate), the table and the settings (classes of

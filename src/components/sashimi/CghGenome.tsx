@@ -5,13 +5,13 @@
  * without a probe file: its calls only, as bars over the chromosomes drawn to scale (no log-ratio axis, no chromosome view).
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { cgh, useCgh, classOf, passes, activeGroups, refMismatch, probeCnv, buildOfKey, LR_SCALES, LR_PRESETS, type CghState } from './cghStore';
+import { cgh, useCgh, classOf, passes, activeGroups, refMismatch, probeCnv, buildOfKey, LR_SCALES, LR_PRESETS, SCAN_CHROM_SCALES, SCAN_CHROM_PRESETS, type CghState } from './cghStore';
 import { fmtBp as fmt, sizeText, type CghCnv, type CghFile } from './cghIntervals';
 import { lowerBound } from './cghProbes';
 import { chromLength } from '../../standalone/assembly';
 import { estCopies } from './cghMosaic';
 import { viewOf } from './cghAnnotate';
-import { isProbeOnly, unitOfKey, unitWords, PROBE_WORDS, type UnitWords } from './cghProbeOnly';
+import { isProbeOnly, isScan, unitOfKey, unitWords, PROBE_WORDS, type UnitWords } from './cghProbeOnly';
 import { CghProbePanel } from './CghProbePanel';
 import { LEVEL_STYLE } from './cghScore';
 import type { SvGeneLoaders } from './SvGenomeBrowser';
@@ -52,19 +52,21 @@ export function clipMark(g: CanvasRenderingContext2D, x: number, y: number, dir:
 const SB = 'w-full h-[15px] leading-[13px] rounded border text-[9.5px] tabular-nums disabled:opacity-40 disabled:pointer-events-none';
 /** the log-ratio range (±), shared by the whole genome, chromosome and probe panels, kept as a setting: small buttons
  * stacked beside the log-ratio axis (in the plot's left margin), ⊕ narrower on top, the presets, ⊖ wider below */
-export function LrScale({ left = 2, top, U = PROBE_WORDS }: { left?: number; top: number; U?: UnitWords }) {
-  const S = useCgh().view.scale, i = LR_SCALES.indexOf(S);
+export function LrScale({ left = 2, top, U = PROBE_WORDS, own = false }: { left?: number; top: number; U?: UnitWords; /** the chromosome view of a read-depth scan made from the index: its own range, with ±0.2 */ own?: boolean }) {
+  const v = useCgh().view, S = own ? v.scanChromScale : v.scale, scales = own ? SCAN_CHROM_SCALES : LR_SCALES, presets = own ? SCAN_CHROM_PRESETS : LR_PRESETS, i = scales.indexOf(S);
+  const put = (x: number) => cgh.setView(own ? { scanChromScale: x } : { scale: x });
   const pre = (v: number) => `${SB} ${S === v ? 'border-accent-300 bg-accent-50 text-accent-700 font-semibold' : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'}`;
   return <div className="absolute z-[5] flex flex-col gap-[2px]" style={{ left, top, width: LRS_W }} data-cgh-scale role="group" aria-label="Log-ratio range"
-    title={`Log-ratio axis range, shared by the whole genome, the chromosome and the call's ${U.one} panel (kept as a setting); points beyond it are drawn at the edge as small triangles; the colours stay at ±0.2`}
+    title={own ? `Log-ratio axis range of the chromosome view of a read-depth scan (its own, ±0.2 by default, kept as a setting; the whole genome and the call's ${U.one} panel keep theirs); points beyond it are drawn at the edge as small triangles; the colours stay at ±0.2`
+      : `Log-ratio axis range, shared by the whole genome, the chromosome and the call's ${U.one} panel (kept as a setting); points beyond it are drawn at the edge as small triangles; the colours stay at ±0.2`}
     onMouseDown={e => e.stopPropagation()} onClick={e => e.stopPropagation()} onMouseMove={e => e.stopPropagation()}>
-    <button className={pre(NaN)} disabled={i <= 0} onClick={() => cgh.setView({ scale: LR_SCALES[i - 1] })} title="Narrower log-ratio range (zoom in)" aria-label="Zoom in on the log ratio">⊕</button>
-    {[...LR_PRESETS].reverse().map(v => <button key={v} onClick={() => cgh.setView({ scale: v })} aria-pressed={S === v} data-scale={v} title={`Log ratio ±${v}`} className={pre(v)}>±{v}</button>)}
-    {!LR_PRESETS.includes(S) && <span className={`${SB} block text-center border-accent-300 bg-accent-50 text-accent-700 font-semibold`}>±{S}</span>}
-    <button className={pre(NaN)} disabled={i >= LR_SCALES.length - 1} onClick={() => cgh.setView({ scale: LR_SCALES[i + 1] })} title="Wider log-ratio range (zoom out: ±3, ±4, ±6, ±8)" aria-label="Zoom out on the log ratio">⊖</button></div>;
+    <button className={pre(NaN)} disabled={i <= 0} onClick={() => put(scales[i - 1])} title="Narrower log-ratio range (zoom in)" aria-label="Zoom in on the log ratio">⊕</button>
+    {[...presets].reverse().map(v => <button key={v} onClick={() => put(v)} aria-pressed={S === v} data-scale={v} title={`Log ratio ±${v}`} className={pre(v)}>±{v}</button>)}
+    {!presets.includes(S) && <span className={`${SB} block text-center border-accent-300 bg-accent-50 text-accent-700 font-semibold`}>±{S}</span>}
+    <button className={pre(NaN)} disabled={i >= scales.length - 1} onClick={() => put(scales[i + 1])} title="Wider log-ratio range (zoom out: ±3, ±4, ±6, ±8)" aria-label="Zoom out on the log ratio">⊖</button></div>;
 }
 /** the stack's height (⊕, the presets, the current range when not a preset, ⊖) */
-export const lrScaleH = (S: number) => (LR_PRESETS.length + 2 + (LR_PRESETS.includes(S) ? 0 : 1)) * 17;
+export const lrScaleH = (S: number, own = false) => ((own ? SCAN_CHROM_PRESETS : LR_PRESETS).length + 2 + ((own ? SCAN_CHROM_PRESETS : LR_PRESETS).includes(S) ? 0 : 1)) * 17;
 /** show / hide the probes' dots (the median line, segments, call shading and bars stay), kept as a setting */
 export function DotsToggle({ U = PROBE_WORDS }: { /** a read-depth scan's: bins */ U?: UnitWords }) {
   const on = useCgh().view.dots;
@@ -290,6 +292,15 @@ export function CghGenomePanel({ open, onToggle, onOpen, loadersFor }: { open: b
     el.setAttribute('data-groups', String(groups.length));
     bars.current = out;
   }, [w, segs, H, open, barKey]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // a read-depth scan's whole genome: Ctrl / ⌘ + wheel or a pinch over it does not zoom the page (nothing to zoom here: a click opens a chromosome)
+  const scanPatient = !!cur && isScan(cur.f);
+  useEffect(() => {
+    const el = box.current; if (!el || !scanPatient) return;
+    const f = (e: WheelEvent) => { if (e.ctrlKey || e.metaKey) e.preventDefault(); };
+    el.addEventListener('wheel', f, { passive: false });
+    return () => el.removeEventListener('wheel', f);
+  }, [open, !!cur, chromPanel, scanPatient]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!cur) return null;
   const name = cur.x.name, male = s.sex[key] === 'male';

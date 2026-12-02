@@ -1,6 +1,6 @@
 /**
  * The GC curve of a scan (depthScan.ts `ScanGc`), drawn small: its points, the straight lines between them, dashed
- * where it is held flat beyond its ends; and its figures in words. Shown in the ⓘ of the CNV screen's header.
+ * where it is held flat beyond its ends; and its figures in words. Shown in the ⓘ of the scan's strip on the CNVs page (CnvScanStrip.tsx).
  */
 import type { GcCurve } from '../components/sashimi/gcContent';
 import type { GcQuality, ScanGc } from '../components/sashimi/depthScan';

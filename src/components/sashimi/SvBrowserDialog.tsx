@@ -87,7 +87,7 @@ export default function SvBrowserDialog({ build: sessionBuild, loaders: sessionL
   // the address follows the page shown: #sv (with its search) for this page, #cgh for the array-CGH page, so that it can
   // be copied or bookmarked; a link to the array-CGH page opens it
   const cghOpen = useCgh().open;
-  useEffect(() => { if (initialPage === 'cgh') cgh.setOpen(true); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (initialPage === 'cgh' && !cgh.get().open) cgh.setOpen(true); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (closing.current) return;
     try { history.replaceState(history.state, '', svLinkHref(cghOpen ? null : linkText.current, build, cghOpen ? 'cgh' : 'sv')); } catch { /* a sandboxed frame */ }

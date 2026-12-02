@@ -57,7 +57,7 @@ import { sumCoverage, poolJunctions, poolSpanning, poolStructural, aggregateJunc
 interface SashimiViewerProps {
   /** tools the page adds to the viewer's toolbar, before the basket (the CNV screen of the standalone page) */
   toolbarExtra?: React.ReactNode;
-  /** given, and given again when it changes, the way for the page to move the viewer to a locus (1-based, `pad` bp on each side): a call of the CNV screen clicked */
+  /** given, and given again when it changes, the way for the page to move the viewer to a locus (1-based, `pad` bp on each side): "Open in the viewer" of a CNV call */
   onNavigator?: (goTo: (locus: { chrom: string; start: number; end: number }, pad?: number) => void) => void;
   geneName: string;
   geneId?: string;

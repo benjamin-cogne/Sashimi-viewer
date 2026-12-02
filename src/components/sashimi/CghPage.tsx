@@ -127,7 +127,9 @@ export default function CghPage({ loadersFor, onBack }: { loadersFor: (b: Genome
       <div className="w-full min-h-full pb-4">
         {/* the SV browser's bar, one level down */}
         <div className="sticky top-0 z-30 flex items-center gap-3 px-4 h-12 bg-bar border-b border-bar-line">
-          <button onClick={onBack} className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg text-xs font-medium border bg-bar-ctrl border-bar-line text-bar-text hover:border-accent-300" title="Back to the SV browser (asks first; the patients stay in this tab)">← SV browser</button>
+          {s.back
+            ? <button onClick={() => cgh.leave()} className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg text-xs font-medium border bg-bar-ctrl border-bar-line text-bar-text hover:border-accent-300 max-w-[260px]" data-cgh-back title={`Back to the view ${s.back.label}, as it was left (the patients stay in this tab: their shortcut in the views bar brings this page back)`}><span className="truncate">← {s.back.label}</span></button>
+            : <button onClick={onBack} className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg text-xs font-medium border bg-bar-ctrl border-bar-line text-bar-text hover:border-accent-300" title="Back to the SV browser (asks first; the patients stay in this tab)">← SV browser</button>}
           <span className="text-bar-muted">/</span>
           <span className="text-sm font-semibold text-bar-text">CNVs</span>
           <CghGuideButton />
@@ -135,7 +137,7 @@ export default function CghPage({ loadersFor, onBack }: { loadersFor: (b: Genome
             CGH-array support implemented by Wallid Deb (CHU Nantes) · <ContactLink email="wallid.deb@chu-nantes.fr" subject="Sashimi viewer — Array-CGH" className="hover:text-bar-text" />
           </span>
           <span className="text-[11px] text-bar-muted">·</span>
-          <span className="text-[11px] text-bar-muted whitespace-nowrap" data-cgh-esc-hint title="Esc folds what is open (the call, its detail, the whole genome) back to the list; Esc again asks to go back to the SV browser">Esc: clear, then leave</span>
+          <span className="text-[11px] text-bar-muted whitespace-nowrap" data-cgh-esc-hint title={`Esc folds what is open (the call, its detail, the whole genome) back to the list; Esc again asks to go back to ${s.back ? `the view ${s.back.label}` : 'the SV browser'}`}>Esc: clear, then leave</span>
         </div>
         {!s.files.length && (
           <div className={`mx-4 mt-3 rounded-xl border-2 border-dashed ${over ? 'border-accent-400 bg-accent-50' : 'border-slate-300 bg-white'} px-6 py-10 text-center`}>
@@ -212,14 +214,14 @@ function LeaveDialog() {
   return (
     <div className="fixed inset-0 z-[90] bg-slate-900/30 flex items-center justify-center p-4" onClick={e => { if (e.target === e.currentTarget) cancel(); }} data-cgh-leave>
       <div role="alertdialog" aria-modal="true" aria-labelledby="cgh-leave-title" aria-describedby="cgh-leave-note" className="w-full max-w-[420px] bg-white rounded-xl shadow-xl border border-slate-200 px-5 py-4">
-        <div id="cgh-leave-title" className="text-[14px] font-bold text-slate-900">Leave CNVs and go back to the SV browser?</div>
+        <div id="cgh-leave-title" className="text-[14px] font-bold text-slate-900">Leave CNVs and go back to {s.back ? `the view ${s.back.label}` : 'the SV browser'}?</div>
         <div id="cgh-leave-note" className="mt-1.5 text-[12px] text-slate-600 leading-5">
-          The loaded patients, their classes and notes stay in this tab (CNVs ▸ brings them back) until the tab is closed or reloaded; export first to keep them in a file.
+          The loaded patients, their classes and notes stay in this tab ({s.back ? 'CNVs ▸ of the SV browser, or the scan\'s shortcut in the views bar, brings them back' : 'CNVs ▸ brings them back'}) until the tab is closed or reloaded; export first to keep them in a file.
           {n > 0 && <div className="mt-1 font-semibold text-amber-700" data-cgh-leave-dirty>{n} patient{n > 1 ? 's' : ''} with unexported changes.</div>}
         </div>
         <div className="mt-4 flex justify-end gap-2">
           <button ref={cancelBtn} onClick={cancel} className={`${btn} border border-slate-300 bg-white text-slate-700 hover:bg-slate-50`} data-cgh-leave-cancel>Cancel</button>
-          <button onClick={() => cgh.setOpen(false)} className={`${btn} bg-accent-600 text-white hover:bg-accent-700`} data-cgh-leave-ok>Leave</button>
+          <button onClick={() => cgh.leave()} className={`${btn} bg-accent-600 text-white hover:bg-accent-700`} data-cgh-leave-ok>Leave</button>
         </div>
       </div>
     </div>

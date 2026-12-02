@@ -26,6 +26,7 @@ import { ProbeCallsBar, ProbeSettings, segProblem, segShort, NO_CNV } from './Cg
 import { Info, Warn } from './CghInfo';
 import { DgvIcon, DGV_REL } from './CghMethods';
 import { coverageText } from './cghSegment';
+import { cghScanExtras } from './cghScanExtras';
 import { binsText, exportProbeCalls, isProbeOnly, isScan, optsText, unitWords, PROBE_WORDS, PROBE_ONLY_WARNING, SCAN_WARNING, type UnitWords } from './cghProbeOnly';
 import { CallIscnText, CopyButton, PatientIscn, iscnOfCall, iscnOfGroup, iscnTip } from './CghIscnView';
 import { MISMATCH_TIP, type CnvGroup } from './cghGroups';
@@ -508,6 +509,8 @@ export function CghFrame({ onShow, dropping, loadersFor }: { onShow: (c: CghCnv,
             {sc.map(e => <div key={e.x.key} data-cgh-scan-settings>{listed.length > 1 ? `${e.x.name}: ` : ''}Detected with {optsText(probeOptsOf(e.x.key), true)}. The bins and |log2| are the scan's own (set when scanning), not the <i>Probe calls</i> line's <i>probes ≥</i> and <i>|log ratio| ≥</i>; the sensitivity and the sex are the page's.</div>)}
             <div>Exported as a new .probe-calls.txt, with these settings in its header.</div></Info></div>;
       })()}
+      {/* a scan patient's own tab: its strip (summary, GC correction, read check), drawn by who made the scan */}
+      {s.sample && cghScanExtras.of(s.sample) && listed.some(e => e.x.key === s.sample) && <div className="mx-5 mb-1.5" data-cgh-scan-strip>{cghScanExtras.of(s.sample)!.strip()}</div>}
       {listed.some(e => isProbeOnly(e.f) && !isScan(e.f)) && <div className="mx-5 mb-1.5 flex items-center gap-1.5" data-cgh-probeonly-banner>
         <Warn title={`${listed.length > 1 ? `${listed.filter(e => isProbeOnly(e.f) && !isScan(e.f)).map(e => e.x.name).join(', ')}\n` : ''}${PROBE_ONLY_WARNING}`}>Probes only{listed.length > 1 ? ` (${listed.filter(e => isProbeOnly(e.f) && !isScan(e.f)).length} patient${listed.filter(e => isProbeOnly(e.f) && !isScan(e.f)).length > 1 ? 's' : ''})` : ''}: calls detected by this page, not CytoGenomics{listed.some(e => isProbeOnly(e.f) && !isScan(e.f) && !cgh.probeCallsOf(e.x.key)) ? ' · detecting…' : ''}</Warn>
         <Info label="Probes only" section="probe-calls"><div>{PROBE_ONLY_WARNING}</div><div>A probe file added without its table: its calls are the page's probe calls, with the current settings and sex. Exported as a new .probe-calls.txt.</div></Info></div>}

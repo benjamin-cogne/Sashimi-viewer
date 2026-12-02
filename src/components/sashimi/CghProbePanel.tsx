@@ -16,7 +16,7 @@ import { Info, Legend, Swatch } from './CghInfo';
 import type { CghCnv } from './cghIntervals';
 import { meanIn, visible, runningMedian } from './cghProbes';
 import type { ProbeSeg } from './cghSegment';
-import { unitOfKey } from './cghProbeOnly';
+import { isScan, unitOfKey } from './cghProbeOnly';
 
 /** L: the left margin, holding the log-ratio range buttons and the axis labels (as the whole genome's) */
 const H0 = 190, L = 60, R = 8, T0 = 8, B = 20, THR = 0.2, MIN_SPAN = 20_000;
@@ -31,6 +31,35 @@ type Bar = { x: number; y: number; w: number; h: number; c: CghCnv };
 /** the plot's left and right margins, and the window a call opens on: for a track drawn under it on the same x-axis (CghReadsTrack.tsx) */
 export const PLOT_L = L, PLOT_R = R;
 export const callWindow = (c: CghCnv): [number, number] => around(c);
+/**
+ * The wheel over a plot of this x-axis (`el`: the plot's box). Ctrl / ⌘ + wheel (a pinch on a trackpad comes so) zooms
+ * around the pointer and is kept from the page. `gestures` (a read-depth scan's plots): the zoom follows the wheel's
+ * amount (a notch of 100 is the ×1.25 of an array's panel) and a sideways swipe or Shift + wheel moves the window, as
+ * in the SV browser's call window. A plain vertical wheel is left to the page.
+ */
+export function plotWheel(e: WheelEvent, el: HTMLElement, v: { from: number; to: number; len: number; w: number; setWin: (w: [number, number]) => void }, gestures: boolean) {
+  const { from, to, len, w } = v, unit = e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? 400 : 1;
+  if (!w) return;
+  if (e.ctrlKey || e.metaKey) {
+    e.preventDefault();
+    const x = e.clientX - el.getBoundingClientRect().left;
+    const bp = from + ((Math.max(L, Math.min(w - R, x)) - L) / (w - L - R)) * (to - from), k = gestures ? Math.exp(Math.max(-300, Math.min(300, e.deltaY * unit)) * 0.0022) : e.deltaY > 0 ? 1.25 : 0.8;
+    let a = bp - (bp - from) * k, b = bp + (to - bp) * k;
+    if (b - a < MIN_SPAN) return; if (b - a > len) { a = 0; b = len; }
+    const sh = a < 0 ? -a : b > len ? len - b : 0; v.setWin([Math.round(a + sh), Math.round(b + sh)]);
+  } else if (gestures && (Math.abs(e.deltaX) > Math.abs(e.deltaY) || e.shiftKey)) {
+    e.preventDefault();
+    const dx = (e.shiftKey && !e.deltaX ? e.deltaY : e.deltaX) * unit, span = to - from;
+    const a = Math.max(0, Math.min(len - span, from + (dx / (w - L - R)) * span));
+    v.setWin([Math.round(a), Math.round(a + span)]);
+  }
+}
+/** a window kept on the chromosome (`len`), at least the plot's smallest span wide */
+export function clampWindow(a: number, b: number, len: number): [number, number] {
+  let s = Math.max(MIN_SPAN, b - a); s = Math.min(s, len);
+  const x = Math.round(Math.max(0, Math.min(len - s, (a + b) / 2 - s / 2)));
+  return [x, x + Math.round(s)];
+}
 /** `win`, `onWin`: the window held by the parent (a track under the plot follows it); without them the panel keeps its own */
 export function CghProbePanel({ c, at, chromLen, segs, calls, onCall, getBands, win: winProp, onWin }: { c?: CghCnv; at?: { sampleKey: string; chrom: string }; chromLen: number; segs?: ProbeSeg[]; calls?: CghCnv[]; onCall?: (c: CghCnv) => void; getBands?: (chrom: string) => Promise<Cytoband[]>; win?: [number, number]; onWin?: (w: [number, number]) => void }) {
   const sk = c?.sampleKey ?? at?.sampleKey ?? '', chrom = c?.chrom ?? at?.chrom ?? '';
@@ -45,8 +74,12 @@ export function CghProbePanel({ c, at, chromLen, segs, calls, onCall, getBands, 
   const [hover, setHover] = useState<{ x: number; y: number; i: number } | null>(null);
   const [callTip, setCallTip] = useState<{ x: number; y: number } | null>(null);
   const [barTip, setBarTip] = useState<{ x: number; y: number; c: CghCnv } | null>(null);
-  const s = useCgh(), CLIP = s.view.scale, dots = s.view.dots, k = s.view.median;
-  const box = useRef<HTMLDivElement>(null), cv = useRef<HTMLCanvasElement>(null);
+  const s = useCgh(), dots = s.view.dots, k = s.view.median;
+  // a read-depth scan's patient (bins): the plot takes the call window's gestures; its chromosome view, when the depth
+  // comes from the index, has its own log-ratio range (±0.2 by default). An array's panel is as it was
+  const scanFile = s.files.find(f => isScan(f) && f.samples.some(x => x.key === sk)), isScanPatient = !!scanFile;
+  const ownScale = !c && scanFile?.scan?.source === 'index', CLIP = ownScale ? s.view.scanChromScale : s.view.scale;
+  const box = useRef<HTMLDivElement>(null), cv = useRef<HTMLCanvasElement>(null), zone = useRef<HTMLDivElement>(null);
   const bands = useBands(getBands, chrom);
   useEffect(() => {
     const el = box.current; if (!el) return;
@@ -126,22 +159,16 @@ export function CghProbePanel({ c, at, chromLen, segs, calls, onCall, getBands, 
     el.setAttribute('data-drawn', String(inside)); el.setAttribute('data-dots', String(dots)); el.setAttribute('data-ms', (performance.now() - t0).toFixed(0));
   }, [w, p, from, to, idx, med, cs, ce, fileMean, probeMean.mean, segs, CLIP, calls, s.shown, dots]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Ctrl / ⌘ + wheel: zoom around the pointer (a plain wheel still scrolls the page)
-  const live = useRef({ from, to, len, w }); live.current = { from, to, len, w };
+  // Ctrl / ⌘ + wheel: zoom around the pointer (a plain wheel still scrolls the page). A read-depth scan's plot takes the
+  // gestures of the call window (the SV browser's): Ctrl / ⌘ + wheel or a pinch zooms in proportion, a sideways swipe or
+  // Shift + wheel moves, over the plot and its ideogram; these do not reach the page, a plain vertical wheel does
+  const live = useRef({ from, to, len, w, setWin }); live.current = { from, to, len, w, setWin };
   useEffect(() => {
-    const el = box.current; if (!el) return;
-    const f = (e: WheelEvent) => {
-      if (!e.ctrlKey && !e.metaKey) return;
-      e.preventDefault();
-      const { from, to, len, w } = live.current, x = e.clientX - el.getBoundingClientRect().left;
-      const bp = from + ((Math.max(L, Math.min(w - R, x)) - L) / (w - L - R)) * (to - from), k = e.deltaY > 0 ? 1.25 : 0.8;
-      let a = bp - (bp - from) * k, b = bp + (to - bp) * k;
-      if (b - a < MIN_SPAN) return; if (b - a > len) { a = 0; b = len; }
-      const sh = a < 0 ? -a : b > len ? len - b : 0; setWin([Math.round(a + sh), Math.round(b + sh)]);
-    };
-    el.addEventListener('wheel', f, { passive: false });
-    return () => el.removeEventListener('wheel', f);
-  }, [!!p]); // eslint-disable-line react-hooks/exhaustive-deps
+    const el = box.current, on = isScanPatient ? zone.current ?? el : el; if (!el || !on) return;
+    const f = (e: WheelEvent) => plotWheel(e, el, live.current, isScanPatient);
+    on.addEventListener('wheel', f, { passive: false });
+    return () => on.removeEventListener('wheel', f);
+  }, [!!p, isScanPatient]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // an array's probes, a read-depth scan's bins
   const U = unitOfKey(s.files, sk), scan = U.one === 'bin';
@@ -207,11 +234,12 @@ export function CghProbePanel({ c, at, chromLen, segs, calls, onCall, getBands, 
           <div>Each {U.one} of the window a dot: black within ±0.2 (dashed), red above, green below; the dark blue line is the moving median.</div>
           {c ? <div>The call is shaded, its mean log ratio an orange segment. Own window, not synced with the browser below.</div> : <div>Click a call bar to open the call.</div>}
           {segs && <div>Purple: the {U.one}-call segments.</div>}
-          <div>Clipped at ±{CLIP}: a {U.one} beyond is a triangle at the edge (▲▼). Drag the plot or the ideogram to move; Ctrl / ⌘ + wheel zooms.</div>
+          <div>Clipped at ±{CLIP}: a {U.one} beyond is a triangle at the edge (▲▼). Drag the plot or the ideogram to move; Ctrl / ⌘ + wheel zooms{isScanPatient ? ' (a pinch too); a sideways swipe or Shift + wheel moves' : ''}.</div>
         </Info></Legend></div>
+      <div ref={zone}>
       <div ref={box} className={`relative mt-1 select-none ${barTip ? 'cursor-pointer' : 'cursor-grab'}`} onMouseMove={onMove} onMouseDown={onDown} onClick={onClick} onMouseLeave={() => { setHover(null); setCallTip(null); setBarTip(null); drag.current = null; }} data-cgh-probe-plot>
         <canvas ref={cv} style={{ width: '100%', height: H, display: 'block' }} />
-        <LrScale U={U} top={T + Math.max(0, (H - T - B - lrScaleH(CLIP)) / 2)} />
+        <LrScale U={U} own={ownScale} top={T + Math.max(0, (H - T - B - lrScaleH(CLIP, ownScale)) / 2)} />
         {hover && <div className="absolute z-10 pointer-events-none rounded border border-slate-300 bg-white/95 shadow px-1.5 py-0.5 text-[10.5px] text-slate-800 whitespace-nowrap"
           style={{ left: Math.min(hover.x + 8, Math.max(0, w - 210)), top: Math.max(0, Math.min(hover.y - 30, H - 44)) }} data-cgh-probe-tip>
           <div className="font-semibold">{p.name[hover.i] || U.one}</div>
@@ -222,6 +250,7 @@ export function CghProbePanel({ c, at, chromLen, segs, calls, onCall, getBands, 
         {hover && <div className="absolute pointer-events-none rounded-full border-2 border-slate-900" style={{ left: hover.x - 4, top: hover.y - 4, width: 8, height: 8 }} />}
       </div>
       {bands && w > 0 && <Ideogram bands={bands} chrom={chrom} len={len} w={w} from={from} to={to} onGo={(a, b) => go(a, b)} />}
+      </div>
     </div>
   );
 }
