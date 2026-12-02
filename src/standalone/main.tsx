@@ -13,7 +13,7 @@ import RecorderHost, { type RecorderHandle } from '../components/recorder/Record
 import SashimiViewer, { DEFAULT_VIEWER_SETTINGS, type ViewerSettings, type ViewerState } from '../components/SashimiViewer';
 import { readsWindowOf } from '../components/sashimi/datasource';
 import { buildSession, defaultSessionName, matchSession, parseSession, viewerSettingsOf, type SessionFile } from './session';
-import { FOLDER_MAX_FILES, fileInFolder, filesFromDrop, filesFromFolderInput, filesInFolder, hasFileSystemAccess, permitted, pickFiles, pickFolder, recallFile, recallFolder, rememberFiles, rememberFolder, type FSDirHandle, type FSHandle, type PathedFile } from './handles';
+import { unreadableNote, FOLDER_MAX_FILES, fileInFolder, filesFromDrop, filesFromFolderInput, filesInFolder, hasFileSystemAccess, permitted, pickFiles, pickFolder, recallFile, recallFolder, rememberFiles, rememberFolder, type FSDirHandle, type FSHandle, type PathedFile } from './handles';
 import { LocalDataSource, METHYL_MAX_BP, type LocalSample } from './localSource';
 import { DepthScanButton, type CnvScan } from './DepthScan';
 import { formatVcfRecord } from '../components/sashimi/vcfModel';
@@ -575,8 +575,10 @@ function App() {
     setIntake(`Listing the folder ${h.name}…`);
     setNotes([`Reading ${h.name}…`]);
     try {
-      const files = await filesInFolder(h);
+      const failed: string[] = [];
+      const files = await filesInFolder(h, failed);
       addFolder(h.name, h, files);
+      if (failed.length) { const note = unreadableNote(h.name, failed); if (files.length) setNotes(n => [...n, note]); else setError(note); }
       if (files.length >= FOLDER_MAX_FILES) setNotes(n => [...n, `Only the first ${FOLDER_MAX_FILES.toLocaleString('en-US')} alignment files of ${h!.name} were listed: choose the folder holding the BAMs themselves (or a run folder) to see them all.`]);
     }
     catch (e: any) { setError(`Could not list the folder ${h.name}: ${e.message}`); }
@@ -599,13 +601,17 @@ function App() {
   const onDropFiles = useCallback(async (dt: DataTransfer) => {
     setIntake('Reading what was dropped…');
     try {
-      const { folder, folderHandle, files, fileHandles, others } = await filesFromDrop(dt);
+      const { folder, folderHandle, files, fileHandles, others, unreadable } = await filesFromDrop(dt);
       for (const [n, h] of fileHandles) fileHandlesRef.current.set(n, h);
       if (folder) addFolder(folder, folderHandle, files); else if (files.length) addFiles(files);
+      if (unreadable.length) {
+        const note = unreadableNote(folder ?? 'the drop', unreadable);
+        if (files.length) setNotes(n => [...n, note]); else setError(note);
+      }
       if (files.length >= FOLDER_MAX_FILES) setNotes(n => [...n, `Only the first ${FOLDER_MAX_FILES.toLocaleString('en-US')} alignment files of the drop were listed: drop the folder holding the BAMs themselves (or a run folder) to see them all.`]);
       const session = others.find(f => /\.json$/i.test(f.name));
       if (session) void loadSessionRef.current?.(session);
-      else if (!files.length && !folder && others.length) setNotes([`Nothing usable in the drop (${others.map(f => f.name).join(', ')}): expected BAM/CRAM files with their index, a FASTA, a folder, or a session .json.`]);
+      else if (!files.length && !folder && others.length) setNotes([`Nothing usable in the drop (${others.map(f => f.name).join(', ')}): expected BAM/CRAM files with their index, a FASTA, gene models (GFF3/GTF/BED), a VCF, a folder, or a session .json.`]);
     } catch (e: any) { setError(`Could not read the drop: ${e.message}`); }
     finally { setIntake(null); }
   }, [addFolder, addFiles]);

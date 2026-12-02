@@ -78,13 +78,13 @@ export async function pickFolder(): Promise<FSDirHandle> {
 export async function pickFiles(): Promise<{ file: File; handle: FSHandle }[]> {
   const handles: FSHandle[] = await (window as any).showOpenFilePicker({
     multiple: true,
-    types: [{ description: 'Alignments, indexes, reference, gene models', accept: { 'application/octet-stream': ['.bam', '.bai', '.cram', '.crai', ...kindExtensions(), '.fa', '.fasta', '.fna', '.gz', '.fai', '.gzi', '.gff', '.gff3', '.gtf', '.bed', '.tbi', '.csi'] } }],
+    types: [{ description: 'Alignments, indexes, reference, gene models, variants', accept: { 'application/octet-stream': ['.bam', '.bai', '.cram', '.crai', ...kindExtensions(), '.fa', '.fasta', '.fna', '.gz', '.bgz', '.fai', '.gzi', '.gff', '.gff3', '.gtf', '.bed', '.vcf', '.tbi', '.csi'] } }],
   });
   return Promise.all(handles.map(async h => ({ file: await h.getFile(), handle: h })));
 }
 
-const KEEP = /\.(bam|bai|cram|crai|fa|fasta|fna|fai|gzi|gz|gff|gff3|gtf|bed|tbi|csi)$/i;
-/** a file the viewer reads: alignments, indexes, reference, gene models, and the files of registered kinds (asked each time: plugins register at load) */
+const KEEP = /\.(bam|bai|cram|crai|fa|fasta|fna|fai|gzi|gz|bgz|gff|gff3|gtf|bed|vcf|tbi|csi)$/i;
+/** a file the viewer reads: alignments, indexes, reference, gene models, variants (VCF), and the files of registered kinds (asked each time: plugins register at load) */
 const keep = (name: string) => KEEP.test(name) || kindExtensions().some(x => name.toLowerCase().endsWith(x));
 /**
  * How deep a folder is walked and how many of its files are listed. Depth counts the folders under the one given: a
@@ -95,18 +95,38 @@ const MAX_DEPTH = 8;
 export const FOLDER_MAX_FILES = 20000;
 const MAX_FILES = FOLDER_MAX_FILES;
 
-/** Alignment-related files of a folder handle with their relative paths (metadata only; bounded depth and count). */
-export async function filesInFolder(dir: FSDirHandle): Promise<PathedFile[]> {
+/**
+ * Alignment-related files of a folder handle with their relative paths (metadata only; bounded depth and count). A file
+ * or sub-folder the browser cannot open is left out and its path added to `failed` (on Windows, a path longer than 260
+ * characters: see unreadableNote); the folder itself unreadable throws.
+ */
+export async function filesInFolder(dir: FSDirHandle, failed: string[] = []): Promise<PathedFile[]> {
   const out: PathedFile[] = [];
   const walk = async (d: FileSystemDirectoryHandle, prefix: string, depth: number) => {
     for await (const [name, h] of (d as any).entries() as AsyncIterable<[string, FileSystemHandle]>) {
       if (out.length >= MAX_FILES) return;
-      if (h.kind === 'directory') { if (depth < MAX_DEPTH) await walk(h as FileSystemDirectoryHandle, `${prefix}${name}/`, depth + 1); }
-      else if (keep(name)) out.push({ file: await (h as FileSystemFileHandle).getFile(), path: `${prefix}${name}` });
+      if (h.kind === 'directory') {
+        if (depth < MAX_DEPTH) { try { await walk(h as FileSystemDirectoryHandle, `${prefix}${name}/`, depth + 1); } catch { failed.push(`${prefix}${name}/`); } }
+      } else if (keep(name)) {
+        try { out.push({ file: await (h as FileSystemFileHandle).getFile(), path: `${prefix}${name}` }); } catch { failed.push(`${prefix}${name}`); }
+      }
     }
   };
   await walk(dir, '', 0);
   return out;
+}
+
+/**
+ * What to say of files a folder walk could not open. Windows refuses paths longer than 260 characters to the browser
+ * (MAX_PATH): deep run folders whose file names repeat a long sample alias (MinKNOW: <flowcell>_pass_<alias>_<run>_<n>.bam)
+ * reach it. The page sees only paths relative to the folder given, so it says what it can: the longest one.
+ */
+const SHORT_PATH = 'a drive letter on it, in a command prompt (net use X: \\\\server\\share\\…\\folder for a network drive: `net use` alone shows the server and share behind its letter; subst X: "C:\\…\\folder" for a local disk)';
+export function unreadableNote(folder: string, failed: string[]): string {
+  const longest = failed.reduce((a, b) => (b.length > a.length ? b : a), '');
+  return `${failed.length.toLocaleString('en-US')} file${failed.length === 1 ? '' : 's'} of ${folder} could not be opened by the browser (${failed.slice(0, 3).join(', ')}${failed.length > 3 ? '…' : ''}). `
+    + `On Windows this is most often a path longer than 260 characters (here ${folder}/${longest} is already ${folder.length + 1 + longest.length} characters, before the path of ${folder} itself): `
+    + `give the folder a short path: ${SHORT_PATH}, then drop X:\\; or copy it to a shorter path.`;
 }
 
 /** One file of a folder handle by relative path, or null. */
@@ -140,7 +160,8 @@ export function filesFromFolderInput(list: FileList): { folder: string | null; f
  * Files of a drop: plain files as they are; a dropped folder is walked (every browser, through
  * webkitGetAsEntry) and its files carry their relative paths. Chromium also gives the handles.
  */
-export async function filesFromDrop(dt: DataTransfer): Promise<{ folder: string | null; folderHandle: FSDirHandle | null; files: PathedFile[]; fileHandles: Map<string, FSHandle>; /** dropped files that are not alignments: session files (.json) */ others: File[] }> {
+export async function filesFromDrop(dt: DataTransfer): Promise<{ folder: string | null; folderHandle: FSDirHandle | null; files: PathedFile[]; fileHandles: Map<string, FSHandle>; /** dropped files that are not alignments: session files (.json) */ others: File[]; /** files of dropped folders the browser could not open (paths from the folder dropped) */ unreadable: string[] }> {
+  const unreadable: string[] = [];
   const files: PathedFile[] = [];
   const fileHandles = new Map<string, FSHandle>();
   const others: File[] = [];
@@ -158,19 +179,59 @@ export async function filesFromDrop(dt: DataTransfer): Promise<{ folder: string 
     step();
   });
   const toFile = (e: FileSystemFileEntry): Promise<File> => new Promise((resolve, reject) => e.file(resolve, reject));
+  const failed: string[] = [];
   const walk = async (e: FileSystemEntry, prefix: string, depth: number) => {
     if (files.length >= MAX_FILES) return;
-    if (e.isDirectory) { if (depth < MAX_DEPTH) for (const c of await readDir(e as FileSystemDirectoryEntry)) await walk(c, `${prefix}${e.name}/`, depth + 1); }
-    else if (keep(e.name)) files.push({ file: await toFile(e as FileSystemFileEntry), path: `${prefix}${e.name}` });
+    if (e.isDirectory) {
+      if (depth < MAX_DEPTH) {
+        let children: FileSystemEntry[];
+        try { children = await readDir(e as FileSystemDirectoryEntry); } catch { failed.push(`${prefix}${e.name}/`); return; }
+        for (const c of children) await walk(c, `${prefix}${e.name}/`, depth + 1);
+      }
+    } else if (keep(e.name)) {
+      try { files.push({ file: await toFile(e as FileSystemFileEntry), path: `${prefix}${e.name}` }); } catch { failed.push(`${prefix}${e.name}`); }
+    }
   };
-  const handles = await Promise.all(handlePromises);
+  // the handles (Chromium) are waited for a moment only: a drop never hangs on one that does not come
+  const handles = await Promise.race([
+    Promise.all(handlePromises),
+    new Promise<null[]>(res => setTimeout(() => res(items.map(() => null)), 3000)),
+  ]);
   for (let i = 0; i < items.length; i++) {
     const e = entries[i], h = handles[i];
-    if (e?.isDirectory) {
-      folder = folder ?? e.name;
+    if (e?.isDirectory || h?.kind === 'directory') {
+      const name = e?.name ?? h!.name;
+      folder = folder ?? name;
       if (h && h.kind === 'directory' && !folderHandle) folderHandle = h as FSDirHandle;
-      // paths are relative to the dropped folder itself
-      for (const c of await readDir(e as FileSystemDirectoryEntry)) await walk(c, '', 0);
+      // paths are relative to the dropped folder itself. Listed through its handle where the browser gives one
+      // (Chromium), whose route failed less than the entry API's readEntries() (EncodingError); the entries otherwise
+      // (Firefox, Safari), and as the fallback. A file neither can open (on Windows, a path past 260 characters) is
+      // left out and reported (unreadable), the others kept.
+      // the two routes: the handle's (Chromium) first; the entries' when there is no handle, when the handle could not
+      // list the folder, or opened none of its files
+      type Route = { files: PathedFile[]; failed: string[] } | { error: unknown };
+      const viaHandle = async (): Promise<Route> => {
+        const failedHere: string[] = [];
+        try { return { files: await filesInFolder(h as FSDirHandle, failedHere), failed: failedHere }; } catch (error) { return { error }; }
+      };
+      const viaEntries = async (): Promise<Route> => {
+        const at = files.length, failedAt = failed.length;
+        try {
+          for (const c of await readDir(e as FileSystemDirectoryEntry)) await walk(c, '', 0);
+          return { files: files.splice(at), failed: failed.splice(failedAt) };
+        } catch (error) { files.length = at; failed.length = failedAt; return { error }; }
+      };
+      const a: Route | null = h && h.kind === 'directory' ? await viaHandle() : null;
+      const b: Route | null = e?.isDirectory && (!a || 'error' in a || (!a.files.length && a.failed.length)) ? await viaEntries() : null;
+      const ok = [a, b].filter((r): r is { files: PathedFile[]; failed: string[] } => !!r && !('error' in r)).sort((x, y) => y.files.length - x.files.length)[0];
+      if (!ok) {
+        const failure = (a && 'error' in a ? a.error : null) ?? (b && 'error' in b ? b.error : null);
+        const text = `${(failure as Error)?.name ?? ''} ${(failure as Error)?.message ?? failure}`;
+        const long = /not be found|NotFound|malformed|Encoding/i.test(text);
+        throw new Error(`the folder ${name} could not be listed (${(failure as Error)?.message || failure}).${long ? ` On Windows this is most often a path longer than 260 characters: give the folder a short path: ${SHORT_PATH}; or copy it to a shorter path.` : ''} Drop it again, or choose it with Add › Folder…`);
+      }
+      files.push(...ok.files);
+      unreadable.push(...ok.failed);
     } else {
       const f = plain[i];
       if (!f) continue;
@@ -179,5 +240,5 @@ export async function filesFromDrop(dt: DataTransfer): Promise<{ folder: string 
     }
   }
   if (!items.length) for (const f of fallback) { if (keep(f.name)) files.push({ file: f }); else others.push(f); }
-  return { folder, folderHandle, files, fileHandles, others };
+  return { folder, folderHandle, files, fileHandles, others, unreadable };
 }
