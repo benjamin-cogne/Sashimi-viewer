@@ -7,7 +7,7 @@
 import type { GenomeBuild } from '../../standalone/ensembl';
 import { decodeText } from './cghFormats';
 import { cghBuild, cghChrom, leafOf } from './cghIntervals';
-import { norm, splitDelimited, lrColumnSample, signalOfHeader, toLog2, type SignalType } from './cghMapping';
+import { norm, splitDelimited, lrColumnSample, lrSignalOf, toLog2, type SignalType } from './cghMapping';
 import { chromLength } from '../../standalone/assembly';
 
 export interface CghProbeChrom { start: Uint32Array; end: Uint32Array; lr: Float32Array; name: string[] }
@@ -82,7 +82,7 @@ function sorted(acc: Acc, sample: string, build: GenomeBuild | null, n: number, 
 export interface ProbeSpec { delim: string; headerRow: number; chrom: number; start: number; end: number; lr: number; name: number; sample: string; zeroBased: boolean; build: GenomeBuild | null; layout: string;
   /** what the log-ratio column holds (cghMapping.ts `SignalType`): converted to log2 once here. Absent: log2 (a layout read by itself whose header does not state it is asked first, `needsSignal`) */
   signal?: SignalType }
-/** a layout recognised by its header whose log-ratio column does not state its base (a bare LogRatio: log10 in Agilent Feature Extraction's feature files): asked in the column dialog, never read silently as log2 */
+/** a layout recognised by its header whose log-ratio column does not state its base (`lrSignalOf`: a bare LogRatio, log10 in Agilent Feature Extraction's feature files): asked in the column dialog, never read silently as log2 */
 export const needsSignal = (specs: ProbeSpec[]) => specs.some(x => !x.signal);
 /** a log ratio as a cell writes it: empty, NA, NaN, null, '.' are NaN (a probe left out); a decimal comma when the delimiter is not one */
 const lrOf = (t: string, dec: boolean) => { const v = t.trim().replace(/^"|"$/g, ''); if (!v || /^(na|nan|null|none|\.|-|inf|-inf)$/i.test(v)) return NaN; const n = Number(dec ? v.replace(',', '.') : v); return Number.isFinite(n) ? n : NaN; };
@@ -166,7 +166,7 @@ function specsOf(lines: string[], hi: number, delim: string, raw: string[], c: P
     if (seen.has(sample)) continue;
     seen.add(sample);
     // the type chosen in the dialog (a remembered mapping), else the one the column's header states (CNVkit's log2 by its layout); none: asked
-    const signal = c.signal ?? signalOfHeader(raw[x.j] ?? '') ?? undefined;
+    const signal = c.signal ?? lrSignalOf(raw[x.j] ?? '', 'probes') ?? undefined;
     out.push({ delim, headerRow: hi, chrom: c.chrom, start: c.start, end: c.end, lr: x.j, name: c.name, sample, zeroBased: c.zeroBased, build, layout: c.layout, ...(signal ? { signal } : {}) });
   }
   return out;
@@ -194,7 +194,7 @@ function findProbeMap(lines: string[], fileName: string): ProbeSpec[] | null {
     if (hi < 0) continue;
     const raw = splitDelimited(lines[hi], m.delim);
     // a mapping saved before the signal type was asked, on a header that does not state it: asked again (not read silently as log2)
-    if (!m.signal && m.lr.some(j => !signalOfHeader(raw[j] ?? ''))) continue;
+    if (!m.signal && m.lr.some(j => !lrSignalOf(raw[j] ?? '', 'probes'))) continue;
     return specsOf(lines, hi, m.delim, raw, { ...m, layout: 'columns chosen before', build: m.build ?? undefined }, m.lr.map(j => ({ j, s: sampleOfColumn(raw[j] ?? '', m.lr.length > 1, fileName) })), fileName);
   }
   return null;

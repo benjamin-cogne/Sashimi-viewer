@@ -3,7 +3,7 @@
 // estimates suspended on gonosomes and incompatible ratios, the chrY option; the signal type suggested from the values.
 // Run: npx esbuild scripts/cgh-consol-check.ts --bundle --platform=node --outfile=/tmp/cgh-consol-check.cjs && node /tmp/cgh-consol-check.cjs
 import { parseProbes, type CghProbeChrom, type ProbeSpec } from '../src/components/sashimi/cghProbes';
-import { signalOfHeader, guessSignal, NeedsMapping } from '../src/components/sashimi/cghMapping';
+import { signalOfHeader, lrSignalOf, isLrName, NATIVE_LR_HEADERS, guessSignal, NeedsMapping } from '../src/components/sashimi/cghMapping';
 import { estCopies, estWhyNot, mosaicOf, NO_ESTIMATE } from '../src/components/sashimi/cghMosaic';
 import { detect, SEG_DEFAULTS, coverageText, subSegments } from '../src/components/sashimi/cghSegment';
 import { parseCghFile, type CghCnv } from '../src/components/sashimi/cghIntervals';
@@ -99,6 +99,22 @@ const row = (n: string, c: string, s: string, e: string, v?: string) => [n, c, s
   // a table read by its names with a bare LogRatio column is asked (CytoGenomics' own Mean Log Ratio is not)
   const ask = (h: string) => { try { parseCghFile(`Chromosome\tStart\tStop\t${h}\nchr1\t1000\t2000\t-0.9\n`, 'c.txt'); return 'read'; } catch (e) { return e instanceof NeedsMapping ? 'asked' : 'error'; } };
   eq('B1 auto-read table: LogRatio asked, Mean Log Ratio and Log2 Ratio read as log2', [ask('LogRatio'), ask('Log Ratio'), ask('Mean Log Ratio'), ask('Log2 Ratio')], ['asked', 'asked', 'read', 'read']);
+  // review 3: one test for the automatic readings and the dialog (`lrSignalOf`): a header stating its base, or one of the software's own
+  // (`NATIVE_LR_HEADERS`), is not asked; any other log-ratio name is (it was read without its log ratio before: LR, ratio…)
+  eq('R3 native headers, one list', NATIVE_LR_HEADERS, { calls: ['meanlogratio'], probes: ['normalizedlogratio'], report: ['amplification', 'gain', 'loss', 'deletion'] });
+  eq('R3 calls: stated, native or asked (null)', ['Mean Log Ratio', 'mean log ratio', 'Log2Ratio', 'L2R', 'Log10 Ratio', 'LogRatio', 'Log Ratio', 'LR', 'ratio', 'Ratio (mean)', 'Gain', 'Normalized log ratio(S1)'].map(h => lrSignalOf(h)),
+    ['log2', 'log2', 'log2', 'log2', 'log10', null, null, null, null, null, null, 'log2']);
+  const rep = ['AberrationNo', 'Chr', 'Cytoband', 'Start', 'Stop', '#Probes', 'Amplification', 'Deletion', 'pval', 'Gain', 'Loss', 'Gene Names'];
+  eq('R3 the report\'s four columns: native beside AberrationNo only', ['Amplification', 'Gain', 'Loss', 'Deletion'].map(h => [lrSignalOf(h, 'calls', rep), lrSignalOf(h, 'calls', ['Chromosome', 'Start', 'Stop', h])]), Array(4).fill(['log2', null]));
+  eq('R3 probes: Normalized log ratio native; a calls header is not a probe file\'s', ['Normalized log ratio(S1)', 'Normalized Log Ratio', 'LogRatio', 'Mean Log Ratio', 'S1.Log R Ratio', 'value'].map(h => lrSignalOf(h, 'probes')), ['log2', 'log2', null, null, 'log2', null]);
+  eq('R3 a call\'s log-ratio names', ['LR', 'ratio', 'LogRatio', 'Log Ratio', 'Mean L2R', 'Mean Log Ratio', 'value', 'pval', 'Size(kb)', '#Probes', 'Type', 'Cytoband', 'Gene Name', 'ISCN', 'Classification', 'Comment'].map(isLrName),
+    [true, true, true, true, true, true, false, false, false, false, false, false, false, false, false, false]);
+  const askT = (h: string) => { try { const f = parseCghFile(`Chromosome\tStart\tStop\tType\t${h}\nchr1\t1000\t2000\tDeletion\t-0.9\n`, 'c.txt'); return f.samples[0].cnvs[0].logRatio; } catch (e) { return e instanceof NeedsMapping ? 'asked' : 'error'; } };
+  eq('R3 auto-read with a Type column: LR / ratio / LogRatio / Log Ratio asked (LR and ratio were read without their log ratio); native and stated read; value is no log-ratio name of a calls table',
+    ['LR', 'ratio', 'Ratio', 'LogRatio', 'Log Ratio', 'Mean Log Ratio', 'Log2Ratio', 'value', 'pval'].map(askT), ['asked', 'asked', 'asked', 'asked', 'asked', -0.9, -0.9, null, null]);
+  // this page's exports (the probe calls' table) and every built-in example: read by themselves
+  const own = '# Source probe file: x\n# Build: GRCh37\nChromosome\tStart\tStop\tCytoband\tSize(kb)\tType\t#Probes\tMean Log Ratio\tCopies\tISCN\tClassification\tComment\nchr7\t72700000\t74100000\tq11.23\t1400.00\tLoss\t25\t-0.900\tx1\t\t\t\n';
+  eq('R3 own export read back without a question', (() => { try { return parseCghFile(own, 'S.probe-calls.txt').samples[0].cnvs[0].logRatio; } catch (e) { return e instanceof NeedsMapping ? 'asked' : 'error'; } })(), -0.9);
 }
 // B3 / B4 / B5. estimates suspended (N/A with a reason) on a gonosome without its baseline or a ratio the model cannot give; the call untouched
 {
@@ -132,6 +148,11 @@ const row = (n: string, c: string, s: string, e: string, v?: string) => [n, c, s
   const yc = call('chrY', 3100000, 3129060, 'gain', 0.9, { noEst: true });
   eq('B5 the event\'s estimates: N/A for the declared sex', [est(yc, 'female'), mos(yc, 'female'), est(yc)], [`N/A: ${NO_ESTIMATE.model}`, 'model', `N/A: ${NO_ESTIMATE.model}`]);
   eq('B5 a male: unchanged by the option', [male.events.map(e => [e.chrom, e.noEst ?? null]), male.yForced ?? false], [[['chrY', null]], false]);
+  // review 6: chrY read on request whose probes hold no value: the reason is the missing values, not the sex rule
+  const prNaN = { ...pr, byChrom: new Map([['chr1', pr.byChrom.get('chr1')!], ['chrY', chromOf(Array(50).fill(NaN))]]) };
+  const why = (o: typeof SEG_DEFAULTS, m: boolean) => detect(prNaN, o, m).excluded.map(e => [e.chrom, e.why]);
+  eq('R6 chrY without a value: forced → "no probe with a value"; not forced → the sex rule; a male → no probe with a value',
+    [why({ ...SEG_DEFAULTS, includeY: true }, false), why(SEG_DEFAULTS, false), why(SEG_DEFAULTS, true)], [[['chrY', 'no probe with a value']], [['chrY', 'patient not declared male']], [['chrY', 'no probe with a value']]]);
 }
 // C1. the elementary segments of a merged event: listed, the event unchanged
 {

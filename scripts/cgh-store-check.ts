@@ -1,5 +1,7 @@
 // Store checks of the review fixes (invented data only): a zip whose table waits for its columns keeps its probes for
-// it, a table read again with other columns keeps its probes, new probes during a reading, a worker error.
+// it, a table read again with other columns keeps its probes, new probes during a reading, a worker error; the build
+// concordance (a table stating none takes its probe file's, a build chosen that differs never drops the probes), a
+// zip's probe file whose signal is asked, a mapping remembered without its signal, the examples read without a question.
 // The worker is a stand-in (globalThis.TestWorker). Run:
 // node -e "require('esbuild').build({entryPoints:['scripts/cgh-store-check.ts'],bundle:true,platform:'node',outfile:'/tmp/cgh-store-check.cjs',logLevel:'warning',plugins:[{name:'w',setup(b){b.onResolve({filter:/[?]worker/},()=>({path:'w',namespace:'w'}));b.onLoad({filter:/.*/,namespace:'w'},()=>({contents:'export default class{constructor(){return new globalThis.TestWorker()}}',loader:'js'}))}}]})" && node /tmp/cgh-store-check.cjs
 import { zipSync, strToU8 } from 'fflate';
@@ -7,6 +9,11 @@ import { cgh } from '../src/components/sashimi/cghStore';
 import { parseCghFile } from '../src/components/sashimi/cghIntervals';
 import { parseProbes } from '../src/components/sashimi/cghProbes';
 import { detect } from '../src/components/sashimi/cghSegment';
+import { rememberMap, guessSignal, type MapSpec } from '../src/components/sashimi/cghMapping';
+import { loadExamples } from '../src/components/sashimi/cghExamples';
+// the browser's storage, for the remembered mappings (column names only)
+const store = new Map<string, string>();
+(globalThis as any).localStorage = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => { store.set(k, v); }, removeItem: (k: string) => { store.delete(k); } };
 let bad = 0;
 const eq = (name: string, got: unknown, want: unknown) => { const ok = JSON.stringify(got) === JSON.stringify(want); if (!ok) bad++; console.log(ok ? 'ok  ' : 'FAIL', name, '|', JSON.stringify(got), ok ? '' : `| want ${JSON.stringify(want)}`); };
 const wait = (ms: number) => new Promise(r => setTimeout(r, ms));
@@ -86,12 +93,112 @@ const spec = { cols: { chrom: 0, start: 1, stop: 2, pos: -1, type: 3, copies: -1
   const pB2 = cgh.get().pending!, tB2 = pB2.files.find(f => f.format === 'interval')!, oB2 = pB2.files.find(f => f.format === 'probes');
   eq('different builds: not attached, kept apart, said', [pB2.files.length, cgh.hasProbes(tB2.samples[0].key), !!oB2 && cgh.hasProbes(oB2.samples[0].key), oB2?.build, oB2?.warnings.filter(w => /^build mismatch/.test(w)).length], [2, false, true, 'GRCh37', 1]);
   cgh.cancel();
+  // review 2: a table stating no build takes the build its probe file states (nothing drawn on an assumed other build)
   await cgh.add([file('nobuild.txt', table('DEMOB3', null)), file('CGH_Log_Ratio_DEMOB3.txt', probeText('DEMOB3', 600))]);
   const tB3 = cgh.get().pending!.files[0], kB3 = tB3.samples[0].key;
-  eq('unknown build: attached, the build left to choose', [tB3.build, cgh.hasProbes(kB3)], [null, true]);
+  eq('R2 table without a build + probes on hg19: attached, the table on the probe file\'s build, flagged for the question', [cgh.get().pending!.files.length, tB3.build, tB3.buildPicked, tB3.buildFrom, cgh.hasProbes(kB3), cgh.probeBuildOf(kB3)], [1, 'GRCh37', true, 'probes', true, 'GRCh37']);
+  // review 4: a build chosen that differs from the probes': the probes are never dropped (a separate probes-only patient), and come back when a build that fits is chosen
   cgh.setPendingBuild(tB3.id, 'GRCh38');
-  const tB3b = cgh.get().pending!.files[0];
-  eq('GRCh38 chosen for the table, probes on hg19: detached, said', [tB3b.build, tB3b.buildPicked, cgh.hasProbes(kB3), tB3b.warnings.filter(w => /detached/.test(w)).length], ['GRCh38', true, false, 1]);
+  const pB4 = cgh.get().pending!, tB3b = pB4.files.find(f => f.format === 'interval')!, oB4 = pB4.files.find(f => f.format === 'probes');
+  eq('R4 GRCh38 chosen, probes on hg19: not attached, kept as a probes-only patient, said on both', [tB3b.build, tB3b.buildPicked, tB3b.buildFrom ?? null, cgh.hasProbes(kB3), pB4.files.length, !!oB4 && cgh.hasProbes(oB4.samples[0].key), oB4?.build, oB4?.name, oB4?.samples[0].name,
+    oB4?.warnings.filter(w => /^build mismatch/.test(w)).length, tB3b.warnings.filter(w => /not attached while the builds differ/.test(w)).length], ['GRCh38', true, null, false, 2, true, 'GRCh37', 'CGH_Log_Ratio_DEMOB3.txt', 'DEMOB3', 1, 1]);
+  await wait(200);
+  eq('R4 the probes kept are read: the probes-only patient has its probes and calls', [cgh.probes(oB4!.samples[0].key)?.n, cgh.probeCallsOf(oB4!.samples[0].key)?.events.length], [600, 1]);
+  cgh.setPendingBuild(tB3.id, 'GRCh37');
+  const pB5 = cgh.get().pending!, tB3c = pB5.files[0];
+  eq('R4 GRCh37 chosen again: the probes back with their table, the probes-only patient gone, the warning too', [pB5.files.length, tB3c.format, tB3c.build, cgh.hasProbes(kB3), cgh.probes(kB3)?.n ?? 'reading', tB3c.warnings.filter(w => /probe file|build/.test(w)).length], [1, 'interval', 'GRCh37', true, 600, 0]);
+  cgh.setPendingBuild(tB3.id, 'GRCh38'); cgh.setPendingBuild(tB3.id, null);
+  const tB3d = cgh.get().pending!.files;
+  eq('R4 "as the probe file" chosen after a mismatch: attached again, the probe file\'s build', [tB3d.length, tB3d[0].build, tB3d[0].buildFrom, cgh.hasProbes(kB3)], [1, 'GRCh37', 'probes', true]);
+  cgh.cancel();
+  // review 2, other paths: hg38 probes; a zip; a table stating its build; probes stating none; a table already loaded
+  const hg38 = (t: string) => t.replace('\thg19', '\thg38');
+  await cgh.add([file('nobuild38.txt', table('DEMOB6', null)), file('CGH_Log_Ratio_DEMOB6.txt', hg38(probeText('DEMOB6', 600)))]);
+  const tB6 = cgh.get().pending!.files[0];
+  eq('R2 probes on hg38: the table on GRCh38, not on the assumed GRCh37', [cgh.get().pending!.files.length, tB6.build, tB6.buildFrom, cgh.hasProbes(tB6.samples[0].key)], [1, 'GRCh38', 'probes', true]);
+  cgh.cancel();
+  await cgh.add([file('DEMOB7.zip', zipSync({ 'calls.txt': strToU8(table('DEMOB7', null)), 'CGH_Log_Ratio.txt': strToU8(hg38(probeText('other name', 600))) }))]);
+  const tB7 = cgh.get().pending!.files[0];
+  eq('R2 in a zip: the same', [cgh.get().pending!.files.length, tB7.build, tB7.buildFrom, cgh.hasProbes(tB7.samples[0].key)], [1, 'GRCh38', 'probes', true]);
+  cgh.cancel();
+  const noBuild = (t: string) => t.replace('AMADID\t000000\thg19', 'AMADID\t000000');
+  await cgh.add([file('stated.txt', table('DEMOB8', 'hg38')), file('CGH_Log_Ratio_DEMOB8.txt', noBuild(probeText('DEMOB8', 600)))]);
+  const tB8 = cgh.get().pending!.files[0];
+  eq('R2 a table stating its build, probes stating none: unchanged (attached, the table\'s build, no flag)', [cgh.get().pending!.files.length, tB8.build, tB8.buildPicked ?? false, tB8.buildFrom ?? null, cgh.hasProbes(tB8.samples[0].key)], [1, 'GRCh38', false, null, true]);
+  cgh.cancel();
+  await cgh.add([file('none.txt', table('DEMOB9', null)), file('CGH_Log_Ratio_DEMOB9.txt', noBuild(probeText('DEMOB9', 600)))]);
+  const tB9 = cgh.get().pending!.files[0];
+  eq('R2 neither states a build: unchanged (attached, GRCh37 assumed, to choose)', [tB9.build, tB9.buildPicked ?? false, tB9.buildFrom ?? null, cgh.hasProbes(tB9.samples[0].key)], [null, false, null, true]);
+  cgh.cancel();
+  // a table loaded with GRCh37 assumed (annotated and drawn on it) never takes hg38 probes afterwards; hg19 ones are attached
+  await cgh.add([file('loaded.txt', table('DEMOB10', null))]); cgh.accept(3);
+  const kB10 = cgh.get().files.find(f => f.samples[0].name === 'DEMOB10')!.samples[0].key;
+  await cgh.add([file('CGH_Log_Ratio_DEMOB10.txt', hg38(probeText('DEMOB10', 600)))]);
+  const oB10 = cgh.get().pending!.files[0];
+  eq('R2 loaded table (GRCh37 assumed) + hg38 probes later: not attached, a probes-only patient, said', [cgh.hasProbes(kB10), oB10.format, oB10.build, /^build mismatch: this probe file is on GRCh38, the table of "DEMOB10" on GRCh37 \(assumed/.test(oB10.warnings[0] ?? '')], [false, 'probes', 'GRCh38', true]);
+  cgh.cancel();
+  await cgh.add([file('CGH_Log_Ratio_DEMOB10.txt', probeText('DEMOB10', 600))]);
+  eq('R2 loaded table (GRCh37 assumed) + hg19 probes later: attached', [cgh.hasProbes(kB10), cgh.get().pending?.files.length ?? 0], [true, 0]);
+  cgh.cancel(); cgh.remove(kB10);
+
+  // review 5: in a zip with exactly one table, a probe file whose signal is asked goes to that table after the dialog, whatever its sample name
+  const generic = (lrHead: string, n = 2500) => [`chrom\tposition\t${lrHead}`, ...Array.from({ length: n }, (_, i) => `1\t${1e6 + i * 5000}\t${(gauss() * 0.13 + (i >= 400 && i < 420 ? -0.9 : 0)).toFixed(4)}`)].join('\n') + '\n';
+  const pspec = (sample: string) => [{ delim: '\t', headerRow: 0, chrom: 0, start: 1, end: -1, lr: 2, name: -1, sample, zeroBased: false, build: null, layout: 'columns chosen', signal: 'log2' as const }];
+  await cgh.add([file('DEMOZ5.zip', zipSync({ 'calls.txt': strToU8(table('DEMOZ5', 'hg19')), 'array_7.txt': strToU8(generic('LogRatio')) }))]);
+  const s5 = cgh.get(), k5t = s5.pending!.files[0].samples[0].key;
+  eq('R5 zip, one table + a probe file with a bare LogRatio: asked, with its target', [s5.toMap.length, s5.toMap[0]?.target === k5t, s5.pending!.files.length, cgh.hasProbes(k5t)], [1, true, 1, false]);
+  cgh.mappedProbes(pspec('array_7'));
+  const s5b = cgh.get();
+  eq('R5 after the dialog: attached to the zip\'s table (no probes-only patient), as a native probe file', [s5b.toMap.length, s5b.pending!.files.length, s5b.pending!.files[0].format, cgh.hasProbes(k5t)], [0, 1, 'interval', true]);
+  cgh.cancel();
+  // the zip's table waits for its columns too: asked first, then the probe file, which goes to its sample
+  await cgh.add([file('DEMOZ6.zip', zipSync({ 'calls.txt': strToU8(odd), 'array_8.txt': strToU8(generic('LogRatio')) }))]);
+  const s6 = cgh.get();
+  eq('R5 zip, table and probe file both asked: the table first', [s6.toMap.length, /calls\.txt$/.test(s6.toMap[0]?.name ?? ''), !!s6.toMap[0]?.zip && s6.toMap[0].zip === s6.toMap[1]?.zip], [2, true, true]);
+  const m6 = parseCghFile(s6.toMap[0].text, s6.toMap[0].name, s6.toMap[0].fallback, spec);
+  cgh.mapped(m6);
+  eq('R5 the table mapped: the probe file\'s target is its sample', cgh.get().toMap[0]?.target, m6.samples[0].key);
+  cgh.mappedProbes(pspec('array_8'));
+  eq('R5 both mapped: one patient, with the probes', [cgh.get().pending!.files.length, cgh.hasProbes(m6.samples[0].key)], [1, true]);
+  cgh.cancel();
+  // alone (no zip): by sample name as before (no table of that name: a probes-only patient)
+  await cgh.add([file('t.txt', table('DEMOZ7', 'hg19')), file('array_9.txt', generic('LogRatio'))]);
+  eq('R5 not in a zip: asked without a target', [cgh.get().toMap.length, cgh.get().toMap[0]?.target ?? null], [1, null]);
+  cgh.mappedProbes(pspec('array_9'));
+  eq('R5 not in a zip: by name, so a probes-only patient', cgh.get().pending!.files.map(f => f.format), ['interval', 'probes']);
+  cgh.cancel();
+
+  // review 1: a mapping remembered without its signal, on a log-ratio header that does not say it: the dialog, prefilled with the remembered columns
+  const oldSpec: MapSpec = { cols: { chrom: 0, start: 1, stop: 2, pos: -1, type: -1, copies: -1, iscn: -1, lr: 4, probes: 3, size: -1, band: -1, genes: -1, cls: -1, note: 5, sample: -1, sup: -1 },
+    opts: { delim: ';', headerRow: 0, zeroBased: true, sizeUnit: 'kb', build: 'GRCh38', typeMap: {} } };
+  const head1 = ['Chrom', 'Begin', 'Finish', 'Markers', 'LR', 'Remark'];
+  const t1 = [head1.join(';'), 'chr1;1000000;2000000;12;-0.29;first', 'chr2;3000000;3500000;8;0.17;second', 'chr3;500000;900000;9;-0.31;third'].join('\n') + '\n';
+  rememberMap(head1, oldSpec);
+  await cgh.add([file('lab.csv', t1)]);
+  const s1a = cgh.get(), it = s1a.toMap[0];
+  eq('R1 remembered mapping without a signal, LR header: the dialog, prefilled, to confirm (not the by-names reading)', [s1a.toMap.length, it?.ask, it?.spec?.cols.lr, it?.spec?.cols.note, it?.spec?.opts.zeroBased, it?.spec?.opts.build, it?.spec?.opts.signal ?? null, s1a.pending?.files.length ?? 0], [1, 'signal', 4, 5, true, 'GRCh38', null, 0]);
+  // what the dialog does: the Signal preselected from the values, confirmed, the mapping stored with it
+  const g1 = guessSignal([-0.29, 0.17, -0.31], { calls: true });
+  const conf: MapSpec = { ...it.spec!, opts: { ...it.spec!.opts, signal: g1.type } };
+  const f1 = parseCghFile(it.text, it.name, it.fallback, conf);
+  rememberMap(head1, conf); cgh.mapped(f1);
+  const c1 = cgh.get().pending!.files[0].samples[0].cnvs;
+  eq('R1 confirmed (log10 suggested from the values): the remembered columns used, values converted', [g1.type, c1.length, c1[0].start, c1[0].probes, c1[0].note, +c1[0].logRatio!.toFixed(2), cgh.get().pending!.files[0].build], ['log10', 3, 1000001, 12, 'first', -0.96, 'GRCh38']);
+  cgh.cancel();
+  await cgh.add([file('lab2.csv', t1)]);
+  const s1b = cgh.get();
+  eq('R1 the next file of that header: read by the stored mapping with its signal, no dialog', [s1b.toMap.length, s1b.pending?.files[0]?.remembered, s1b.pending?.files[0]?.spec?.opts.signal, +s1b.pending!.files[0].samples[0].cnvs[1].logRatio!.toFixed(2)], [0, true, 'log10', 0.56]);
+  cgh.cancel();
+  // a remembered mapping without a signal on CytoGenomics' own Mean Log Ratio (native, log2): used as before, no dialog
+  const head2 = ['Chromosome', 'Start', 'Stop', 'Kind', 'Mean Log Ratio'];
+  rememberMap(head2, { cols: { ...oldSpec.cols, lr: 4, probes: -1, note: -1, type: 3 }, opts: { delim: '\t', headerRow: 0, zeroBased: false, sizeUnit: 'kb', build: null, typeMap: { minus: 'loss' } } });
+  await cgh.add([file('native.txt', `${head2.join('\t')}\nchr1\t1000000\t2000000\tminus\t-0.9\n`)]);
+  const s1c = cgh.get();
+  eq('R1 a native header: the remembered mapping read as log2 as before', [s1c.toMap.length, s1c.pending?.files[0]?.remembered, s1c.pending?.files[0]?.samples[0].cnvs[0].logRatio], [0, true, -0.9]);
+  cgh.cancel();
+  // review 3: every built-in example (table + probes) loads without a question
+  await loadExamples('all');
+  eq('R3 the five examples: no dialog, five patients', [cgh.get().toMap.length, cgh.get().pending?.files.length, cgh.get().pending?.errors.length], [0, 5, 0]);
   cgh.cancel();
   console.log(bad ? `${bad} FAILED` : 'all ok'); process.exit(bad ? 1 : 0);
 })();

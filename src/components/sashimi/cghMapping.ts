@@ -33,6 +33,29 @@ export function signalOfHeader(h: string): SignalType | null {
   if (/log[\s_]*2|l2r|(^|[^a-z])lrr([^a-z]|$)|log[\s_]*r[\s_]*ratio|normali[sz]ed[\s_]*log[\s_]*ratio/.test(t)) return 'log2';
   return null;
 }
+/**
+ * The log-ratio headers of the software's own files, read as log2 with no question (normalised, a sample name left out):
+ * `calls`: CytoGenomics interval tables' `Mean Log Ratio` (also this page's exports, the classified table and
+ * `.probe-calls.txt`, and the built-in examples); `probes`: CGH_Log_Ratio.txt's `Normalized log ratio(<sample>)`;
+ * `report`: the four columns of CytoGenomics' IntervalBasedReport holding a call's log ratio, native only in that report
+ * (a header row with `AberrationNo`; the report is read by its own layout and never asked).
+ */
+export const NATIVE_LR_HEADERS = { calls: ['meanlogratio'], probes: ['normalizedlogratio'], report: ['amplification', 'gain', 'loss', 'deletion'] } as const;
+/**
+ * The one test of "is the signal type asked?", shared by the automatic readings, the remembered mappings and the column
+ * dialog: the type a log-ratio header gives, the one it states (`signalOfHeader`), else log2 for a native header of that
+ * kind of table (`NATIVE_LR_HEADERS`); null: not stated, asked in the dialog with the type its values suggest (`guessSignal`).
+ * `row`: the header's cells (the report's four columns are native only beside `AberrationNo`).
+ */
+export function lrSignalOf(h: string, kind: 'calls' | 'probes' = 'calls', row?: string[]): SignalType | null {
+  const stated = signalOfHeader(h);
+  if (stated) return stated;
+  const n = norm(maskSample(h)), N = NATIVE_LR_HEADERS as { [k: string]: readonly string[] };
+  if (N[kind].includes(n)) return 'log2';
+  return kind === 'calls' && N.report.includes(n) && !!row?.some(c => norm(c) === 'aberrationno') ? 'log2' : null;
+}
+/** a header cell named like a call's log ratio (the dialog's synonyms: LR, ratio, LogRatio, Log Ratio (mean), Mean L2R…; `value` is not one in a table of calls) */
+export const isLrName = (h: string) => { const n = norm(h); return n !== 'value' && (SYN.lr.some(s => n === s || (s.length >= 3 && n.startsWith(s))) || lrColumnSample(h) != null); };
 /** a value as log2: log10 × log2(10); a linear ratio's log2 when above 0, else NaN (no value); log2 as it is. Applied once, at reading */
 export const toLog2 = (v: number, s?: SignalType | null) => (s === 'log10' ? v * Math.log2(10) : s === 'ratio' ? (v > 0 ? Math.log2(v) : NaN) : v);
 
@@ -126,7 +149,12 @@ export interface MapOpts {
  * non-zero value; absent in mappings saved before it */
 export interface MapSpec { cols: ColMap; opts: MapOpts; lrMore?: number[] }
 /** thrown by the automatic reading when a table looks delimited but its columns are not recognised */
-export class NeedsMapping extends Error {}
+export class NeedsMapping extends Error {
+  /** a mapping remembered for this header whose signal type is to be confirmed: the dialog opens prefilled with it */
+  spec?: MapSpec;
+  /** the columns are known (by their names, or remembered): only the signal type of the log-ratio column is asked */
+  signal?: boolean;
+}
 
 /**
  * The text's records: lines ending in CR LF, LF or CR alone, a quoted field ("…" opened at a field's start) holding

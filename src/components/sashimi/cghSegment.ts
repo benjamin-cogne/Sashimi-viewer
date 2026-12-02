@@ -188,7 +188,8 @@ export function detect(pr: CghProbes, o: SegOpts = SEG_DEFAULTS, male = false): 
       const s = segmentChrom(chrom, chrom === 'chrY' ? chrYPart(p, male || yForced, pr.build) : p, sigma, o.t);
       segs.set(chrom, s); events.push(...(chrom === 'chrY' && yForced ? callSegs(s, o).map(e => ({ ...e, noEst: true })) : callSegs(s, o)));
       if (s.length) analysed.push(chrom);
-      else excluded.push({ chrom, why: chrom === 'chrY' && !male ? 'patient not declared male' : 'no probe with a value' });
+      // chrY read on request (`yForced`) and still empty: its probes hold no value (or lie in the PARs), not the sex rule
+      else excluded.push({ chrom, why: chrom === 'chrY' && !male && !yForced ? 'patient not declared male' : 'no probe with a value' });
     } catch (x) { excluded.push({ chrom, why: `error: ${(x as Error)?.message || String(x)}`, failed: true }); }
   }
   const bad = excluded.filter(x => x.failed);

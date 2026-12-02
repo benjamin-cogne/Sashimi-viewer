@@ -424,9 +424,11 @@ kept. Tables of calls leave out, and count, rows with a negative or non-integer 
 asked. The column dialog (calls and probe modes) has a **Signal** choice: log2, log10 or linear ratio, converted once
 when the file is read (log2 = log10 × 3.3219; the log2 of a ratio above 0, else no value); the original type is kept
 with the file and said in the import question, and the export writes the file's own values back. When the log-ratio
-header does not state it (a bare `LogRatio`, `Log Ratio`, `ratio`; Agilent Feature Extraction's feature files give
-log10) the dialog still opens, also for a probe table otherwise recognised by its header and for a table read by its
-column names; headers saying log2, LRR, `Log R Ratio` or `Normalized log ratio` stay log2. The answer is then prefilled
+header does not state it (a bare `LogRatio`, `Log Ratio`, `LR`, `ratio`; Agilent Feature Extraction's feature files
+give log10) the dialog still opens, also for a probe table otherwise recognised by its header, for a table read by its
+column names, and for columns mapped before the type was asked (the dialog then opens with the remembered columns);
+headers saying log2, LRR, `Log R Ratio` or `Normalized log ratio`, and CytoGenomics' own `Mean Log Ratio`, stay log2
+(one test for every reading). The answer is then prefilled
 from the values, with the reason beside it (for instance *log10 suggested: noise 0.04, losses near −0.28*; with weak or
 contradictory clues, *no clear evidence: log2 assumed*): check it, change it if needed, and confirm with *Use these
 columns*; nothing is applied without that confirmation. The remembered mapping keeps the type you confirmed.
@@ -445,7 +447,11 @@ the standard model (no Y expected for the declared sex)*: no Y baseline is assum
 **Builds.** hg19 = GRCh37 and hg38 = GRCh38. A probe file is attached to the table of its name only when their builds
 do not differ; otherwise it stays a separate probes-only patient with a *build mismatch* message in the import
 question, nothing is computed across the two, and nothing is lifted over. A file stating no build shows a build choice
-in the question (*GRCh37 assumed ▾*): assumed, not known, until chosen.
+in the question (*GRCh37 assumed ▾*): assumed, not known, until chosen. A table stating no build whose probe file
+states one takes that build (*build taken from the probe file*, in the same choice). Choosing there a build that
+differs from the probe file's does not drop the probes: they become a separate probes-only patient, and go back to
+their table when a build that fits is chosen again. A table already loaded with GRCh37 assumed never takes probes
+stating GRCh38.
 
 **Probes only.** A `CGH_Log_Ratio.txt` (or another probe file, above) added with no loaded patient of its name (alone, or in a zip without a call table)
 makes a patient of its own, named from its `Normalized log ratio(<name>)` header (else the file name), on the build of

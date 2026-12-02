@@ -11,7 +11,7 @@ import { cghChrom } from './cghIntervals';
 import { cgh, type CghState } from './cghStore';
 import { parseCghFile, cghBuild, kindOfText, type CghFile } from './cghIntervals';
 import { Info, Warn } from './CghInfo';
-import { detectTable, guessCols, guessLrMore, guessSizeUnit, looksLikeHeader, rememberMap, splitDelimited, splitRecords, signalOfHeader, guessSignal, parseNum, SIGNALS, SIGNAL_GUESS, SIGNAL_HINT, type ColMap, type Field, type MapOpts, type MapSpec, type SignalGuess, type SignalType, type TypeChoice } from './cghMapping';
+import { detectTable, guessCols, guessLrMore, guessSizeUnit, looksLikeHeader, rememberMap, splitDelimited, splitRecords, lrSignalOf, guessSignal, parseNum, SIGNALS, SIGNAL_GUESS, SIGNAL_HINT, type ColMap, type Field, type MapOpts, type MapSpec, type SignalGuess, type SignalType, type TypeChoice } from './cghMapping';
 
 const LABEL: Record<Field, string> = { chrom: 'Chromosome', start: 'Start', stop: 'End', pos: 'Position (one column)', type: 'Type (del / dup / loss / gain…)', copies: 'Copy number', iscn: 'ISCN', lr: 'Log ratio (one or several)', probes: 'Probes', size: 'Size', band: 'Cytoband', genes: 'Genes', cls: 'Classification', note: 'Comment', sample: 'Sample name', sup: 'Suppress' };
 const PLACE: Field[] = ['chrom', 'start', 'stop'], ONE_OF: Field[] = ['type', 'lr', 'copies', 'iscn'];
@@ -39,8 +39,9 @@ export function CghMapDialog({ item }: { item: CghState['toMap'][number] }) {
   const [lrMore, setLrMore] = useState<number[]>(init.lrMore);
   const [zeroBased, setZeroBased] = useState(first.zeroBased), [sizeUnit, setSizeUnit] = useState(first.sizeUnit);
   const [build, setBuild] = useState(first.build ?? 'GRCh37'), [typeMap, setTypeMap] = useState(first.typeMap);
-  // what the log-ratio column(s) hold: a table already read (columns…) was read as log2 unless its mapping says otherwise; else the one the header states, else the one its values suggest (`guessSignal`), preselected with its reason and confirmed with the dialog's button
-  const [signalPick, setSignalPick] = useState<SignalType | ''>(item.spec ? item.spec.opts.signal ?? 'log2' : '');
+  // what the log-ratio column(s) hold: a table already read (columns…) was read as log2 unless its mapping says otherwise; else (a new table, or a
+  // remembered mapping saved without it: `item.ask`) the one the header states, else the one its values suggest (`guessSignal`), preselected with its reason and confirmed with the dialog's button
+  const [signalPick, setSignalPick] = useState<SignalType | ''>(item.spec && !item.ask ? item.spec.opts.signal ?? 'log2' : '');
 
   const data = useMemo(() => rowsFrom(delim, headerRow), [lines, headerRow, delim, mode]); // eslint-disable-line react-hooks/exhaustive-deps
   const header = useMemo(() => headerOf(delim, headerRow), [lines, headerRow, delim]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -52,9 +53,9 @@ export function CghMapDialog({ item }: { item: CghState['toMap'][number] }) {
     for (const r of data) { const v = (r[cols.type] ?? '').trim(); if (v && !kindOfText(v) && !seen.has(v.toLowerCase())) seen.set(v.toLowerCase(), v); }
     return [...seen.values()].slice(0, 30);
   }, [data, cols.type]);
-  /** the type every chosen log-ratio header states (log2 / log10), null when one does not say (or the table has no header row) */
-  const statedOf = (js: number[]): SignalType | null => { const t = js.map(j => (headerRow >= 0 ? signalOfHeader(header[j] ?? '') : null)); return t.length && t.every(x => x && x === t[0]) ? t[0] : null; };
-  const callLr = [cols.lr, ...lrMore].filter(j => j >= 0), callStated = statedOf(callLr);
+  /** the type every chosen log-ratio header gives (stated, or the software's own: `lrSignalOf`, the test of the automatic readings), null when one does not say (or the table has no header row) */
+  const statedOf = (js: number[], kind: 'calls' | 'probes'): SignalType | null => { const t = js.map(j => (headerRow >= 0 ? lrSignalOf(header[j] ?? '', kind, header) : null)); return t.length && t.every(x => x && x === t[0]) ? t[0] : null; };
+  const callLr = [cols.lr, ...lrMore].filter(j => j >= 0), callStated = statedOf(callLr, 'calls');
   /** a cell's number as the readers take it (a decimal comma when the delimiter is not one) */
   const cellNum = (c: string | undefined) => parseNum((c ?? '').replace(/"/g, ''), delim !== ',');
   // what the calls' log ratios suggest (a row's non-zero one), when their header does not say
@@ -86,7 +87,7 @@ export function CghMapDialog({ item }: { item: CghState['toMap'][number] }) {
   const [names, setNames] = useState<string[]>([]);
   const fileBuild = cghBuild(lines.slice(0, Math.max(0, headerRow)).join(' '));
   const lrCols = pc.lr.filter(j => j >= 0);
-  const probeStated = statedOf(lrCols);
+  const probeStated = statedOf(lrCols, 'probes');
   // what the first rows of the first log-ratio column suggest (up to 20,000 probes, put in position order when the place columns are known), when its header does not say
   const probeGuess = useMemo(() => {
     if (mode !== 'probes' || !lrCols.length || probeStated) return null;
@@ -149,7 +150,7 @@ export function CghMapDialog({ item }: { item: CghState['toMap'][number] }) {
       <div className="bg-white rounded-xl shadow-2xl border border-slate-200 w-full max-w-3xl text-slate-900 text-xs mt-6 outline-none" tabIndex={-1} ref={el => { if (el && !el.contains(document.activeElement)) el.focus(); }}>
         <div className="px-4 pt-3 pb-2 border-b border-slate-200">
           <div className="font-bold text-sm">Which column is which?</div>
-          <div className="text-[11px] text-slate-500 mt-0.5 flex items-center gap-1.5"><span className="truncate" title={item.name}>{item.name}{item.spec ? '' : ': columns not recognised'}</span>
+          <div className="text-[11px] text-slate-500 mt-0.5 flex items-center gap-1.5"><span className="truncate" title={item.name} data-map-why={item.ask ?? (item.spec ? 'columns' : 'unknown')}>{item.name}{item.ask ? `: ${item.spec ? 'columns as mapped before' : 'columns found by their names'}; the signal type is to confirm` : item.spec ? '' : ': columns not recognised'}</span>
             <Info label="Column mapping"><div>Say what the table holds, then which column is which; the status line under the fields says what is read or missing.</div><div>The choice is remembered for tables with the same column names (column names only, never a row).</div></Info></div>
         </div>
         <div className="px-4 py-3 space-y-3">

@@ -13,7 +13,7 @@
 import type { GenomeBuild } from '../../standalone/ensembl';
 import { parOf } from './cghMosaic';
 import { chromLength } from '../../standalone/assembly';
-import { norm, parseNum, parsePos, parseRegion, copiesOf, splitDelimited, joinDelimited, splitRecords, eolOf, OWN_ISCN_HEADER, isOwnIscnHeader, OWN_GROUP_HEADER, isOwnGroupHeader, detectTable, autoCols, AUTO_OPTS, SIZE_MULT, NeedsMapping, signalOfHeader, signalWord, toLog2, type MapSpec } from './cghMapping';
+import { norm, parseNum, parsePos, parseRegion, copiesOf, splitDelimited, joinDelimited, splitRecords, eolOf, OWN_ISCN_HEADER, isOwnIscnHeader, OWN_GROUP_HEADER, isOwnGroupHeader, detectTable, autoCols, AUTO_OPTS, SIZE_MULT, NeedsMapping, lrSignalOf, isLrName, signalWord, toLog2, type MapSpec } from './cghMapping';
 
 /** a position with thousands commas; a call's size from kb (2.61 Mb, 450 kb, 12.5 kb, 800 bp): shared by the page's parts */
 export const fmtBp = (n: number) => Math.round(n).toLocaleString('en-US');
@@ -72,6 +72,8 @@ export interface CghFile {
   build: GenomeBuild | null; buildText: string | null;
   /** the file states no build and the user chose one in the import question (the select stays, to change it) */
   buildPicked?: boolean;
+  /** the file states no build and took the one its probe file states (shown in the question's build select, with a note; changed there like a chosen one) */
+  buildFrom?: 'probes';
   /** the header lines as key / value (Array Design Info, Creation Date…) */
   meta: [string, string][];
   lines: string[]; eol: string;
@@ -160,13 +162,14 @@ export function parseCghFile(text: string, fileName: string, fallbackSample?: st
   else {
     const hi = lines.findIndex(l => { const c = l.split('\t').map(norm); return c.includes('chromosome') && c.includes('start') && (c.includes('stop') || c.includes('end')); });
     try {
-      // a bare `LogRatio` column (not CytoGenomics' own `Mean Log Ratio`) states no base (log10 in Agilent Feature Extraction's files): asked, never read silently as log2
-      if (hi >= 0) { const hc = lines[hi].split('\t').map(norm), lrc = autoCols(hc).lr; if (lrc >= 0 && hc[lrc] === 'logratio') throw new NeedsMapping(`${fileName}: the log-ratio column does not say what it holds (log2, log10 or a linear ratio)`); }
+      // a log-ratio column whose header states no base and is not the software's own (`lrSignalOf`: LogRatio, Log Ratio, LR, ratio…;
+      // log10 in Agilent Feature Extraction's files) is asked in the column dialog, never read silently as log2 nor left out
+      if (hi >= 0) { const raw = lines[hi].split('\t'), lrc = autoCols(raw.map(norm)).lr; if (raw.some((h, j) => (j === lrc || isLrName(h)) && !lrSignalOf(h, 'calls', raw))) { const e = new NeedsMapping(`${fileName}: the log-ratio column does not say what it holds (log2, log10 or a linear ratio)`); e.signal = true; throw e; } }
       f = hi >= 0 ? parseInterval(lines, id, fileName, base, eol, { cols: autoCols(lines[hi].split('\t').map(norm)), opts: AUTO_OPTS(hi) }) : parseBed(lines, id, fileName, base, eol);
     } catch (e) {
       // a delimited table whose columns are not recognised (or with no header row): the caller asks which column is which
-      const t = !(e instanceof UntypedBed) && (e instanceof NeedsMapping || detectTable(lines));
-      if (t) throw new NeedsMapping((e as Error).message);
+      if (e instanceof NeedsMapping) throw e;
+      if (!(e instanceof UntypedBed) && detectTable(lines)) throw new NeedsMapping((e as Error).message);
       throw e;
     }
   }
