@@ -7,10 +7,13 @@
  * For each sheet: the class the network gives each CNV in its conclusion table (classes 1 to 5, or PIEV: a CNV of
  * susceptibility to neurodevelopmental disorders with incomplete penetrance and variable expressivity), the table's
  * wording, a short summary written for this viewer (not the sheet's text: read the sheet), and where the CNV lies:
- * the coordinates of Table 2 of the network's guidelines (Pebrel-Richard et al., Clin Genet 2025, doi:10.1111/cge.70027,
- * both builds), else those the sheet gives (in its build; mapped to the other build through Ensembl), else the span of
+ * the coordinates of Table 2 of the network's guidelines (both builds), else those the sheet gives (in its build; mapped to the other build through Ensembl), else the span of
  * the genes the sheet names in the region, from the gene models in view. A position the sheet gives only to the Mb, or taken from
  * genes, is approximate and drawn so.
+ *
+ * The guidelines: Pebrel-Richard C, Kuentz P, Tabet AC, et al. French Guidelines of the AchroPuce Network for the
+ * Interpretation and Reporting of Constitutional Copy Number Variants. Clin Genet 2025. doi:10.1111/cge.70027
+ * (its Table 1: classification evidences; Table 2: coordinates of recurrent CNVs, GRCh37 and GRCh38).
  */
 export type AchroClass = '1' | '2' | '3' | '4' | '5' | 'PIEV';
 export interface AchroRow {
@@ -48,7 +51,7 @@ export interface AchroRegion {
 
 /** The network's guidelines, whose Table 2 gives the coordinates of the recurrent CNVs in both builds (used first). */
 export const ACHRO_GUIDELINES = {
-  cite: 'Pebrel-Richard C. et al., French Guidelines of the AchroPuce Network for the Interpretation and Reporting of Constitutional Copy Number Variants, Clin Genet 2025, Table 2',
+  cite: 'Pebrel-Richard C, Kuentz P, Tabet AC, et al. French Guidelines of the AchroPuce Network for the Interpretation and Reporting of Constitutional Copy Number Variants. Clin Genet 2025. doi:10.1111/cge.70027 (Table 1: classification evidences; Table 2: coordinates of recurrent CNVs, GRCh37 and GRCh38)',
   short: 'Table 2 of the AChroPuce guidelines (Pebrel-Richard et al., Clin Genet 2025)',
   doi: '10.1111/cge.70027',
   url: 'https://doi.org/10.1111/cge.70027',

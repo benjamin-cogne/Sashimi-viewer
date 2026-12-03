@@ -23,7 +23,8 @@ import { gnomadExport } from './gnomadFreq';
 import { toBase64 } from './columnar';
 import type { ProteinDomain } from '../components/sashimi/types';
 import { VCF_EXT, VCF_MAX_RECORDS, VcfFile, pairVcfFiles, type VcfFileInfo } from './vcf';
-import { CnvScanPanel } from './CnvScanPanel';
+import { CnvScanShortcut, registerScan } from './CnvScanStrip';
+import { registerScanReads } from './cnvReads';
 import { READS_PHASE_CAP } from './readsWindow';
 import { exportedCall, thresholdAt, type MethylWindow } from './methylation';
 import { fileKindOf, kindExtensions, kindLabel, type SampleKind } from './fileKinds';
@@ -39,7 +40,7 @@ import { findIndexUrl, isRemote, probeUrl, sameSource, sizeLabel, type SampleFil
 import type { KnownVariant, LibraryEvidence, LibraryStrand, LibraryType, SampleCoverage, StrandEvidence } from '../components/sashimi/types';
 import { breakpointsOf } from './alignments';
 import { safeFileName, serializePlotSvg, stackSvgs } from '../components/sashimi/svgExport';
-import { describeLink, parseLink, parseLinkFiles, variantOfInterest, parseSvLink, parsePageLink, type LinkFile } from './link';
+import { describeLink, parseLink, parseLinkFiles, variantOfInterest, parseSvLink, parsePageLink, svLinkHref, type LinkFile } from './link';
 import { cgh } from '../components/sashimi/cghStore';
 import { Icon, MenuItem, Popover, Segmented } from '../components/sashimi/controls';
 import ContactLink from '../components/ContactLink';
@@ -268,6 +269,7 @@ function App() {
   const [gene, setGene] = useState(LINK_TEXT);
   // ---- Views: every region opened from the header is a tab; the active one drives the viewer ----
   const [views, setViews] = useState<ViewTab[]>([]);
+  const viewsRef = useRef(views); viewsRef.current = views;
   const [activeId, setActiveId] = useState<number | null>(null);
   const activeIdRef = useRef<number | null>(null);
   activeIdRef.current = activeId;
@@ -340,12 +342,8 @@ function App() {
   const [recording, setRecording] = useState(false);
   /** the SV browser (a rearrangement typed as HGVS or ISCN) and the gene loaders it uses */
   const [svBrowser, setSvBrowser] = useState(!!SV_LINK || !!PAGE_LINK);
-  /** the CNV screen's last scan, drawn in the viewer above the tracks (DepthScan.tsx, CnvScanPanel.tsx) */
+  /** the CNV screen's last scan: its patient is on the CNVs page (opened on it when the scan is done); a shortcut in the views bar opens the page on it again (DepthScan.tsx, CnvScanStrip.tsx) */
   const [cnvScan, setCnvScan] = useState<(CnvScan & { fromTab: number | null }) | null>(null);
-  /** the CNV screen's tab shown in place of the viewer (kept mounted, hidden: its view comes back as it was) */
-  const [cnvShown, setCnvShown] = useState(false);
-  // another view opened (the search box, a tab): it is shown, the CNV screen stays one click away
-  useEffect(() => { setCnvShown(false); }, [activeId]);
   /** the viewer's way to a locus (onNavigator), and a locus waiting for the viewer of another tab to mount */
   const navRef = useRef<((l: { chrom: string; start: number; end: number }, pad?: number) => void) | null>(null);
   const pendingNav = useRef<{ l: { chrom: string; start: number; end: number }; pad?: number } | null>(null);
@@ -354,7 +352,7 @@ function App() {
     const p = pendingNav.current; if (p) { pendingNav.current = null; go(p.l, p.pad); }
   }, []);
   /** the search the SV browser opens with (a link), and a key to open it afresh when another link comes */
-  const [svInit, setSvInit] = useState<{ text: string; build?: GenomeBuild; key: number } | null>(() => (SV_LINK ? { ...SV_LINK, key: 0 } : null));
+  const [svInit, setSvInit] = useState<{ text: string; build?: GenomeBuild; key: number; /** asked from a CNV call's reconstruction: the SV browser itself, not the CNVs page of a #cgh link */ fromCall?: boolean } | null>(() => (SV_LINK ? { ...SV_LINK, key: 0 } : null));
   // a link pasted in the address bar while the page is open
   useEffect(() => {
     const onHash = () => {
@@ -1395,28 +1393,30 @@ function App() {
     </form>
   );
   /** The registered views as tabs: click one to reopen it, × to forget it. */
-  /** a call of the CNV screen clicked: back to the view it was made from, moved to the call */
-  const cnvGoTo = (l: { chrom: string; start: number; end: number }, pad?: number) => {
-    setCnvShown(false);
-    const from = cnvScan?.fromTab;
+  /** "Open in the viewer" of a scan's call (the CNVs page is closed first): the view the scan was made from, moved to the call */
+  const cnvGoTo = (l: { chrom: string; start: number; end: number }, pad?: number, fromTab: number | null | undefined = cnvScan?.fromTab) => {
+    const from = fromTab;
     if (from != null && from !== activeIdRef.current && views.some(v => v.id === from)) { pendingNav.current = { l, pad }; navRef.current = null; activateTab(from); }
     else navRef.current?.(l, pad);
   };
-  const closeCnv = () => { setCnvShown(false); setCnvScan(null); };
-  /** back to the view the scan was made from, as it was left */
-  const cnvBack = () => { setCnvShown(false); const from = cnvScan?.fromTab; if (from != null && from !== activeIdRef.current && views.some(v => v.id === from)) activateTab(from); };
-  /** the CNV screen's tab, after the views: shown in place of the viewer; × closes it (its patient stays on the array-CGH page) */
-  const cnvTab = cnvScan && build !== 'custom' ? (
-    <span key="cnv" onClick={() => setCnvShown(true)} data-cnv-tab
-      className={`inline-flex items-center gap-1.5 h-7 pl-2.5 pr-1.5 rounded-lg text-xs font-medium border cursor-pointer whitespace-nowrap ${cnvShown ? 'bg-accent-600 border-accent-600 text-white' : 'bg-bar-ctrl border-bar-line text-bar-text hover:border-accent-300'}`}
-      title={`CNV screen of ${cnvScan.sample.name} (${cnvScan.chrom ?? 'whole genome'}), made from the view ${views.find(v => v.id === cnvScan.fromTab)?.label ?? '(closed)'}: a click on a call goes back to that view, at the call`}>
-      <Icon name="depth" size={12} />CNV screen · {cnvScan.sample.name}
-      <button onClick={e => { e.stopPropagation(); closeCnv(); }} className={`w-4 h-4 grid place-items-center rounded ${cnvShown ? 'text-accent-100 hover:text-white' : 'text-bar-muted hover:text-red-400'}`} title="Close the CNV screen (its patient stays on the array-CGH page)" aria-label="Close the CNV screen"><Icon name="x" size={12} /></button>
-    </span>
-  ) : null;
+  const cnvOpenRef = useRef(cnvGoTo); cnvOpenRef.current = cnvGoTo;
+  /** the address is the viewer's again (the SV browser wrote its own, #cgh, while the CNVs page was open) */
+  const viewerAddress = () => setTimeout(() => { try { history.replaceState(history.state, '', svLinkHref(null, build === 'custom' ? 'GRCh38' : build, null)); } catch { /* a sandboxed frame */ } }, 0);
+  /** the CNVs page opened on a scan's patient, straight from the viewer; its back control returns to the view the scan was made from, as it was left */
+  const cnvOpenPage = (scan: { cghKey: string; fromTab: number | null }) => {
+    const label = viewsRef.current.find(v => v.id === scan.fromTab)?.label ?? 'viewer';
+    setSvBrowser(true);
+    cgh.openFrom(scan.cghKey, { label, go: () => {
+      setSvBrowser(false); setSvInit(null); viewerAddress();
+      const from = scan.fromTab;
+      if (from != null && from !== activeIdRef.current && viewsRef.current.some(v => v.id === from)) activateTab(from);
+    } });
+  };
+  /** the scan's shortcut, after the views: opens the CNVs page on its patient; × removes the shortcut (the patient stays on the page) */
+  const cnvTab = cnvScan && build !== 'custom' ? <CnvScanShortcut key="cnv" scan={cnvScan} from={views.find(v => v.id === cnvScan.fromTab)?.label ?? null} onOpen={() => cnvOpenPage(cnvScan)} onClose={() => setCnvScan(null)} /> : null;
   const viewTabs = [...views.map(v => (
-    <span key={v.id} onClick={() => { setCnvShown(false); activateTab(v.id); }}
-      className={`inline-flex items-center gap-1.5 h-7 pl-2.5 pr-1.5 rounded-lg text-xs font-medium border cursor-pointer whitespace-nowrap ${v.id === activeId && !cnvShown ? 'bg-accent-600 border-accent-600 text-white' : 'bg-bar-ctrl border-bar-line text-bar-text hover:border-accent-300'}`}
+    <span key={v.id} onClick={() => activateTab(v.id)}
+      className={`inline-flex items-center gap-1.5 h-7 pl-2.5 pr-1.5 rounded-lg text-xs font-medium border cursor-pointer whitespace-nowrap ${v.id === activeId ? 'bg-accent-600 border-accent-600 text-white' : 'bg-bar-ctrl border-bar-line text-bar-text hover:border-accent-300'}`}
       title={`${v.opened.geneName} · ${fmtLocus(v.opened.chrom, v.opened.view?.start ?? v.opened.start, v.opened.view?.end ?? v.opened.end)}${v.id === activeId ? ' · shown' : ' · click to reopen with its options'}`}>
       {v.label}
       <button onClick={e => { e.stopPropagation(); closeTab(v.id); }} className={`w-4 h-4 grid place-items-center rounded ${v.id === activeId ? 'text-accent-100 hover:text-white' : 'text-bar-muted hover:text-red-400'}`} title="Forget this view" aria-label="Forget this view"><Icon name="x" size={12} /></button>
@@ -1727,23 +1727,26 @@ function App() {
         </div>
       ) : (
         <div className="p-4">
-          {cnvShown && cnvScan && build !== 'custom' && (
-            <div className="bg-white border border-slate-200 rounded-[11px] overflow-hidden shadow-[0_1px_2px_rgba(15,23,42,.06)] pt-3" data-cnv-view>
-              <CnvScanPanel scan={cnvScan} ds={ds} goTo={cnvGoTo} onClose={closeCnv} onFullPage={() => { setSvBrowser(true); cgh.setOpen(true); }} loadersFor={svLoadersFor}
-                from={views.find(v => v.id === cnvScan.fromTab)?.label ?? null} onBack={cnvBack} />
-            </div>
-          )}
-          <div className={`bg-white border border-slate-200 rounded-[11px] overflow-hidden shadow-[0_1px_2px_rgba(15,23,42,.06)] ${cnvShown && cnvScan ? 'hidden' : ''}`}>
+          <div className="bg-white border border-slate-200 rounded-[11px] overflow-hidden shadow-[0_1px_2px_rgba(15,23,42,.06)]">
           <SashimiViewer key={viewerKey} geneName={shown!.geneName} geneId={shown!.geneId} chrom={shown!.chrom} geneStart={shown!.start} geneEnd={shown!.end}
             sampleId={samples[0]?.id ?? 0} sampleName={samples[0]?.name ?? ''} runId={0} darkMode={false} onClose={() => { if (activeId != null) closeTab(activeId); }} embedded dataSource={ds}
-            toolbarExtra={build !== 'custom' ? <DepthScanButton ds={ds} samples={samples} build={build} chromOfView={() => viewerStateRef.current?.view.chrom ?? shown?.chrom ?? null} onResult={r => { setCnvScan({ ...r, fromTab: activeIdRef.current }); setCnvShown(true); }} /> : undefined}
+            toolbarExtra={build !== 'custom' ? <DepthScanButton ds={ds} samples={samples} build={build} chromOfView={() => viewerStateRef.current?.view.chrom ?? shown?.chrom ?? null} onResult={r => {
+              const fromTab = activeIdRef.current;
+              registerScanReads(r, ds, {
+                viewer: (l, pad) => { cgh.setOpen(false); setSvBrowser(false); setSvInit(null); viewerAddress(); cnvOpenRef.current(l, pad, fromTab); },
+                // the SV browser's own entry (a description given to its search box, as a #sv= link does), on the scan's build
+                svBrowser: text => { cgh.setOpen(false); setSvInit({ text, build: r.build, key: Date.now(), fromCall: true }); setSvBrowser(true); },
+              });
+              registerScan(r, ds);
+              setCnvScan({ ...r, fromTab }); cnvOpenPage({ cghKey: r.cghKey, fromTab });
+            }} /> : undefined}
             onNavigator={onNavigator} allowPrimarySwitch onPrimaryChange={makePrimary} initialView={shown!.view} initialMark={shown!.mark} initialReads={shown!.reads} sampleNames={sampleNames} knownVariantsVersion={knownSeq.current} sampleTypes={sampleTypes} onLibraryEvidence={onLibraryEvidence} sampleStrands={sampleStrands} onStrandEvidence={onStrandEvidence} liftover={liftover} build={build}
             initialSettings={viewerInit} onStateChange={s => { viewerStateRef.current = s; pendingSettingsRef.current = undefined; }} />
           </div>
         </div>
       )}
       <RecorderHost ref={recorder} names={samples.map(x => x.name)} onRecording={setRecording} />
-      {svBrowser && <SvBrowserDialog key={svInit?.key ?? 'sv'} build={build} loaders={svLoaders} loadersFor={svLoadersFor} initial={svInit ?? undefined} initialPage={PAGE_LINK === 'cgh' ? 'cgh' : undefined} onClose={() => { setSvBrowser(false); setSvInit(null); }} />}
+      {svBrowser && <SvBrowserDialog key={svInit?.key ?? 'sv'} build={build} loaders={svLoaders} loadersFor={svLoadersFor} initial={svInit ?? undefined} initialPage={PAGE_LINK === 'cgh' && !svInit?.fromCall ? 'cgh' : undefined} onClose={() => { setSvBrowser(false); setSvInit(null); }} />}
       {exportProgress && (
         <div className="fixed inset-0 z-[60] bg-black/40 flex items-start justify-center p-6" role="status" aria-live="polite" data-export-progress>
           <div className="bg-white rounded-xl shadow-2xl border border-gray-200 w-full max-w-md text-gray-900 text-xs mt-16" onMouseDown={e => e.stopPropagation()}>

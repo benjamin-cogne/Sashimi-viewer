@@ -1,8 +1,11 @@
 /**
- * The array-CGH page's quick guide: an interactive tour on the built-in examples (cghExamples.ts). Each step outlines
- * its target (the rest of the page dimmed) and a popover beside it, never over it, with a pointer toward it; each step
- * does its own action as it opens, so the user only clicks Next. The page stays usable under it. Esc or Skip ends it;
- * the store's `help` keeps Esc from closing the page too.
+ * The CNVs page's quick guide: a short tour of the page's big blocks (the calls table, the whole genome, the call's
+ * probes or bins, the genes under it, the reads of a read-depth scan's patient, the Methods), on whatever is loaded;
+ * with nothing loaded it adds one built-in example (cghExamples.ts). Each step outlines its target (the rest of the
+ * page dimmed) and a popover beside it, never over it, with a pointer toward it; each step does its own action as it
+ * opens (the whole genome, a call), so the user only clicks Next. A block the patient does not have (no probes, no
+ * reads) is described without being pointed at. Esc or Skip ends it; the store's `help` keeps Esc from closing the
+ * page too. The details the former 27 steps gave are in the page's i buttons and in the Methods.
  */
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { cgh, useCgh } from './cghStore';
@@ -10,21 +13,6 @@ import { EXAMPLE_NAMES, loadExamples } from './cghExamples';
 
 const B = ({ children }: { children: ReactNode }) => <b className="font-semibold text-slate-900">{children}</b>;
 const q = <T extends Element = HTMLElement>(sel: string) => document.querySelector<T>(sel);
-type Kind = 'loss' | 'gain';
-/** an example's call (sample, chromosome, type), when loaded */
-const callOf = (sample: string, chrom: string, kind: Kind) => cgh.get().files.flatMap(f => f.samples).find(x => x.name === sample)?.cnvs.find(c => c.chrom === chrom && c.kind === kind);
-const loaded = () => EXAMPLE_NAMES.every(n => cgh.get().files.some(f => f.samples.some(x => x.name === n)));
-const pendingExamples = () => !!cgh.get().pending?.files.some(f => f.samples.some(x => EXAMPLE_NAMES.includes(x.name)));
-/** the call's row; All patients opened when another patient's tab hides it */
-const rowOf = (sample: string, chrom: string, kind: Kind) => {
-  const c = callOf(sample, chrom, kind), r = c ? q(`tr[data-cgh-call="${c.id}"]`) : null;
-  if (c && !r && cgh.get().sample && cgh.get().sample !== c.sampleKey) cgh.setSample(null);
-  return r;
-};
-const shownIs = (sample: string, chrom: string, kind: Kind) => { const c = callOf(sample, chrom, kind); return !!c && cgh.get().shown === c.id; };
-/** click the call's row unless it is the one shown (a second click folds it) */
-const open = (sample: string, chrom: string, kind: Kind) => { if (!shownIs(sample, chrom, kind)) rowOf(sample, chrom, kind)?.click(); };
-const shownRow = () => q('tr[data-cgh-row][data-shown]');
 
 interface Step {
   title: string; body: ReactNode;
@@ -34,87 +22,52 @@ interface Step {
   /** done by the tour as the step opens: the user only clicks Next */
   enter?: () => void | Promise<void>;
 }
-const DEL = 'EXAMPLE-DEL22Q11', DER = 'EXAMPLE-DER', PIEV = 'EXAMPLE-PIEV-DUP', PO = 'EXAMPLE-PROBES-ONLY', MOS = 'EXAMPLE-MOSAIC-T12';
-const keyOf = (name: string) => cgh.get().files.flatMap(f => f.samples).find(x => x.name === name)?.key ?? null;
-/** a patient's own tab */
-const tab = (name: string) => { const k = keyOf(name); if (k && cgh.get().sample !== k) cgh.setSample(k); };
 const frame = () => new Promise(r => requestAnimationFrame(() => r(null)));
-/** wait (up to `ms`) for an element to appear */
-const waitFor = async (f: () => Element | null, ms = 3000) => { const t = performance.now(); while (!f() && performance.now() - t < ms) await frame(); return f(); };
+/** wait (up to `ms`) for a condition */
+const waitFor = async <T,>(f: () => T, ms = 3000) => { const t = performance.now(); while (!f() && performance.now() - t < ms) await frame(); return f(); };
+/** the example added when the page is empty */
+const TOUR_EXAMPLE = 'del22q11';
+/** the tour added it (said on the first step) */
+let tourAdded = false;
+/** something to show: with no patient and no question open, one example is added and analysed with the defaults */
+const ensureLoaded = async () => {
+  if (cgh.get().files.length) return;
+  if (!cgh.get().pending) { tourAdded = true; await loadExamples(TOUR_EXAMPLE); }
+  // only the tour's own example is analysed by the tour: a question on the user's files is left to the user
+  const own = () => !!cgh.get().pending?.files.every(f => f.samples.every(x => EXAMPLE_NAMES.includes(x.name)));
+  await waitFor(() => !!cgh.get().pending, 5000);
+  if (!own()) return;
+  const btn = () => { const b = q<HTMLButtonElement>('[data-cgh-analyse]'); return b && !b.disabled && !/detecting…/.test(q('[data-cgh-question]')?.textContent ?? '') ? b : null; };
+  (await waitFor(btn, 20000))?.click();
+  await waitFor(() => q('tr[data-cgh-row]'), 5000);
+};
 /** the whole genome panel open (it folds to a strip while a call is open) */
-const genomeOpen = async () => { if (!q('[data-cgh-genome]')) q<HTMLButtonElement>('[data-cgh-genome-strip]')?.click(); await waitFor(() => q('[data-cgh-genome]')); };
-const moreBtn = () => q<HTMLButtonElement>('button[aria-label="More filters"]');
-const moreOpen = () => moreBtn()?.getAttribute('aria-expanded') === 'true';
-const closeMore = () => { if (moreOpen()) moreBtn()?.click(); };
+const genomeOpen = async () => { await ensureLoaded(); if (!q('[data-cgh-genome]')) q<HTMLButtonElement>('[data-cgh-genome-strip]')?.click(); await waitFor(() => q('[data-cgh-genome]')); };
+/** a call open: the one shown (its window unfolded when the whole genome folded it), else the first of the table */
+const callOpen = async () => {
+  await ensureLoaded();
+  const strip = q<HTMLButtonElement>('[data-cgh-call-strip]');
+  if (strip) strip.click(); else if (!q('[data-cgh-call-view]') && !cgh.get().shown) q<HTMLElement>('tr[data-cgh-row]')?.click();
+  await waitFor(() => q('[data-cgh-call-view]'), 8000);
+};
 const STEPS: Step[] = [
-  { title: 'Input files', target: () => q('[data-cgh-input]')?.parentElement ?? null,
-    body: <>Add <B>CytoGenomics interval tables</B> (.txt), its <B>automated workflow zip</B> (IntervalBasedReport with <B>CGH_Log_Ratio.txt</B>: the probes), other probe tables (Illumina, ChAS-like, CNVkit) or any table of calls, BED, VCF. An odd file opens a <B>column dialog</B>. Everything is read here, never sent.</> },
-  { title: 'The examples', target: () => q('button[aria-label="Examples"]'),
-    body: <><B>Examples ▾</B> adds invented patients with their probes: three tables and one probe file alone. Next loads the four of them for this tour.</> },
-  { title: 'The import question', target: () => q('[data-cgh-question]'), maxH: 440,
-    enter: () => { if (!pendingExamples() && !loaded()) return loadExamples('all'); },
-    body: <>Each patient's probe file is listed with its <B>DLRS</B> (the array's noise: under 0.2 excellent). Calls under the minimum <B>probes</B> or <B>size</B> are not analysed; the <B>sex</B> is set per patient. Next clicks <B>Analyse</B>.</> },
-  { title: 'Patients', target: () => q('[role="tablist"][aria-label="Patients"]'),
-    enter: async () => { if (pendingExamples()) { q<HTMLButtonElement>('[data-cgh-analyse]')?.click(); await frame(); } cgh.setSample(null); },
-    body: <>One tab per patient, and <B>All patients</B> in one table with a Sample column. <B>×</B> on a tab takes the patient off (the examples too).</> },
-  { title: 'Filters', target: () => q('[data-cgh-filters]'), enter: closeMore,
-    body: <><B>probes ≥</B>, <B>losses / gains</B>, <B>size</B>, <B>class</B>; search a gene or a band (16p11); order by <B>priority</B> to see HIGH first.</> },
-  { title: 'More filters', target: () => moreBtn()?.parentElement?.querySelector('[role="dialog"]') ?? moreBtn(), enter: () => { if (!moreOpen()) moreBtn()?.click(); },
-    body: <><B>More filters</B>: <B>series</B> (how many other loaded patients carry the call), <B>lab list</B>, <B>hide suppressed</B>.</> },
-  { title: 'Priority', target: () => rowOf(DEL, 'chr22', 'loss')?.querySelector('[data-cgh-priority]') ?? null, enter: closeMore,
-    body: <>Each call gets <B>HIGH</B>, <B>MODERATE</B> or <B>LOW</B>: an order for the review, not a class. Here the <B>22q11.2</B> deletion of {DEL}.</> },
-  // the detail itself while its genes are still read
-  { title: 'Why this priority', target: () => q('[data-cgh-reasons]') ?? shownRow()?.nextElementSibling ?? null,
-    enter: () => open(DEL, 'chr22', 'loss'),
-    body: <>A click on a call opens its detail: the rules it meets, after the ACMG / ClinGen CNV standards (here a whole ClinGen HI 3 region, 2A). Every rule is listed under the table, in <B>ⓘ How the calls are read…</B></> },
-  { title: 'Interpret in the browser', target: () => q('[data-cgh-svb]'), maxH: 340, enter: () => open(DEL, 'chr22', 'loss'),
-    body: <>The call is drawn below in the SV browser's own browser: genes, <B>DGV Gold</B>, <B>ClinVar</B>, <B>AChro-Puce</B>, <B>PanelApp</B>, ClinGen regions. Read the call there before classifying it.</> },
-  { title: "The call's ISCN", target: () => q('[data-cgh-browser] [data-cgh-iscn]'), enter: () => open(DEL, 'chr22', 'loss'),
-    body: <>The call's card gives its <B>ISCN</B> line (bands, positions, copies), with <B>copy</B> to paste it in a report; the file's own ISCN is shown beside when it differs.</> },
-  { title: "The call's probes", target: () => q('[data-cgh-probes]'), enter: () => open(DEL, 'chr22', 'loss'),
-    body: <><B>Log ratio (probes)</B>: the call centred with a margin, each probe a dot, the moving median, the ideogram under it. Hover a probe for its tip; the header gives the <B>probes' mean</B> beside the <B>file's mean</B>.</> },
-  { title: 'A possible der()', target: () => rowOf(DER, 'chr16', 'loss')?.querySelector('[data-cgh-topo]') ?? rowOf(DER, 'chr16', 'loss'),
-    body: <>{DER} has a terminal 16q loss and a terminal 9p gain: <B>ter ⚠</B> hints a derivative of an unbalanced translocation, to check by parental karyotype / FISH.</> },
-  { title: 'A gene cut', target: () => q('[data-cgh-gene="ANKRD11"]') ?? shownRow()?.nextElementSibling ?? null,
-    enter: () => open(DER, 'chr16', 'loss'),
-    body: <>The 16q deletion breaks inside <B>ANKRD11</B> (HI 3, KBG syndrome): the exons in the call and the effect on the frame are listed, read from the call's ends (theoretical: the true breakpoint lies between probes).</> },
-  { title: 'A susceptibility CNV', target: () => q('[data-cgh-achro]') ?? rowOf(PIEV, 'chr1', 'gain'),
-    enter: () => open(PIEV, 'chr1', 'gain'),
-    body: <>{PIEV}: a 1q21.1 distal duplication that AChro-Puce classes <B>PIEV</B> (incomplete penetrance, variable expressivity): <B>MODERATE</B>, with the ClinGen TS 2 region. Parental segregation is advised.</> },
-  { title: 'Classify and note', target: () => shownRow()?.querySelector('[data-cgh-class]') ?? null, enter: () => { tab(PIEV); open(PIEV, 'chr1', 'gain'); },
-    body: <>Choose the class in <B>Classification</B>; <B>✎</B> (or the box in the detail) adds a note. Both stay in this tab only.</> },
-  { title: "The patient's ISCN", target: () => q('[data-cgh-patient-iscn]'), enter: () => tab(PIEV),
-    body: <>A patient's tab shows its <B>ISCN</B> line, built from the calls of the classes ticked (P / LP / VUS by default), with <B>copy</B>. With none, the normal result for the patient's sex: here a male.</> },
-  { title: 'A CNV group', target: () => q('[data-cgh-group]'), enter: () => tab(MOS),
-    body: <>Calls of one direction covering a whole arm or chromosome (here 12p + 12q, with a call nested in 12q) make a <B>CNV group</B>, outlined: its weighted log ratio, probes, copies, ISCN and a <B>suggestion</B> (mosaic trisomy 12), its own class (<B>→ calls</B> gives it to its calls). <B>ungroup</B> splits it back.</> },
-  { title: 'The whole genome', target: () => q('[data-cgh-genome]'), enter: async () => { tab(DEL); await genomeOpen(); },
-    body: <>Every probe of the patient over chromosomes 1-22, X, Y, the file's calls as red / blue bars above, the probe calls in <B>purple</B>. <B>horizontal</B> / <B>vertical</B> sets the layout.</> },
-  { title: 'A chromosome', target: () => q('[data-cgh-chrom-probes]'),
-    enter: async () => { tab(DEL); await genomeOpen(); window.dispatchEvent(new CustomEvent('cgh-chrom', { detail: 'chr22' })); },
-    body: <>A click on a chromosome opens it: every probe, the moving median, the <B>ideogram</B> (click or drag it to move); <B>⊖ ⊕</B>, the slider or a drag zoom and move. A call bar clicked opens the call.</> },
-  { title: 'Log-ratio range', target: () => q('[data-cgh-genome] [data-cgh-scale]'),
-    enter: async () => { tab(DEL); await genomeOpen(); if (!q('[data-cgh-chrom-probes]')) window.dispatchEvent(new CustomEvent('cgh-chrom', { detail: 'chr22' })); },
-    body: <>The small buttons left of the axis set the log-ratio range (<B>±0.5 / ±1 / ±2</B>, ⊕ ⊖), shared by the three views; <B>show probes</B> above hides the dots, keeping the median and the calls.</> },
-  { title: 'Probe calls', target: () => q('[data-cgh-probe-calls]'),
-    enter: () => { tab(DEL); const k = keyOf(DEL); if (k) cgh.setProbeOpen(k, true); },
-    body: <>Events found in the probes by the page (segmentation), a second opinion: <B>n not in the file</B> lists those the file does not call, here a small 3p14.2 loss. Never exported; <B>settings</B> sets the sensitivity.</> },
-  { title: 'A probes-only patient', target: () => q('[data-cgh-probeonly-banner]'), enter: () => tab(PO),
-    body: <>{PO} came as a probe file alone: its calls are the probe calls, marked <B>probes only</B>, to confirm in the analysis software. Its export is a new <B>.probe-calls.txt</B>.</> },
-  { title: 'The lab benign list', target: () => q('[data-cgh-lab]'),
-    body: <><B>Lab benign CNVs (BED)…</B> loads the laboratory's benign list, kept in this browser. Calls sharing 80 % with an entry are tagged, with a <B>→ Benign?</B> suggestion.</> },
-  { title: 'Retry', target: () => q('[data-cgh-thead]'),
-    body: <>When a source (UCSC, PanelApp, gnomAD, DGV) does not answer, <B>↻ retry (n)</B> appears in its column header, and <B>retry</B> in the call's detail: only what failed is asked again.</> },
-  { title: 'Export', target: () => q('[data-cgh-export-btn]'),
-    body: <><B>Export classified table</B> writes each file back with Classification and Comment columns. The examples can then be closed with <B>×</B> on their tabs.</> },
+  { title: 'The calls table', target: () => q('[data-cgh-table]'), maxH: 260, enter: ensureLoaded,
+    body: <>One tab per patient, one row per call: position, size, type, genes, <B>priority</B> (an order for the review, not a class). Click a row to open the call below, choose its class in <B>Classification</B>, then <B>Export classified table</B>.</> },
+  { title: 'Whole genome and chromosome', target: () => q('[data-cgh-genome]'), maxH: 420, enter: genomeOpen,
+    body: <>The patient's probes (array) or bins (shallow WGS, read-depth scan) over every chromosome, its calls as bars above. Click a chromosome to open it, a bar to open its call.</> },
+  { title: "The call's probes or bins", target: () => q('[data-cgh-probes]'), enter: callOpen,
+    body: <>The call centred with a margin: each probe or bin, the moving median, the ideogram. Drag, or Ctrl + wheel, to move and zoom: the genes below follow on the same window; <B>call</B> comes back. A table loaded without its probes has no such plot.</> },
+  { title: 'The genes under the call', target: () => q('[data-cgh-svb]'), maxH: 340, enter: callOpen,
+    body: <>The SV browser's own view of the call: the same tracks (genes, DGV, ClinVar, AChro-Puce, PanelApp, ClinGen) and the same gestures. <B>Legend &amp; notes ▸</B> under it opens its legend.</> },
+  { title: 'Reads at the breakpoints', target: () => q('[data-cgh-reads]'), maxH: 420, enter: callOpen,
+    body: <>Only for a patient made by a <B>read-depth scan</B> of an alignment (the viewer's CNV screen): under the bins, the depth and the junctions the reads show, the breakpoints, the chromosome rebuilt from the junctions (<B>details ▸</B>) and the reads at each end. <B>Open in the viewer</B> opens the reads viewer at the call, with every alignment loaded for the patient. Imported files have no reads.</> },
   { title: 'Methods', target: () => q('[data-cgh-disclaimer]'), enter: () => { const d = q<HTMLDetailsElement>('[data-cgh-methods]'); if (d) d.open = true; },
-    body: <><B>ⓘ</B> under the table gives the methods: <B>DLRS</B>, probe-call <B>detection</B>, copies, ISCN. A complementary tool, tested on Agilent 60K arrays: check everything in the reference software.</> },
-  { title: 'Esc', target: () => q('[data-cgh-esc-hint]'),
-    body: <>On the page, <B>Esc</B> first clears the view (call, detail, whole genome); a second Esc asks before going back to the SV browser. During this tour, Esc ends the tour.</> },
+    body: <><B>ⓘ Methods</B>, the last card of the page: every formula, threshold and reference, in sections; each <B>i</B> button of the page opens its section. A complementary tool: check everything in the reference software.</> },
 ];
 
 /** "? Quick guide" in the page's bar: starts the tour */
 export function CghGuideButton() {
-  return <button onClick={() => cgh.setHelp(true)} className="ml-auto inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg text-xs font-medium border bg-bar-ctrl border-bar-line text-bar-text hover:border-accent-300" title="An interactive tour of this page on invented example patients">? Quick guide</button>;
+  return <button onClick={() => cgh.setHelp(true)} className="ml-auto inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg text-xs font-medium border bg-bar-ctrl border-bar-line text-bar-text hover:border-accent-300" title={'A short tour of this page\'s blocks, on the patients loaded (an invented example when none is).\nEsc on the page: first clears the view (call, detail, whole genome), then asks to go back to the SV browser.'}>? Quick guide</button>;
 }
 
 type Box = { x: number; y: number; w: number; h: number };
@@ -183,7 +136,7 @@ export function CghGuide() {
   };
   const card = useRef<HTMLDivElement>(null);
   const step = STEPS[i];
-  const end = () => { cgh.setHelp(false); setI(0); setBox(null); setFound(false); };
+  const end = () => { tourAdded = false; cgh.setHelp(false); setI(0); setBox(null); setFound(false); };
   const go = (k: number) => setI(Math.max(0, Math.min(STEPS.length - 1, k)));
   const next = () => { if (i === STEPS.length - 1) end(); else go(i + 1); };
   // the step's own action, once, as it opens
@@ -235,7 +188,7 @@ export function CghGuide() {
       ? { side: at.side, off: Math.max(16, Math.min(W - 16, t.x + t.w / 2 - at.left)) }
       : { side: at.side, off: Math.max(16, Math.min(h - 16, t.y + t.h / 2 - at.top)) })
     : null;
-  const own = !!cgh.get().files.length && cgh.get().files.some(f => f.samples.some(x => !EXAMPLE_NAMES.includes(x.name)));
+  const example = tourAdded;
   const btn = 'h-[26px] px-2.5 rounded-[6px] border border-slate-300 text-slate-700 bg-white hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed';
   const tri = 'absolute w-0 h-0 border-solid border-transparent';
   return (
@@ -256,7 +209,7 @@ export function CghGuide() {
           <div className="ml-auto text-[11px] text-white/85 whitespace-nowrap">step {i + 1} of {STEPS.length}</div>
         </div>
         <div className="px-3.5 pt-2 pb-1.5 text-slate-700">{step.body}
-          {i === 0 && own && <div className="mt-1 text-[11.5px] text-amber-800">The tour adds the examples beside your patients; close them afterwards with × on their tabs.</div>}
+          {i === 0 && example && <div className="mt-1 text-[11.5px] text-slate-500">An invented example was added for the tour; close it afterwards with × on its tab.</div>}
         </div>
         <div className="px-3.5 pb-2.5 pt-1 flex items-center gap-1.5">
           <button className="text-[11.5px] text-slate-500 hover:text-slate-800 hover:underline" onClick={end} title="End the tour (Esc)">Skip tour</button>

@@ -11,6 +11,25 @@ import type { ProbeEvent, SegOpts } from './cghSegment';
 /** the banner of a probe-only patient (its tab and the export's header) */
 export const PROBE_ONLY_WARNING = 'Calls detected from the probes by this page (CBS), not by CytoGenomics: to confirm in the dedicated software.';
 export const isProbeOnly = (f: CghFile) => f.format === 'probes';
+/** a probes-only patient made by a read-depth scan (cgh.addComputed): its "probes" are bins of an alignment's depth, not an array's */
+export const isScan = (f: CghFile) => f.format === 'probes' && !!f.scan;
+/** the banner of a read-depth scan patient (its tab and the export's header) */
+export const SCAN_WARNING = 'Calls detected by this page from the read depth of an alignment (bins, CBS): to confirm by another method.';
+/** a scan's bins in words: 98 kb bins */
+export const binsText = (bp: number) => `${bp >= 1e6 ? `${+(bp / 1e6).toFixed(1)} Mb` : `${+(bp / 1000).toFixed(bp < 10_000 ? 1 : 0)} kb`} bins`;
+
+/** how a patient's measurements are named: an array's probes, a read-depth scan's or a WisecondorX patient's bins; patients of both kinds shown together: "probes / bins" */
+export interface UnitWords { one: string; many: string; Many: string }
+export const PROBE_WORDS: UnitWords = { one: 'probe', many: 'probes', Many: 'Probes' }, BIN_WORDS: UnitWords = { one: 'bin', many: 'bins', Many: 'Bins' },
+  MIXED_WORDS: UnitWords = { one: 'probe / bin', many: 'probes / bins', Many: 'Probes / bins' };
+export const unitWords = (files: (CghFile | undefined)[]): UnitWords => {
+  const fs = files.filter((f): f is CghFile => !!f), n = fs.filter(f => isScan(f) || !!f.wcx).length;
+  return !n ? PROBE_WORDS : n === fs.length ? BIN_WORDS : MIXED_WORDS;
+};
+/** the ISCN prefix of one patient: `seq` for sequencing bins (a read-depth scan, WisecondorX files), `arr` for an array */
+export const iscnTechOfKey = (files: CghFile[], key: string | null | undefined): 'arr' | 'seq' => (files.some(f => (isScan(f) || !!f.wcx) && f.samples.some(x => x.key === key)) ? 'seq' : 'arr');
+/** the words of one patient (its key in the store) */
+export const unitOfKey = (files: CghFile[], key: string | null | undefined): UnitWords => unitWords([files.find(f => f.samples.some(x => x.key === key))]);
 
 /** the build an AMADID / header line of a probe file names (hg19 / hg38), else null */
 export function probeBuildOf(head: string): GenomeBuild | null {
@@ -30,24 +49,28 @@ export function probeOnlyFile(fileName: string, sample: string, build: GenomeBui
 }
 
 /** the probe calls as the patient's calls (copies, band and ISCN come from the log ratio and the UCSC bands, as for any call without them) */
-export const probeOnlyCnvs = (events: ProbeEvent[], key: string, sample: string): CghCnv[] => events.map((e, i) => ({
+export const probeOnlyCnvs = (events: ProbeEvent[], key: string, sample: string, /** a read-depth scan's: bins */ scan = false): CghCnv[] => events.map((e, i) => ({
   id: `pc|${key}|${e.chrom}:${e.start}-${e.end}`, sample, sampleKey: key, chrom: e.chrom, start: e.start, end: e.end, cytoband: '', genes: [],
-  sizeKb: (e.end - e.start + 1) / 1000, kind: e.kind, typeText: e.kind === 'loss' ? 'Loss (probes)' : 'Gain (probes)', probes: e.n, logRatio: e.mean,
-  iscn: null, copies: null, copiesHi: null, amp: false, suppressed: false, classification: '', classRest: '', note: '', line: i }));
+  sizeKb: (e.end - e.start + 1) / 1000, kind: e.kind, typeText: `${e.kind === 'loss' ? 'Loss' : 'Gain'} (${scan ? 'bins' : 'probes'})`, probes: e.n, logRatio: e.mean,
+  iscn: null, copies: null, copiesHi: null, amp: false, suppressed: false, classification: '', classRest: '', note: '', line: i, ...(e.noEst ? { noEst: true } : {}) }));
 
 const SENS: Record<number, string> = { 6: 'high', 8: 'normal', 10: 'low' };
-export const optsText = (o: SegOpts) => `CBS, sensitivity ${SENS[o.t] ?? `t ${o.t}`} (t = ${o.t}), probes >= ${o.minProbes}, |mean log ratio| >= ${o.minLr}`;
+export const optsText = (o: SegOpts, scan = false) => `CBS, sensitivity ${SENS[o.t] ?? `t ${o.t}`} (t = ${o.t}), ${scan ? 'bins' : 'probes'} >= ${o.minProbes}, |mean ${scan ? 'log2' : 'log ratio'}| >= ${o.minLr}${o.includeY ? ', chrY included regardless of declared sex' : ''}`;
 
-/** the export: header lines (#), then one row per call */
-export function exportProbeCalls(file: CghFile, o: SegOpts, at: Date, cell: { band: (c: CghCnv) => string; copies: (c: CghCnv) => string; iscn: (c: CghCnv) => string; cls: (c: CghCnv) => string; note: (c: CghCnv) => string; group?: (c: CghCnv) => string }): string {
+/** the export: header lines (#), then one row per call; `o`: the settings the patient's calls were detected with (a scan's own) */
+export function exportProbeCalls(file: CghFile, o: SegOpts, at: Date, cell: { band: (c: CghCnv) => string; copies: (c: CghCnv) => string; iscn: (c: CghCnv) => string; cls: (c: CghCnv) => string; note: (c: CghCnv) => string; group?: (c: CghCnv) => string },
+  /** how the segmentation ended and what it covered (an empty table is a result only for a completed one) */ seg?: string): string {
   const flat = (t: string) => t.replace(/[\t\r\n]+/g, ' ').trim();
+  const scan = isScan(file);
   const out = [
-    `# Source probe file: ${leafOf(file.name)}`,
+    // a scan: what it was (its own header lines: source, region, bins, normalisation, GC correction, sex, noise)
+    ...(scan ? [`# Source: read-depth scan (${leafOf(file.name)})`, ...file.meta.filter(([k]) => k !== 'Bins table' && k !== 'Calls').map(([k, v]) => `# ${flat(k)}: ${flat(v)}`)] : [`# Source probe file: ${leafOf(file.name)}`]),
     `# Sample: ${file.samples.map(x => x.name).join(', ')}`,
     `# Build: ${file.build ?? 'GRCh37 (none stated)'}`,
-    `# Detection: ${optsText(o)}`,
+    `# Detection: ${optsText(o, scan)}`,
+    ...(seg ? [`# Segmentation: ${flat(seg)}`] : []),
     `# Date: ${at.toISOString().slice(0, 19).replace('T', ' ')}`,
-    `# ${PROBE_ONLY_WARNING}`,
+    `# ${scan ? SCAN_WARNING : PROBE_ONLY_WARNING}`,
   ];
   const cs = file.samples.flatMap(x => x.cnvs), grp = cell.group && cs.some(c => cell.group!(c)) ? cell.group : undefined;
   out.push(['Chromosome', 'Start', 'Stop', 'Cytoband', 'Size(kb)', 'Type', '#Probes', 'Mean Log Ratio', 'Copies', 'ISCN', 'Classification', 'Comment', ...(grp ? ['CNV group'] : [])].join('\t'));

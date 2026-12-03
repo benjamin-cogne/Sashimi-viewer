@@ -99,12 +99,26 @@ a bookmark to the run folder.
   with its genes; a small variant (under 50 bp, `chr2:g.60461323del`, or on a transcript, `NM_022893.4:c.1592del`,
   placed on the genome by VariantValidator, else Ensembl's Variant Recoder) is marked on the reference with each ClinVar variant around it, (LOEUF, ClinGen dosage, PanelApp mode of inheritance and diseases) over DGV Gold population CNVs,
   AChro-Puce recurrent CNVs and ClinVar pathogenic / likely pathogenic SVs and SNVs.
-- **Array-CGH**, a page under the SV browser: the interval tables of CytoGenomics, BED or zip files (one patient each),
-  one tab per patient or all in one table, filtered on a minimum number of probes (3 by default). Each call with its
-  RefSeq genes (GRCh37), PanelApp green genes and modes of inheritance, ClinGen HI / TS and LOEUF, a review priority
-  (HIGH / MODERATE / LOW, from listed rules), a classification, its CNV-Hub page, and drawn in the browser when clicked;
-  the table is exported back with its Classification column. Implemented by Wallid Deb (CHU Nantes,
+- **CNVs**, a page under the SV browser, for three kinds of patients: **array-CGH** (the interval tables of
+  CytoGenomics, probe files, BED or zip files, one patient each), **shallow WGS** (WisecondorX files: `_bins.bed`,
+  `_aberrations.bed`, shown as written by the tool, nothing recomputed) and a **read-depth scan** sent by the viewer's
+  CNV screen (from the loaded BAM/CRAM, with a per-sample GC correction). One tab per patient or all in one table.
+  Each call with its RefSeq genes, PanelApp green genes and modes of inheritance, ClinGen HI / TS and LOEUF, a
+  review priority (HIGH / MODERATE / LOW, from listed rules: a prioritisation, not a classification), a
+  classification entered by the reader, an ISCN 2024 line (`arr` for arrays, `seq` for sequencing bins), its CNV-Hub
+  page, and its probes or bins drawn over the genes in one shared window; for a scan, the reads at both ends of the
+  call. The table is exported back with its Classification column. Details in [`ARRAY-CGH.md`](ARRAY-CGH.md) and in
+  the page's Methods. Implemented by Wallid Deb (CHU Nantes,
   [wallid.deb@chu-nantes.fr](mailto:wallid.deb@chu-nantes.fr)).
+
+  > [!WARNING]
+  > **The CNVs page is under development and has had limited testing.** Array-CGH reading is the most tested part
+  > (a few real CytoGenomics exports). The shallow WGS entry was tried on a single real WisecondorX sample (female,
+  > 10 kb bins); its `_segments.bed` reader has never seen a real file. The CNV screen, its GC correction, the reads
+  > at the breakpoints and the reconstruction of a call were checked on synthetic data only. Tested in Chromium
+  > only. Copies and mosaic fractions of sequencing bins use the array formulas and are indicative. Nothing on this
+  > page is a validated diagnostic method: confirm every call, its coordinates and its ISCN line with your
+  > laboratory's validated pipeline before it goes into a report.
 - **CpG methylation** of long reads (ONT, PacBio; MM / ML tags) in a panel under the coverage. A 5mC ribbon splits
   into HP1 / HP2 where both haplotagged copies are read (≥ 3 calls per CpG each, the minor ≥ 25 %, within one phase
   set) and joins elsewhere. The panel also shows the haplotypes' difference, the allele-specific stretches and the CpG
@@ -122,7 +136,7 @@ a bookmark to the run folder.
 - **Deep links** from another tool: `#variant=NC_000017.11:g.43094464G>A&label=BRCA1`. Other parameters are
   `locus`, `pad`, `gene`, `build`, `reads=1`, and `bam` / `cram` / `file` to open files from a URL
   (`&bam=data/P1.bam&name=P1`; `index` when it is not beside the file). `#sv=DEL%2020:399240-599326` opens the SV browser
-  on a rearrangement (or coordinates, a chromosome, a gene); `#sv` opens the SV browser, `#cgh` its Array-CGH page.
+  on a rearrangement (or coordinates, a chromosome, a gene); `#sv` opens the SV browser, `#cgh` its CNVs page.
 
 [Full manual](docs/manual.md) ·
 [Methods and validation](docs/algorithms.md) ·
@@ -152,7 +166,7 @@ Requirements and the layout of the sources are in the [manual](docs/manual.md#bu
 Cogné B. *Sashimi viewer: in-browser Sashimi plots from BAM/CRAM files.* Version 1.4, 2026.
 https://github.com/benjamin-cogne/Sashimi-viewer — see [`CITATION.cff`](CITATION.cff).
 
-Contact: Benjamin Cogné (CHU Nantes), [benjamin.cogne@chu-nantes.fr](mailto:benjamin.cogne@chu-nantes.fr). Array-CGH page: Wallid Deb
+Contact: Benjamin Cogné (CHU Nantes), [benjamin.cogne@chu-nantes.fr](mailto:benjamin.cogne@chu-nantes.fr). CNVs page: Wallid Deb
 (CHU Nantes), [wallid.deb@chu-nantes.fr](mailto:wallid.deb@chu-nantes.fr).
 
 ## Licence

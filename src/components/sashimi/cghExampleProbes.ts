@@ -61,3 +61,32 @@ export function exampleProbeFile(sample: string, events: ProbeEvent[], male: boo
   }
   return out.join('\n') + '\n';
 }
+
+/** bin size, noise per bin and events ([chrom, first base, last base, log2 ratio]) of the invented shallow-WGS sample */
+const WGS_BIN = 50_000, WGS_SD = 0.09;
+const WGS_EVENTS: [string, number, number, number][] = [['7', 72_700_001, 74_150_000, -0.95], ['15', 22_750_001, 23_100_000, 0.56]];
+/**
+ * An invented shallow-WGS sample as the two files WisecondorX writes (bins of 50 kb on GRCh37 positions, a female: no
+ * chrY bins): `<name>_bins.bed` and `<name>_aberrations.bed`. Bins in the gaps and a few others have no value (nan).
+ */
+export function exampleWgsFiles(name: string): { bins: string; aberrations: string } {
+  const { rnd, gauss } = rng(name);
+  const out = ['chr\tstart\tend\tid\tratio\tzscore'];
+  const sums = WGS_EVENTS.map(() => ({ s: 0, n: 0 }));
+  for (const c of CHROMS) {
+    if (c === 'Y') continue;
+    const L = chromLength('GRCh37', c) ?? 0;
+    for (let a = 0; a < L; a += WGS_BIN) {
+      const b = Math.min(L, a + WGS_BIN), mid = (a + b) / 2;
+      const head = `${c}\t${a + 1}\t${b}\t${c}:${a + 1}-${b}`;
+      if (inGap(c, mid) || mid < EDGE || mid > L - EDGE || rnd() < 0.02) { out.push(head + '\tnan\tnan'); continue; }
+      const e = WGS_EVENTS.findIndex(v => v[0] === c && mid >= v[1] && mid <= v[2]);
+      const r = (e >= 0 ? WGS_EVENTS[e][3] : 0) + gauss() * WGS_SD;
+      if (e >= 0) { sums[e].s += r; sums[e].n++; }
+      out.push(`${head}\t${r.toFixed(4)}\t${(r / WGS_SD).toFixed(4)}`);
+    }
+  }
+  const ab = ['chr\tstart\tend\tratio\tzscore\ttype', ...WGS_EVENTS.map((v, i) => { const m = sums[i].n ? sums[i].s / sums[i].n : v[3];
+    return `${v[0]}\t${v[1]}\t${v[2]}\t${m.toFixed(4)}\t${(m * Math.sqrt(Math.max(1, sums[i].n)) / WGS_SD).toFixed(4)}\t${m > 0 ? 'gain' : 'loss'}`; })];
+  return { bins: out.join('\n') + '\n', aberrations: ab.join('\n') + '\n' };
+}
