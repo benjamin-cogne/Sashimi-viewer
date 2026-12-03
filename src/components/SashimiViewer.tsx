@@ -153,6 +153,10 @@ export interface ViewerSettings {
   vcfMaxAf?: number;
   /** VCF tracks: frequencies from the gnomAD API for the alleles whose file gives none (default on; human builds) */
   vcfGnomadApi?: boolean;
+  /** the VCF samples shown as tracks (vcf:<file>\t<sample>), in the order added: chosen in the sample picker as the BAMs are */
+  vcfShown?: string[];
+  /** the VCF files that choice covers (a file added since shows its default samples) */
+  vcfFiles?: string[];
   /** long reads (ONT, PacBio): draw mismatches and indels only at called variant sites (default on) */
   consensusMode?: boolean;
   /** no longer used (the long-read minimum indel size was removed: Consensus mode draws indels only at called sites); ignored in old sessions */
@@ -443,7 +447,8 @@ const ANN_HEAD_H = 18, ANN_ROW_H = 18, ANN_MAX_ROWS = 10, ANN_MAX_ROWS_EXPANDED 
 /** VCF variant tracks: a lane of lollipops per sample (on the genome, or on the protein with its domains under them) */
 /** the stops of the VCF tracks' population-frequency cursor: all, then at most 5 %, 1 %, 0.1 %, 0.01 % */
 const VCF_AF_STOPS: (number | null)[] = [null, 0.05, 0.01, 0.001, 0.0001];
-const VCF_TRACK_H = 58, VCF_PROTEIN_H = 78, VCF_MAX_WINDOW = 2_000_000, VCF_MAX_SAMPLE_TRACKS = 16;
+/** a VCF's samples shown as tracks when it is added: all of them up to this many (a trio, a family), else the first only (a cohort: the others from the sample picker) */
+const VCF_TRACK_H = 58, VCF_PROTEIN_H = 78, VCF_MAX_WINDOW = 2_000_000, VCF_DEFAULT_SHOWN = 16;
 /** a VCF track's key in the panel order: its file and sample ('' for a file without samples) */
 const vcfKeyOf = (file: string, sample: string) => `vcf:${file}\t${sample}`;
 const vcfKeyParts = (k: string) => { const [file, sample = ''] = k.slice(4).split('\t'); return { file, sample }; };
@@ -1929,7 +1934,33 @@ export default function SashimiViewer({
   }, [annShown, currentChrom, viewStart, viewEnd, annData]); // eslint-disable-line react-hooks/exhaustive-deps
   // ---- VCF variant tracks: one per sample of each VCF file, under the transcript (the file's calls, not the reads') ----
   const vcfFiles = useMemo(() => ds.vcfTrackFiles?.() ?? [], [ds]);
-  const vcfKeys = useMemo(() => vcfFiles.flatMap(f => (f.samples.length ? f.samples.slice(0, VCF_MAX_SAMPLE_TRACKS) : ['']).map(smp => vcfKeyOf(f.file, smp))), [vcfFiles]);
+  /** every VCF sample (a file without sample columns: one track of its sites), as the sample picker lists them */
+  const vcfAllKeys = useMemo(() => vcfFiles.flatMap(f => (f.samples.length ? f.samples : ['']).map(smp => vcfKeyOf(f.file, smp))), [vcfFiles]);
+  /**
+   * The VCF samples shown as tracks, chosen in the sample picker as the BAMs are. A file added shows its samples (all
+   * up to VCF_DEFAULT_SHOWN, else the first); a session gives its own choice (an older one: every track it did not hide).
+   */
+  const [vcfShownKeys, setVcfShownKeys] = useState<string[]>(() => init.vcfShown ?? []);
+  const vcfFilesSeen = useRef<Set<string> | null>(null);
+  /** the files the choice covers, as reported (sessions, a remount) */
+  const [vcfSeenList, setVcfSeenList] = useState<string[]>(() => init.vcfFiles ?? [...new Set((init.vcfShown ?? []).map(k => vcfKeyParts(k).file))]);
+  useEffect(() => {
+    // the files the choice given covers keep it (a session, the viewer remounted); the others show their defaults
+    // (a file not loaded yet keeps its choice until it comes: a session is applied before its files are found)
+    if (!vcfFilesSeen.current) vcfFilesSeen.current = new Set(init.vcfFiles ?? (init.vcfShown ?? []).map(k => vcfKeyParts(k).file));
+    const seen = vcfFilesSeen.current;
+    const fresh = vcfFiles.filter(f => !seen.has(f.file));
+    if (!fresh.length) return;
+    for (const f of fresh) seen.add(f.file);
+    setVcfSeenList([...seen]);
+    const oldHidden = new Set((init.hiddenAnnTracks ?? []).filter(k => k.startsWith('vcf:')));
+    setVcfShownKeys(prev => [...prev, ...fresh.flatMap(f => {
+      const keys = (f.samples.length ? f.samples : ['']).map(smp => vcfKeyOf(f.file, smp));
+      return (keys.length <= VCF_DEFAULT_SHOWN ? keys : keys.slice(0, 1)).filter(k => !oldHidden.has(k) && !prev.includes(k));
+    })]);
+  }, [vcfFiles]); // eslint-disable-line react-hooks/exhaustive-deps
+  const vcfKeys = useMemo(() => { const all = new Set(vcfAllKeys); return vcfShownKeys.filter(k => all.has(k)); }, [vcfAllKeys, vcfShownKeys]);
+  const toggleVcfKey = useCallback((k: string) => setVcfShownKeys(p => (p.includes(k) ? p.filter(x => x !== k) : [...p, k])), []);
   /** the variants drawn on the protein of the transcript shown (its domains under them) instead of the genome */
   const [vcfProtein, setVcfProtein] = useState(!!init.vcfProtein);
   /** consequence classes not drawn */
@@ -1949,7 +1980,7 @@ export default function SashimiViewer({
   const [vcfData, setVcfData] = useState<{ chrom: string; start: number; end: number; files: Record<string, { header: VcfHeader; records: VcfRecord[]; capped: boolean } | { error: string }> } | null>(null);
   const [vcfStatus, setVcfStatus] = useState<{ loading?: boolean; tooWide?: boolean }>({});
   const vcfReq = useRef(0);
-  const vcfShown = vcfKeys.some(k => !hiddenAnnTracks.includes(k));
+  const vcfShown = vcfKeys.length > 0;
   // the window to read: the view and as much on each side; on the protein, the whole transcript as well
   const vcfWant = (() => {
     const margin = Math.min(viewEnd - viewStart, VCF_MAX_WINDOW / 2);
@@ -2056,6 +2087,7 @@ export default function SashimiViewer({
     return n;
   }, [vcfItems, vcfProtein, viewStart, viewEnd]);
   // the panel of a variant whose file was removed, or of another chromosome, closes
+  useEffect(() => { if (vcfSel && !vcfKeys.includes(vcfKeyOf(vcfSel.file, vcfSel.sampleIdx != null ? vcfSel.header.samples[vcfSel.sampleIdx] : ''))) setVcfSel(null); }, [vcfKeys]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (vcfSel && (!vcfFiles.some(f => f.file === vcfSel.file) || !sameChromName(canonicalContig(vcfSel.rec.chrom), currentChrom))) setVcfSel(null); }, [vcfFiles, currentChrom]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /** each track's rows: entities (folded) or transcripts (unfolded) packed left to right with room for their names */
@@ -4451,7 +4483,7 @@ export default function SashimiViewer({
   const snpPanelH = showSnps ? SNP_PANEL_H : 0;
   /** the annotation panels' heights, by their key in the panel order (0: not shown, no room taken) */
   const annotH: Record<string, number> = { tx: transcriptPanelH, seq: seqPanelH, known: knownPanelH, snps: snpPanelH, alt: altPanelH, ...Object.fromEntries(annFiles.map(f => [`ann:${f}`, annPanelH(f)])),
-    ...Object.fromEntries(vcfKeys.map(k => [k, hiddenAnnTracks.includes(k) ? 0 : vcfProtein ? VCF_PROTEIN_H : VCF_TRACK_H])) };
+    ...Object.fromEntries(vcfKeys.map(k => [k, vcfProtein ? VCF_PROTEIN_H : VCF_TRACK_H])) };
   /**
    * The panels under the ruler in the order drawn: the stored order (panels dragged by their grips) of those shown, each
    * one it does not name at its default place, after the panel that comes before it by default.
@@ -6665,10 +6697,6 @@ export default function SashimiViewer({
           <tspan fill="#0c625b" fontWeight={600} textDecoration="underline" style={{ cursor: 'pointer' }} onClick={e => { e.stopPropagation(); setVcfProtein(v => !v); }}>
             {vcfProtein ? 'on the genome' : 'on the protein'}<title>{vcfProtein ? 'Draw the variants at their genomic position again' : 'Draw the variants on the protein of the transcript shown, with its domains (every allele of the transcript, whatever the window)'}</title>
           </tspan>
-          <tspan fill={INK.muted}>{'  ·  '}</tspan>
-          <tspan fill="#0c625b" fontWeight={600} textDecoration="underline" style={{ cursor: 'pointer' }} onClick={e => { e.stopPropagation(); setHiddenAnnTracks(p => [...p, key]); }}>
-            hide<title>Hide this track (the ⋯ menu shows it again)</title>
-          </tspan>
         </text>
         {prot}
         <g clipPath={`url(#sashimi-clip-vcf-${ti})`}>{els}</g>
@@ -7393,6 +7421,11 @@ export default function SashimiViewer({
     const q = pickerSearch.toLowerCase();
     return runSamples.filter(s => !q || s.name.toLowerCase().includes(q));
   }, [runSamples, pickerSearch]);
+  /** the VCF samples matching the picker's search (by sample or file name) */
+  const filteredVcfKeys = useMemo(() => {
+    const q = pickerSearch.toLowerCase();
+    return vcfAllKeys.filter(k => { const { file, sample } = vcfKeyParts(k); return !q || sample.toLowerCase().includes(q) || file.toLowerCase().includes(q); });
+  }, [vcfAllKeys, pickerSearch]);
   /** Picker row click: show the sample as a track, or remove its track when it is already shown. */
   const toggleSample = useCallback((s: { id: number; name: string }) => {
     if (tracksRef.current.some(t => t.sampleId === s.id)) removeTrack(s.id); else loadCoverage(s.id, s.name);
@@ -7477,14 +7510,14 @@ export default function SashimiViewer({
       equalIntrons, intronWidth, allTranscripts: showAllTx, commonSnps: showSnps, snpMinAf, depthAxis, minMapq,
       reads: showReads, readsAll, readsSample: readsSampleId, collapseReads, minVafPct,
       minJunctionReads: minJunctionCount, minJunctionReadsSet: minReadsSet, minUsagePct, arcLabels: arcLabel, intronRetention: includeRetention,
-      viewMode, groups: groups.map(g => ({ name: g.name, sampleIds: [...g.sampleIds], color: g.color })), knownVariants: showKnown, hiddenJunctions: hiddenArcs, labelScales, hiddenTranscripts, hiddenAnnTracks: hiddenAnnTracks.length ? hiddenAnnTracks : undefined, expandedAnnTracks: expandedAnnTracks.length ? expandedAnnTracks : undefined, vcfProtein: vcfProtein || undefined, vcfOff: vcfOff.length ? vcfOff : undefined, vcfMinVaf: vcfMinVaf || undefined, vcfMaxAf: vcfMaxAf ?? undefined, vcfGnomadApi: vcfGnomadApi ? undefined : false, consensusMode, longReadMinVafPct, coverageVariants, rnaVariants, methylation: showMethyl, methylIslands, coverage: showCoverage, pairs: showPairs, haplotypes, phaseSource, readsGroup, clippedBases: showClipped, insertedBases: showInserted, clipMarks: showClipMarks, coverageHeight: (coverageAuto ? manualCoverageH.current : coverageH) === COVERAGE_H_DEFAULT ? undefined : coverageAuto ? manualCoverageH.current : coverageH, coverageAuto: coverageAuto || undefined, readsWindow, secondary: showSecondary, strands: showStrands, readsColor: readsColor === 'none' ? undefined : readsColor, minReadLength: minReadLength ?? undefined, panelOrder: panelOrder.length ? panelOrder : undefined,
+      viewMode, groups: groups.map(g => ({ name: g.name, sampleIds: [...g.sampleIds], color: g.color })), knownVariants: showKnown, hiddenJunctions: hiddenArcs, labelScales, hiddenTranscripts, hiddenAnnTracks: hiddenAnnTracks.length ? hiddenAnnTracks : undefined, expandedAnnTracks: expandedAnnTracks.length ? expandedAnnTracks : undefined, vcfProtein: vcfProtein || undefined, vcfOff: vcfOff.length ? vcfOff : undefined, vcfMinVaf: vcfMinVaf || undefined, vcfMaxAf: vcfMaxAf ?? undefined, vcfGnomadApi: vcfGnomadApi ? undefined : false, vcfShown: vcfSeenList.length ? vcfShownKeys : undefined, vcfFiles: vcfSeenList.length ? vcfSeenList : undefined, consensusMode, longReadMinVafPct, coverageVariants, rnaVariants, methylation: showMethyl, methylIslands, coverage: showCoverage, pairs: showPairs, haplotypes, phaseSource, readsGroup, clippedBases: showClipped, insertedBases: showInserted, clipMarks: showClipMarks, coverageHeight: (coverageAuto ? manualCoverageH.current : coverageH) === COVERAGE_H_DEFAULT ? undefined : coverageAuto ? manualCoverageH.current : coverageH, coverageAuto: coverageAuto || undefined, readsWindow, secondary: showSecondary, strands: showStrands, readsColor: readsColor === 'none' ? undefined : readsColor, minReadLength: minReadLength ?? undefined, panelOrder: panelOrder.length ? panelOrder : undefined,
       transcriptId: transcript?.model_kind === 'chosen' ? transcript.transcript_id : undefined,
       shownSamples: shownKey ? shownKey.split(',').map(Number) : sampleId > 0 ? [] : undefined,   // none: no file yet
       gene: { name: currentGeneName, id: currentGeneId, chrom: currentChrom, start: currentGeneStart + 1, end: currentGeneEnd },
       view: { chrom: currentChrom, start: viewStart + 1, end: viewEnd },
       mark: locusMark ? { start: locusMark.start + 1, end: locusMark.end } : null,
     });
-  }, [equalIntrons, intronWidth, showAllTx, showSnps, snpMinAf, depthAxis, minMapq, showReads, readsAll, readsSampleId, collapseReads, minVafPct, minJunctionCount, minReadsSet, minUsagePct, arcLabel, includeRetention, viewMode, groups, showKnown, hiddenArcs, labelScales, hiddenTranscripts, hiddenAnnTracks, expandedAnnTracks, vcfProtein, vcfOff, vcfMinVaf, vcfMaxAf, vcfGnomadApi, consensusMode, minIndelBp, longReadMinVafPct, coverageVariants, rnaVariants, showMethyl, methylIslands, showCoverage, showPairs, haplotypes, phaseSource, readsGroup, showClipped, showInserted, showClipMarks, coverageH, coverageAuto, readsWindow, showSecondary, showStrands, readsColor, minReadLength, panelOrder, transcript, currentGeneName, currentGeneId, currentChrom, currentGeneStart, currentGeneEnd, viewStart, viewEnd, locusMark, shownKey, sampleId]);
+  }, [equalIntrons, intronWidth, showAllTx, showSnps, snpMinAf, depthAxis, minMapq, showReads, readsAll, readsSampleId, collapseReads, minVafPct, minJunctionCount, minReadsSet, minUsagePct, arcLabel, includeRetention, viewMode, groups, showKnown, hiddenArcs, labelScales, hiddenTranscripts, hiddenAnnTracks, expandedAnnTracks, vcfProtein, vcfOff, vcfMinVaf, vcfMaxAf, vcfGnomadApi, vcfShownKeys, vcfSeenList, consensusMode, minIndelBp, longReadMinVafPct, coverageVariants, rnaVariants, showMethyl, methylIslands, showCoverage, showPairs, haplotypes, phaseSource, readsGroup, showClipped, showInserted, showClipMarks, coverageH, coverageAuto, readsWindow, showSecondary, showStrands, readsColor, minReadLength, panelOrder, transcript, currentGeneName, currentGeneId, currentChrom, currentGeneStart, currentGeneEnd, viewStart, viewEnd, locusMark, shownKey, sampleId]);
 
   const t = {
     bg: 'bg-white', text: 'text-gray-900', muted: 'text-gray-500', border: 'border-gray-200',
@@ -7546,22 +7579,23 @@ export default function SashimiViewer({
             {!hideSamplePicker && (
               <Popover width={288} open={showPicker} onOpenChange={setShowPicker} flush
                 title="Samples loaded in the page: click one to show it as a track, click it again to remove the track"
-                button={<>{runSamples.length ? `${tracks.length} / ${runSamples.length} shown` : '+ Add sample'}<Icon name="chev" size={13} className="text-slate-400" /></>}>
+                button={<>{runSamples.length + vcfAllKeys.length ? `${tracks.length + vcfKeys.length} / ${runSamples.length + vcfAllKeys.length} shown` : '+ Add sample'}<Icon name="chev" size={13} className="text-slate-400" /></>}>
                 <input type="text" value={pickerSearch} onChange={e => setPickerSearch(e.target.value)}
                   placeholder="Search samples…" autoFocus className="border-b border-slate-200 w-full px-3 py-2 text-xs outline-none" />
                 <div className="px-3 py-1 text-[10.5px] text-slate-500 border-b border-slate-100">click to show as a track · click again to remove</div>
-                {runSamples.length > 1 && (() => {
-                  const hidden = filteredSamples.filter(s => !tracks.some(x => x.sampleId === s.id)).length;
-                  const shownHere = filteredSamples.length - hidden;
+                {runSamples.length + vcfAllKeys.length > 1 && (() => {
+                  const vcfHidden = filteredVcfKeys.filter(k => !vcfKeys.includes(k));
+                  const hidden = filteredSamples.filter(s => !tracks.some(x => x.sampleId === s.id)).length + vcfHidden.length;
+                  const shownHere = filteredSamples.length + filteredVcfKeys.length - hidden;
                   const q = pickerSearch.trim();
                   return (
                     <div className="flex flex-wrap items-center gap-1 px-2 py-1.5 border-b border-slate-100">
-                      <button onClick={() => showAllSamples(filteredSamples)} disabled={!hidden}
+                      <button onClick={() => { showAllSamples(filteredSamples); if (vcfHidden.length) setVcfShownKeys(p => [...p, ...vcfHidden]); }} disabled={!hidden}
                         title={q ? `Show every sample matching "${q}" as a track (${hidden} more), in the list's order` : `Show every loaded sample as a track (${hidden} more), in the list's order`}
                         className={`${t.btn} px-2 py-0.5 text-[11px] font-medium disabled:opacity-40`}>
                         {q ? `Show all matching (${hidden})` : `Show all (${hidden})`}
                       </button>
-                      <button onClick={() => hideAllSamples(filteredSamples)} disabled={!shownHere}
+                      <button onClick={() => { hideAllSamples(filteredSamples); const out = new Set(filteredVcfKeys); setVcfShownKeys(p => p.filter(k => !out.has(k))); }} disabled={!shownHere}
                         title={q ? `Remove the track of every sample matching "${q}" (${shownHere})` : `Remove every sample track (${shownHere}), the primary too: click a sample, or Show all, to bring tracks back`}
                         className={`${t.btn} px-2 py-0.5 text-[11px] disabled:opacity-40`}>
                         {q ? `Hide all matching (${shownHere})` : `Hide all (${shownHere})`}
@@ -7574,7 +7608,8 @@ export default function SashimiViewer({
                 })()}
                 <div className={pickerList}>
                   {filteredSamples.length === 0 ? (
-                    <div className="px-3 py-2 text-xs text-slate-500">{runSamples.length ? 'No sample matches' : 'No samples loaded yet'}</div>
+                    vcfAllKeys.length && runSamples.length === 0 ? null
+                      : <div className="px-3 py-2 text-xs text-slate-500">{runSamples.length ? 'No sample matches' : 'No alignment loaded yet'}</div>
                   ) : filteredSamples.slice(0, 50).map(s => {
                     const idx = tracks.findIndex(x => x.sampleId === s.id);
                     const shown = idx >= 0;
@@ -7588,6 +7623,25 @@ export default function SashimiViewer({
                       </button>
                     );
                   })}
+                  {vcfAllKeys.length > 0 && (
+                    <div data-vcf-picker>
+                      <div className="px-3 pt-2 pb-1 text-[10px] uppercase tracking-wide text-slate-500 border-t border-slate-100">Variants (VCF)</div>
+                      {filteredVcfKeys.length === 0 ? <div className="px-3 py-1.5 text-xs text-slate-500">No VCF sample matches</div>
+                        : filteredVcfKeys.slice(0, 50).map(k => {
+                          const { file, sample } = vcfKeyParts(k), at = vcfKeys.indexOf(k), shown = at >= 0;
+                          return (
+                            <button key={k} onClick={() => toggleVcfKey(k)} data-vcf-pick={k}
+                              title={shown ? `${sample || file}: its variants are shown as a track · click to remove it` : `Show the variants of ${sample || 'the sites of ' + file} (${file}) as a track`}
+                              className={`w-full text-left px-3 py-1.5 text-xs flex items-center gap-2 ${shown ? 'bg-violet-50 text-violet-900 font-semibold hover:bg-violet-100' : 'text-slate-800 hover:bg-slate-50'}`}>
+                              <span className="inline-block w-2.5 h-2.5 rounded-full shrink-0" style={shown ? { background: '#7c3aed' } : { border: '1px solid #cbd5e1' }} />
+                              <span className="flex-1 truncate">{sample || 'sites'} <span className="font-normal text-slate-500">· {file}</span></span>
+                              {shown && <span className="text-violet-600 text-[10px] font-medium">✓ shown</span>}
+                            </button>
+                          );
+                        })}
+                      {filteredVcfKeys.length > 50 && <div className="px-3 py-1.5 text-[11px] text-slate-500">{(filteredVcfKeys.length - 50).toLocaleString('en-US')} more: type a sample's name</div>}
+                    </div>
+                  )}
                 </div>
               </Popover>
             )}
@@ -7644,10 +7698,6 @@ export default function SashimiViewer({
                 <>
                   {!hideSamplePicker && <MenuItem icon="grid" label="Sample groups…" hint="Create and edit the groups of the pooled view" onClick={() => { close(); setShowGroupsDialog(true); }} />}
                   <MenuItem icon="image" label="Export this view as SVG" hint="Vector, publication-ready" onClick={() => { close(); exportSvg(); }} />
-                  {vcfKeys.filter(k => hiddenAnnTracks.includes(k)).map(k => (
-                    <MenuItem key={k} icon="snp" label={`Show the variants of ${vcfKeyParts(k).sample || vcfKeyParts(k).file}`} hint={vcfKeyParts(k).file}
-                      onClick={() => { close(); setHiddenAnnTracks(p => p.filter(x => x !== k)); }} />
-                  ))}
                   {annFiles.map(f => {
                     const hidden = hiddenAnnTracks.includes(f);
                     return <MenuItem key={f} icon="tx" label={`${hidden ? 'Show' : 'Hide'} the track of ${f}`} hint="Every entity of the annotation file in the window"
