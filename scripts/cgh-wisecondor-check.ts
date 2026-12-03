@@ -270,13 +270,13 @@ const file = (name: string, b: Uint8Array | string) => new File([typeof b === 's
   const a1 = snap();
   eq('array and scan patients untouched by the mask: same arrays, version, events, calls', a1.map((x, i) => [x.lr === a0[i].lr, x.gen === a0[i].gen, x.ev === a0[i].ev, x.cnvs === a0[i].cnvs, x.mask]), [[true, true, true, true, null], [true, true, true, true, null]]);
   eq('while the WisecondorX patient is masked again', [cgh.maskOf(km)?.on, cn().map(c => [c.probes, c.maskShare ?? null]), cgh.probeCallsOf(km)?.events.map(e => [e.end, e.n])], [true, [[30, null], [10, 0.5]], [[6300000, 30]]]);
-  // an exported table added again states the mask it was made with: the switch follows it
+  // an exported table added again states the mask it was made with: said, the switch is not touched
   cgh.setCenMask(true); cgh.remove(km); await wait(50);
   await cgh.add([file('DEMO.wisecondorx-calls.txt', outOff)]); await wait(150);
-  eq('re-import of a table exported with the mask off: the switch is set off, said', [cgh.get().view.cenMask, pend()?.notes.some(n => /mask off: the switch is set the same way/.test(n))], [false, true]);
+  eq('re-import of a table exported with the mask off: the switch stays on, said', [cgh.get().view.cenMask, pend()?.notes.some(n => /mask off; the switch is on here and is not changed/.test(n))], [true, true]);
   cgh.cancel();
   await cgh.add([file('DEMO.wisecondorx-calls.txt', outM), file('DEMO_bins.bed', bt2)]); await wait(250);
-  eq('re-import of a table exported with the mask on: on again, the same state (bins of each call, the mark)', [cgh.get().view.cenMask, pf()[0].build, pf()[0].samples[0].cnvs.map(c => [c.probes, c.maskShare ?? null]), cgh.maskOf(pf()[0].samples[0].key)], [true, 'GRCh38', [[30, null], [10, 0.5]], { on: true, masked: 50, maskedValued: 50 }]);
+  eq('re-import of a table exported with the mask on: nothing said, the same state (bins of each call, the mark)', [cgh.get().view.cenMask && !pend()?.notes.some(n => /is not changed/.test(n)), pf()[0].build, pf()[0].samples[0].cnvs.map(c => [c.probes, c.maskShare ?? null]), cgh.maskOf(pf()[0].samples[0].key)], [true, 'GRCh38', [[30, null], [10, 0.5]], { on: true, masked: 50, maskedValued: 50 }]);
   cgh.cancel();
   console.log(bad ? `${bad} FAILED` : 'all ok'); process.exit(bad ? 1 : 0);
 })();

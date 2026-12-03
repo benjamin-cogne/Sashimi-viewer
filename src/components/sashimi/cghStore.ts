@@ -697,9 +697,9 @@ export const cgh = {
     set({ ...(loadedFiles !== state.files ? { files: loadedFiles } : {}), pending: next.files.length || next.errors.length || next.notes.length ? next : null, toMap: [...state.toMap, ...toMap], probeCalls });
     // a WisecondorX patient's bins are read at once (300,000 bins take a moment, in the worker): its calls' bins are counted when they are
     for (const k of wcxRead) void probesAsync(k);
-    // a table exported by this page states the mask it was made with: the switch follows it, said
+    // a table exported by this page states the mask it was made with: said when it differs from the switch, which is left as it is
     const ms = maskSaid as { on: boolean; leaf: string } | null;
-    if (ms && ms.on !== state.view.cenMask) { cgh.setCenMask(ms.on); const q = state.pending; if (q) set({ pending: { ...q, notes: [...q.notes, `${ms.leaf}: exported with the centromere / heterochromatin mask ${ms.on ? 'on' : 'off'}: the switch is set the same way`] } }); }
+    if (ms && ms.on !== state.view.cenMask) { const q = state.pending; if (q) set({ pending: { ...q, notes: [...q.notes, `${ms.leaf}: exported with the centromere / heterochromatin mask ${ms.on ? 'on' : 'off'}; the switch is ${ms.on ? 'off' : 'on'} here and is not changed`] } }); }
     // probes given to patients already listed: their probe calls now (the list's effect runs only when the files change)
     cgh.runProbeCalls(stale.filter(k => state.files.some(f => f.samples.some(x => x.key === k)) || next.files.some(f => isProbeOnly(f) && f.samples.some(x => x.key === k))));
   },
