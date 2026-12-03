@@ -121,7 +121,7 @@ export function CghGenomePanel({ open, onToggle, onOpen, loadersFor }: { open: b
   useEffect(() => { setChrom(null); setHover(null); }, [s.viewReset]);
   // a scan of one chromosome (cgh.addComputed) opens on it, after the reset above
   useEffect(() => { const c = cgh.takeChrom(); if (c) setChrom(c); }, []);
-  // the quick guide opens a chromosome as a click would (CghGuide.tsx: event `cgh-chrom`, detail chr…)
+  // a chromosome opened from outside as a click would (event `cgh-chrom`, detail chr…: the former tour's step, kept for scripts)
   useEffect(() => { const on = (e: Event) => setChrom((e as CustomEvent<string>).detail); window.addEventListener('cgh-chrom', on); return () => window.removeEventListener('cgh-chrom', on); }, []);
   const box = useRef<HTMLDivElement>(null), base = useRef<HTMLCanvasElement>(null), top = useRef<HTMLCanvasElement>(null), bars = useRef<Bar[]>([]);
   // a WisecondorX patient: its bins pooled per 1 Mb for this view (the mean of each block's bins), on its own range (±0.5 by default)

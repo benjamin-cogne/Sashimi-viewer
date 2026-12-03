@@ -345,18 +345,16 @@ invented probes' log ratios (a `CGH_Log_Ratio.txt` written when loaded: about 60
 calls' probes at their mean log ratio; a sex-matched reference: a male's X and Y around 0, no chrY probe for a female; EXAMPLE-DEL22Q11's probes also carry a small 3p14.2 loss the table does not list,
 a probe call *not in the file*), EXAMPLE-PROBES-ONLY, a probe file alone (7q11.23 loss, 15q11.2 gain): a
 probes-only patient, and EXAMPLE-MOSAIC-T12 (a mosaic trisomy 12 as 12p and 12q gains with a nested call: a CNV
-group). *All (five)* adds them together. **? Quick guide**, in the page's bar, is an interactive tour on
-these examples (added if missing). Its 27 steps: input files (interval tables, the automated workflow zip with
-`CGH_Log_Ratio.txt`, other probe tables, the column dialog), the examples, the import question (DLRS, minimums, sex),
-patients' tabs, filters, More filters, priority, why this priority, the browser below, the call's ISCN (copy), the
-call's probe panel, the der() hint, a gene cut, a PIEV CNV, classify and note, the patient's ISCN card (classes, normal
-result by sex), a CNV group, the whole genome (layouts, call bars, probe calls in purple), a chromosome (probes, moving median,
-ideogram, zoom and slider), the log-ratio range buttons and *show probes*, the probe calls (*n not in the file*), the
-probes-only patient (warning line, `.probe-calls.txt` export), the lab benign list, retry, export, the ⓘ Methods panel
-(sections, disclaimer) and Esc. Each step outlines its target, dims the rest of the page and puts its box beside it,
+group). *All (five)* adds them together. **? Quick guide**, in the page's bar, is a short tour of the
+page's big blocks, on the patients loaded (with none, it adds the 22q11.2 example and analyses it with the defaults).
+Its 6 steps: the calls table (a row per call, click to open, classify, export), the whole genome and chromosome view
+of the probes or bins, the call's probes or bins (one window with the genes below), the genes under the call (the SV
+browser's own view, *Legend & notes*), the reads at the breakpoints and the reconstruction (a read-depth scan's patient
+only; described without being pointed at for another patient) and the ⓘ Methods panel. The details are in the page's
+**i** buttons and in the Methods. Each step outlines its target, dims the rest of the page and puts its box beside it,
 never over it, with a pointer toward it; the box slides to its new place rather than jumping, keeps its place while a
 target is redrawn, and goes to the bottom centre only when the target cannot be found. The tour does the actions itself
-(loads the examples, Analyse, opens filters, calls, tabs, the whole genome and a chromosome): only **Next** to click;
+(opens the whole genome, a call, the Methods): only **Next** to click;
 **Back**, ← → as well; the box can be dragged by its title; Esc or *Skip tour* ends it, not the page. **Add samples**, or drop files on the page: interval tables
 exported per sample by Agilent CytoGenomics (`.txt`: `Genome hg19`, `Record Name`, then Chromosome, Start, Stop,
 Cytoband, Gene Name, Size(kb), Type, #Probes, Mean Log Ratio, ISCN, Suppress, Classification; columns found by their
