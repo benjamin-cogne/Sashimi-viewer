@@ -244,7 +244,14 @@ export function Popover({ button, children, width = 320, title, open: openProp, 
     <span ref={ref} className="relative inline-flex">
       <button type="button" title={title} aria-haspopup="true" aria-expanded={open} aria-label={label}
         onClick={e => {
-          const r = e.currentTarget.getBoundingClientRect(), below = window.innerHeight - r.bottom - 16, above = r.top - 16;
+          const r = e.currentTarget.getBoundingClientRect();
+          // the room ends at the window's edge, or sooner at the edge of an ancestor that clips what passes it (a card with overflow hidden): a panel taller than that would be cut, its last rows and buttons out of reach
+          let top = 0, bottom = window.innerHeight;
+          for (let p = e.currentTarget.parentElement; p && p !== document.body; p = p.parentElement) {
+            const o = getComputedStyle(p).overflowY;
+            if (o !== 'visible') { const b = p.getBoundingClientRect(); top = Math.max(top, b.top); bottom = Math.min(bottom, b.bottom); }
+          }
+          const below = bottom - r.bottom - 16, above = r.top - top - 16;
           setRight(r.left + width + 16 > window.innerWidth);
           // over the button only when the room under it is short and there is more over it
           setRoom(below < 320 && above > below ? { up: true, max: Math.max(160, above - 8) } : { up: false, max: Math.max(160, below - 8) });
