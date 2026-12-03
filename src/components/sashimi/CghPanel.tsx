@@ -46,8 +46,8 @@ const KIND = { loss: { color: '#dc2626', bg: '#fee2e2', word: 'del' }, gain: { c
 function CghAddButton({ compact }: { compact?: boolean }) {
   return (
     <label className={`inline-flex items-center gap-1.5 h-[30px] px-2.5 rounded-[6px] border text-[12.5px] font-medium cursor-pointer whitespace-nowrap bg-white border-slate-200 text-slate-700 hover:border-accent-300 hover:bg-accent-50 ${compact ? 'h-[26px] px-2 text-xs rounded-lg' : ''}`}
-      title={`Array-CGH calls of one or more patients: ${CGH_FILES_TEXT}.\nRead in this page, never sent anywhere. Files can also be dropped on the page.`}>
-      <Icon name="upload" size={compact ? 13 : 15} />{compact ? 'Add samples' : 'Add array-CGH samples'}
+      title={`CNV calls of one or more patients (array-CGH or shallow WGS files): ${CGH_FILES_TEXT}.\nRead in this page, never sent anywhere. Files can also be dropped on the page.`}>
+      <Icon name="upload" size={compact ? 13 : 15} />Add samples
       <input data-cgh-input type="file" multiple accept={CGH_ACCEPT} className="hidden"
         onChange={e => { const fs = e.target.files; if (fs?.length) void cgh.add(fs); e.target.value = ''; }} />
     </label>
@@ -535,7 +535,7 @@ export function CghFrame({ onShow, dropping, loadersFor }: { onShow: (c: CghCnv,
       <WcxLines listed={listed} />
       <ProbeCallsBar listed={listed} shown={s.shown} onShow={onShow} />
       {(() => { const one = s.sample ? s.files.flatMap(fl => fl.samples.map(x => ({ x, fl }))).find(y => y.x.key === s.sample) : null; return one ? <PatientIscn x={one.x} build={one.fl.build ?? 'GRCh37'} /> : null; })()}
-      <div ref={tableBox} style={{ maxHeight: 'max(250px, 40vh)' }} className="mx-5 mb-1.5 border border-[#9db6d6] rounded-lg overflow-auto outline-none focus:ring-2 focus:ring-accent-100 bg-[#eef4fb]" tabIndex={0} aria-label="Array-CGH calls (↑ ↓ to go from one to the next)"
+      <div ref={tableBox} style={{ maxHeight: 'max(250px, 40vh)' }} className="mx-5 mb-1.5 border border-[#9db6d6] rounded-lg overflow-auto outline-none focus:ring-2 focus:ring-accent-100 bg-[#eef4fb]" tabIndex={0} aria-label="CNV calls (↑ ↓ to go from one to the next)"
         onKeyDown={e => { if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && !/^(SELECT|INPUT|TEXTAREA)$/.test((e.target as HTMLElement).tagName)) { e.preventDefault(); e.stopPropagation(); show(Math.max(0, Math.min(rows.length - 1, at < 0 ? 0 : at + (e.key === 'ArrowDown' ? 1 : -1)))); } }}>
         <table className={`text-[11.5px] border-collapse ${cols.fixed ? '[&_td]:overflow-hidden [&_td]:text-ellipsis' : 'w-full'}`} style={cols.tableStyle([...(!s.sample && samples.length > 1 ? ['sample'] : []), 'band', 'pos', 'size', 'type', ...(hasProbeCol ? ['probes'] : []), ...(hasLrCol ? ['logr'] : []), ...(hasWcx ? ['zscore'] : []), ...(samples.length > 1 ? ['series'] : []), 'genes', 'panelapp', 'dosage', 'priority', ...(hasWcx ? ['source'] : []), 'class', 'links'])} data-cgh-table>
           <thead data-cgh-thead className="sticky top-0 z-10 bg-[#24456f] text-[#f1f5f9] text-left whitespace-nowrap">

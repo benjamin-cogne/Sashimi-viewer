@@ -93,7 +93,7 @@ export function CghOpenButton() {
   const n = s.files.reduce((k, f) => k + f.samples.length, 0);
   return (
     <button onClick={() => cgh.setOpen(true)} className="ml-auto inline-flex items-center gap-1.5 h-[28px] px-2.5 rounded-[6px] border text-[12px] font-medium bg-white border-slate-200 text-slate-700 hover:border-accent-300 hover:bg-accent-50"
-      title="CNVs: the calls of your patients (array-CGH: CytoGenomics interval tables, other tables, .xlsx, BED, VCF or zip), each call classified and drawn in this browser (GRCh37)">
+      title="CNVs: the calls of your patients (array-CGH: CytoGenomics interval tables, other tables, .xlsx, BED, VCF or zip; shallow WGS: WisecondorX files; a read-depth scan from the CNV screen), each call classified and drawn in this browser (GRCh37)">
       CNVs{n ? <span className="text-[10.5px] font-bold leading-4 px-1.5 rounded-full bg-accent-600 text-white">{n}</span> : null} ▸</button>
   );
 }
@@ -179,14 +179,15 @@ export default function CghPage({ loadersFor, onBack }: { loadersFor: (b: Genome
           <span className="text-sm font-semibold text-bar-text">CNVs</span>
           <CghGuideButton />
           <span className="text-[11px] text-bar-muted">
-            CGH-array support implemented by Wallid Deb (CHU Nantes) · <ContactLink email="wallid.deb@chu-nantes.fr" subject="Sashimi viewer — Array-CGH" className="hover:text-bar-text" />
+            CNVs module implemented by Wallid Deb (CHU Nantes) · <ContactLink email="wallid.deb@chu-nantes.fr" subject="Sashimi viewer — CNVs" className="hover:text-bar-text" />
           </span>
           <span className="text-[11px] text-bar-muted">·</span>
           <span className="text-[11px] text-bar-muted whitespace-nowrap" data-cgh-esc-hint title={`Esc folds what is open (the call, its detail, the whole genome) back to the list; Esc again asks to go back to ${s.back ? `the view ${s.back.label}` : 'the SV browser'}`}>Esc: clear, then leave</span>
         </div>
         {!s.files.length && (
           <div className={`mx-4 mt-3 rounded-xl border-2 border-dashed ${over ? 'border-accent-400 bg-accent-50' : 'border-slate-300 bg-white'} px-6 py-10 text-center`}>
-            <div className="text-base font-bold">Array-CGH samples</div>
+            <div className="text-base font-bold" data-cgh-empty-title>CNV samples</div>
+            <div className="text-xs text-slate-600 mt-1">Array-CGH tables and probe files, shallow WGS (WisecondorX files), or a read-depth scan sent by the viewer's CNV screen.</div>
             <div className="text-xs text-slate-500 mt-1 inline-flex items-center gap-1.5">Drop files here, or add them. Read in this page, never sent anywhere.
               <Info label="Accepted files" section="inputs" width={380}><div>{CGH_FILES_TEXT[0].toUpperCase() + CGH_FILES_TEXT.slice(1)}.</div></Info></div>
             <div className="mt-4 flex justify-center gap-2"><AddInline /><CghExamplesMenu /></div>
