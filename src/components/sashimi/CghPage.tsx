@@ -142,8 +142,10 @@ export default function CghPage({ loadersFor, onBack }: { loadersFor: (b: Genome
   // a male's chrX and chrY outside the PARs (of the call's build): one copy, the call on it (no other homologue)
   const one = !!c && s.sex[c.sampleKey] === 'male' && (c.chrom === 'chrX' || c.chrom === 'chrY') && !(parOf(drawn?.build)[c.chrom] ?? []).some(([a, b]) => c.start >= a && c.end <= b);
   const hom = !one && c?.copies === 0;
+  // the browser's legend and notes: folded behind one line, the choice kept in the page's view settings
+  const legendFold = useMemo(() => ({ open: s.view.legendOpen, onToggle: (o: boolean) => cgh.setView({ legendOpen: o }) }), [s.view.legendOpen]);
   const browserProps = useMemo(() => (drawn && rec && full ? { rec, chrom: drawn.cnv.chrom, window: drawn.parsed.window, segColors: colors, flankCopies: one ? 1 : 2, zygosity: hom ? 'hom' as const : 'het' as const,
-    build: drawn.build, loaders: full, rebuild: drawn.parsed.rebuild, strongEvent: true, extraTracks: cnvTracks } : null), [drawn, rec, full, colors, one, hom, cnvTracks]);
+    build: drawn.build, loaders: full, rebuild: drawn.parsed.rebuild, strongEvent: true, extraTracks: cnvTracks, compactBar: true, legendFold } : null), [drawn, rec, full, colors, one, hom, cnvTracks, legendFold]);
   const band = c ? bandOfCall(c, s.ann[c.id]) : '', isc = c && drawn ? iscnOfCall(s, c, drawn.build) : null, iscn = isc?.text ?? isc?.file ?? null;
   // the probes of the call's patient (read on first view) and its copy number from the log ratio when the file gives none
   const probes = c && cgh.hasProbes(c.sampleKey) ? cgh.probes(c.sampleKey) : null, mm = c ? refMismatch(s, c) : null, est = c && !mm ? estCopies(c, s.sex[c.sampleKey], drawn?.build) : null;

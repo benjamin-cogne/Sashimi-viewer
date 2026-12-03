@@ -66,7 +66,7 @@ const STEPS: Step[] = [
   // the detail itself while its genes are still read
   { title: 'Why this priority', target: () => q('[data-cgh-reasons]') ?? shownRow()?.nextElementSibling ?? null,
     enter: () => open(DEL, 'chr22', 'loss'),
-    body: <>A click on a call opens its detail: the rules of its level, after the ACMG / ClinGen CNV standards (here a whole ClinGen HI 3 region, 2A); <B>+n more</B> shows the lower ones. The small <B>i</B> button explains, and its <B>Methods ›</B> link opens every rule.</> },
+    body: <>A click on a call opens its detail: its level and the first rule of that level on one line, after the ACMG / ClinGen CNV standards; <B>+n more</B> shows the other rules (here a whole ClinGen HI 3 region, 2A). The small <B>i</B> button explains, and its <B>Methods ›</B> link opens every rule.</> },
   { title: 'Interpret in the browser', target: () => q('[data-cgh-svb]'), maxH: 340, enter: () => open(DEL, 'chr22', 'loss'),
     body: <>The call is drawn below in the SV browser's own browser, on the window of the plot above it (one ideogram, one row of controls): genes, <B>DGV Gold</B>, <B>ClinVar</B>, <B>AChro-Puce</B>, <B>PanelApp</B>, ClinGen regions. Read the call there before classifying it.</> },
   { title: "The call's ISCN", target: () => q('[data-cgh-browser] [data-cgh-iscn]'), enter: () => open(DEL, 'chr22', 'loss'),

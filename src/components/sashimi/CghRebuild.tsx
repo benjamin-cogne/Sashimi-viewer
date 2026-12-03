@@ -4,10 +4,13 @@
  * rebuilds from those ticked (svModel.ts: segments A, B, C…, its path), and per segment the copies the model expects
  * against the copies the read depth shows, on the exact coverage of the windows read (cghCallModel.ts). "Open in the SV
  * browser" gives the same event to the SV browser's search box. Display only: nothing here changes the call.
+ * One summary line by default (the rebuilt chromosome, what is lost or gained, the verdict); "details" opens the junctions,
+ * the table and the reference level. Opened by itself when the depth does not fit or when there is a choice of junctions.
  */
 import { useMemo, useState } from 'react';
 import { BTN } from './CghGenome';
 import { Info } from './CghInfo';
+import { cgh, useCgh } from './cghStore';
 import { CopyButton } from './CghIscnView';
 import type { CghCnv } from './cghIntervals';
 import { arcLocus, bpText, supportText, REBUILD_BINS, type ArcClass, type CghReadsSource, type ReadArc, type ReadsWindowData } from './cghReads';
@@ -25,6 +28,7 @@ export function CghRebuild({ c, src, data, arcs, whole }: { c: CghCnv; src: CghR
   // the copies outside the event: 2, or 1 on a male's X / Y; the event on one copy of the chromosome, or on each
   const flankCopies = src.copiesAt?.(c.chrom, Math.round((c.start + c.end) / 2)) ?? 2;
   const [zyg, setZyg] = useState<'het' | 'hom'>('het');
+  const stored = useCgh().view.reconOpen, [local, setLocal] = useState<boolean | null>(null);
   const chosen = cands.filter(j => picked.has(j.key) && j.usable).map(j => j.arc);
   const insert = Math.max(0, ...data.map(d => d.structural?.insertMedian ?? 0)) || null;
   const rb = useMemo(() => rebuildCall(c.chrom, modelJunctions(c.chrom, chosen, insert), data, { zygosity: flankCopies < 2 ? 'het' : zyg, flankCopies }),
@@ -43,9 +47,15 @@ export function CghRebuild({ c, src, data, arcs, whole }: { c: CghCnv; src: CghR
   const verdict = !rb ? '' : v === 'explained' ? 'the read depth fits the rebuilt chromosome' : v === 'balanced' ? 'no segment changes copy number: the depth can neither confirm nor refute it'
     : v === 'unexplained' ? `the read depth does not fit segment${misfit.length > 1 ? 's' : ''} ${misfit.join(', ')}` : 'no segment could be measured';
   const th = 'px-1.5 py-0.5 font-medium text-left whitespace-nowrap', td = 'px-1.5 py-0.5 whitespace-nowrap tabular-nums';
+  // segments the rebuilt chromosome holds more than once
+  const gained = rb ? rb.rec.segs.filter(sg => rb.rec.ders.flatMap(x => x.pieces).filter(q => q.seg.id === sg.id).length > 1) : [];
+  // the details open by themselves when the user must see why: no fit, a choice of junctions, nothing ticked, a warning
+  const auto = !rb || v !== 'explained' || cands.length > 1 || rb.rec.warnings.length > 0;
+  const open = local ?? (auto || stored);
+  const toggle2 = () => { if (auto) setLocal(!open); else { setLocal(null); cgh.setView({ reconOpen: !open }); } };
   return (
-    <div className="mt-2" data-cgh-recon>
-      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-slate-600">
+    <div className="mt-2" data-cgh-recon data-open={open}>
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-slate-600" data-cgh-recon-summary>
         <span className="font-semibold text-slate-900 text-xs">Reconstruction from the junctions</span>
         <Info label="Reconstruction from the junctions" width={360}>
           <div>The junctions ticked cut the stretch read into segments A, B, C…; the SV browser's model walks the rebuilt chromosome through them (a segment the walk never reaches is lost, one reached twice is copied).</div>
@@ -58,9 +68,19 @@ export function CghRebuild({ c, src, data, arcs, whole }: { c: CghCnv; src: CghR
         {flankCopies >= 2 && <label className="inline-flex items-center gap-1" title="Whether the event is on one copy of the chromosome (the other intact) or on each copy: it changes the copies expected, nothing else">on
           <select value={zyg} onChange={e => setZyg(e.target.value as 'het' | 'hom')} aria-label="Copies of the chromosome carrying the event" className="h-[22px] rounded border border-slate-200 bg-white text-[11px] outline-none cursor-pointer" data-cgh-recon-zyg>
             <option value="het">one copy of the chromosome</option><option value="hom">each copy</option></select></label>}
+        {!rb ? <span className="text-slate-500">no junction ticked</span> : <>
+          <b className="font-mono text-[12px] text-slate-900" title="Rebuilt chromosome: the segments in its order" data-cgh-recon-path>{rb.path || 'unchanged'}</b>
+          {rb.path && <CopyButton text={rb.path} what="this path" />}
+          {rb.rec.lost.length > 0 && <span className="text-slate-600" data-cgh-recon-lost>· {rb.rec.lost.map(s => s.letter).join(', ')} lost</span>}
+          {gained.length > 0 && <span className="text-slate-600" data-cgh-recon-gained>· {gained.map(s => s.letter).join(', ')} gained</span>}
+          <span className={v === 'explained' ? 'text-emerald-700 font-medium' : v === 'unexplained' ? 'text-red-700 font-medium' : 'text-slate-600'} data-cgh-recon-verdict={v}>· {v === 'explained' ? '✓ ' : v === 'unexplained' ? '✗ ' : ''}{verdict}</span>
+        </>}
         {src.openInSvBrowser && <span title={sv.text ? `Open the SV browser on ${sv.text} (the breakpoints from the reads): the rearranged chromosome with its genes` : sv.why}>
           <button className={BTN} disabled={!sv.text} onClick={() => sv.text && src.openInSvBrowser!(sv.text)} data-cgh-recon-sv>Open in the SV browser</button></span>}
+        <button className="text-accent-700 hover:underline whitespace-nowrap" aria-expanded={open} data-cgh-recon-details onClick={toggle2}
+          title={open ? 'Fold the junctions, the segments table and the reference level' : `The junction${cands.length > 1 ? 's' : ''} ticked, the copies expected and observed per segment, the reference level`}>details {open ? '▾' : '▸'}</button>
       </div>
+      {open && <>
       <div className="mt-1 flex flex-col gap-0.5 text-[11.5px] text-slate-700" data-cgh-recon-junctions>
         {cands.map(j => (
           <label key={j.key} className={`inline-flex flex-wrap items-center gap-x-1.5 ${j.usable ? 'cursor-pointer' : 'text-slate-400'}`} data-cgh-recon-junction={j.key}
@@ -74,13 +94,6 @@ export function CghRebuild({ c, src, data, arcs, whole }: { c: CghCnv; src: CghR
           </label>))}
       </div>
       {!rb ? <div className="mt-1 text-[11.5px] text-slate-500" data-cgh-recon-none>No junction ticked: nothing to rebuild. Tick a junction above.</div> : <>
-        <div className="mt-1 flex flex-wrap items-center gap-x-1.5 text-[11.5px] text-slate-700">
-          <span>Rebuilt chromosome:</span>
-          <b className="font-mono text-[12px] text-slate-900" data-cgh-recon-path>{rb.path || 'unchanged'}</b>
-          {rb.path && <CopyButton text={rb.path} what="this path" />}
-          {rb.rec.lost.length > 0 && <span className="text-slate-600" data-cgh-recon-lost>· {rb.rec.lost.map(s => s.letter).join(', ')} lost</span>}
-          <span className={v === 'explained' ? 'text-emerald-700 font-medium' : v === 'unexplained' ? 'text-red-700 font-medium' : 'text-slate-600'} data-cgh-recon-verdict={v}>· {v === 'explained' ? '✓ ' : v === 'unexplained' ? '✗ ' : ''}{verdict}</span>
-        </div>
         <div className="mt-1 border border-slate-200 rounded-lg overflow-x-auto inline-block max-w-full align-top">
           <table className="text-[11px] border-collapse" data-cgh-recon-table>
             <thead className="bg-slate-50 text-slate-500"><tr className="border-b border-slate-200">
@@ -108,6 +121,7 @@ export function CghRebuild({ c, src, data, arcs, whole }: { c: CghCnv; src: CghR
         </div>
         <div className="mt-0.5 text-[10.5px] text-slate-500" data-cgh-recon-ref>Reference level: {rb.depth.reference.note}{Number.isFinite(rb.depth.reference.depth) ? ` (${num(rb.depth.reference.depth)}×)` : ''}; bins of {fmt(rb.depth.binBp)} bp.{rb.whole ? '' : ' The middle of the call was not loaded: each segment is measured on its part that was.'}</div>
         {rb.rec.warnings.map((t, i) => <div key={i} className="text-[11px] text-amber-800" data-cgh-recon-warning>{t}</div>)}
+      </>}
       </>}
     </div>
   );

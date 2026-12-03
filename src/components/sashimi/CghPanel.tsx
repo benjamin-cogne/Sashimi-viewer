@@ -872,7 +872,7 @@ function GroupLine({ c }: { c: CghCnv }) {
 }
 
 function CnvDetail({ c, v, build, onRetry, lab, hints, sex, series, note, focusNote, onNoteFocused }: { c: CghCnv; v: View; build: GenomeBuild; onRetry: (srcs: (CghSource | 'panelapp')[]) => void; lab: LabHit | undefined; hints: string[]; sex: CghSex | undefined; series: SeriesInfo | undefined; note: string; focusNote: boolean; onNoteFocused: () => void }) {
-  const [allGenes, setAllGenes] = useState(false), [moreRules, setMoreRules] = useState(false);
+  const [allGenes, setAllGenes] = useState(false);
   const noteBox = <textarea value={note} onChange={e => cgh.setNote(c, e.target.value)} rows={1} placeholder="Note on this call (exported in the Comment column)"
     ref={el => { if (el && focusNote) { el.focus(); onNoteFocused(); } }}
     onKeyDown={e => e.stopPropagation()} aria-label="Note on this call"
@@ -885,8 +885,9 @@ function CnvDetail({ c, v, build, onRetry, lab, hints, sex, series, note, focusN
   // PanelApp green first, then amber, then red, then the others; within each, the dosage score, then the position
   const genes = v.genes.slice().sort((a, b) => (b.pa?.best ?? 0) - (a.pa?.best ?? 0) || (b[key] ?? 0) % 10 - (a[key] ?? 0) % 10 || a.g.start - b.g.start);
   const shownGenes = allGenes ? genes : genes.slice(0, 8);
-  // the rules of the call's level in view, those of the other levels on demand
-  const topReasons = v.score.reasons.filter(r => r.level === v.score!.level), otherReasons = v.score.reasons.filter(r => r.level !== v.score!.level);
+  // one line: the level and the first rule of that level; the other rules (same level, then lower) on demand, the choice kept for the next call
+  const moreRules = st.view.rulesOpen, setMoreRules = (f: (x: boolean) => boolean) => cgh.setView({ rulesOpen: f(moreRules) });
+  const ordered = [...v.score.reasons.filter(r => r.level === v.score!.level), ...v.score.reasons.filter(r => r.level !== v.score!.level)], firstReason = ordered[0], otherReasons = ordered.slice(1);
   const dot = (l: Level) => <span className="inline-block w-2 h-2 rounded-full mr-1.5 align-middle" style={{ background: LEVEL_STYLE[l].color }} />;
   return (
     <div className="sticky left-0 w-[calc(100vw-5.5rem)] max-w-full px-3 py-1.5 bg-slate-50 text-[11px] leading-4 text-slate-700 cursor-default" onClick={e => e.stopPropagation()}>
@@ -896,12 +897,14 @@ function CnvDetail({ c, v, build, onRetry, lab, hints, sex, series, note, focusN
       {(topoWords(v.ann.topo, c.chrom).length > 0 || hints.length > 0) && <div className="mb-1 text-[11px]"><span className="font-semibold text-slate-900">Position</span> {topoWords(v.ann.topo, c.chrom).join(' · ')}{hints.map(h => <div key={h} className="text-violet-800">{h}</div>)}</div>}
       <div className="grid gap-x-6 gap-y-1 grid-cols-1 min-[1100px]:grid-cols-2">
         <div data-cgh-reasons>
-          <div className="font-semibold text-slate-900 flex items-center gap-1.5">Priority: <span style={{ color: LEVEL_STYLE[v.score.level].color }}>{LEVEL_STYLE[v.score.level].label}</span>
-            <Info label="Priority" section="priority"><div>A proposal for the review, not a class: the highest level among the rules the call meets.</div><div>The rules of the call's level are listed; <b>+n more</b> shows the rules of lower levels it also meets. Every rule is in the Methods.</div></Info></div>
-          {v.score.reasons.length ? <>{topReasons.map(r => <div key={r.id}>{dot(r.level)}{r.text}</div>)}
-            {moreRules && otherReasons.map(r => <div key={r.id} data-cgh-reason-more>{dot(r.level)}{r.text}</div>)}
-            {otherReasons.length > 0 && <button className="text-accent-700 hover:underline" data-cgh-reasons-more aria-expanded={moreRules} onClick={() => setMoreRules(x => !x)}>{moreRules ? 'fewer rules' : `+${otherReasons.length} more`}</button>}</>
-            : <div className="text-slate-500">No protein-coding gene in the call.</div>}
+          <div className={`flex gap-1.5 min-w-0 ${moreRules ? 'items-start' : 'items-center'}`} data-cgh-reasons-line>
+            <span className="font-semibold text-slate-900 whitespace-nowrap shrink-0">Priority: <span style={{ color: LEVEL_STYLE[v.score.level].color }}>{LEVEL_STYLE[v.score.level].label}</span></span>
+            <span className="shrink-0 inline-flex"><Info label="Priority" section="priority"><div>A proposal for the review, not a class: the highest level among the rules the call meets.</div><div>The first rule of the call's level is on the line (its full text in its tooltip); <b>+n more</b> lists the other rules it meets, those of lower levels last. Every rule is in the Methods.</div></Info></span>
+            {firstReason ? <span className={moreRules ? 'min-w-0' : 'min-w-0 truncate'} title={moreRules ? undefined : firstReason.text} data-cgh-reason-first>{dot(firstReason.level)}{firstReason.text}</span>
+              : <span className="text-slate-500">No protein-coding gene in the call.</span>}
+            {otherReasons.length > 0 && <button className="text-accent-700 hover:underline whitespace-nowrap shrink-0" data-cgh-reasons-more aria-expanded={moreRules} title={moreRules ? 'Back to one line' : otherReasons.map(r => r.text).join('\n')} onClick={() => setMoreRules(x => !x)}>{moreRules ? 'fewer rules' : `+${otherReasons.length} more`}</button>}
+          </div>
+          {moreRules && otherReasons.map(r => <div key={r.id} data-cgh-reason-more>{dot(r.level)}{r.text}</div>)}
           {v.waiting > 0 && <div className="text-slate-500">PanelApp: {v.waiting} gene{v.waiting > 1 ? 's' : ''} still asked…</div>}
           {CGH_SOURCES.filter(x => x !== 'dgv' && (ann.failed[x] || ann.asking.includes(x))).map(x => <div key={x} className="text-amber-700" data-cgh-failed={x}>
             {ann.asking.includes(x) ? <span className="text-slate-500">{SOURCE_WORD[x]}: asked again…</span> : <>Not available: {ann.failed[x]} · <RetryLink onClick={() => onRetry([x])} /></>}</div>)}

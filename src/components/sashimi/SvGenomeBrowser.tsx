@@ -155,6 +155,10 @@ interface Props {
   onView?: (start: number, end: number) => void;
   /** filled with the handle that moves the view from outside */
   viewApi?: React.MutableRefObject<SvViewApi | null>;
+  /** the header's controls on one row where it fits (shorter labels, the full names in the tooltips); off by default (the CNVs page) */
+  compactBar?: boolean;
+  /** the legend and the notes under the drawing folded behind one line "Legend & notes" that keeps the colour swatches; the caller holds the state. Absent: always shown */
+  legendFold?: { open: boolean; onToggle: (open: boolean) => void };
 }
 /** a caller's track: `layout` gives its height and drawing (y from 0) for the stretch in view, x(pos) the x of a 0-based position */
 export interface SvExtraTrack {
@@ -350,7 +354,7 @@ const achroChrom = (r: AchroRegion) => `chr${r.name.match(/^(\d+|X|Y)[pq]/)?.[1]
 
 // ======================== Component ========================
 
-export default function SvGenomeBrowser({ rec: eventRec, chrom, window: eventWin, segColors, flankCopies, zygosity, build, loaders, rebuild, focus, highlight, variant, onGeneSummary, strongEvent, extraTracks = NO_TRACKS, hideNavigation = false, onView, viewApi }: Props) {
+export default function SvGenomeBrowser({ rec: eventRec, chrom, window: eventWin, segColors, flankCopies, zygosity, build, loaders, rebuild, focus, highlight, variant, onGeneSummary, strongEvent, extraTracks = NO_TRACKS, hideNavigation = false, onView, viewApi, compactBar = false, legendFold }: Props) {
   // the drawing as wide as its box, in px
   const [vw, setVw] = useState(1200);
   setWidth(vw);
@@ -1942,38 +1946,46 @@ export default function SvGenomeBrowser({ rec: eventRec, chrom, window: eventWin
     );
   };
 
+  const legendShown = !legendFold || legendFold.open;
+  // the track switches: the viewer's pills, or smaller ones without their icon on the compact bar
+  const TrackPill = compactBar ? BarPill : Pill;
+  // what the genes' colours mean, for the mode chosen
+  const colourSwatches = colorBy === 'moi' ? (Object.keys(MOI) as (MoiClass | 'none')[]).map(k2 => <span key={k2} className="inline-flex items-center gap-1"><span className="inline-block w-3 h-2.5 rounded-sm" style={{ background: MOI[k2].color }} />{MOI[k2].label}</span>)
+          : colorBy === 'impact'
+          ? (['fusion', 'disrupted', 'deleted', 'intragenic-del', 'intragenic-dup', 'partial-copy', 'duplicated', 'domain', 'moved', 'nearby', 'unaffected'] as ImpactKind[]).map(k2 => <span key={k2} className="inline-flex items-center gap-1"><span className="inline-block w-3 h-2.5 rounded-sm" style={{ background: IMPACT[k2].color }} />{IMPACT[k2].label}</span>)
+          : (['intolerant', 'constrained', 'tolerant', 'unknown'] as const).map(k2 => <span key={k2} className="inline-flex items-center gap-1"><span className="inline-block w-3 h-2.5 rounded-sm" style={{ background: LOEUF_CLASS[k2].color }} />{LOEUF_CLASS[k2].label('v4')}</span>);
   // the Sashimi viewer's zoom group: one bordered strip of buttons
   const btn = 'min-w-[28px] h-[26px] grid place-items-center text-slate-600 hover:bg-slate-50';
   return (
     <div className="mt-2 border-t border-slate-200 pt-3 outline-none" style={{ fontFamily: FONT }} tabIndex={0} onKeyDown={onKeyDown}>
       {/* header */}
-      <div className="px-5 flex flex-wrap items-center gap-2 text-xs">
-        <div className="text-sm font-bold text-slate-900 mr-1">{rec ? 'Genes on the rebuilt chromosome' : 'Genes'}</div>
+      <div className={`px-5 flex flex-wrap items-center text-xs ${compactBar ? 'gap-x-1 gap-y-1.5' : 'gap-2'}`} data-svb-bar={compactBar ? '' : undefined}>
+        <div className={`font-bold text-slate-900 mr-1 ${compactBar ? 'text-[13px]' : 'text-sm'}`}>{rec ? 'Genes on the rebuilt chromosome' : 'Genes'}</div>
         <Segmented size="sm" label="Transcripts" title="The transcripts drawn" value={mode} onChange={setMode}
-          options={(['mane', 'all'] as const).map(m => ({ value: m, label: m === 'mane' ? 'MANE Select' : 'all NM_ transcripts', hint: m === 'mane' ? 'One model per gene: MANE Select (else RefSeq Select, else the longest coding sequence)' : `Every RefSeq NM_ model of each gene (no XM_ prediction, no NR_ non-coding): the consequence can differ between isoforms. Drawn below ${kb(LOD_FULL)} in view.` }))} />
-        <Segmented size="sm" label="Gene colour" title="What the genes are coloured by" value={colorBy} onChange={m => { setColorBy(m); store.set('sashimi.svColorBy', m); }}
-          options={(['loeuf', 'impact', 'moi'] as const).map(m => ({ value: m, label: m === 'loeuf' ? 'colour: LOEUF' : m === 'moi' ? 'colour: inheritance' : 'colour: impact', hint: m === 'loeuf' ? `Genes coloured by their gnomAD LoF constraint (LOEUF): below ${LOEUF_INTOLERANT.v4} red (Mendelian threshold), ${LOEUF_INTOLERANT.v4}–${LOEUF_CONSTRAINED.v4} orange (gnomAD v4 general cut-off), above grey; v2.1.1 scores: below ${LOEUF_INTOLERANT['v2.1.1']} red` : m === 'moi' ? `Genes coloured by their mode of inheritance in PanelApp (${moiSrc.label}): the loaded panel's own value, else the commonest among the gene's panels, green ratings first` : 'Genes coloured by what the rearrangement does to them' }))} />
-        <PanelPicker panel={panelData} onPanel={p => { setPanelData(p); store.set('sashimi.svPanel', p); }} />
-        <GeneFilterControl filter={geneFilter} onChange={setGeneFilter} hasPanel={!!panel} panelName={panel?.name ?? null} hasEvent={!!rec}
+          options={(['mane', 'all'] as const).map(m => ({ value: m, label: m === 'mane' ? (compactBar ? 'MANE' : 'MANE Select') : compactBar ? 'all NM_' : 'all NM_ transcripts', hint: m === 'mane' ? 'One model per gene: MANE Select (else RefSeq Select, else the longest coding sequence)' : `Every RefSeq NM_ model of each gene (no XM_ prediction, no NR_ non-coding): the consequence can differ between isoforms. Drawn below ${kb(LOD_FULL)} in view.` }))} />
+        <Segmented size="sm" label="Gene colour" title="What the genes are coloured by" prefix={compactBar ? 'colour' : undefined} value={colorBy} onChange={m => { setColorBy(m); store.set('sashimi.svColorBy', m); }}
+          options={(['loeuf', 'impact', 'moi'] as const).map(m => ({ value: m, label: compactBar ? (m === 'loeuf' ? 'LOEUF' : m === 'moi' ? 'inheritance' : 'impact') : m === 'loeuf' ? 'colour: LOEUF' : m === 'moi' ? 'colour: inheritance' : 'colour: impact', hint: m === 'loeuf' ? `Genes coloured by their gnomAD LoF constraint (LOEUF): below ${LOEUF_INTOLERANT.v4} red (Mendelian threshold), ${LOEUF_INTOLERANT.v4}–${LOEUF_CONSTRAINED.v4} orange (gnomAD v4 general cut-off), above grey; v2.1.1 scores: below ${LOEUF_INTOLERANT['v2.1.1']} red` : m === 'moi' ? `Genes coloured by their mode of inheritance in PanelApp (${moiSrc.label}): the loaded panel's own value, else the commonest among the gene's panels, green ratings first` : 'Genes coloured by what the rearrangement does to them' }))} />
+        <PanelPicker panel={panelData} onPanel={p => { setPanelData(p); store.set('sashimi.svPanel', p); }} compact={compactBar} />
+        <GeneFilterControl filter={geneFilter} onChange={setGeneFilter} hasPanel={!!panel} panelName={panel?.name ?? null} hasEvent={!!rec} compact={compactBar}
           counts={(() => { const inV = visGenes.filter(g => g.end > vp.s && g.start < ve); const shownN = filtering ? inV.filter(g => passes(g.symbol)).length : inV.length; const waiting = geneFilter.moi.length ? inV.filter(g => { const m = modes.current.get(g.symbol); return m === undefined || m === 'loading'; }).length : 0; return { shown: shownN, total: inV.length, waiting }; })()} />
         {loaders.getPopulationSvs && (
-          <Pill size="sm" icon="users" label="DGV Gold" on={showDgv} onChange={v => { setShowDgv(v); store.set('sashimi.svDgv', v); }}
+          <TrackPill size="sm" icon="users" label={compactBar ? 'DGV' : 'DGV Gold'} on={showDgv} onChange={v => { setShowDgv(v); store.set('sashimi.svDgv', v); }}
             title="DGV Gold Standard (UCSC track dgvGold): curated copy-number variants of the general population, each found in two studies and two samples at least; drawn under the genes and compared with the event's losses and gains" />
         )}
-        {loaders.getClinvar && <Pill size="sm" icon="star" label="ClinVar SV" on={showClinSv} onChange={v => { setShowClinSv(v); store.set('sashimi.svClinvarSv', v); }}
+        {loaders.getClinvar && <TrackPill size="sm" icon="star" label="ClinVar SV" on={showClinSv} onChange={v => { setShowClinSv(v); store.set('sashimi.svClinvarSv', v); }}
           title="ClinVar variants of 50 bp or more classified pathogenic or likely pathogenic (UCSC track clinvarCnv): losses red, gains blue, inversions and complex purple; pathogenic solid, likely pathogenic paler" />}
-        {loaders.getClinvar && <Pill size="sm" icon="marker" label="ClinVar SNV" on={showClinSnv} onChange={v => { setShowClinSnv(v); store.set('sashimi.svClinvarSnv', v); }}
+        {loaders.getClinvar && <TrackPill size="sm" icon="marker" label="ClinVar SNV" on={showClinSnv} onChange={v => { setShowClinSnv(v); store.set('sashimi.svClinvarSnv', v); }}
           title={`ClinVar SNVs and short indels (under 50 bp) classified pathogenic or likely pathogenic, UCSC track clinvarMain: counted per gene (loss of function by predicted NMD, missense) or each at its place; shown below ${kb(CLIN_SNV_MAX_SPAN)} in view`} />}
-        <Pill size="sm" icon="grid" label="AChro-Puce" on={showAchro} onChange={v => { setShowAchro(v); store.set('sashimi.svAchro', v); }}
+        <TrackPill size="sm" icon="grid" label="AChro-Puce" on={showAchro} onChange={v => { setShowAchro(v); store.set('sashimi.svAchro', v); }}
           title={`${ACHRO_SOURCE.title} (${ACHRO_SOURCE.version}): the recurrent CNVs the French network classifies, each with its class for the deletion and the duplication`} />
-        {extraTracks.map(t => <Pill key={t.id} size="sm" icon="layers" label={t.label} on={extraOn(t)} onChange={v => setExtraOn(t, v)} title={t.title} />)}
-        {rec && <label className={`inline-flex items-center gap-1.5 h-[26px] px-2 rounded-lg border text-xs font-medium cursor-pointer whitespace-nowrap ${domainsFile ? 'bg-accent-50 border-accent-200 text-accent-600' : 'bg-white border-slate-200 text-slate-700 hover:border-slate-300 hover:bg-slate-50'}`} title="Chromatin domains (TADs) as a BED file (chrom, start, end, name; 0-based, the same genome build), e.g. from Hi-C of a relevant tissue. They show which genes change domain: an intact gene joined to another domain may be misregulated (position effect).">
-          <Icon name="upload" size={13} />{domainsFile ? `TADs: ${domainsFile.name} (${domains.length})` : 'Add chromatin domains (BED)…'}
+        {extraTracks.map(t => <TrackPill key={t.id} size="sm" icon="layers" label={compactBar ? t.label.replace(/ regions$/, '') : t.label} on={extraOn(t)} onChange={v => setExtraOn(t, v)} title={compactBar ? `${t.label}. ${t.title}` : t.title} />)}
+        {rec && <label className={`inline-flex items-center border font-medium cursor-pointer whitespace-nowrap ${compactBar ? 'gap-1 h-[24px] px-1.5 rounded-md text-[11px]' : 'gap-1.5 h-[26px] px-2 rounded-lg text-xs'} ${domainsFile ? 'bg-accent-50 border-accent-200 text-accent-600' : 'bg-white border-slate-200 text-slate-700 hover:border-slate-300 hover:bg-slate-50'}`} title="Chromatin domains (TADs) as a BED file (chrom, start, end, name; 0-based, the same genome build), e.g. from Hi-C of a relevant tissue. They show which genes change domain: an intact gene joined to another domain may be misregulated (position effect).">
+          {!compactBar && <Icon name="upload" size={13} />}{compactBar ? <span className="truncate max-w-[150px]">{domainsFile ? `TADs: ${domainsFile.name} (${domains.length})` : 'TADs…'}</span> : domainsFile ? `TADs: ${domainsFile.name} (${domains.length})` : 'Add chromatin domains (BED)…'}
           <input type="file" accept=".bed,.txt,.tsv" className="hidden" onChange={async e => { const f = e.target.files?.[0]; if (f) { const v = { name: f.name, text: await f.text() }; setDomainsFile(v); store.set('sashimi.svDomains', v.text.length < 3e6 ? v : null); } e.target.value = ''; }} />
         </label>}
         {rec && domainsFile && <button onClick={() => { setDomainsFile(null); store.set('sashimi.svDomains', null); }} className="text-slate-400 hover:text-red-600" title="Remove the domains">×</button>}
-        {rec && <label className="inline-flex items-center gap-1 h-[26px] pl-2 pr-1 rounded-lg border border-slate-200 bg-white text-xs text-slate-500" title={`Without chromatin domains, an intact gene within this distance of a breakpoint is reported as a possible position effect. TADs average about 1 Mb; position effects have been documented 1.3 Mb from a breakpoint (SOX9) and further.${domains.length ? ' With domains loaded, the domains are used instead.' : ''}`}>
-          near a breakpoint ≤
+        {rec && <label className={`inline-flex items-center gap-1 border border-slate-200 bg-white text-slate-500 ${compactBar ? 'h-[24px] pl-1.5 pr-0.5 rounded-md text-[11px]' : 'h-[26px] pl-2 pr-1 rounded-lg text-xs'}`} title={`${compactBar ? 'Near a breakpoint. ' : ''}Without chromatin domains, an intact gene within this distance of a breakpoint is reported as a possible position effect. TADs average about 1 Mb; position effects have been documented 1.3 Mb from a breakpoint (SOX9) and further.${domains.length ? ' With domains loaded, the domains are used instead.' : ''}`}>
+          {compactBar ? 'near ≤' : 'near a breakpoint ≤'}
           <select value={near} onChange={e => { const v = Number(e.target.value); setNear(v); store.set('sashimi.svNear', v); }} className="bg-transparent font-medium text-slate-800 outline-none cursor-pointer">
             {[0, 250e3, 500e3, 1e6, 2e6, 3e6].map(v => <option key={v} value={v}>{v === 0 ? 'off' : v >= 1e6 ? `${v / 1e6} Mb` : `${v / 1e3} kb`}</option>)}
           </select>
@@ -2026,11 +2038,17 @@ export default function SvGenomeBrowser({ rec: eventRec, chrom, window: eventWin
         {tip && tip.gene !== pinned?.gene && card(tip, false)}
       </div>
       {/* legend */}
-      <div className="px-5 mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[10.5px] text-slate-500">
-        {colorBy === 'moi' ? (Object.keys(MOI) as (MoiClass | 'none')[]).map(k2 => <span key={k2} className="inline-flex items-center gap-1"><span className="inline-block w-3 h-2.5 rounded-sm" style={{ background: MOI[k2].color }} />{MOI[k2].label}</span>)
-          : colorBy === 'impact'
-          ? (['fusion', 'disrupted', 'deleted', 'intragenic-del', 'intragenic-dup', 'partial-copy', 'duplicated', 'domain', 'moved', 'nearby', 'unaffected'] as ImpactKind[]).map(k2 => <span key={k2} className="inline-flex items-center gap-1"><span className="inline-block w-3 h-2.5 rounded-sm" style={{ background: IMPACT[k2].color }} />{IMPACT[k2].label}</span>)
-          : (['intolerant', 'constrained', 'tolerant', 'unknown'] as const).map(k2 => <span key={k2} className="inline-flex items-center gap-1"><span className="inline-block w-3 h-2.5 rounded-sm" style={{ background: LOEUF_CLASS[k2].color }} />{LOEUF_CLASS[k2].label('v4')}</span>)}
+      {legendFold && <div className="px-5 mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[10.5px] text-slate-500" data-svb-legend-line>
+        <button type="button" className="font-medium text-accent-700 hover:underline whitespace-nowrap" aria-expanded={legendFold.open} onClick={() => legendFold.onToggle(!legendFold.open)}
+          title={legendFold.open ? 'Fold the legend and the notes' : 'The whole legend (tracks, badges, gestures) and the notes on the sources and thresholds'}>Legend &amp; notes {legendFold.open ? '▾' : '▸'}</button>
+        {!legendFold.open && <>
+          {colourSwatches}
+          {rec && <span className="inline-flex items-center gap-1"><span className="inline-block w-3 h-2.5 rounded-sm" style={{ background: CLIN_KIND_COLOR.loss }} />loss<span className="inline-block w-3 h-2.5 rounded-sm ml-1.5" style={{ background: CLIN_KIND_COLOR.gain }} />gain</span>}
+          {(view.error || txs.error) && <span className="text-amber-700 truncate max-w-[520px]" title={[view.error, txs.error].filter(Boolean).join(' · ')}>⚠ {[view.error, txs.error].filter(Boolean).join(' · ')}</span>}
+        </>}
+      </div>}
+      {legendShown && <div className="px-5 mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[10.5px] text-slate-500">
+        {colourSwatches}
         {colorBy === 'loeuf' && <span>(gnomAD v4; v2.1.1 scores: &lt; {LOEUF_INTOLERANT['v2.1.1']} intolerant)</span>}
         {rec && <span className="inline-flex items-center gap-1"><svg width="10" height="14"><path d="M6,1 l-3,3 l3,3 l-3,3 l3,3" fill="none" stroke={C.lost} strokeWidth="1.4" /></svg>cut by a breakpoint</span>}
         {showAchro && <span className="inline-flex items-center gap-1">AChro-Puce: <span className="inline-block w-4 h-2.5 rounded-sm" style={{ background: ACHRO_TYPE_COLOR.del }} /> deletion <span className="inline-block w-4 h-2.5 rounded-sm" style={{ background: ACHRO_TYPE_COLOR.dup }} /> duplication, the network's class after each bar (click a bar for its sheet); dashed: placed approximately</span>}
@@ -2042,17 +2060,17 @@ export default function SvGenomeBrowser({ rec: eventRec, chrom, window: eventWin
         {showDgv && loaders.getPopulationSvs && <span className="inline-flex items-center gap-1"><svg width="26" height="10"><line x1="1" x2="25" y1="5" y2="5" stroke={DGV_COLOR.loss} /><line x1="1" x2="1" y1="2" y2="8" stroke={DGV_COLOR.loss} /><line x1="25" x2="25" y1="2" y2="8" stroke={DGV_COLOR.loss} /><rect x="8" y="2.5" width="10" height="5" fill={DGV_COLOR.loss} /></svg>DGV Gold CNV: outer extent (line), inner (bar); <span style={{ color: DGV_COLOR.loss }}>loss</span> <span style={{ color: DGV_COLOR.gain }}>gain</span> <span style={{ color: DGV_COLOR.both }}>both</span>{rec ? '; solid and outlined when it matches a loss or gain of the event' : ''}</span>}
         <span className="inline-flex items-center gap-1">badge after a name: mode of inheritance (PanelApp) — {(['AD', 'AR', 'AD+AR', 'XLR', 'XLD', 'MT'] as MoiClass[]).map(k2 => <span key={k2} className="inline-flex items-center rounded-full px-1 text-[9px] font-bold border" style={{ color: MOI[k2].color, borderColor: `${MOI[k2].color}88`, background: `${MOI[k2].color}21` }} title={MOI[k2].label}>{MOI[k2].short}</span>)}</span>
         {panel && <span className="inline-flex items-center gap-1">● panel rating: <span style={{ color: CONF[3].color }}>green</span> <span style={{ color: CONF[2].color }}>amber</span> <span style={{ color: CONF[1].color }}>red</span></span>}
-        <span>· drag to pan (it glides on), Ctrl / ⌘ + scroll or pinch to zoom (over a rebuilt chromosome, about its own point under the pointer: a fusion stays), two-finger swipe or Shift + scroll to pan, double-click to zoom in (Shift: out), Ctrl / ⌘ + drag to highlight an interval (then zoom to it; over a rebuilt chromosome, in its own coordinates, with the reference stretches it is made of), drag along the ruler to zoom on a stretch, click the ideogram to go there; ← → + − {rec ? 'E ' : ''}on the keyboard; hover a gene for its card, click to keep it open</span>
-      </div>
-      <div className="px-5 mt-2 pb-1">
+        <span>· drag to pan (it glides on), Ctrl / ⌘ + scroll or pinch to zoom (over a rebuilt chromosome, about its own point under the pointer: a fusion stays), two-finger swipe or Shift + scroll to pan, double-click to zoom in (Shift: out), Ctrl / ⌘ + drag to highlight an interval (then zoom to it; over a rebuilt chromosome, in its own coordinates, with the reference stretches it is made of), drag along the ruler to zoom on a stretch{hideNavigation ? '' : ', click the ideogram to go there'}; ← → + − {rec ? 'E ' : ''}on the keyboard; hover a gene for its card, click to keep it open</span>
+      </div>}
+      <div className={legendShown ? 'px-5 mt-2 pb-1' : 'px-5 pb-1'}>
         {rec && !story.genes.some(g => g.kind !== 'unaffected') && !txs.loading && <div className="text-slate-400 text-xs py-1">No gene of the window is changed by the selected junctions.</div>}
-        <div className="text-[10.5px] text-slate-500 mt-2 leading-4">
+        {legendShown && <div className="text-[10.5px] text-slate-500 mt-2 leading-4">
           Genes: RefSeq NM_ models (UCSC ncbiRefSeqCurated), MANE status from the UCSC mane track, loaded by tiles around the view{view.error ? <span className="text-amber-700"> · {view.error}</span> : null}{txs.error ? <span className="text-amber-700"> · {txs.error}</span> : null}. {ann.loading ? 'Annotations loading… ' : ann.notes.length ? `${ann.notes.join(' · ')}. ` : ''}
           {rec && <>Copies count the {zygosity === 'het' ? `${flankCopies - 1} intact homologue${flankCopies - 1 === 1 ? '' : 's'} and the rearranged one` : 'rearranged homologues'}; a fusion needs both partners on the same strand of the rebuilt chromosome, its frame is read from the coding phases of the two exons joined (breakpoints in introns); a breakpoint inside an exon leaves the frame undetermined. </>}
           LoF-intolerant: LOEUF &lt; {LOEUF_INTOLERANT.v4} (gnomAD v4, the browser's threshold for Mendelian cases; &lt; {LOEUF_INTOLERANT['v2.1.1']} for v2.1.1) or pLI ≥ {PLI_INTOLERANT}; constrained: LOEUF &lt; {LOEUF_CONSTRAINED.v4} (gnomAD v4.0's general cut-off). LOEUF is best read as a continuous value: hover a gene for it. ClinGen scores: 3 sufficient, 2 some, 1 little, 0 no evidence, 30 autosomal recessive, 40 dosage sensitivity unlikely.
           {rec && (domains.length ? ' Domains: a junction joining two parts of domains makes one new domain (boundaries between them lost); genes whose domain gains foreign sequence or loses part of its own are flagged, whatever the size.' : near > 0 ? ` No domains loaded: intact genes within ${near >= 1e6 ? `${near / 1e6} Mb` : `${near / 1e3} kb`} of a breakpoint are flagged as a possible position effect; those in the panel, with a ClinGen score of 2 or 3, or LoF-intolerant keep their label in the figure.` : '')}
           {' '}Far out, a gene is drawn from its principal model only (bars past {kb(LOD_FULL)} in view, a density profile past {kb(LOD_BARS)}, with the genes worth a look named).
-        </div>
+        </div>}
       </div>
     </div>
   );
@@ -2070,7 +2088,7 @@ function notableSym(sym: string, a: GeneAnnotations): boolean {
 // ======================== Gene filter ========================
 
 /** The gene filter: a button with the number of criteria set, opening the criteria; every criterion set must hold. */
-function GeneFilterControl({ filter, onChange, hasPanel, panelName, hasEvent, counts }: { filter: GeneFilter; onChange: (f: GeneFilter) => void; hasPanel: boolean; panelName: string | null; hasEvent: boolean; counts: { shown: number; total: number; waiting: number } }) {
+function GeneFilterControl({ filter, onChange, hasPanel, panelName, hasEvent, counts, compact }: { /** a lower, tighter button (the compact bar) */ compact?: boolean; filter: GeneFilter; onChange: (f: GeneFilter) => void; hasPanel: boolean; panelName: string | null; hasEvent: boolean; counts: { shown: number; total: number; waiting: number } }) {
   const [open, setOpen] = useState(false);
   const [custom, setCustom] = useState<string>(filter.loeuf != null && ![0.35, 0.45, 0.6].includes(filter.loeuf) ? String(filter.loeuf) : '');
   const n = filterCount(filter, hasPanel, hasEvent);
@@ -2082,7 +2100,7 @@ function GeneFilterControl({ filter, onChange, hasPanel, panelName, hasEvent, co
   const MOIS: (MoiClass | 'none')[] = ['AD', 'AR', 'AD+AR', 'XLR', 'XLD', 'MT', '?', 'none'];
   return (
     <span className="relative">
-      <button onClick={() => setOpen(o => !o)} className={`inline-flex items-center gap-1.5 h-[26px] px-2 rounded-lg border text-xs font-medium whitespace-nowrap ${n ? 'bg-accent-50 border-accent-200 text-accent-600' : 'bg-white border-slate-200 text-slate-700 hover:border-slate-300 hover:bg-slate-50'}`}
+      <button onClick={() => setOpen(o => !o)} className={`inline-flex items-center border font-medium whitespace-nowrap ${compact ? 'gap-1 h-[24px] px-1.5 rounded-md text-[11px]' : 'gap-1.5 h-[26px] px-2 rounded-lg text-xs'} ${n ? 'bg-accent-50 border-accent-200 text-accent-600' : 'bg-white border-slate-200 text-slate-700 hover:border-slate-300 hover:bg-slate-50'}`}
         title="Show only some genes: in the panel, of some modes of inheritance, under a LOEUF, changed by the SV">
         <Icon name="filter" size={13} />Genes{n ? <span className="text-[10.5px] font-bold leading-4 px-1.5 rounded-full bg-accent-600 text-white">{n}</span> : null}{n ? <span className="text-slate-500">· {counts.shown}/{counts.total}</span> : null}
       </button>
@@ -2310,7 +2328,15 @@ function DgvSummary({ cnv, loading, error }: { cnv: { ev: CnvEvent; matches: Pop
 }
 
 
-function PanelPicker({ panel, onPanel }: { panel: LoadedPanel | null; onPanel: (p: LoadedPanel | null) => void }) {
+/** a track's on/off switch on the compact bar (`compactBar`): the viewer's Pill, lower, tighter and without its icon */
+function BarPill({ on, onChange, label, title }: { on: boolean; onChange: (v: boolean) => void; label: string; title: string; icon?: string; size?: 'sm' | 'md' }) {
+  return (
+    <button type="button" aria-pressed={on} title={title} onClick={() => onChange(!on)}
+      className={`inline-flex items-center h-[24px] px-1.5 rounded-md border text-[11px] font-medium whitespace-nowrap transition-colors select-none ${on ? 'bg-accent-50 border-accent-200 text-accent-600' : 'bg-white border-slate-200 text-slate-700 hover:border-slate-300 hover:bg-slate-50'}`}>{label}</button>
+  );
+}
+
+function PanelPicker({ panel, onPanel, compact }: { panel: LoadedPanel | null; onPanel: (p: LoadedPanel | null) => void; /** a short label, the full one in the tooltip */ compact?: boolean }) {
   const [open, setOpen] = useState(false);
   const [src, setSrc] = useState(PANEL_SOURCES[0].id);
   const [q, setQ] = useState('');
@@ -2328,9 +2354,9 @@ function PanelPicker({ panel, onPanel }: { panel: LoadedPanel | null; onPanel: (
   const hits = list.items.filter(p => words.every(w => p.name.toLowerCase().includes(w) || p.disorders.some(d => d.toLowerCase().includes(w)))).slice(0, 80);
   return (
     <span className="relative">
-      <button onClick={() => setOpen(o => !o)} className={`inline-flex items-center gap-1.5 h-[26px] px-2 rounded-lg border text-xs font-medium whitespace-nowrap ${panel ? 'bg-accent-50 border-accent-200 text-accent-600' : 'bg-white border-slate-200 text-slate-700 hover:border-slate-300 hover:bg-slate-50'}`}
-        title="Rate the genes against a PanelApp gene panel (green / amber / red)">
-        <Icon name="layers" size={13} />{panel ? `${panel.name}${panel.version ? ` v${panel.version}` : ''} · ${panel.genes.length} genes` : 'Gene panel (PanelApp)…'}
+      <button onClick={() => setOpen(o => !o)} className={`inline-flex items-center border font-medium whitespace-nowrap ${compact ? 'gap-1 h-[24px] px-1.5 rounded-md text-[11px]' : 'gap-1.5 h-[26px] px-2 rounded-lg text-xs'} ${panel ? 'bg-accent-50 border-accent-200 text-accent-600' : 'bg-white border-slate-200 text-slate-700 hover:border-slate-300 hover:bg-slate-50'}`}
+        title={compact ? `Gene panel (PanelApp)${panel ? `: ${panel.name}${panel.version ? ` v${panel.version}` : ''} · ${panel.genes.length} genes` : ''}. Rate the genes against a PanelApp gene panel (green / amber / red)` : 'Rate the genes against a PanelApp gene panel (green / amber / red)'}>
+        {!compact && <Icon name="layers" size={13} />}{compact ? <span className="truncate max-w-[150px]">{panel ? `${panel.name} · ${panel.genes.length}` : 'Panel…'}</span> : panel ? `${panel.name}${panel.version ? ` v${panel.version}` : ''} · ${panel.genes.length} genes` : 'Gene panel (PanelApp)…'}
       </button>
       {panel && <button onClick={() => onPanel(null)} className="ml-1 text-slate-400 hover:text-red-600" title="Remove the panel">×</button>}
       {open && (

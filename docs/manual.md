@@ -335,7 +335,8 @@ detected by this page, not CytoGenomics*, *Incomplete ISCN*, *Build assumed*, *P
 *n rows ignored*, *log10 → log2*), red when there is no result (*Segmentation not performed*, *Segmentation failed*).
 The count line reads *12 of 30 calls · 18 under minimums*; a call's card gives the patient, the ISCN (copy), the size,
 the probes, the log ratio and the copies, the rest (p-value, how it is drawn, DLRS) behind its **i**; a call's detail
-shows the priority rules of its level, *+n more* the lower ones; the import question lists per patient its build, sex,
+shows its priority on one line (the level and the first rule of that level, the full text in its tooltip), *+n more*
+the other rules it meets; the import question lists per patient its build, sex,
 array format and DLRS, the reading's notes folded under *details (n)*. **Examples ▾** (on the empty page and in the frame's bar) adds
 invented patients through the import question, beside any patient loaded (× on a tab takes one off): EXAMPLE-DEL22Q11
 (22q11.2 LCR22A-D deletion, HIGH), EXAMPLE-PIEV-DUP (1q21.1 distal duplication, AChro-Puce PIEV, MODERATE),
@@ -667,7 +668,9 @@ them (its popover says so); its sensitivity and the sex do, and the calls are th
     outside the windows read. A junction of the call's type with one end only near the call's is named beside (a call
     cut short by its bins, or another event). Evidence for the reviewer, to check in the reads below.
   - *Reconstruction from the junctions.* Under the breakpoints, when the reads show a junction with an end within
-    1.5 bins of one of the call's ends: the junctions are listed with a tick box each (any class: deletion-type, tandem
+    1.5 bins of one of the call's ends. One line by default: the rebuilt chromosome, what is lost or gained, the
+    verdict of the read depth, *Open in the SV browser*; *details ▸* opens the rest (opened by itself when the depth
+    does not fit, when there is a choice of junctions, or on a warning). In the details: the junctions are listed with a tick box each (any class: deletion-type, tandem
     duplication-type, inversion; the one that gives the breakpoints is ticked at first; a junction with an end outside
     the reads loaded waits for *Load all reads*). Those ticked are given to the SV browser's model: they cut the
     stretch read into segments A, B, C…, the rebuilt chromosome is written as a path (*der(20) = A · C*, *der(21) =
