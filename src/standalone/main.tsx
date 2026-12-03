@@ -22,6 +22,7 @@ import { encodeVcf } from './vcfColumnar';
 import { gnomadExport } from './gnomadFreq';
 import { toBase64 } from './columnar';
 import type { ProteinDomain } from '../components/sashimi/types';
+import FileDetailsDialog from './FileDetailsDialog';
 import { VCF_EXT, VCF_MAX_RECORDS, VcfFile, pairVcfFiles, type VcfFileInfo } from './vcf';
 import { CnvScanPanel } from './CnvScanPanel';
 import { READS_PHASE_CAP } from './readsWindow';
@@ -919,6 +920,10 @@ function App() {
     const tabs = snapshot(views).map(v => ({ ...v, state: stateOfTab(v) }));
     return { tabs, activeIndex: Math.max(0, tabs.findIndex(v => v.id === activeIdRef.current)) };
   }, [views, snapshot]);
+  /** the file whose details are open (a click on its chip) */
+  /** a click on a sample chip opens its details a moment later, so that a double-click (rename) does not */
+  const chipClick = useRef<number | undefined>(undefined);
+  const [details, setDetails] = useState<{ kind: 'sample'; id: number } | { kind: 'vcf'; name: string } | null>(null);
   const makePrimary = useCallback((id: number) => setSamples(prev => [...prev.filter(s => s.id === id), ...prev.filter(s => s.id !== id)]), []);
 
   // ---- Save / load a session (JSON) ----
@@ -1455,9 +1460,9 @@ function App() {
             <div className="flex flex-wrap items-center gap-1.5 min-w-0" aria-label="Samples">
               {samples.map((s, i) => (
                 <span key={s.id} className={`group inline-flex items-center gap-1.5 h-7 pl-2 pr-1.5 rounded-full text-[12.5px] border whitespace-nowrap ${i === 0 ? 'bg-accent-50 border-accent-200 text-slate-900' : 'bg-bar-ctrl border-bar-line text-bar-text hover:border-accent-300 cursor-pointer'}`}
-                  title={`${s.file.name} · ${s.embedded ? 'data embedded in this exported page' : `${sizeLabel(s.file.size)}${isRemote(s.file) ? ` at ${s.file.url.replace(/[?#].*$/, '')}` : ''}`} · ${kindLabel(s.kind)}${s.asm ? ` · ${s.asm.note}` : ''}${i === 0 ? ' · primary sample' : ' · click to make it the primary sample'} · double-click to rename`}
-                  onClick={() => { if (i !== 0 && renaming?.id !== s.id) makePrimary(s.id); }}
-                  onDoubleClick={e => { e.stopPropagation(); setRenaming({ id: s.id, value: s.name }); }}>
+                  title={`${s.file.name} · ${s.embedded ? 'data embedded in this exported page' : `${sizeLabel(s.file.size)}${isRemote(s.file) ? ` at ${s.file.url.replace(/[?#].*$/, '')}` : ''}`} · ${kindLabel(s.kind)}${s.asm ? ` · ${s.asm.note}` : ''}${i === 0 ? ' · primary sample' : ''} · click for its details (reference, tools, parameters; make primary, rename, remove) · double-click to rename`}
+                  onClick={() => { if (renaming?.id === s.id) return; window.clearTimeout(chipClick.current); chipClick.current = window.setTimeout(() => setDetails({ kind: 'sample', id: s.id }), 250); }}
+                  onDoubleClick={e => { e.stopPropagation(); window.clearTimeout(chipClick.current); setRenaming({ id: s.id, value: s.name }); }}>
                   {i === 0 && <span className="text-accent-600" title="primary sample"><Icon name="star" size={13} /></span>}
                   {s.pending && <span className="inline-block w-2.5 h-2.5 rounded-full border-2 border-accent-500 border-t-transparent animate-spin" title="Opening the file: reading its header and index…" />}
                   {renaming?.id === s.id ? (
@@ -1500,10 +1505,10 @@ function App() {
               })}
               {annotLoading && <span className="inline-flex items-center h-7 px-2.5 rounded-full text-[12px] border border-sky-200 bg-sky-50 text-sky-800 animate-pulse whitespace-nowrap">reading gene models…</span>}
               {vcfInfo.map(v => (
-                <span key={v.name} data-vcf-chip className="group inline-flex items-center gap-1 h-7 pl-2.5 pr-1.5 rounded-full text-[12px] border whitespace-nowrap bg-violet-50 border-violet-200 text-violet-900"
+                <span key={v.name} data-vcf-chip onClick={() => setDetails({ kind: 'vcf', name: v.name })} className="group inline-flex items-center gap-1 h-7 pl-2.5 pr-1.5 rounded-full text-[12px] border whitespace-nowrap bg-violet-50 border-violet-200 text-violet-900 cursor-pointer hover:border-violet-400"
                   title={`Variants from ${v.name} (${v.mode === 'whole' ? 'read whole' : `bgzipped, read by region through its ${v.mode === 'csi' ? 'CSI' : 'tabix'} index`}): ${v.samples.length ? `${v.samples.length} sample${v.samples.length === 1 ? '' : 's'} (${v.samples.slice(0, 8).join(', ')}${v.samples.length > 8 ? '…' : ''}), a track each under the transcript` : 'no sample column: one track of its sites'}; consequences ${v.annotation ? `from its ${v.annotation} annotation` : 'computed on MANE Select and the other transcripts'}.`}>
                   variants · {v.name} · {v.samples.length || 'sites'}{v.samples.length ? ` sample${v.samples.length === 1 ? '' : 's'}` : ''}{v.mode !== 'whole' ? ' · indexed' : ''}
-                  <button onClick={() => removeVcf(v.name)} className="text-slate-400 hover:text-red-500" title="Remove these variants" aria-label="Remove"><Icon name="x" size={13} /></button>
+                  <button onClick={e => { e.stopPropagation(); removeVcf(v.name); }} className="text-slate-400 hover:text-red-500" title="Remove these variants" aria-label="Remove"><Icon name="x" size={13} /></button>
                 </span>
               ))}
               {vcfLoading && <span className="inline-flex items-center h-7 px-2.5 rounded-full text-[12px] border border-violet-200 bg-violet-50 text-violet-900 animate-pulse whitespace-nowrap">reading variants…</span>}
@@ -1743,6 +1748,16 @@ function App() {
         </div>
       )}
       <RecorderHost ref={recorder} names={samples.map(x => x.name)} onRecording={setRecording} />
+      {details && (() => {
+        if (details.kind === 'sample') {
+          const s = samples.find(x => x.id === details.id);
+          if (!s) return null;
+          return <FileDetailsDialog onClose={() => setDetails(null)} target={{ kind: 'sample', sample: s, primary: samples[0]?.id === s.id, header: () => ds.sampleHeader(s.id),
+            onPrimary: () => makePrimary(s.id), onRename: () => setRenaming({ id: s.id, value: s.name }), onRemove: () => removeSample(s.id) }} />;
+        }
+        const v = vcfRef.current.find(x => x.info.name === details.name);
+        return v ? <FileDetailsDialog onClose={() => setDetails(null)} target={{ kind: 'vcf', vcf: v, onRemove: () => removeVcf(v.info.name) }} /> : null;
+      })()}
       {svBrowser && <SvBrowserDialog key={svInit?.key ?? 'sv'} build={build} loaders={svLoaders} loadersFor={svLoadersFor} initial={svInit ?? undefined} initialPage={PAGE_LINK === 'cgh' ? 'cgh' : undefined} onClose={() => { setSvBrowser(false); setSvInit(null); }} />}
       {exportProgress && (
         <div className="fixed inset-0 z-[60] bg-black/40 flex items-start justify-center p-6" role="status" aria-live="polite" data-export-progress>

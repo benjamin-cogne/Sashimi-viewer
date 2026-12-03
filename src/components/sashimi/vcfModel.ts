@@ -14,7 +14,12 @@ export interface VcfHeader {
   csq: { key: string; tool: 'VEP' | 'SnpEff' | 'other'; fields: string[] } | null;
   /** the sequence names the header declares (##contig) */
   contigs: string[];
-  /** the header lines a reader needs again (fileformat, INFO, FORMAT, FILTER, #CHROM: not the contigs), for an exported page */
+  /** their lengths and assembly attribute, when given (the build they are of: assembly.ts) */
+  contigLengths: { name: string; length: number; assembly?: string }[];
+  /**
+   * the header lines a reader needs again, for an exported page: every ## line but the contigs (fileformat, INFO,
+   * FORMAT, FILTER, and the provenance: source, reference, the tools' command lines and versions), then #CHROM
+   */
   raw: string[];
 }
 
@@ -42,12 +47,19 @@ function defOf(body: string): VcfFieldDef | null {
 
 /** The header lines (## and the #CHROM line). */
 export function parseVcfHeader(lines: string[]): VcfHeader {
-  const info = new Map<string, VcfFieldDef>(), format = new Map<string, VcfFieldDef>(), contigs: string[] = [];
+  const info = new Map<string, VcfFieldDef>(), format = new Map<string, VcfFieldDef>(), contigs: string[] = [], contigLengths: VcfHeader['contigLengths'] = [];
   let samples: string[] = [];
   for (const l of lines) {
     if (l.startsWith('##INFO=<')) { const d = defOf(l.slice(8, -1)); if (d) info.set(d.id, d); }
     else if (l.startsWith('##FORMAT=<')) { const d = defOf(l.slice(10, -1)); if (d) format.set(d.id, d); }
-    else if (l.startsWith('##contig=<')) { const id = /ID=([^,>]+)/.exec(l)?.[1]; if (id) contigs.push(id); }
+    else if (l.startsWith('##contig=<')) {
+      const id = /ID=([^,>]+)/.exec(l)?.[1];
+      if (id) {
+        contigs.push(id);
+        const len = Number(/length=(\d+)/.exec(l)?.[1]), asm = /assembly=([^,>]+)/.exec(l)?.[1];
+        if (len) contigLengths.push({ name: id, length: len, ...(asm ? { assembly: asm.replace(/^"|"$/g, '') } : {}) });
+      }
+    }
     else if (l.startsWith('#CHROM')) samples = l.split('\t').slice(9).map(s => s.trim()).filter(Boolean);
   }
   let csq: VcfHeader['csq'] = null;
@@ -60,8 +72,8 @@ export function parseVcfHeader(lines: string[]): VcfHeader {
     csq = { key, tool: key === 'ANN' ? 'SnpEff' : key === 'CSQ' || key === 'vep' ? 'VEP' : 'other', fields: m[1].split('|').map(f => f.trim()) };
     break;
   }
-  const raw = lines.filter(l => /^##(fileformat|INFO|FORMAT|FILTER)=/.test(l) || l.startsWith('#CHROM'));
-  return { samples, info, format, csq, contigs, raw };
+  const raw = lines.filter(l => (l.startsWith('##') && !l.startsWith('##contig=')) || l.startsWith('#CHROM'));
+  return { samples, info, format, csq, contigs, contigLengths, raw };
 }
 
 /** One data line; null for a malformed one. */
@@ -239,7 +251,7 @@ export const sameTranscript = (a: string, b: string) => !!a && !!b && a.replace(
 
 export interface Score { name: string; value: number; text: string; max: number; cut: number | null; higherWorse: boolean; source: string }
 /** known scores: name patterns, scale, and the usual cut-off (REVEL 0.5, AlphaMissense 0.564 likely pathogenic, CADD 20, SpliceAI 0.5) */
-const SCORES: { name: string; re: RegExp; max: number; cut: number | null; higherWorse?: boolean }[] = [
+export const SCORES: { name: string; re: RegExp; max: number; cut: number | null; higherWorse?: boolean }[] = [
   { name: 'REVEL', re: /^revel(_score)?$/i, max: 1, cut: 0.5 },
   { name: 'AlphaMissense', re: /^(alphamissense(_score|_am_pathogenicity)?|am_pathogenicity)$/i, max: 1, cut: 0.564 },
   { name: 'CADD', re: /^cadd(_phred)?$/i, max: 40, cut: 20 },
@@ -293,7 +305,7 @@ export function scoresOf(r: VcfRecord, al: Allele, c: TxConsequence | null): { s
   return { scores, freq };
 }
 /** keys of population frequencies: gnomAD's (VEP gnomADe_AF / gnomADg_AF, gnomAD_AF, gnomad_exomes_AF, AF_popmax…), VEP's MAX_AF */
-const POP_FREQ = /gnomad.*af|af.*gnomad|^max_af$|^af_(popmax|grpmax)$/i;
+export const POP_FREQ = /gnomad.*af|af.*gnomad|^max_af$|^af_(popmax|grpmax)$/i;
 /**
  * The highest population frequency the file gives the allele (gnomAD exomes / genomes / popmax, VEP's MAX_AF), from its
  * annotation for the transcript or its INFO; a list (Number=A) read at the allele. null when it gives none: absent from

@@ -103,7 +103,10 @@ index also opens a file at once. Its chip says how it is read, its samples and i
 - **Lollipops**: a disc per allele the sample carries, half filled when heterozygous, full when homozygous or
   hemizygous, dashed when its FILTER is not PASS; its colour is its consequence on the transcript shown (stop / start
   lost, frameshift, splice, missense, in-frame, synonymous, UTR, intron, other). The *VCF* section of the toolbar
-  filters the consequences (with their counts in view; *protein-changing and splice* in one click).
+  filters the consequences (with their counts in view; *protein-changing and splice* in one click). On the genome,
+  each disc carries its **HGVS c.** name on the transcript shown, slanted, on one row above the discs (one of two
+  neighbours closer than 13 px left unnamed, past 16 characters shortened: the tooltip and the panel give it whole);
+  on the protein, the p. names of the protein-changing ones. The panel's title gives the c. name first, then the p.
 - **More filters** in the *VCF* section: *min VAF* (sample tracks: the allele's AD count over the sum of AD, else its
   AF / VAF field; a call without them is kept) and the *gnomAD AF* cursor (all, ≤ 5 %, ≤ 1 %, ≤ 0.1 %, ≤ 0.01 %): the
   highest population frequency the file gives the allele (VEP `gnomADe_AF` / `gnomADg_AF` / `MAX_AF`, INFO keys such
@@ -154,6 +157,20 @@ index also opens a file at once. Its chip says how it is read, its samples and i
 **App bar**: logo · sample chips · **+ Add** · search box with the *GRCh 38 | 37* build switch · **Save session** /
 **Load session** · **Export** (*Export HTML*, *SVG · N views*) · ⌃ folds it to one line. Second line: the **Views**
 tabs, the **Known variants** menu, the reporting reminder.
+
+**A file's details**: a click on its chip opens what its header says (a double-click still renames a sample).
+- *BAM / CRAM*: the file and its index, the library type; the reference it was aligned on (the build from the
+  chromosome lengths, the names' spelling: UCSC `chr1`, Ensembl `1`, RefSeq `NC_000001.11`; alternate, unplaced, decoy,
+  HLA sequences; a CRAM's reference MD5s); the sort order; every program of the header (@PG) with its version, role
+  (basecalling, alignment, duplicate marking, recalibration…) and command line, with the options worth saying in words
+  (minimap2's preset, BWA -M / -Y, STAR two-pass, Dorado's model and modified bases); the read groups (@RG, Dorado's
+  basecall model); the header as written. *Make primary*, *Rename*, *Remove*.
+- *VCF*: how it is read, its samples, its reference (build from the ##contig lengths, names, ##reference); the tools
+  that made and annotated it (##source, the command and version lines: GATK, DeepVariant, DRAGEN, Clair3, VEP,
+  SnpEff, bcftools…, all lines readable as written) and VEP's resources with their versions; the consequence annotation
+  (CSQ / ANN and its sub-fields); the **population frequencies** it carries (gnomAD ones marked; none: the *gnomAD API*
+  switch fills them in; a file of gnomAD itself recognised); the predictors (REVEL, CADD, SpliceAI, AlphaMissense…)
+  and ClinVar; the FORMAT fields (where the allele fraction comes from, phasing); the FILTER values.
 
 **Views.** Each gene or locus opened is a tab with its own window, tracks and options. Searching one that has a view
 switches to it; **Shift+Enter** (or Shift+click on *Open*) opens a second view on purpose. × forgets a view.

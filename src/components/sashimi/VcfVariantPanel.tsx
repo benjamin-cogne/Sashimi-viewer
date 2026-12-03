@@ -135,8 +135,11 @@ export default function VcfVariantPanel({ sel, ds, tx, ts, chrom, build, apiFreq
       <div className="flex items-start gap-2 px-4 pt-3 pb-2 border-b border-slate-100">
         <Disc color={cat.color} z={z} size={18} dashed={!pass} />
         <div className="min-w-0 flex-1">
-          <div className="font-mono text-[15px] font-semibold text-slate-900 truncate" title={main?.c.hgvsp ?? main?.c.hgvsc}>{shortHgvs(main?.c.hgvsp) ?? shortHgvs(main?.c.hgvsc) ?? `${chrom}:${rec.pos}`}</div>
-          <div className="font-mono text-[11px] text-slate-500 truncate">{chrom}:{rec.pos.toLocaleString('en-US')} {rec.ref}&gt;{rec.alts[a - 1]}{rec.id && rec.id !== '.' ? ` · ${rec.id}` : ''}{main?.c.hgvsc ? ` · ${main.c.hgvsc}` : ''}</div>
+          <div className="font-mono text-[15px] font-semibold text-slate-900 break-all" title={[main?.c.hgvsc, main?.c.hgvsp].filter(Boolean).join(' ')} data-vcf-panel-hgvs>
+            {shortHgvs(main?.c.hgvsc) ?? shortHgvs(main?.c.hgvsp) ?? `${chrom}:${rec.pos}`}
+            {main?.c.hgvsc && main?.c.hgvsp && <span className="ml-2 text-[13px] font-medium text-slate-600">{shortHgvs(main.c.hgvsp)}</span>}
+          </div>
+          <div className="font-mono text-[11px] text-slate-500 truncate">{chrom}:{rec.pos.toLocaleString('en-US')} {rec.ref}&gt;{rec.alts[a - 1]}{rec.id && rec.id !== '.' ? ` · ${rec.id}` : ''}{main?.c.hgvsc ? ` · ${main.c.hgvsc.replace(/:.*$/, '')}` : ''}</div>
           <div className="flex flex-wrap gap-1.5 mt-1.5">
             <span className="px-1.5 py-0.5 rounded font-semibold text-[11px]" style={{ background: cat.bg, color: cat.fg }}>{main ? termText(main.c.terms[0] ?? '') : 'consequence…'}</span>
             {main?.c.where && <span className="px-1.5 py-0.5 rounded bg-slate-100 text-[11px]">{main.c.where}</span>}

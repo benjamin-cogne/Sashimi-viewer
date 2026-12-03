@@ -569,6 +569,21 @@ export class LocalDataSource implements SashimiDataSource {
    * genome), which is what made adding a file on a slow disk or share wait; the index is parsed later, at the first
    * region request. A CRAM's header is in its first container, read the same way by the CRAM library.
    */
+  /**
+   * A sample's header for its details (the sample chip): the SAM header text of a BAM / CRAM, and the reference names
+   * of the binary header (a BAM whose text lists no @SQ); null for a file kind read by a plugin.
+   */
+  async sampleHeader(id: number): Promise<{ text: string; refs: { name: string; length: number }[] } | null> {
+    const s = this.samples.get(id);
+    if (!s || (s.kind !== 'bam' && s.kind !== 'cram') || this.providerOf(id)) return null;
+    const text = await this.headerText(id);
+    let refs: { name: string; length: number }[] = [];
+    if (!/^@SQ/m.test(text) && s.kind === 'bam') {
+      const o = await this.open(id);
+      if (o.kind === 'bam') refs = (o.bam.indexToChr || []).map(r => ({ name: r.refName, length: r.length }));
+    }
+    return { text, refs };
+  }
   private headerText(id: number): Promise<string> {
     const s = this.samples.get(id);
     if (!s) return Promise.reject(new Error('Sample not found'));

@@ -448,7 +448,7 @@ const ANN_HEAD_H = 18, ANN_ROW_H = 18, ANN_MAX_ROWS = 10, ANN_MAX_ROWS_EXPANDED 
 /** the stops of the VCF tracks' population-frequency cursor: all, then at most 5 %, 1 %, 0.1 %, 0.01 % */
 const VCF_AF_STOPS: (number | null)[] = [null, 0.05, 0.01, 0.001, 0.0001];
 /** a VCF's samples shown as tracks when it is added: all of them up to this many (a trio, a family), else the first only (a cohort: the others from the sample picker) */
-const VCF_TRACK_H = 58, VCF_PROTEIN_H = 78, VCF_MAX_WINDOW = 2_000_000, VCF_DEFAULT_SHOWN = 16;
+const VCF_TRACK_H = 104, VCF_PROTEIN_H = 78, VCF_MAX_WINDOW = 2_000_000, VCF_DEFAULT_SHOWN = 16;
 /** a VCF track's key in the panel order: its file and sample ('' for a file without samples) */
 const vcfKeyOf = (file: string, sample: string) => `vcf:${file}\t${sample}`;
 const vcfKeyParts = (k: string) => { const [file, sample = ''] = k.slice(4).split('\t'); return { file, sample }; };
@@ -6645,6 +6645,9 @@ export default function SashimiViewer({
         }
       }
     }
+    // on the genome: each allele's HGVS c. name above its disc (the transcript shown's), slanted; one of two close
+    // neighbours unnamed (its name in the tooltip), the selected one always
+    let lastLabel = -99;
     if (!dense) placed.forEach(({ it, x }, j) => {
       level = x - lastX < 9 ? (level + 1) % 4 : 0; lastX = x;
       const c = CONS[it.cons.cat], z = sIdx >= 0 ? zygosityOf(it.rec, sIdx, it.a) : 'hom';
@@ -6660,6 +6663,17 @@ export default function SashimiViewer({
           {sel && <circle cx={x} cy={cy} r={r + 4} fill={c.color} opacity={0.18} />}
           <circle cx={x} cy={cy} r={r} fill={!pass ? '#fff' : z === 'het' ? '#fff' : c.color} stroke={c.color} strokeWidth={1.6} strokeDasharray={pass ? undefined : '2 1.5'} />
           {pass && z === 'het' && <path d={`M${x},${cy - r} A${r},${r} 0 0 0 ${x},${cy + r} Z`} fill={c.color} />}
+          {!vcfProtein && (() => {
+            const c0 = it.cons.hgvsc?.replace(/^[^:]*:/, '');
+            if (!c0 || (!sel && x - lastLabel < 13)) return null;
+            lastLabel = x;
+            // one row above the highest of the four disc levels, so that a name never crosses a disc stacked above its own
+            const text = c0.length > 16 ? `${c0.slice(0, 15)}…` : c0, ly = base - 13 - 3 * 9 - 9;
+            return <>
+              {cy - r > ly + 2 && <line x1={x} y1={cy - r} x2={x} y2={ly + 1} stroke="#cbd5e1" strokeWidth={0.8} strokeDasharray="1.5 1.5" />}
+              <text x={x} y={ly} fontSize={8.5} fontWeight={sel ? 700 : 600} fill={sel ? INK.text : c.fg} transform={`rotate(-35 ${x} ${ly})`} data-vcf-hgvsc>{text}</text>
+            </>;
+          })()}
           {labelled && (sel || it.cons.cat === 'stop' || it.cons.cat === 'frameshift' || (placed.length <= 15 && (it.cons.cat === 'missense' || it.cons.cat === 'inframe'))) && it.cons.hgvsp &&
             <text x={x + r + 2} y={cy - r + 1} fontSize={8.5} fontWeight={600} fill={sel ? INK.text : c.fg} transform={`rotate(-28 ${x + r + 2} ${cy - r + 1})`}>{it.cons.hgvsp.replace(/^[^:]*:/, '').replace(/^p\.\(|\)$/g, '')}</text>}
           <rect x={x - 7} y={cy - 9} width={14} height={base - cy + 9} fill="transparent" />
