@@ -113,6 +113,8 @@ export function CghProbePanel({ c, at, chromLen, segs, calls, onCall, getBands, 
   const cs = c?.start ?? 0, ce = c?.end ?? 0;
   const fileMean = c?.logRatio ?? null, probeMean = useMemo(() => ((raw ?? p) && c ? meanIn((raw ?? p)!, cs, ce) : { mean: null, n: 0 }), [p, raw, cs, ce]); // eslint-disable-line react-hooks/exhaustive-deps
   const idx = useMemo(() => (p ? visible(p, from, to, k) : []), [p, from, to, k]);
+  // a WisecondorX patient: the window's bins left out by the mask of the centromeres and heterochromatin (said above the plot: an empty stretch is explained)
+  const maskedN = useMemo(() => (wx ? cgh.maskedIn(sk, chrom, Math.floor(from) + 1, Math.ceil(to)) : 0), [wx, sk, chrom, gen, from, to]); // eslint-disable-line react-hooks/exhaustive-deps
   const med = useMemo(() => (p ? runningMedian(idx.map(i => p.lr[i]), k) : []), [p, idx, k]);
 
   useEffect(() => {
@@ -281,6 +283,10 @@ export function CghProbePanel({ c, at, chromLen, segs, calls, onCall, getBands, 
         {c && <span className="text-slate-500 tabular-nums" title={`The call's mean log ratio as ${scan ? 'its segment' : 'the file'} gives it (orange segment), and the mean of the ${U.many} it spans (their number in brackets)`} data-cgh-means>
           mean: {fileMean != null ? <>{c.fromProbes || c.id.startsWith('pc|') ? 'segment' : wx ? WCX : 'file'} <b className="text-slate-800">{fileMean.toFixed(2)}</b></> : 'none in the file'}{probeMean.mean != null ? <> · {U.many} <b className="text-slate-800">{probeMean.mean.toFixed(2)}</b> ({probeMean.n})</> : ''}</span>}
       </div>
+      {maskedN > 0 && <div className="mt-1 flex flex-wrap items-center gap-x-1.5 text-[11px] text-amber-900" data-cgh-cen-note>
+        <span className="px-1.5 rounded border border-amber-300 bg-amber-50">{c && c.maskShare != null && !probeMean.n ? `The bins of this call are masked (centromere / heterochromatin bands): none is drawn nor counted here.` : `${maskedN.toLocaleString('en-US')} bin${maskedN > 1 ? 's' : ''} of this window ${maskedN > 1 ? 'are' : 'is'} masked (centromere / heterochromatin bands): not drawn.`}</span>
+        <button type="button" className="text-accent-700 font-semibold hover:underline" data-cgh-cen-note-show title="Sets “Centromeres / heterochromatin” to shown, for every WisecondorX patient: every bin as the file gives it" onClick={() => cgh.setCenMask(false)}>show them</button>
+      </div>}
       <div className="mt-1"><Legend data-cgh-probe-legend>
         {pw && c ? <Swatch color="#cbd5e1" label={`${wx?.wcx?.bin ? binSizeText(wx.wcx.bin) : 'raw'} bins`} title="Every bin of the window, as the bins file gives it" /> : null}<DotSwatches wgs={!!wx} pooled={pw ? binSizeText(pw) : undefined} />{calls && <BarSwatches probeCalls={!wx || !!segs} U={U} />}<Swatch kind="line" color="#1e3a8a" label="median" title={pw ? `Moving median of ${k} pools` : `Moving median of ${k} ${U.many}`} />
         {c && <Swatch kind="area" color="rgba(250, 204, 21, 0.3)" label="call" title="The call, shaded" />}{c && <Swatch kind="line" color="#ea580c" label="call mean" title={`The call's mean log ratio (${scan ? "its segment's" : "the file's, else the probes'"})`} />}

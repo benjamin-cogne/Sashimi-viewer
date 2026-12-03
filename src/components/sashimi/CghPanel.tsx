@@ -34,7 +34,7 @@ import { bandSpan, callIscn, iscnBandOf } from './cghIscn';
 import type { GenomeBuild } from '../../standalone/ensembl';
 import type { MoiClass } from '../../standalone/panelapp';
 import { WcxChip, WcxLines, BIN_NOISE_TIP } from './CghWcxLines';
-import { exportWcx, WCX } from './cghWisecondor';
+import { exportWcx, WCX, MASK_WORDS } from './cghWisecondor';
 
 /** the outline of a CNV group: its summary row on top, its calls inside */
 const GRP_SIDE = '[&>td:first-child]:border-l-2 [&>td:first-child]:border-l-violet-500 [&>td:last-child]:border-r-2 [&>td:last-child]:border-r-violet-500';
@@ -237,6 +237,7 @@ function ProbeQuestion({ p, init, initKb, loaded }: { p: NonNullable<CghState['p
  * band), each call a row: clicked, it is drawn in the browser below; its class is chosen in the row; its CNV-Hub page
  * opens from it. ↑ ↓ go from one call to the next.
  */
+const MASK_CHROMS = [...Array.from({ length: 22 }, (_, i) => `chr${i + 1}`), 'chrX', 'chrY'];
 export function CghFrame({ onShow, dropping, loadersFor }: { onShow: (c: CghCnv, f: CghFile) => void; dropping?: boolean; loadersFor?: (b: GenomeBuild) => Omit<SvGeneLoaders, 'fallback'> }) {
   const s = useCgh();
   /** a note opened from its row's ✎: its box takes the focus */
@@ -255,6 +256,19 @@ export function CghFrame({ onShow, dropping, loadersFor }: { onShow: (c: CghCnv,
     if (!loadersFor) return;
     annotate(s.files.flatMap(fl => fl.samples.flatMap(x => x.cnvs.filter(c => auto.has(c.id)).map(c => ({ c, build: fl.build ?? 'GRCh37' })))), loadersFor);
   }, [auto, loadersFor]); // eslint-disable-line react-hooks/exhaustive-deps
+  // WisecondorX patients, the mask on: the cytobands of their builds, read once per build (the mask's bands; not read: said on the patient's line)
+  const wcxBuilds = [...new Set([...s.files, ...(s.pending?.files ?? [])].filter(fl => fl.wcx && fl.build).map(fl => fl.build!))].sort().join();
+  useEffect(() => {
+    if (!s.view.cenMask) return;
+    for (const b of wcxBuilds.split(',').filter(Boolean) as GenomeBuild[]) {
+      if (cgh.get().cenBands[b]) continue;
+      const get = loadersFor?.(b).getCytobands;
+      if (!get) { cgh.setMaskBands(b, null); continue; }
+      cgh.setMaskBands(b, 'reading');
+      // every chromosome or none: a mask over a part of the genome only would not be what the line says
+      Promise.all(MASK_CHROMS.map(async c => [c, await get(c)] as const)).then(rs => cgh.setMaskBands(b, rs.every(r => r[1].length) ? new Map(rs) : null), () => cgh.setMaskBands(b, null));
+    }
+  }, [wcxBuilds, s.view.cenMask, s.cenBands, loadersFor]);
   /** on demand: up to CGH_MAX_ANNOTATED of these, the largest first (the queue skips those annotated or queued) */
   const annotateNow = (cs: CghCnv[]) => { if (loadersFor) annotate(largestFirst(cs.filter(c => !s.ann[c.id])).slice(0, CGH_MAX_ANNOTATED).map(c => ({ c, build: buildOf.get(c.id) ?? 'GRCh37' })), loadersFor); };
   /** ask again, for these calls, only the sources given that failed (the queue skips the others) */
@@ -373,7 +387,7 @@ export function CghFrame({ onShow, dropping, loadersFor }: { onShow: (c: CghCnv,
         fl.samples.map(x => { const r = cgh.probeCallsOf(x.key), bad = segProblem(x.key); return bad ? `${bad}${r ? `; ${coverageText(r)}` : ''} (an empty table is not a normal result)` : r ? `completed; ${coverageText(r)}${r.events.length ? '' : `; ${NO_CNV}`}` : ''; }).join(' | '));
     } else if (fl.wcx) {
       const bands = await bandsOf(fl), band = (c: CghCnv) => s.ann[c.id]?.band ?? bands.get(c.id), k0 = fl.samples[0]?.key ?? '';
-      text = exportWcx(fl, new Date(), { stats: cgh.hasProbes(k0) && cgh.probes(k0) ? cgh.binStats(k0) : null, sex: s.sex[k0] ?? null }, { band: c => band(c) || bandOfCall(c, s.ann[c.id]),
+      text = exportWcx(fl, new Date(), { stats: cgh.hasProbes(k0) && cgh.probes(k0) ? cgh.binStats(k0) : null, sex: s.sex[k0] ?? null, mask: cgh.maskOf(k0) }, { band: c => band(c) || bandOfCall(c, s.ann[c.id]),
         copies: c => (refMismatch(s, c) ? '' : estCopies(c, s.sex[c.sampleKey], fl.build)?.text ?? (w => (w ? `N/A (${w})` : ''))(estWhyNot(c, s.sex[c.sampleKey], fl.build))),
         iscn: c => callIscn(c, fl.build ?? 'GRCh37', iscnBandOf(c, band(c)), s.sex[c.sampleKey], s.ann[c.id]?.topo?.span === 'chr', iscnTechOfKey(s.files, c.sampleKey)).text ?? '', cls: c => classOf(s, c), note: c => noteOf(s, c), group: groupText });
     } else text = exportCghFile(fl, c => s.classes[c.id] ?? c.classification, c => noteOf(s, c), iscn, groupText);
@@ -583,7 +597,7 @@ export function CghFrame({ onShow, dropping, loadersFor }: { onShow: (c: CghCnv,
                 <tr key={c.id} data-cgh-row data-cgh-call={c.id} data-cgh-below={low || undefined} data-shown={on || undefined} onClick={() => show(i, true)} title={`${iscnTip(iscnOfCall(s, c, fl.build ?? 'GRCh37'))}${c.suppressed ? '\nSuppressed in CytoGenomics' : ''}\nClick: draw it in the browser below`}
                   className={`border-b border-[#d3e0f0] cursor-pointer ${on ? 'bg-accent-50 [&>td]:border-t-2 [&>td]:border-t-accent-600 [&>td:first-child]:border-l-2 [&>td:first-child]:border-l-accent-600 [&>td:last-child]:border-r-2 [&>td:last-child]:border-r-accent-600' : 'bg-[#eef4fb] hover:bg-[#d9e6f5]'} ${c.suppressed ? 'opacity-60' : ''} ${low ? 'text-slate-500' : ''} ${grp ? `${GRP_SIDE} ${grp.last ? GRP_BOTTOM : ''}` : ''}`} data-cgh-member={grp?.g.id}>
                   {!s.sample && samples.length > 1 && <td className="px-1.5 py-0.5 text-slate-600 whitespace-nowrap">{c.sample}{s.sex[c.sampleKey] ? ` ${SEX_MARK[s.sex[c.sampleKey]]}` : ''}</td>}
-                  <td className="px-1.5 py-0.5 font-semibold whitespace-nowrap" title={!c.cytoband && v.ann?.band ? 'Band read from the cytogenetic bands (the file gives none)' : undefined}>{grp && <span className={`mr-1 font-normal ${grp.g.nested.has(c.id) ? 'text-violet-400' : 'text-violet-600'}`} title={grp.g.nested.has(c.id) ? `Nested in a larger call of the group: not counted in its ${U.many} nor weighted in its log ratio` : 'A call of the CNV group above'}>{grp.g.nested.has(c.id) ? '└╴' : '│'}</span>}{c.chrom.replace(/^chr/, '')}{bandOfCall(c, v.ann).replace(/\s+/g, '')}{grp?.g.manual.has(c.id) && <span data-cgh-manual className="ml-1 px-1 rounded border border-violet-300 bg-violet-50 text-violet-700 text-[9.5px] font-semibold align-middle" title="Added to the group by hand (this session); “remove from group” in its detail takes it out">manual</span>}<TopoTag c={c} v={v} hints={hints.get(c.id)} /></td>
+                  <td className="px-1.5 py-0.5 font-semibold whitespace-nowrap" title={!c.cytoband && v.ann?.band ? 'Band read from the cytogenetic bands (the file gives none)' : undefined}>{grp && <span className={`mr-1 font-normal ${grp.g.nested.has(c.id) ? 'text-violet-400' : 'text-violet-600'}`} title={grp.g.nested.has(c.id) ? `Nested in a larger call of the group: not counted in its ${U.many} nor weighted in its log ratio` : 'A call of the CNV group above'}>{grp.g.nested.has(c.id) ? '└╴' : '│'}</span>}{c.chrom.replace(/^chr/, '')}{bandOfCall(c, v.ann).replace(/\s+/g, '')}{grp?.g.manual.has(c.id) && <span data-cgh-manual className="ml-1 px-1 rounded border border-violet-300 bg-violet-50 text-violet-700 text-[9.5px] font-semibold align-middle" title="Added to the group by hand (this session); “remove from group” in its detail takes it out">manual</span>}<TopoTag c={c} v={v} hints={hints.get(c.id)} />{c.maskShare != null && <span data-cgh-cen-chip className="ml-1 px-1 rounded border border-amber-300 bg-amber-50 text-amber-800 text-[9.5px] font-semibold align-middle" title={`${Math.round(c.maskShare * 100)} % of this call lies in centromere / heterochromatin bands (${MASK_WORDS}). Such a band is wider than the centromere itself: the tool may measure and call normally there. While these bands are masked, the call's bins are left out (Bins counts those left); the switch “Centromeres / heterochromatin: shown” gives them back.`}>centromeric band</span>}</td>
                   <td className="px-1.5 py-0.5 font-mono text-[10.5px] text-slate-700 whitespace-nowrap">{c.chrom}:{fmt(c.start)}-{fmt(c.end)}</td>
                   <td className="px-1.5 py-0.5 text-right tabular-nums whitespace-nowrap">{sizeText(c.sizeKb)}{low && !hasProbeCol && <BelowTag c={c} minProbes={f.minProbes} minKb={f.minKb} U={isScan(fl) || fl.wcx ? unitWords([fl]) : PROBE_WORDS} />}</td>
                   <td className="px-1.5 py-0.5 whitespace-nowrap"><span className="inline-flex items-center gap-[3px] rounded px-1.5 text-[10.5px] font-bold whitespace-nowrap" style={{ color: k.color, background: k.bg }} title={c.typeText}>{k.word}{' '}<EstCn c={c} sex={s.sex[c.sampleKey]} build={fl.build} mm={refMismatch(s, c)} /></span><DgvMedal v={v} /><LabTag hit={lab.get(c.id)} /></td>

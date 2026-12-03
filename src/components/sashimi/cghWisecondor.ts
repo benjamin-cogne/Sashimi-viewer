@@ -16,6 +16,7 @@ import { decodeText } from './cghFormats';
 import { cghBuild, cghChrom, leafOf, nextFileId, type CghCnv, type CghFile } from './cghIntervals';
 import type { CghProbeChrom, ProbeSpec } from './cghProbes';
 import type { ProbeSeg } from './cghSegment';
+import { MASKED_STAINS, type Band } from './depthScan';
 
 export type WcxKind = 'bins' | 'aberrations' | 'segments' | 'statistics' | 'export';
 export const WCX = 'WisecondorX';
@@ -138,11 +139,66 @@ export function countBins(p: CghProbeChrom | undefined, start: number, end: numb
   for (let i = lo; i < p.start.length && p.start[i] <= end; i++) if (p.end[i] <= end && !Number.isNaN(p.lr[i])) n++;
   return n;
 }
+// ---- the mask of the centromeres and heterochromatin: the read-depth scan's own (depthScan.ts MASKED_STAINS) ----
+/** the cytobands per chromosome (UCSC, 0-based half-open), of the build chosen for the patient */
+export type MaskBands = Map<string, Band[]>;
+/** the mask in words */
+export const MASK_WORDS = `cytobands ${[...MASKED_STAINS].join(', ')}`;
+/** a call of the tool is marked (a chip; listed as any other) when at least this share of its length lies in masked bands */
+export const MASK_CALL_SHARE = 0.5;
+/** the masked stretches of a chromosome (0-based half-open), sorted and joined */
+export function maskSpans(bands: Band[] | undefined): [number, number][] {
+  const out: [number, number][] = [];
+  for (const b of (bands ?? []).filter(b => MASKED_STAINS.has(b.stain)).sort((a, b) => a.start - b.start)) {
+    const last = out[out.length - 1];
+    if (last && b.start <= last[1]) last[1] = Math.max(last[1], b.end); else out.push([b.start, b.end]);
+  }
+  return out;
+}
+export interface MaskedBins { byChrom: Map<string, CghProbeChrom>; /** the bins overlapping a masked band, and those of them the file gives a value */ masked: number; maskedValued: number }
+/**
+ * The bins as the page uses them under the mask: a bin overlapping a masked band (any overlap, the scan's rule) has no
+ * value (ratio and z-score NaN). The file's arrays are not written: masked chromosomes get new ones, the others are shared.
+ */
+export function maskBins(byChrom: Map<string, CghProbeChrom>, bands: MaskBands): MaskedBins {
+  const out = new Map<string, CghProbeChrom>();
+  let masked = 0, maskedValued = 0;
+  for (const [chrom, p] of byChrom) {
+    const spans = maskSpans(bands.get(chrom));
+    let lr: Float32Array | null = null, z: Float32Array | undefined, done = 0;
+    for (const [a, b] of spans) {
+      // the first bin ending after the span's start (ends rise with the starts); a bin reached by two spans is counted once
+      let lo = done, hi = p.end.length;
+      while (lo < hi) { const m = (lo + hi) >> 1; if (p.end[m] <= a) lo = m + 1; else hi = m; }
+      for (let i = lo; i < p.start.length && p.start[i] - 1 < b; i++) {
+        if (!lr) { lr = Float32Array.from(p.lr); z = p.z && Float32Array.from(p.z); }
+        masked++; if (!Number.isNaN(p.lr[i])) maskedValued++;
+        lr[i] = NaN; if (z) z[i] = NaN;
+        done = i + 1;
+      }
+    }
+    out.set(chrom, lr ? { ...p, lr, ...(z ? { z } : {}) } : p);
+  }
+  return { byChrom: out, masked, maskedValued };
+}
+/** the share of a call's length (1-based, ends included) lying in masked bands */
+export function maskedShare(c: { chrom: string; start: number; end: number }, bands: MaskBands): number {
+  let n = 0;
+  for (const [a, b] of maskSpans(bands.get(c.chrom))) n += Math.max(0, Math.min(c.end, b) - Math.max(c.start - 1, a));
+  return n / (c.end - c.start + 1);
+}
+export const inMask = (c: { chrom: string; start: number; end: number }, bands: MaskBands) => maskedShare(c, bands) >= MASK_CALL_SHARE;
+/** the mask of a patient as it stands: applied, switched off, or not applicable (and why) */
+export type MaskState = { on: true; masked: number; maskedValued: number } | { on: false; why: 'off' | 'no-build' | 'reading' | 'failed' };
+export const maskStateText = (m: MaskState): string => (m.on ? `on (${MASK_WORDS}: ${m.masked} bins left out, ${m.maskedValued} of them with a value in the file)`
+  : m.why === 'off' ? 'off (every bin and call shown)' : `not applied (${m.why === 'failed' ? 'cytobands not read' : m.why === 'no-build' ? 'no build chosen' : 'cytobands being read'})`);
+
 export interface WcxStats { n: number; noValue: number; /** MAD of the differences between neighbouring bins × 1.4826 / √2 (cghSegment.ts `noiseOf`) */ noise: number | null; noY: boolean; chroms: number }
-export function wcxStats(byChrom: Map<string, CghProbeChrom>, noiseOf: (m: Map<string, CghProbeChrom>) => number): WcxStats {
+/** `byChrom`: the file's bins (their number, those it gives no value); `used`: the bins under the mask (the noise), the file's when absent */
+export function wcxStats(byChrom: Map<string, CghProbeChrom>, noiseOf: (m: Map<string, CghProbeChrom>) => number, used: Map<string, CghProbeChrom> = byChrom): WcxStats {
   let n = 0, noValue = 0;
   for (const p of byChrom.values()) { n += p.lr.length; for (let i = 0; i < p.lr.length; i++) if (Number.isNaN(p.lr[i])) noValue++; }
-  const s = noiseOf(byChrom);
+  const s = noiseOf(used);
   return { n, noValue, noise: Number.isFinite(s) ? s : null, noY: !byChrom.has('chrY'), chroms: byChrom.size };
 }
 /** the builds whose chromosomes hold every bin (a bin may end past the chromosome's end by less than a bin) */
@@ -192,7 +248,9 @@ export function wcxWindow(c: { start: number; end: number }, chromLen: number): 
 const flat = (t: string) => t.replace(/[\t\r\n]+/g, ' ').trim();
 const COLS = ['Chromosome', 'Start', 'Stop', 'Cytoband', 'Size(kb)', 'Type', '#Bins', 'Ratio (log2)', 'z-score', 'Copies', 'ISCN', 'Classification', 'Comment'];
 /** a WisecondorX patient's calls as a tab-separated table: header lines (#: source, files, bin size, build as chosen, date), then one row per call */
-export function exportWcx(file: CghFile, at: Date, o: { stats?: WcxStats | null; sex?: string | null }, cell: { band: (c: CghCnv) => string; copies: (c: CghCnv) => string; iscn: (c: CghCnv) => string; cls: (c: CghCnv) => string; note: (c: CghCnv) => string; group?: (c: CghCnv) => string }): string {
+/** the column saying which calls lie in masked bands */
+export const MASK_COL = 'In masked bands', MASK_HEAD = 'Centromere / heterochromatin mask';
+export function exportWcx(file: CghFile, at: Date, o: { stats?: WcxStats | null; sex?: string | null; mask?: MaskState | null }, cell: { band: (c: CghCnv) => string; copies: (c: CghCnv) => string; iscn: (c: CghCnv) => string; cls: (c: CghCnv) => string; note: (c: CghCnv) => string; group?: (c: CghCnv) => string }): string {
   const w = file.wcx!, st = o.stats;
   const cs = file.samples.flatMap(x => x.cnvs), grp = cell.group && cs.some(c => cell.group!(c)) ? cell.group : undefined;
   const out = [
@@ -201,6 +259,7 @@ export function exportWcx(file: CghFile, at: Date, o: { stats?: WcxStats | null;
     `# Bins file: ${w.bins ? flat(w.bins) : 'none'}`,
     `# Bin size: ${w.bin ? binSizeText(w.bin) : 'not known (no bins file)'}`,
     ...(st ? [`# Bins: ${st.n} (${st.noValue} without value); bin noise ${st.noise != null ? st.noise.toFixed(3) : 'N/A'}${st.noY ? '; no chrY bins' : ''}`] : []),
+    ...(o.mask ? [`# ${MASK_HEAD}: ${maskStateText(o.mask)}${o.mask.on ? `; calls with ${MASK_CALL_SHARE * 100} % or more of their length in these bands say yes in the column "${MASK_COL}" (marked on the page, listed as any other)` : ''}`] : []),
     `# Sample: ${file.samples.map(x => x.name).join(', ')}`,
     `# Build: ${file.build ?? 'none chosen'}${file.build ? (file.buildPicked ? ' (chosen at import: the WisecondorX files state none)' : '') : ''}`,
     ...(o.sex ? [`# Sex: ${o.sex}`] : []),
@@ -210,12 +269,13 @@ export function exportWcx(file: CghFile, at: Date, o: { stats?: WcxStats | null;
   ];
   const noBand = cs.filter(c => !cell.band(c)).length;
   if (noBand) out.push(`# Rows without a cytoband (UCSC cytobands not read): ${noBand}`);
-  out.push([...COLS, ...(grp ? ['CNV group'] : [])].join('\t'));
+  out.push([...COLS, MASK_COL, ...(grp ? ['CNV group'] : [])].join('\t'));
   for (const c of cs) out.push([c.chrom, c.start, c.end, cell.band(c), c.sizeKb.toFixed(2), c.kind === 'loss' ? 'Loss' : 'Gain', c.probes ?? '', c.logRatio ?? '', c.z ?? '',
-    cell.copies(c), cell.iscn(c), flat(cell.cls(c)), flat(cell.note(c)), ...(grp ? [flat(grp(c))] : [])].join('\t'));
+    cell.copies(c), cell.iscn(c), flat(cell.cls(c)), flat(cell.note(c)), c.maskShare != null ? 'yes' : 'no', ...(grp ? [flat(grp(c))] : [])].join('\t'));
   return out.join('\n') + '\n';
 }
-export interface WcxExportRead extends WcxCalls { stem: string; build: GenomeBuild | null; bin: number | null; calls: string | null; sex: 'male' | 'female' | null }
+export interface WcxExportRead extends WcxCalls { stem: string; build: GenomeBuild | null; bin: number | null; calls: string | null; sex: 'male' | 'female' | null;
+  /** the mask the table was exported with: on, off; null: not stated, or not applied then */ mask: boolean | null; /** its rows marked as lying in masked bands */ inMask: number }
 /** the bin size a header line gives (10 kb, 1 Mb, 500 bp) */
 const binOfText = (t: string): number | null => { const m = t.match(/([\d.]+)\s*(bp|kb|Mb)\b/); return m ? Math.round(Number(m[1]) * (m[2] === 'Mb' ? 1e6 : m[2] === 'kb' ? 1000 : 1)) : null; };
 /** an exported table read back: the calls with their classes and notes, the sample, the build and the bin size its header states */
@@ -225,19 +285,21 @@ export function parseWcxExport(text: string, key: (stem: string) => string, file
   for (let i = 0; i < lines.length; i++) { const l = lines[i]; if (l[0] === '#') { const m = l.match(/^#\s*([^:]+):\s*(.*)$/); if (m && !meta.has(m[1])) meta.set(m[1], m[2].trim()); continue; } if (l.trim()) { hi = i; break; } }
   if (hi < 0) throw new Error('no table under the header lines');
   const h = lines[hi].split('\t').map(x => x.trim()), col = (n: string) => h.indexOf(n);
-  const cC = col('Chromosome'), cS = col('Start'), cE = col('Stop'), cT = col('Type'), cN = col('#Bins'), cR = col('Ratio (log2)'), cZ = col('z-score'), cK = col('Classification'), cM = col('Comment');
+  const cC = col('Chromosome'), cS = col('Start'), cE = col('Stop'), cT = col('Type'), cN = col('#Bins'), cR = col('Ratio (log2)'), cZ = col('z-score'), cK = col('Classification'), cM = col('Comment'), cX = col(MASK_COL);
   if (cC < 0 || cS < 0 || cE < 0 || cT < 0) throw new Error('columns Chromosome, Start, Stop, Type not found');
   const stem = meta.get('Sample')?.split(',')[0].trim() || wcxStem(fileName), k = key(stem), cnvs: CghCnv[] = [];
-  let skipped = 0, firstSkip: string | null = null;
+  let skipped = 0, firstSkip: string | null = null, marked = 0;
   for (let i = hi + 1; i < lines.length; i++) {
     if (!lines[i].trim()) continue;
     const f = lines[i].split('\t'), chrom = cghChrom(f[cC] ?? ''), start = pos(f[cS]), end = pos(f[cE]), t = (f[cT] ?? '').trim().toLowerCase();
+    if (cX >= 0 && /^yes$/i.test((f[cX] ?? '').trim())) marked++;
     const kind = t === 'gain' ? 'gain' as const : t === 'loss' ? 'loss' as const : null;
     if (!chrom || !(start >= 1 && end >= start) || !kind) { skipped++; firstSkip ??= `line ${i + 1}: chromosome, coordinates or type not read`; continue; }
     const n = cN >= 0 ? num(f[cN]) : null;
     cnvs.push(wcxCall(k, stem, cnvs.length, { chrom, start, end, kind, ratio: cR >= 0 ? num(f[cR]) : null, z: cZ >= 0 ? num(f[cZ]) : null, probes: n != null && Number.isInteger(n) ? n : null,
       classification: cK >= 0 ? (f[cK] ?? '').trim() : '', note: cM >= 0 ? (f[cM] ?? '').trim() : '' }));
   }
-  const calls = meta.get('Calls file') ?? null, sx = meta.get('Sex')?.toLowerCase();
-  return { cnvs, skipped, firstSkip, stem, build: cghBuild(meta.get('Build')), bin: binOfText(meta.get('Bin size') ?? ''), calls: calls && !/^none\b/.test(calls) ? calls : null, sex: sx === 'male' || sx === 'female' ? sx : null };
+  const calls = meta.get('Calls file') ?? null, sx = meta.get('Sex')?.toLowerCase(), mk = meta.get(MASK_HEAD) ?? '';
+  return { cnvs, skipped, firstSkip, stem, build: cghBuild(meta.get('Build')), bin: binOfText(meta.get('Bin size') ?? ''), calls: calls && !/^none\b/.test(calls) ? calls : null, sex: sx === 'male' || sx === 'female' ? sx : null,
+    mask: /^on\b/.test(mk) ? true : /^off\b/.test(mk) ? false : null, inMask: marked };
 }

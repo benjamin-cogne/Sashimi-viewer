@@ -63,6 +63,8 @@ export interface CghCnv {
   noEst?: boolean;
   /** the call's z-score, when its file gives one (WisecondorX aberrations) */
   z?: number;
+  /** a WisecondorX call with half its length or more in masked cytobands (centromeres, heterochromatin) while the mask is on: that share (0.5–1), shown as a chip; the call is listed as any other (set by the store) */
+  maskShare?: number;
 }
 export interface CghSample { key: string; name: string; fileId: string; declaredCalls: number | null; cnvs: CghCnv[];
   /** the sex a header line gives (Gender, Sex), else null */
