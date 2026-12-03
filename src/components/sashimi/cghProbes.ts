@@ -7,19 +7,26 @@
 import type { GenomeBuild } from '../../standalone/ensembl';
 import { decodeText } from './cghFormats';
 import { cghBuild, cghChrom, leafOf } from './cghIntervals';
-import { norm, splitDelimited, lrColumnSample } from './cghMapping';
+import { norm, splitDelimited, lrColumnSample, lrSignalOf, toLog2, type SignalType } from './cghMapping';
+import { chromLength } from '../../standalone/assembly';
 
-export interface CghProbeChrom { start: Uint32Array; end: Uint32Array; lr: Float32Array; name: string[] }
+export interface CghProbeChrom { start: Uint32Array; end: Uint32Array; lr: Float32Array; name: string[];
+  /** a z-score per measure, when the file gives one (WisecondorX bins): NaN where it gives none */
+  z?: Float32Array }
 export interface CghProbes {
   sample: string; build: GenomeBuild | null;
   /** probes read (NaN included) */
   n: number;
   /** chr1…chrY, each sorted by start */
   byChrom: Map<string, CghProbeChrom>;
-  /** derivative log ratio spread over all chromosomes (null: under 10 probes) */
+  /** derivative log ratio spread over all chromosomes (null: under 10 probes): SD of consecutive differences / √2 */
   dlrs: number | null;
   /** the design id a header line gives (`AMADID 031746 hg19`), else null */
   design?: string | null;
+  /** rows left out for their coordinates (empty, not an integer, negative, start after end, beyond the chromosome's end when the build is known); never repaired */
+  badCoords?: number;
+  /** what the file's values were given as when not log2 (converted once at reading) */
+  signal?: SignalType;
 }
 
 const LR_HEAD = /normalized\s+log\s*ratio\s*\(([^)]*)\)/i;
@@ -42,26 +49,30 @@ export function parseProbes(bytes: Uint8Array, spec?: ProbeSpec): CghProbes {
   const build = cghBuild(lines.slice(0, hi).join(' '));
   const acc = new Map<string, { s: number[]; e: number[]; v: number[]; p: string[] }>();
   const cName = Math.max(0, h.findIndex(x => x === 'probe name' || x === 'probename'));
-  let n = 0;
+  let n = 0, bad = 0;
   for (let i = hi + 1; i < lines.length; i++) {
     const f = lines[i].split('\t');
-    const chrom = cghChrom(f[cChr] ?? ''), s = Number(f[cS]), e = Number(f[cE]);
-    if (!chrom || chrom === 'chrM' || !Number.isFinite(s) || !Number.isFinite(e)) continue;
+    const chrom = cghChrom(f[cChr] ?? '');
+    if (!chrom || chrom === 'chrM') continue;
+    // the text checked before it is a number (Number('') is 0): a row with a bad place is left out, counted, never repaired
+    const s = posOf(f[cS]), e = posOf(f[cE]);
+    if (!placeOk(chrom, s, e, build)) { bad++; continue; }
     let a = acc.get(chrom); if (!a) acc.set(chrom, a = { s: [], e: [], v: [], p: [] });
-    const v = Number(f[cL]);
-    a.s.push(s); a.e.push(e); a.v.push(Number.isFinite(v) ? v : NaN); a.p.push(f[cName] ?? ''); n++;
+    // an empty, blank or missing cell is a probe without a value (NaN), never a 0; a written 0 stays 0
+    a.s.push(s); a.e.push(e); a.v.push(lrOf(f[cL] ?? '', false)); a.p.push(f[cName] ?? ''); n++;
   }
   const design = lines.slice(0, hi).map(l => l.match(/^\s*amadid\s*[\t:,;= ]\s*([^\t,; ]+)/i)?.[1]).find(Boolean) ?? null;
-  return { ...sorted(acc, sample, build, n), design };
+  return { ...sorted(acc, sample, build, n), design, badCoords: bad };
 }
-type Acc = Map<string, { s: number[]; e: number[]; v: number[]; p: string[] }>;
+type Acc = Map<string, { s: number[]; e: number[]; v: number[]; p: string[]; z?: number[] }>;
 const CHR_RANK = (c: string) => { const x = c.slice(3); return x === 'X' ? 23 : x === 'Y' ? 24 : Number(x); };
 /** each chromosome's probes sorted by start; `ordered`: the chromosomes too (chr1…chr22, X, Y), for a file in any order */
 function sorted(acc: Acc, sample: string, build: GenomeBuild | null, n: number, ordered = false): CghProbes {
   const byChrom = new Map<string, CghProbeChrom>();
   for (const [chrom, a] of ordered ? [...acc].sort((x, y) => CHR_RANK(x[0]) - CHR_RANK(y[0])) : acc) {
     const order = a.s.map((_, i) => i).sort((x, y) => a.s[x] - a.s[y]);
-    byChrom.set(chrom, { start: Uint32Array.from(order, i => a.s[i]), end: Uint32Array.from(order, i => a.e[i]), lr: Float32Array.from(order, i => a.v[i]), name: order.map(i => a.p[i]) });
+    const z = a.z;
+    byChrom.set(chrom, { start: Uint32Array.from(order, i => a.s[i]), end: Uint32Array.from(order, i => a.e[i]), lr: Float32Array.from(order, i => a.v[i]), name: order.map(i => a.p[i]), ...(z ? { z: Float32Array.from(order, i => z[i]) } : {}) });
   }
   return { sample, build, n, byChrom, dlrs: dlrsOf(byChrom) };
 }
@@ -71,23 +82,36 @@ function sorted(acc: Acc, sample: string, build: GenomeBuild | null, n: number, 
  * DNAcopy / CBS inputs, a column per sample): the columns of one sample. `end` -1: one position column (start = end);
  * `zeroBased`: BED-like starts (CNVkit), moved to 1-based.
  */
-export interface ProbeSpec { delim: string; headerRow: number; chrom: number; start: number; end: number; lr: number; name: number; sample: string; zeroBased: boolean; build: GenomeBuild | null; layout: string }
+export interface ProbeSpec { delim: string; headerRow: number; chrom: number; start: number; end: number; lr: number; name: number; sample: string; zeroBased: boolean; build: GenomeBuild | null; layout: string;
+  /** what the log-ratio column holds (cghMapping.ts `SignalType`): converted to log2 once here. Absent: log2 (a layout read by itself whose header does not state it is asked first, `needsSignal`) */
+  signal?: SignalType;
+  /** a z-score column (WisecondorX bins), kept beside the log ratio */
+  z?: number }
+/** a layout recognised by its header whose log-ratio column does not state its base (`lrSignalOf`: a bare LogRatio, log10 in Agilent Feature Extraction's feature files): asked in the column dialog, never read silently as log2 */
+export const needsSignal = (specs: ProbeSpec[]) => specs.some(x => !x.signal);
 /** a log ratio as a cell writes it: empty, NA, NaN, null, '.' are NaN (a probe left out); a decimal comma when the delimiter is not one */
 const lrOf = (t: string, dec: boolean) => { const v = t.trim().replace(/^"|"$/g, ''); if (!v || /^(na|nan|null|none|\.|-|inf|-inf)$/i.test(v)) return NaN; const n = Number(dec ? v.replace(',', '.') : v); return Number.isFinite(n) ? n : NaN; };
 const posOf = (t: string | undefined) => { const v = (t ?? '').trim().replace(/^"|"$/g, ''); return /^\d+(\.0+)?$/.test(v) ? Number(v) : NaN; };
+/** a probe's place (1-based, ends included) is usable: whole numbers, start ≥ 1, start ≤ end, within the chromosome when the build is known (else within the typed arrays' 32 bits) */
+const placeOk = (chrom: string, s: number, e: number, build: GenomeBuild | null) =>
+  Number.isSafeInteger(s) && Number.isSafeInteger(e) && s >= 1 && e >= s && e <= ((build && chromLength(build, chrom)) || 0xffffffff);
 function parseBySpec(bytes: Uint8Array, sp: ProbeSpec): CghProbes {
   const lines = decodeText(bytes).replace(/^\uFEFF/, '').split(/\r\n|\n|\r/), acc: Acc = new Map(), dec = sp.delim !== ',', shift = sp.zeroBased ? 1 : 0;
-  let n = 0;
+  let n = 0, bad = 0;
   for (let i = sp.headerRow + 1; i < lines.length; i++) {
     const l = lines[i];
     if (!l || l[0] === '#') continue;
     const f = splitDelimited(l, sp.delim);
     const chrom = cghChrom((f[sp.chrom] ?? '').replace(/^"|"$/g, '')), s = posOf(f[sp.start]), e = sp.end >= 0 ? posOf(f[sp.end]) : s;
-    if (!chrom || chrom === 'chrM' || !Number.isFinite(s) || !Number.isFinite(e)) continue;
-    let a = acc.get(chrom); if (!a) acc.set(chrom, a = { s: [], e: [], v: [], p: [] });
-    a.s.push(s + shift); a.e.push(Math.max(s + shift, e + (sp.end >= 0 ? 0 : shift))); a.v.push(lrOf(f[sp.lr] ?? '', dec)); a.p.push(sp.name >= 0 ? (f[sp.name] ?? '').replace(/^"|"$/g, '') : ''); n++;
+    if (!chrom || chrom === 'chrM') continue;
+    // as written: a 0 start is a place only in a 0-based layout (moved to 1); a start after its end, or a place beyond the chromosome, is left out, counted
+    const s1 = s + shift, e1 = Math.max(s1, e + (sp.end >= 0 ? 0 : shift));
+    if (!(e >= s) || !placeOk(chrom, s1, e1, sp.build)) { bad++; continue; }
+    let a = acc.get(chrom); if (!a) acc.set(chrom, a = { s: [], e: [], v: [], p: [], ...(sp.z != null ? { z: [] } : {}) });
+    if (sp.z != null) a.z!.push(lrOf(f[sp.z] ?? '', dec));
+    a.s.push(s1); a.e.push(e1); a.v.push(toLog2(lrOf(f[sp.lr] ?? '', dec), sp.signal)); a.p.push(sp.name >= 0 ? (f[sp.name] ?? '').replace(/^"|"$/g, '') : ''); n++;
   }
-  return sorted(acc, sp.sample, sp.build, n, true);
+  return { ...sorted(acc, sp.sample, sp.build, n, true), badCoords: bad, ...(sp.signal && sp.signal !== 'log2' ? { signal: sp.signal } : {}) };
 }
 
 export { lrColumnSample };
@@ -137,7 +161,7 @@ export function probeLayoutOf(bytes: Uint8Array, fileName: string): ProbeSpec[] 
   return null;
 }
 /** one spec per sample: columns naming no sample (Log2Ratio and WeightedLog2Ratio of one array) give one, the plain one first */
-function specsOf(lines: string[], hi: number, delim: string, raw: string[], c: Pick<ProbeSpec, 'chrom' | 'start' | 'end' | 'name' | 'zeroBased' | 'layout'> & { build?: ProbeSpec['build'] }, lrs: { j: number; s: string }[], fileName: string): ProbeSpec[] {
+function specsOf(lines: string[], hi: number, delim: string, raw: string[], c: Pick<ProbeSpec, 'chrom' | 'start' | 'end' | 'name' | 'zeroBased' | 'layout'> & { build?: ProbeSpec['build']; signal?: SignalType }, lrs: { j: number; s: string }[], fileName: string): ProbeSpec[] {
   const pre = lines.slice(0, hi), build = cghBuild(pre.join(' ')) ?? c.build ?? null;
   // a `Sample: …` line before the header, else the file's name, for a column naming none
   const named = pre.map(l => l.replace(/^#+\s*/, '').match(/^(?:sample|sample\s*name|sample\s*id|patient|array\s*name|barcode)\s*[:=\t]\s*(.+?)\s*$/i)?.[1]).find(Boolean);
@@ -147,7 +171,9 @@ function specsOf(lines: string[], hi: number, delim: string, raw: string[], c: P
     const sample = x.s || named || baseName(fileName);
     if (seen.has(sample)) continue;
     seen.add(sample);
-    out.push({ delim, headerRow: hi, chrom: c.chrom, start: c.start, end: c.end, lr: x.j, name: c.name, sample, zeroBased: c.zeroBased, build, layout: c.layout });
+    // the type chosen in the dialog (a remembered mapping), else the one the column's header states (CNVkit's log2 by its layout); none: asked
+    const signal = c.signal ?? lrSignalOf(raw[x.j] ?? '', 'probes') ?? undefined;
+    out.push({ delim, headerRow: hi, chrom: c.chrom, start: c.start, end: c.end, lr: x.j, name: c.name, sample, zeroBased: c.zeroBased, build, layout: c.layout, ...(signal ? { signal } : {}) });
   }
   return out;
 }
@@ -155,7 +181,7 @@ function specsOf(lines: string[], hi: number, delim: string, raw: string[], c: P
 // ---- remembered probe mappings (the dialog's "probe log ratios" mode): by the header's column names only ----
 const PROBE_MAPS_KEY = 'sashimi.cghProbeMaps';
 /** what is kept: the columns' indexes and the options; never a row, never a sample name typed */
-export interface StoredProbeMap { sig: string; delim: string; chrom: number; start: number; end: number; lr: number[]; name: number; zeroBased: boolean; build: GenomeBuild | null }
+export interface StoredProbeMap { sig: string; delim: string; chrom: number; start: number; end: number; lr: number[]; name: number; zeroBased: boolean; build: GenomeBuild | null; /** what the log-ratio columns hold (absent in mappings saved before it) */ signal?: SignalType }
 const loadProbeMaps = (): StoredProbeMap[] => { try { const v = JSON.parse(localStorage.getItem(PROBE_MAPS_KEY) ?? '[]'); return Array.isArray(v) ? v : []; } catch { return []; } };
 /** a header's signature: the log-ratio columns' names left out (they name the sample: never stored, and the mapping fits the next sample's file) */
 const sigOf = (cells: string[], lr: number[]) => cells.map((c, j) => (lr.includes(j) ? '*' : norm(c))).join('|');
@@ -173,6 +199,8 @@ function findProbeMap(lines: string[], fileName: string): ProbeSpec[] | null {
     const hi = lines.findIndex(l => { if (!l.includes(m.delim)) return false; const c = splitDelimited(l, m.delim); return sigOf(c, m.lr) === m.sig || legacySig(c) === m.sig; });
     if (hi < 0) continue;
     const raw = splitDelimited(lines[hi], m.delim);
+    // a mapping saved before the signal type was asked, on a header that does not state it: asked again (not read silently as log2)
+    if (!m.signal && m.lr.some(j => !lrSignalOf(raw[j] ?? '', 'probes'))) continue;
     return specsOf(lines, hi, m.delim, raw, { ...m, layout: 'columns chosen before', build: m.build ?? undefined }, m.lr.map(j => ({ j, s: sampleOfColumn(raw[j] ?? '', m.lr.length > 1, fileName) })), fileName);
   }
   return null;
@@ -194,9 +222,10 @@ export function dlrsOf(byChrom: Map<string, CghProbeChrom>): number | null {
   }
   return n < 10 ? null : Math.sqrt(Math.max(0, (sq - sum * sum / n) / (n - 1))) / Math.SQRT2;
 }
+export const dlrsNum = (v: number | null | undefined) => (v == null ? 'N/A' : v.toFixed(2));
 /** Agilent guidance on the DLRS */
-export const dlrsWord = (d: number) => (d < 0.2 ? 'excellent' : d <= 0.3 ? 'good' : 'poor');
-export const DLRS_TIP = 'DLRS (derivative log ratio spread): the standard deviation of the log-ratio differences between consecutive probes, divided by √2; the noise of the array. Agilent guidance: below 0.2 excellent, 0.2 to 0.3 good, above 0.3 poor.';
+export const dlrsWord = (d: number) => (d < 0.2 ? 'excellent' : d <= 0.25 ? 'good' : 'poor');
+export const DLRS_TIP = 'DLRS (derivative log ratio spread): the standard deviation of the log-ratio differences between consecutive probes, divided by √2; the noise of the array. below 0.2 excellent, 0.2 to 0.25 good, above 0.25 poor (the 0.25 limit is the laboratory\'s diagnostic standard, not a published Agilent value).';
 
 /** the first probe whose start is ≥ pos (binary search) */
 export function lowerBound(a: Uint32Array, pos: number): number {

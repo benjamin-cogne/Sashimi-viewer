@@ -16,18 +16,44 @@ export interface SegOpts {
   minLr: number;
   /** the split threshold: the segment-vs-rest difference in noise units (higher: fewer, surer segments) */
   t: number;
+  /** "Include chromosome Y regardless of declared sex" (off by default): chrY segmented for a patient not declared male too, its events listed without any copy-number or mosaic estimate */
+  includeY?: boolean;
 }
 /** sensitivity → split threshold. 8 calibrated locally on real arrays against ADM-2 calls (ARRAY-CGH.md) */
 export const SENSITIVITY = { high: 6, normal: 8, low: 10 } as const;
 export type Sensitivity = keyof typeof SENSITIVITY;
-export const SEG_DEFAULTS: SegOpts = { minProbes: 3, minLr: 0.25, t: SENSITIVITY.normal };
+export const SEG_DEFAULTS: SegOpts = { minProbes: 3, minLr: 0.25, t: SENSITIVITY.normal, includeY: false };
+export const INCLUDE_Y_LABEL = 'Include chromosome Y regardless of declared sex';
 
 /** a segment: probes i0..i1 of the chromosome (indices into its arrays, NaN ones inside not counted) */
 export interface ProbeSeg { chrom: string; i0: number; i1: number; start: number; end: number; n: number; mean: number }
-export interface ProbeEvent extends ProbeSeg { kind: 'gain' | 'loss' }
-export interface ProbeCalls { sigma: number; segs: Map<string, ProbeSeg[]>; events: ProbeEvent[]; ms: number }
+export interface ProbeEvent extends ProbeSeg { kind: 'gain' | 'loss'; /** read outside the standard model (chrY, patient not declared male): no copy-number / mosaic estimate */ noEst?: boolean }
+/**
+ * How the segmentation ended: `completed` (every chromosome meant to be read was; an empty list of events then means no
+ * event), `partial` (a chromosome failed: named in `excluded`), `notPerformed` (nothing could be segmented: no noise
+ * estimate; `reason`), `failed` (an error: kept by the store, cghStore.ts `probeErrors`). Only `completed` allows a
+ * "no event" conclusion.
+ */
+export type SegStatus = 'completed' | 'partial' | 'notPerformed' | 'failed';
+export interface ProbeCalls { sigma: number; segs: Map<string, ProbeSeg[]>; events: ProbeEvent[]; ms: number;
+  status: SegStatus; reason?: string;
+  /** the chromosomes segmented, and those left out with the reason (chrY of a patient not said male, no probe with a value, an error) */
+  analysed: string[]; excluded: { chrom: string; why: string; failed?: boolean }[];
+  /** chrY read although the patient is not declared male (the setting): its events are not interpretable with the standard model */
+  yForced?: boolean }
+/** the coverage of an analysis in words: `24 chromosomes analysed` / `23 chromosomes analysed; not analysed: chrY (…)` */
+export const coverageText = (r: Pick<ProbeCalls, 'analysed' | 'excluded' | 'yForced'>) =>
+  `${r.analysed.length} chromosome${r.analysed.length === 1 ? '' : 's'} analysed${r.excluded.length ? `; not analysed: ${r.excluded.map(x => `${x.chrom} (${x.why})`).join(', ')}` : ''}${r.yForced ? '; chrY included regardless of the declared sex: its events are not interpretable with the standard model (no copy number, no mosaic estimate)' : ''}`;
 
-/** the noise per probe, robust to the events and to slow waves: MAD of consecutive differences / √2 */
+/**
+ * The noise per probe, robust to the events and to slow waves: MAD of consecutive differences / √2.
+ * Assumptions, stated: the estimator is 1.4826 × median(|d|) / √2 with d the differences between consecutive valued
+ * probes. (1) It takes the median of |d|, not of |d − median(d)| (the strictly centred MAD): the two agree when the
+ * differences are centred near zero, which holds for consecutive probes of a profile (an event shifts only the two
+ * differences at its ends). (2) 1.4826 = 1 / Φ⁻¹(0.75) makes the MAD an estimate of the standard deviation for
+ * Gaussian errors. (3) The division by √2 takes the errors of two consecutive probes as independent with the same
+ * variance (Var(d) = 2σ²); correlated neighbours (waves) make it under-estimate σ a little. Not changed: no defect shown.
+ */
 export function noiseOf(byChrom: Map<string, CghProbeChrom>): number {
   const d: number[] = [];
   for (const { lr } of byChrom.values()) {
@@ -147,12 +173,40 @@ export const chrYPart = (p: CghProbeChrom, male: boolean, build: GenomeBuild | n
 export function detect(pr: CghProbes, o: SegOpts = SEG_DEFAULTS, male = false): ProbeCalls {
   const t0 = performance.now();
   const sigma = noiseOf(pr.byChrom), segs = new Map<string, ProbeSeg[]>(), events: ProbeEvent[] = [];
-  if (Number.isFinite(sigma) && sigma > 0) for (const [chrom, p] of pr.byChrom) {
-    const s = segmentChrom(chrom, chrom === 'chrY' ? chrYPart(p, male, pr.build) : p, sigma, o.t);
-    segs.set(chrom, s); events.push(...callSegs(s, o));
+  const analysed: string[] = [], excluded: ProbeCalls['excluded'] = [];
+  // no noise estimate: nothing is segmented and no other noise is put in its place; said as such, never as "no event"
+  if (!Number.isFinite(sigma) || !(sigma > 0)) {
+    const reason = !pr.byChrom.size ? 'no probe on chr1-22, X, Y' : !Number.isFinite(sigma) ? 'too few probes with a value (no two consecutive ones to estimate the noise)'
+      : 'noise estimate is zero (at least half of the consecutive probes have the same log ratio: flat or constant data)';
+    return { sigma, segs, events, ms: performance.now() - t0, status: 'notPerformed', reason, analysed, excluded: [...pr.byChrom.keys()].map(chrom => ({ chrom, why: 'segmentation not performed' })) };
   }
-  return { sigma, segs, events, ms: performance.now() - t0 };
+  // chrY of a patient not declared male: left out by default; on request, segmented by the same path as a male's
+  // (PAR probes left out, the sample's noise, no baseline forced), its events marked: no estimate is made from them
+  const yForced = !male && !!o.includeY && pr.byChrom.has('chrY');
+  for (const [chrom, p] of pr.byChrom) {
+    try {
+      const s = segmentChrom(chrom, chrom === 'chrY' ? chrYPart(p, male || yForced, pr.build) : p, sigma, o.t);
+      segs.set(chrom, s); events.push(...(chrom === 'chrY' && yForced ? callSegs(s, o).map(e => ({ ...e, noEst: true })) : callSegs(s, o)));
+      if (s.length) analysed.push(chrom);
+      // chrY read on request (`yForced`) and still empty: its probes hold no value (or lie in the PARs), not the sex rule
+      else excluded.push({ chrom, why: chrom === 'chrY' && !male && !yForced ? 'patient not declared male' : 'no probe with a value' });
+    } catch (x) { excluded.push({ chrom, why: `error: ${(x as Error)?.message || String(x)}`, failed: true }); }
+  }
+  const bad = excluded.filter(x => x.failed);
+  // every chromosome failed: an error (the store says it, `failed`), not a partial result
+  if (bad.length && !analysed.length) throw new Error(bad[0].why.replace(/^error: /, ''));
+  return { sigma, segs, events, ms: performance.now() - t0, analysed, excluded, ...(yForced ? { yForced } : {}),
+    ...(bad.length ? { status: 'partial' as const, reason: `${bad.map(x => x.chrom).join(', ')} could not be segmented (${bad[0].why})` } : { status: 'completed' as const }) };
 }
+
+/**
+ * The elementary segments of an event, as the segmentation cut them before adjacent ones of one direction were merged
+ * (and a short one between two of one direction absorbed): bounds, probes, mean each. For the call's detail only (a
+ * gain holding a higher focal part shows it): never calls of their own, not exported, no change to the event, its
+ * mean, the ISCN or any count.
+ */
+export const subSegments = (r: Pick<ProbeCalls, 'segs'> | null | undefined, c: { chrom: string; start: number; end: number }): ProbeSeg[] =>
+  (r?.segs.get(c.chrom) ?? []).filter(s => s.start >= c.start && s.end <= c.end);
 
 /** reciprocal overlap of two intervals (the overlap over the longer one) */
 export const recip = (a: { start: number; end: number }, b: { start: number; end: number }) => {

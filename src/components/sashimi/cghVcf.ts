@@ -58,7 +58,7 @@ export function parseVcf(text: string, fileName: string, fallbackSample?: string
       if (cn === 2) { neutral++; skip(`line ${i + 1}: copy number 2`); continue; }
       kind = cn < 2 ? 'loss' : 'gain';
     } else { const k = type || 'no SVTYPE'; other.set(k, (other.get(k) ?? 0) + 1); skip(`line ${i + 1}: ${k}`); continue; }
-    const pos = Number(f[1]), endInfo = Number(info.get('END')), svlen = Math.abs(Number(info.get('SVLEN')));
+    const pos = /^\d+$/.test((f[1] ?? '').trim()) ? Number(f[1]) : NaN, endInfo = Number(info.get('END')), svlen = Math.abs(Number(info.get('SVLEN')));
     // a symbolic allele's POS is the base before the event
     const end = Number.isFinite(endInfo) && endInfo > 0 ? endInfo : Number.isFinite(svlen) && svlen > 0 ? pos + svlen : NaN;
     if (!chrom || !Number.isInteger(pos) || !Number.isFinite(end) || end < pos) { bad++; skip(`line ${i + 1}: no position, END or SVLEN`); continue; }
@@ -82,7 +82,7 @@ export function parseVcf(text: string, fileName: string, fallbackSample?: string
   if (!s) throw new Error(`${fileName}: no deletion, duplication or CNV record (SVTYPE DEL / DUP / CNV with END or SVLEN) could be read.`);
   const skipped = bad + neutral + absent + mito + noCn + [...other.values()].reduce((a, b) => a + b, 0);
   return {
-    id, name: fileName, saveAs: `${leaf.replace(/\.vcf(\.gz)?$/i, '').replace(/\.gz$/i, '')}.classified.vcf`, format: 'vcf', build, buildText, meta, lines, eol,
+    id, name: fileName, saveAs: `${leaf.replace(/\.vcf(\.gz)?$/i, '').replace(/\.gz$/i, '').replace(/\.classified$/i, '')}.classified.vcf`, format: 'vcf', build, buildText, meta, lines, eol,
     classCol: null, classSuffix: '', headerLine: null, commentCol: null, samples: [s], warnings, delim: '\t', spec: null, fallback: fallbackSample, skipped, firstSkip,
   };
 }

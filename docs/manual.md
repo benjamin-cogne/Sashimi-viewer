@@ -339,13 +339,25 @@ or stutter, not decided). Categories: FMR1 by ACMG (≤ 44, 45–54, 55–200, >
 36–39, ≥ 40), others by STRchive. Under 20 spanning reads an amber banner warns and reads stopping inside count as
 **lower bounds**: long alleles are spanned less often. Evidence, not a diagnostic call.
 
-**Array-CGH.** (Implemented by Wallid Deb, CHU Nantes: [wallid.deb@chu-nantes.fr](mailto:wallid.deb@chu-nantes.fr).) The SV browser's **Array-CGH ▸** button opens a page of its own, one level down. Esc
+**CNVs (array-CGH).** (Implemented by Wallid Deb, CHU Nantes: [wallid.deb@chu-nantes.fr](mailto:wallid.deb@chu-nantes.fr).) The SV browser's **CNVs ▸** button opens a page of its own, one level down. Esc
 first clears the view (no call selected, its detail and call window closed, the whole genome folded back to its strip;
 filters, tab, sort and the table's scroll kept). The call window follows the tab: a patient's tab shows that patient's
-last call clicked, or none; *All patients* keeps the call clicked; Esc again, or **← SV browser**, asks *Leave Array-CGH and go back to the
+last call clicked, or none; *All patients* keeps the call clicked; Esc again, or **← SV browser**, asks *Leave CNVs and go back to the
 SV browser?* (**Cancel** focused, Esc = Cancel; it counts the patients with unexported changes). The samples, classes and
 notes stay while the tab is open; export to keep them in a file. An open menu, the quick guide and the import / column
-questions take Esc first; in a search or note field Esc only leaves the field. **Examples ▾** (on the empty page and in the frame's bar) adds
+questions take Esc first; in a search or note field Esc only leaves the field. **Reading the page.** Data stay in view, explanations come on demand: a small round **i** button beside a line or a
+plot (Tab, then Enter; Esc or a click elsewhere closes it) opens the few lines that explain it, with a **Methods ›** link
+that unfolds the **ⓘ Methods** panel card at the bottom of the page (smooth scroll) at the right section (Inputs, Calls & filters, Priority, ISCN,
+Probes & DLRS, Probe calls, Copies & mosaic, CNV groups, Array format, Drawing; a table of contents on top, the
+disclaimer always first). The plots carry a one-line legend of colour swatches instead of captions. Safety warnings stay
+in view, each on one short line with a ⚠ icon and its detail in the tooltip, amber for caution (*Probes only: calls
+detected by this page, not CytoGenomics*, *Incomplete ISCN*, *Build assumed*, *Partial analysis*, *Female reference?*,
+*n rows ignored*, *log10 → log2*), red when there is no result (*Segmentation not performed*, *Segmentation failed*).
+The count line reads *12 of 30 calls · 18 under minimums*; a call's card gives the patient, the ISCN (copy), the size,
+the probes, the log ratio and the copies, the rest (p-value, how it is drawn, DLRS) behind its **i**; a call's detail
+shows its priority on one line (the level and the first rule of that level, the full text in its tooltip), *+n more*
+the other rules it meets; the import question lists per patient its build, sex,
+array format and DLRS, the reading's notes folded under *details (n)*. **Examples ▾** (on the empty page and in the frame's bar) adds
 invented patients through the import question, beside any patient loaded (× on a tab takes one off): EXAMPLE-DEL22Q11
 (22q11.2 LCR22A-D deletion, HIGH), EXAMPLE-PIEV-DUP (1q21.1 distal duplication, AChro-Puce PIEV, MODERATE),
 EXAMPLE-DER (terminal 16q24.3 loss breaking inside ANKRD11 and terminal 9p24.3 gain: the der() hint), each with its
@@ -353,18 +365,16 @@ invented probes' log ratios (a `CGH_Log_Ratio.txt` written when loaded: about 60
 calls' probes at their mean log ratio; a sex-matched reference: a male's X and Y around 0, no chrY probe for a female; EXAMPLE-DEL22Q11's probes also carry a small 3p14.2 loss the table does not list,
 a probe call *not in the file*), EXAMPLE-PROBES-ONLY, a probe file alone (7q11.23 loss, 15q11.2 gain): a
 probes-only patient, and EXAMPLE-MOSAIC-T12 (a mosaic trisomy 12 as 12p and 12q gains with a nested call: a CNV
-group). *All (five)* adds them together. **? Quick guide**, in the page's bar, is an interactive tour on
-these examples (added if missing). Its 27 steps: input files (interval tables, the automated workflow zip with
-`CGH_Log_Ratio.txt`, other probe tables, the column dialog), the examples, the import question (DLRS, minimums, sex),
-patients' tabs, filters, More filters, priority, why this priority, the browser below, the call's ISCN (copy), the
-call's probe panel, the der() hint, a gene cut, a PIEV CNV, classify and note, the patient's ISCN card (classes, normal
-result by sex), a CNV group, the whole genome (layouts, call bars, probe calls in purple), a chromosome (probes, moving median,
-ideogram, zoom and slider), the log-ratio range buttons and *show probes*, the probe calls (*n not in the file*), the
-probes-only patient (banner, `.probe-calls.txt` export), the lab benign list, retry, export, the ⓘ methods (DLRS,
-detection, disclaimer) and Esc. Each step outlines its target, dims the rest of the page and puts its box beside it,
+group). *All (five)* adds them together. **? Quick guide**, in the page's bar, is a short tour of the
+page's big blocks, on the patients loaded (with none, it adds the 22q11.2 example and analyses it with the defaults).
+Its 6 steps: the calls table (a row per call, click to open, classify, export), the whole genome and chromosome view
+of the probes or bins, the call's probes or bins (one window with the genes below), the genes under the call (the SV
+browser's own view, *Legend & notes*), the reads at the breakpoints and the reconstruction (a read-depth scan's patient
+only; described without being pointed at for another patient) and the ⓘ Methods panel. The details are in the page's
+**i** buttons and in the Methods. Each step outlines its target, dims the rest of the page and puts its box beside it,
 never over it, with a pointer toward it; the box slides to its new place rather than jumping, keeps its place while a
 target is redrawn, and goes to the bottom centre only when the target cannot be found. The tour does the actions itself
-(loads the examples, Analyse, opens filters, calls, tabs, the whole genome and a chromosome): only **Next** to click;
+(opens the whole genome, a call, the Methods): only **Next** to click;
 **Back**, ← → as well; the box can be dragged by its title; Esc or *Skip tour* ends it, not the page. **Add samples**, or drop files on the page: interval tables
 exported per sample by Agilent CytoGenomics (`.txt`: `Genome hg19`, `Record Name`, then Chromosome, Start, Stop,
 Cytoband, Gene Name, Size(kb), Type, #Probes, Mean Log Ratio, ISCN, Suppress, Classification; columns found by their
@@ -398,9 +408,9 @@ analysed, neither listed nor annotated (a BED, without probe counts, is filtered
 with a log-scale slider (*any* at its left end, then 10 kb to 5 Mb) or typed with its unit (bp, kb, Mb; a value outside
 the slider's span, 500 bp or 8 Mb, is kept), the same control in the list's filters. At most 200 calls
 are annotated by themselves, over all patients, the largest first: when more pass the minimums, the question says so,
-the others are listed with *not annotated* and an *annotate* button (or *annotate them* in the count line, 200 a click).
-Each patient's calls under the minimums are counted on a line under its calls (*+ N more calls…*): clicked, they are
-listed (lighter, tagged *1 probe*) and annotated on demand; *− hide them* folds them again. And
+the others are listed with *not annotated* and an *annotate* button (or *annotate* in the count line, 200 a click).
+Each patient's calls under the minimums are counted on a line under its calls (*+ N calls of … under minimums*): clicked, they are
+listed (lighter, tagged *1 probe*) and annotated on demand; *− hide* folds them again. And
 each patient's **sex** (read from a `Gender` / `Sex` header line when there is one; changed later in the patient's tab,
 marked ♂ / ♀ on it). A male's chrX and chrY are drawn with one copy.
 
@@ -449,7 +459,11 @@ the browser) joined by commas, chromosomes 1-22, X, Y then position. It is a sma
 filters and above the table, with the line (*copy*), a sentence saying which classes it is built from (chips with full names
 in tooltips) and, when no call of the ticked classes exists, the laboratory's normal result for the patient's sex:
 `arr (1-22,X)x2` (female) or `arr (X,Y)x1,(1-22)x2` (male); with the sex not given, no line (*Set the patient's sex to
-write the normal result*). Nothing in *All patients*. Inheritance (dn, mat, pat) is not written.
+write the normal result*). Nothing in *All patients*. Inheritance (dn, mat, pat) is not written. An event of the ticked
+classes that cannot be written (no band, no copy number, a reference mismatch) is never dropped silently: *Incomplete
+ISCN: n event(s) omitted* stands beside the line (tooltip: each event and its reason), the copy button (*copy
+(incomplete)*) copies the line with that note, and when none of the chosen events can be written there is no line at
+all, in particular no normal result.
 
 **Disclaimer.** Copy numbers are inferred from the log ratio with the thresholds stated. All numbers, calls and
 nomenclature must be checked in the dedicated analysis software; the authors cannot be held responsible for any
@@ -467,22 +481,74 @@ opens centred on the call with half its size on each side (at least 100 kb), as 
 again at each call clicked; its own buttons (⊖ ⊕ ← →, a slider along the chromosome, a drag of the plot, Ctrl / ⌘ +
 wheel to zoom, *whole chromosome*, *call*: back to that view) are not synced with the browser's. Hovering a dot gives the probe's name, position and log ratio; hovering the call's shading away from the
 dots, the call's characteristics (sample, position, size, type, probes, mean log ratio, copies, class, priority; *from
-probes* for a probe call). The **DLRS** (derivative
-log ratio spread: the standard deviation of the differences between consecutive probes, divided by √2) is given per
-patient in the import question and beside the call (Agilent guidance: below 0.2 excellent, 0.2 to 0.3 good, above 0.3
-poor). The probe file is read on first use, off the page in a background worker (61,000 probes: about a tenth of a second; *reading…* in the import question meanwhile).
+probes* for a probe call). The **DLRS** (derivative log ratio spread) is given per patient in the import question and
+beside the call: the DLRS is the standard deviation of the differences between consecutive probes' log2 ratios, divided by √2, as Agilent's guide describes the metric (an SD of probe-to-probe differences); a robust IQR variant was tried and not kept (it read lower than CytoGenomics' value on the arrays compared). Probes without a value are skipped; *N/A* under 10 differences; the quality word is below 0.2 excellent, 0.2 to 0.25 good, above 0.25 poor (0.25 is the laboratory's diagnostic standard, not a published Agilent value).
+The probe file is read on first use, off the page in a background worker (61,000 probes: about a tenth of a second; *reading…* in the import question meanwhile).
 
 **Probe calls.** A second opinion beside the file's calls, for each patient with probes: copy-number events detected
 from the probes themselves, by circular binary segmentation (Olshen et al., *Biostatistics* 2004) with a fixed
-threshold instead of permutations (about half a second for 61,000 probes, in a background worker: the page stays usable; a chromosome of more than 10,000 probes, as on 180k or 1M arrays, is searched first between blocks then exactly around the best one, at its ends and over every arc of up to two blocks, so a short event inside a block is still found and a 1M-probe array takes seconds, not hours; if the probe calls fail, *probe calls failed* and the reason are shown on the patient's *Probe calls* line). A segment is an event
+threshold instead of permutations (about half a second for 61,000 probes, in a background worker: the page stays usable; a chromosome of more than 10,000 probes, as on 180k or 1M arrays, is searched first between blocks then exactly around the best one, at its ends and over every arc of up to two blocks, so a short event inside a block is still found and a 1M-probe array takes seconds, not hours; if the probe calls fail, *Segmentation failed* and the reason are shown on the patient's *Probe calls* line). The noise per probe is 1.4826 × the median absolute
+difference between consecutive probes / √2: it assumes differences centred near zero (the median of |d|, not of
+|d − median(d)|), Gaussian errors (the factor 1.4826) and independent consecutive errors of equal variance (the √2). A segment is an event
 when it holds at least 3 probes and its mean log ratio is at least ±0.25; adjacent segments of one direction are merged
-(a lone stray probe does not cut a gain in two). chrY is read only for a patient said male (its PAR probes are the chrX
+(a lone stray probe does not cut a gain in two); a probe call made of several segments lists them on its card (*n
+segments merged in this probe call*: bounds, probes, mean each), for information only: they are not calls, are not
+exported and change neither the call nor its ISCN. chrY is read only for a patient said male (its PAR probes are the chrX
 ones; the PARs of the file's build, GRCh37 or GRCh38). Under the filters, *Probe calls* gives per patient *▸ n not in the file*: the events no file call matches (same
 type, reciprocal overlap ≥ 50 %), listed in grey italics *from probes* with position, size, probes, mean log ratio and
 the copies estimated from it; a click draws one like a call (probe panel and browser). The file's calls carry no mark
 (they are made from the same probes). *settings ▾* changes the fewest probes, the |log ratio| and the sensitivity (high / normal /
 low: the segmentation threshold 6 / 8 / 10), kept in the browser. The segments are the thin purple line of the probe
 panel. Probe calls are never exported: a call worth keeping is made in CytoGenomics.
+
+**Analysis status.** A list without event is a result only when the segmentation completed: the *Probe calls* line (and
+a probes-only patient's empty table, ISCN card and export header) then says *No CNV detected within current settings*.
+Otherwise it says *Segmentation not performed: reason* (no noise estimate: too few probes with a value, or a noise of
+zero on flat data; no other noise is put in its place), *Partial analysis: reason* (a chromosome could not be
+segmented; the others are kept) or *Segmentation failed: reason*, and no normal result is written. The tooltip and the
+opened list give the coverage: the chromosomes analysed and those left out with the reason (chrY of a patient not
+declared male, a chromosome with no value). The file's own calls are never touched by any of this.
+
+**Missing values and invalid coordinates.** In a probe file an empty, blank or absent log-ratio cell (like NA / NaN)
+is a probe without a value: kept at its place, left out of the DLRS, the plots' medians and the calls, never read as 0
+(a written 0 stays 0). A row whose start or end is empty, not a whole number, negative, after its end, or beyond the
+chromosome's end for the file's build is left out and never repaired; the import question counts them (*n rows
+ignored: invalid coordinates*). A 0 start is a place only in a 0-based layout; two probes at one position are both
+kept. Tables of calls leave out, and count, rows with a negative or non-integer position or one beyond the chromosome
+(build stated in the file).
+
+**Signal type (generic tables).** Every computation uses log2 ratios; CytoGenomics' own files are log2 and are not
+asked. The column dialog (calls and probe modes) has a **Signal** choice: log2, log10 or linear ratio, converted once
+when the file is read (log2 = log10 × 3.3219; the log2 of a ratio above 0, else no value); the original type is kept
+with the file and said in the import question, and the export writes the file's own values back. When the log-ratio
+header does not state it (a bare `LogRatio`, `Log Ratio`, `LR`, `ratio`; Agilent Feature Extraction's feature files
+give log10) the dialog still opens, also for a probe table otherwise recognised by its header, for a table read by its
+column names, and for columns mapped before the type was asked (the dialog then opens with the remembered columns);
+headers saying log2, LRR, `Log R Ratio` or `Normalized log ratio`, and CytoGenomics' own `Mean Log Ratio`, stay log2
+(one test for every reading). The answer is then prefilled
+from the values, with the reason beside it (for instance *log10 suggested: noise 0.04, losses near −0.28*; with weak or
+contradictory clues, *no clear evidence: log2 assumed*): check it, change it if needed, and confirm with *Use these
+columns*; nothing is applied without that confirmation. The remembered mapping keeps the type you confirmed.
+
+**Estimates not given.** The copy number from the log ratio and the mosaic fraction show *N/A* with the reason in the
+tooltip, the call and any copy number given by its file left untouched: on chrX / chrY outside the PARs when the sex
+is not given, or when the call crosses a PAR boundary where one and two copies are expected (a male's X or Y); when
+the log ratio's sign contradicts the call's type. A fraction above 100 % is read as 100 % up to 130 % (a deletion at
+−1.2: a plain x1); beyond, *no mosaic estimate (ratio beyond a one-copy change)*, the nearest copy number unchanged.
+
+**Chromosome Y option.** *settings ▾* has *Include chromosome Y regardless of declared sex*, off by default (chrY is
+read only for a patient declared male, and the coverage says it was left out). On, chrY is segmented by the same path
+for the other patients too; its events are listed with no copy number and no mosaic estimate, *not interpretable with
+the standard model (no Y expected for the declared sex)*: no Y baseline is assumed for an XX sample.
+
+**Builds.** hg19 = GRCh37 and hg38 = GRCh38. A probe file is attached to the table of its name only when their builds
+do not differ; otherwise it stays a separate probes-only patient with a *build mismatch* message in the import
+question, nothing is computed across the two, and nothing is lifted over. A file stating no build shows a build choice
+in the question (*GRCh37 assumed ▾*): assumed, not known, until chosen. A table stating no build whose probe file
+states one takes that build (*build taken from the probe file*, in the same choice). Choosing there a build that
+differs from the probe file's does not drop the probes: they become a separate probes-only patient, and go back to
+their table when a build that fits is chosen again. A table already loaded with GRCh37 assumed never takes probes
+stating GRCh38.
 
 **Probes only.** A `CGH_Log_Ratio.txt` (or another probe file, above) added with no loaded patient of its name (alone, or in a zip without a call table)
 makes a patient of its own, named from its `Normalized log ratio(<name>)` header (else the file name), on the build of
@@ -500,15 +566,152 @@ not carried over (Cancel to export them first).
 
 **CNV screen** (button of the viewer's toolbar, beside *Basket*, GRCh38 / GRCh37). The read depth of a BAM or CRAM
 sample along the chromosome of the view, or along chr1–22, X and Y, made into an array: one "probe" per bin, its log
-ratio log2 of the sample's depth over the expected depth. The scan is a probes-only patient of the Array-CGH page,
-`<sample> · depth` (above), and its array-CGH view opens as a view of its own: a **CNV screen · <sample>** tab after
-the views' tabs, shown in place of the viewer. It holds the whole-genome and chromosome probe plots (a scan of one
-chromosome opens on it), the patient's tab, the calls' table with their band, copies, ISCN, genes, dosage, DGV,
-PanelApp, priority and classification, the call's detail under its row. A click on a call (its bar or its row) goes
-back to the view the scan was made from, moved to the call; *← <view>* goes back to it as it was left, and the CNV
-screen's tab comes back to the scan without running it again (the viewer stays as it was behind it). Opening another
-view shows it; × on the tab closes the CNV screen. *Array-CGH page ›* opens the page itself (export, CNV groups, the
-lab's benign list); a scan run again replaces the patient.
+ratio log2 of the sample's depth over the expected depth. The scan is a probes-only patient of the CNVs page,
+`<sample> · depth` (above), and that page is the only place it is shown: once the scan is done the **CNVs page opens
+on the patient's tab** (not the SV browser first). From top to bottom: the patient's tab and its **scan strip**
+(below), the calls' table with their band, copies, ISCN, genes, dosage, DGV, PanelApp, priority and classification
+(the call's detail under its row); the whole-genome and chromosome plots (a scan of one chromosome opens on it); and,
+once a call is clicked (its row, or its bar in a plot), the **call view**: the bins around the call and, under them on
+the same window and x-axis, the **reads at the call** (below), then the page's call window.
+- *Getting there and back.* The page's back control reads *← <view>* and returns to the view the scan was made from, as
+  it was left, without a question (Esc on the page's base view still asks, naming the view); opened from the SV
+  browser (*CNVs ▸*) the page goes back to the SV browser as before. A shortcut stays in the views bar,
+  **CNV screen · <sample> ›**: a click opens the page on the patient again, without scanning; × removes the shortcut
+  (the patient stays on the page). *Open in the viewer* (in the call view) closes the page and moves that view to the
+  call.
+- *The scan strip*, on the patient's own tab: region, bin size, normalisation, sex, noise per bin, difficult bins left
+  out, the calls' minimums, the number of calls, and the read check's counts (the whole in its tooltip); the **GC
+  correction** switch (below) with its ⓘ; and *Check with reads (MAPQ ≥ 20)* with its progress (the check goes on when
+  the page is left).
+- *A scan run again* replaces the patient. The classes and the notes typed stay on the calls whose coordinates are
+  unchanged (same chromosome, start and end); those of calls that no longer exist go with them, and the read check's
+  own notes are made again. A CNV group's class is not carried over.
+- *Pan and zoom in the call view.* The bins and the reads track share one window and move together: drag either;
+  Ctrl / ⌘ + wheel, or a pinch, zooms around the pointer; a sideways swipe or Shift + wheel moves; the buttons, the
+  slider and the ideogram as on an array's panel. These gestures do not reach the page (no page zoom); a plain
+  vertical wheel scrolls the page, as over the call window. Over a scan patient's whole genome, its chromosome view,
+  the reconstruction and the reads panels, Ctrl / ⌘ + wheel never zooms the page (the chromosome view and the reads
+  panels zoom themselves).
+- *Chromosome view.* For a scan made from the index its log-ratio range is its own, **±0.2** by default (presets ±0.2 /
+  ±0.5 / ±1 / ±2, kept in the browser); bins beyond are triangles at the edge. The whole genome and the call's bins
+  keep the shared range (±1 by default), as do every view of an array patient and of a scan from counted reads.
+On the CNVs page a scan patient has its own words, an array's probe file keeps its own: the tab carries *depth scan*
+and the bin size (*98 kb bins*; no array format is deduced), the banner reads *Read-depth scan: calls detected by this
+page from the read depth; to confirm by another method*, and the export's header gives the scan (source, region, bins,
+normalisation, GC correction, sex, noise) and the settings its calls were detected with (*bins >= 5, |mean log2| >= 0.4*).
+These minimums are the scan's own, set when scanning: the page's *settings* (*probes ≥*, *|log ratio| ≥*) do not change
+them (its popover says so); its sensitivity and the sex do, and the calls are then detected again.
+- **GC correction** (*Correct for GC content*, on by default, remembered). The checkbox decides the state a scan
+  starts in; on the patient's strip, **GC correction: on | off** then shows the same scan with or without it (log
+  ratios, noise, calls, export), without scanning again: the scan's depth bins are kept, the profile is made again
+  and the calls detected again (about half a second for the whole genome the first time; a state seen before comes
+  back at once). Classes and notes stay on the calls whose coordinates do not change. When the correction cannot be
+  applied the switch is off and disabled, with the reason. Fragments of extreme GC content are
+  under-represented, each library with its own curve (Benjamini Y, Speed TP. *Nucleic Acids Res* 2012;40(10):e72), so
+  the depth follows the GC content: waves along the genome, and GC-rich chromosomes (16, 17, 19, 22, distal 1p) below
+  the others when a sample is normalised by its own median. The method is this page's own and stands on published
+  principles: each window's count multiplied by the overall median over the median of the windows of the same G+C
+  percentage (Yoon S, Xuan Z, Makarov V, Ye K, Sebat J. *Genome Res* 2009;19(9):1586-92); the same factor on 1 kb bins
+  of genomes, GC content in 1 % intervals (Garg P, et al. *Am J Hum Genet* 2026, doi:10.1016/j.ajhg.2026.04.013); a
+  rolling median of the bins' log2 ratios ordered by GC content (CNVkit: Talevich E, Shain AH, Botton T, Bastian BC.
+  *PLoS Comput Biol* 2016;12(4):e1004873).
+  - *What is done*, each sample by itself: on its autosomal bins that are kept (not masked, not difficult, with reads
+    and a GC value), the median of log2(depth / autosomal median) per 1 % GC class; classes under 100 bins are merged
+    with their neighbours (a median of 100 bins errs by an eighth of the noise per bin; one event cannot hold half a
+    class); each point is smoothed with its two neighbours; straight lines between the points, flat beyond the first
+    and the last. Each bin's depth, chrX and chrY included, is divided by 2^curve(GC) before the normalisation. With
+    reference samples, the sample and each reference are corrected by their own curve before the ratio. The sex is
+    still guessed from the uncorrected depth.
+  - *GC content*: G+C over A+C+G+T of the reference sequence in cells of 16,384 bp (the BAI grid), embedded in the page
+    for GRCh38 (Broad `Homo_sapiens_assembly38.fasta`) and GRCh37 (Broad `Homo_sapiens_assembly19.fasta`, b37). A bin
+    is the length-weighted mean of its cells; a bin off the grid (CRAM slices, counted reads) takes its two edge cells
+    for their share of length. A bin with reads but under half of it sequenced in the reference has no value: left
+    out, counted in the header. A bin without any read stays at 0 whatever its GC value: a homozygous deletion reads
+    as without the correction (the floor against a reference).
+  - *Said on the strip and in the header* (tab tooltip, bins table, export), never silent: the switch *on*; *off*;
+    or *not applied* in amber (switch disabled), its reason in the tooltip and the ⓘ, in two cases: a
+    curve of under 5 points (500 bins) in the sample or in any reference, as a scan of very large bins; or a file
+    whose header gives chr1–22, X or Y another length than the table's (*the file's chr1 is 249,250,621 bp, the GRCh38
+    table's 248,956,422: not the same assembly*; chromosomes absent from the file are ignored; a header that cannot be
+    read stops nothing). The sample and every reference are corrected, or none is. And the noise per bin, *0.094
+    (0.114 before GC correction)*.
+  - *The curve's figures* (the ⓘ beside the switch, with a small plot of the curve, flat ends dashed; and the
+    line *GC curve* of the bins table and of the export): points, GC range, bins behind the fit, lowest and highest
+    value of the curve (log2), bins beyond its ends (held flat), bins without GC value, bin size against the table's
+    cells (flagged when smaller than a cell or off the grid: GC approximate), the table and the settings (classes of
+    1 %, 100 bins, 5 points). To read: they reject nothing.
+  - *Limits.* A correction per bin of a bias that acts per fragment, on GC content alone: not QDNAseq's method (a LOESS
+    surface of the counts on GC content and mappability, Scheinin I et al. *Genome Res* 2014;24(12):2022-32).
+    Mappability is not modelled: it is handled by leaving out masked bands, segmental duplications and the blacklist.
+    With the index, the depth is the bytes of compressed reads per bin (indexcov's method), so the curve also absorbs
+    what compression owes to sequence composition; *The reads, counted* gives exact counts. Large or many CNVs can
+    pull the curve (its medians resist isolated ones). Validated on a synthetic genome only so far. It
+    removes the GC-related part only, not replication timing nor the other biases of a protocol: a reference sample of
+    the same protocol, or several, remains better. The most GC-poor and GC-rich bins (50 to 100 at each end) lie beyond
+    the curve's end points and can stay under-corrected. One curve for the whole genome, a chromosome is never centred
+    on itself: a trisomy keeps its level (a trisomy of a GC-rich chromosome fills part of the top classes and reads
+    slightly low: +0.55 for +0.58 on simulated bins).
+  - *On a simulated genome* (invented reads over GRCh38, their density following the GC table through a curve falling
+    on both sides of 42 % GC; 98 kb bins from the BAI, own median, 5 bins, |log2| 0.4): 56 calls without the
+    correction, 53 of them false, mostly losses on chr16, 17, 19, 22 and at GC-rich chromosome ends; 4 with it: the
+    planted 2 Mb loss (−0.95), 3 Mb gain (+0.53) and trisomy 21 (+0.56), and one false 688 kb loss at the GC-rich end
+    of 16p (−0.46). Noise per bin 0.114, then 0.094.
+- **Reads at the call.** A track under the call's bins, for a patient made by a scan (a patient from imported files
+  has none): the depth, and the junctions the reads show as arcs, with the viewer's own evidence (split reads,
+  discordant pairs; every read counts, as in the viewer by default).
+  - *What is loaded.* Only what the call needs: the call with its margins when that is 300 kb or less; else two windows,
+    one around each end of the call, each ± 1.5 bins (10 kb at least, 250 kb wide at most; two windows closer than the
+    reader's own gap, 100 kb or a window's width, are read as one). A call's ends are known to ± one bin, so the
+    breakpoints lie in these windows. Files of this computer are read when the call is clicked; for a file at a URL
+    the button says how much there is to download, by the index (*Load reads (≈ 45 MB to download)*), and reads it
+    when clicked. Another call clicked stops the reading; what was read is kept until the page is closed.
+  - *Depth over the whole call.* Where no read was loaded, the depth comes from the index, in a lighter tint (*depth
+    from the index*): the bytes of reads in each bin of the index (16 kb for a BAI; a CRAM's slices), no read decoded.
+    It is put on the same × axis as the counted depth by the windows read: the mean depth counted there divided by
+    the mean index value there. An estimate, not counted reads (its tooltip says so). An index that gives no depth
+    (a .csi) leaves that part hatched, with the reason.
+  - *Load all reads* reads the call whole, with its margins (250 kb on each side at most): counted depth everywhere
+    and the junctions of the whole call. The button gives the size by the index; it is offered up to 250 MB of reads
+    and 5 Mb (the reader's largest window), and says why when it is not. Never run by itself.
+  - *Drawing.* Arcs join the two ends of a junction, from one window to the other when need be: red deletion-type, green
+    tandem duplication-type, blue inversion; the number is the split reads plus the discordant pairs behind the arc
+    (3 or more shown, 1 or more for a shallow scan; ends 1 kb or more apart); dashed when pairs alone carry it (ends
+    within an insert size). Marks under the arcs: clipped reads not placed, mates or split reads on another chromosome.
+    Tooltips give the class, the coordinates, the size and the counts.
+  - *Breakpoints from the reads.* Under the track: among the junctions of the call's type (loss: deletion-type; gain:
+    tandem duplication-type) whose two ends each lie within 1.5 bins of the call's ends, the best supported, with its
+    coordinates, size and counts, and a *copy* button. Shown only: the call keeps its coordinates, copies, ISCN and
+    class. *No junction found* is common and says little by itself: ends in repeats or segmental duplications, a gain
+    not in tandem (inserted elsewhere), too few reads across the junction (a shallow scan rarely shows one), ends
+    outside the windows read. A junction of the call's type with one end only near the call's is named beside (a call
+    cut short by its bins, or another event). Evidence for the reviewer, to check in the reads below.
+  - *Reconstruction from the junctions.* Under the breakpoints, when the reads show a junction with an end within
+    1.5 bins of one of the call's ends. One line by default: the rebuilt chromosome, what is lost or gained, the
+    verdict of the read depth, *Open in the SV browser*; *details ▸* opens the rest (opened by itself when the depth
+    does not fit, when there is a choice of junctions, or on a warning). In the details: the junctions are listed with a tick box each (any class: deletion-type, tandem
+    duplication-type, inversion; the one that gives the breakpoints is ticked at first; a junction with an end outside
+    the reads loaded waits for *Load all reads*). Those ticked are given to the SV browser's model: they cut the
+    stretch read into segments A, B, C…, the rebuilt chromosome is written as a path (*der(20) = A · C*, *der(21) =
+    A · B · B · C*), and a table gives per segment its position, its place on the rebuilt chromosome (kept, lost,
+    2 times, inverted), the copies expected, the copies observed ± their standard error, the bases the depth was
+    measured on, and whether it fits. The copies observed come from the counted depth of the reads loaded (bins of
+    1 kb at most, 300 bp left out at each breakpoint) over the median depth of the two flanks, taken as 2 copies (1 on
+    a male's X and Y); while only the ends are loaded, a segment is measured on its part that was read. *Fits*:
+    observed and expected within 0.25 copy or 3 standard errors. *on one copy of the chromosome / each copy* changes
+    the copies expected only. *Open in the SV browser* gives the event to the SV browser's search box as an HGVS
+    description built on the breakpoints from the reads (several junctions ticked: the allele form, when they do not
+    overlap). No junction: no reconstruction, the line says so with the possible reasons. Shown only: the call
+    keeps its coordinates, copies, ISCN, class and priority.
+  - *Reads at the two ends.* Under the reconstruction, two panels of the reads viewer itself, side by side on a wide
+    screen: the alignments on 3 kb around each end of the call (centred on the breakpoint the reads give; without
+    one, on the call's end, known to ± one bin), with the split reads and their clipped part, the discordant pairs
+    coloured by orientation, and the viewer's own arcs and coverage. Each panel zooms and moves on its own (⊖ ⊕ ← →,
+    *centre*; drag, Ctrl + wheel) and reads only its window; *viewer ›* leaves for the full viewer on that window.
+    Shown by itself for files of this computer (*hide* is remembered); for a file at a URL, *Show the reads* says
+    how much there is to download first.
+  - *Words.* A scan patient's table, filters, call card and plots say *bins* where an array patient's say *probes*
+    (*bins ≥*, the *Bins* column, *Log ratio (bins)*, *show bins*, *bin calls*); with patients of both kinds in *All
+    patients*: *probes / bins*. The exported file keeps the column name *#Probes*, which the page reads back.
 - **Specificity.** Two things keep the false calls of read depth away, both measured on GIAB HG002 (60×, whole genome):
   - *Leave out segmental duplications and the ENCODE blacklist* (on by default): a bin half covered or more by the
     UCSC `genomicSuperDups` track (1 kb or more at 90 % identity, Bailey JA et al., *Science* 2002) or `encBlacklist`
@@ -520,7 +723,7 @@ lab's benign list); a scan run again replaces the patient.
     of GC and mappability span several). A one-copy loss (−1) or gain (+0.58) passes; a mosaic under about 40 % does
     not. Fewer bins see smaller events and give more false calls: on a simulated 0.1× genome in 20 kb bins, 3 bins
     added an 80 kb false loss to the three planted events, 5 and 15 bins found these alone. A scan asking for fewer
-    bins than the table's *probes ≥* filter lowers it, so that its calls are listed.
+    bins than the table's *probes ≥* filter (*bins ≥* for a scan patient) lowers it, so that its calls are listed.
   - HG002: 76 calls before (own median, array settings), 39 with the call settings, 2 with the mask; against HG001,
     26, 13, then 1 (IGL, 22q11.22, the cell lines' own rearrangement).
   - Recurrent CNVs between duplications stay seen, as their unique sequence is kept: the 22q11.2 (LCR22A–D), 7q11.23,
@@ -539,8 +742,8 @@ lab's benign list); a scan run again replaces the patient.
     read inside and no reference (a gap or heterochromatin as much as a homozygous deletion).
   - *By itself*: after a scan against a reference sample, when *Check the calls with their reads when done* is ticked
     (the default, remembered), the check runs as soon as the calls are made, for files of this computer, and from URLs
-    when it costs 300 MB or less; else the button gives the cost (a window costs a BAI's 16 kb tile at the file's bytes
-    per bp, a CRAM's median slice). Without a reference it never runs by itself (below).
+    when there are 300 MB or less to download; else the button says how much (*Check with reads (≈ 705 MB to
+    download)*; a window is counted as a BAI's 16 kb tile at the file's bytes per bp, a CRAM's median slice). Without a reference it never runs by itself (below).
   - *Measured* (GIAB HG002, 60×; HG001, 300×; 29 stretches of 500 kb of unique sequence): the z-scores have a
     standard deviation of 1.10 alone and 0.99 against HG001, and none reached 3 (the largest 2.35 and 2.51). One-copy
     changes put in the same windows' reads were confirmed: a loss 29 of 29 alone and against HG001, a gain 27 and 29
@@ -551,7 +754,7 @@ lab's benign list); a scan run again replaces the patient.
     repeats) is "confirmed" too: 30 of HG002's 39 calls on its own median without the mask, nearly all such stretches.
     It then tells that the depth change is in the reads of good mapping quality (not an artefact of the index), and the
     panel says so. Against a reference sample the flanks' differences cancel.
-  - *Cost*: about 15 MB per call and sample at 60× from a URL (39 calls: 210 s and 705 MB), 0.4 s per call once read
+  - *Download and time*: about 15 MB per call and sample at 60× from a URL (39 calls: 210 s and 705 MB), 0.4 s per call once read
     (the speed of a local file). It tells whether the difference is in the reads, not whether it is pathogenic or
     polymorphic.
 - **Depth from the reads (shallow sequencing).** *Depth from: The reads, counted* decodes every read and counts it
@@ -561,9 +764,10 @@ lab's benign list); a scan run again replaces the patient.
   independent bins of any size, for 0.1–2× genomes (NIPT-like or CNV-seq libraries), whose index says little: a BGZF
   block holds hundreds of kb of reads at 0.1×.
   - The whole genome is counted even when one chromosome is shown: the other chromosomes give its level (a trisomy
-    stays at +0.58) and the sex. The cost, from the indexes, is shown before scanning (*n MB of reads to decode*);
+    stays at +0.58) and the sex. The size of the reads, from the indexes, is shown before scanning (*n MB of reads to
+    decode*);
     past 4 GB it is not shallow sequencing and the index scan is the way.
-  - Normalisation, masks, calls and the array-CGH view are the index scan's. The read check is not offered: the
+  - Normalisation, masks, calls and the CNVs view are the index scan's. The read check is not offered: the
     counts are the reads' already, with their mapping quality.
   - Measured on two simulated 0.1× GRCh38 genomes (2 million reads each, 5 % of MAPQ 0): a male patient with a trisomy
     21, a 22q11.2 deletion (2.55 Mb) and a 7q11.23 duplication (1.42 Mb), and a female reference. In 100 kb bins, on
@@ -612,8 +816,8 @@ without a probe file (an interval table, a BED, a VCF, the examples) gets a shor
 bars over the chromosomes drawn to scale, a click on a bar opening the call; no log-ratio axis, range or layout, no
 chromosome view. Without a probe file there is also no probe panel, no *Probe calls* line and no DLRS; a table column the
 files leave empty (*Probes*, *Log R* for a BED) and the minimum of probes, when no file gives a count, are not shown. Once a call is opened the panel folds to a strip *▸ Whole genome — patient*;
-opened again, it folds the call's window into a strip *▸ Call — …* in turn (one of the two at a time). The page's ⓘ panel
-describes the methods (DLRS, probe calls, copy number, mosaic, ISCN, this view, the disclaimer) under *Methods*,
+opened again, it folds the call's window into a strip *▸ Call — …* in turn (one of the two at a time). The page's **ⓘ Methods** card (the last element of the page)
+describes the methods (DLRS, probe calls, copy number, mosaic, ISCN, this view; the disclaimer first) in sections,
 saying, when no probe file is loaded, that the probe methods do not apply.
 
 **Series.** With several patients loaded, the *Series* column counts, for each call, the **other** patients having a call of the same type on the same
@@ -667,23 +871,34 @@ A sample name loaded twice (trimmed, any case) is one patient: never its own rec
   calls together; it is shown when one of them passes. The whole genome outlines its bars. The export adds a column
   *CNV group (Sashimi viewer)* to each call of a group (VCF: INFO `CGH_GROUP`). A suggestion, never a class.
 - **Priority**, a proposal for the order of review, not a class: **HIGH**, **MODERATE**, **LOW** or *none*, the highest
-  level among the rules the call meets (listed under the table and in `src/components/sashimi/cghScore.ts`). Losses:
+  level among the rules the call meets (listed under the table and in `src/components/sashimi/cghScore.ts`). It is a
+  prioritisation score for the review, not a clinical interpretation nor a variant classification: a CNV's class does
+  not depend on the patient's sex or referral, only its priority for this patient does (an X-linked recessive gene:
+  HIGH in a male, MODERATE in a female carrier). Losses:
   HIGH for exons of a gene with a ClinGen HI score of 3 (the whole gene, its 5′ coding end, or coding exons beyond the
   last one: 2A / 2C-1 / 2D-4; when only its UTR exons (2C-2 / 2D-1) or only its last exon (2D-2 / 2D-3) are lost, from
   the exons of its principal transcript, MODERATE, also for the PanelApp rule below; genes read from the file only stay HIGH), of a PanelApp green gene with a monoallelic mode that is
   haploinsufficient (ClinGen HI 2 or 3) or LoF-intolerant (else MODERATE: its disease may not come from a loss), both copies
   (x0) of a green biallelic gene, a green X-linked recessive gene lost in a male (or x0), an AChro-Puce recurrent
-  deletion of class 5 or 4, or 35 protein-coding genes or more and / or more than 1 Mb; MODERATE for an HI score of 2, a LoF-intolerant gene
-  (LOEUF < 0.35 in v2.1.1, < 0.45 in v4, or pLI ≥ 0.9; losses only), one copy of a green biallelic gene (look for a
+  deletion of class 5 or 4, or 35 protein-coding genes or more; MODERATE for an HI score of 2, a LoF-intolerant gene
+  (LOEUF under the threshold recommended by the gnomAD documentation: < 0.35 in v2.1.1, < 0.45 in v4; or pLI ≥ 0.9; losses only; the LOEUF metric itself: Karczewski et al., Nature 2020), one copy of a green biallelic gene (look for a
   second variant), one copy of a green X-linked recessive gene in a female or when the sex is not given, a green gene without a mode
-  or an amber monoallelic one, a PIEV region, or 25 to 34 genes; LOW for other exons lost, genes cut without an exon,
+  or an amber monoallelic one, a PIEV region, 25 to 34 genes, or more than 1 Mb (the size alone, below); LOW for other exons lost, genes cut without an exon,
   or an AChro-Puce region of class 3, 2 or 1 (said, never lowering a higher level).
-  Gains: HIGH for a whole gene with a TS score of 3, an AChro-Puce duplication of class 5 or 4, or 50 genes or more
-  and / or more than 1 Mb;
-  MODERATE for a TS score of 2, a breakpoint inside an HI 3 or green monoallelic gene, a PIEV region, or 35 to 49 genes;
-  LOW otherwise (an AChro-Puce region of class 3, 2 or 1 included). A call meeting no HIGH or MODERATE rule is LOW,
-  one without a protein-coding gene included. The evidence is weighed as in the ACMG / ClinGen technical standards for CNVs (Riggs et al., Genet
-  Med 2020;22:245-57, sections 2 and 3). A dashed badge with *?* is incomplete: a source did not answer, or PanelApp
+  Gains: HIGH for a whole gene with a TS score of 3, an AChro-Puce duplication of class 5 or 4, or 50 genes or more;
+  MODERATE for a TS score of 2, a breakpoint inside an HI 3 or green monoallelic gene, a PIEV region, 35 to 49 genes,
+  or more than 1 Mb;
+  LOW otherwise (an AChro-Puce region of class 3, 2 or 1 included). A call meeting no HIGH or MODERATE rule is LOW.
+  **Size alone** (losses and gains): a call of more than 1 Mb is MODERATE by its size, never HIGH (*more than 1 Mb: a
+  minor argument*; AChro-Puce guidelines: size is a minor evidence; one major and two minor, or two major, are needed
+  for class 4). **No protein-coding gene**: when RefSeq's genes were read and none lies in the call, the call is LOW
+  whatever its size (*no protein-coding gene*: ACMG/ClinGen 1B; AChro-Puce: gene content, an argument towards class 2),
+  and the size rule does not raise it; a higher rule it meets (a ClinGen dosage region, an AChro-Puce sheet) still
+  applies, the no-gene reason then listed without lowering the level. When the genes could not be read (the source
+  failed, or the file's gene names only), they are unknown, not none: the size rule gives MODERATE and the badge is
+  incomplete. AChro-Puce guidelines: Pebrel-Richard C, Kuentz P, Tabet AC, et al. French Guidelines of the AchroPuce Network for the Interpretation and Reporting of Constitutional Copy Number Variants. Clin Genet 2025. doi:10.1111/cge.70027 (its Table 1: classification evidences; Table 2: coordinates of recurrent
+  CNVs, GRCh37 and GRCh38). The evidence is weighed as in the ACMG / ClinGen technical standards for CNVs (Riggs et al., Genet
+  Med 2020;22:245-57, sections 1 to 3). A dashed badge with *?* is incomplete: a source did not answer, or PanelApp
   is still being asked.
 **Retry.** A source that did not answer (RefSeq genes, PanelApp per gene, ClinGen dosage / regions and gnomAD, DGV Gold, cytogenetic bands; an unexpected error included) shows **↻ retry (n)** in its column's header (Genes, PanelApp, Dosage, Type for DGV Gold, Band), n the listed calls (PanelApp: genes) of the patient to ask again: in *All patients* it opens one button per patient. Only those sources are asked again for those calls (PanelApp 25 genes a request); genes read again bring their dosage, exons, AChro-Puce and PanelApp along. The call's detail lists each *Not available* source with its own *retry*; the *?* goes once every source has answered.
 
@@ -840,9 +1055,9 @@ genomic `chr2:g.60461323del` or on a transcript `NM_022893.4:c.1592del`, moved t
 or by Ensembl's Variant Recoder when VariantValidator fails or gives no answer in 10 s: marked on the reference, no rebuilt chromosome, the view on its gene, ClinVar variants each at its place),
 coordinates (opened with
 a quarter of the interval on each side, the interval highlighted), a chromosome or a gene. `build=GRCh37` for hg19
-positions. `#sv` alone opens the SV browser without a search, and `#cgh` its **Array-CGH** page (also typed in the
+positions. `#sv` alone opens the SV browser without a search, and `#cgh` its **CNVs** page (also typed in the
 address bar while the viewer is open). The address follows the page shown: `#sv=…` with the SV browser's last search
-(or `#sv`), `#cgh` on the Array-CGH page, nothing once back in the viewer; it can be bookmarked, and **🔗 copy link**
+(or `#sv`), `#cgh` on the CNVs page, nothing once back in the viewer; it can be bookmarked, and **🔗 copy link**
 copies it.
 
 ```

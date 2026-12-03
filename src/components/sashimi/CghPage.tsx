@@ -4,8 +4,8 @@
  * GRCh37), with its tracks. Esc folds what is open (back to the list, the whole genome folded); on that base view, Esc or
  * the bar's ← SV browser asks before going back to the SV browser.
  */
-import { memo, useEffect, useMemo, useRef, useState } from 'react';
-import SvGenomeBrowser, { type SvGeneLoaders } from './SvGenomeBrowser';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import SvGenomeBrowser, { SV_PLOT_BOX, type SvGeneLoaders, type SvViewApi } from './SvGenomeBrowser';
 import { parseSv, type ParsedSv } from './svNomenclature';
 import { segmentColors } from './svColors';
 import { chromLength } from '../../standalone/assembly';
@@ -18,11 +18,18 @@ import { bandOfCall } from './cghAnnotate';
 import ContactLink from '../ContactLink';
 import { useCnvRegionTracks } from './PanelAppCnvTrack';
 import { CghGuide, CghGuideButton } from './CghGuide';
-import { CghProbePanel, callMargin } from './CghProbePanel';
-import { DLRS_TIP, dlrsWord } from './cghProbes';
-import { estCopies, estTip, parOf } from './cghMosaic';
+import { callMargin, callWindow, PLOT_L, PLOT_R, type CallLink } from './CghProbePanel';
+import { CghCallPlots } from './CghReadsTrack';
+import { DLRS_TIP, dlrsWord, dlrsNum } from './cghProbes';
+import { estCopies, estTip, estWhyNot, parOf } from './cghMosaic';
+import { subSegments } from './cghSegment';
+import { unitOfKey } from './cghProbeOnly';
 import { CghGenomePanel } from './CghGenome';
 import { CallIscnText, iscnOfCall } from './CghIscnView';
+import { Info, Warn } from './CghInfo';
+import { CghMethods } from './CghMethods';
+import { copyText } from './cghIntervals';
+import { BIN_NOISE_TIP } from './CghWcxLines';
 
 
 const FONT = '"Inter Viewer", Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
@@ -41,6 +48,46 @@ function drawOf(c: CghCnv, f: CghFile): Drawn {
 const Browser = memo(SvGenomeBrowser);
 // one track object per build: the memoised browser redraws only when it changes
 
+/**
+ * The call view: the call's plots (probes / bins, reads) and the browser under them on ONE window. The window is held
+ * here; the plots take it as `win` / `onWin`, the browser is told through its handle (it moves once per frame) and tells
+ * back each view it draws (its own drags, flights, keys). The plots' margins are set so that their data area lies over
+ * the browser's; the browser's own ideogram and position / zoom controls are left out (the plot's serve both). Without
+ * probes there is no plot: the browser alone, with its own navigation.
+ */
+function CghCallView({ c, plots, chromLen, segs, browser }: { c: CghCnv; plots: boolean; chromLen: number; segs?: Parameters<typeof CghCallPlots>[0]['segs'];
+  browser: Omit<React.ComponentProps<typeof SvGenomeBrowser>, 'hideNavigation' | 'onView' | 'viewApi'> }) {
+  const [win, setWin] = useState<[number, number]>(() => callWindow(c));
+  const api = useRef<SvViewApi | null>(null);
+  // the browser's view, as it draws it: kept unless it is the window already (a move that came from the plots)
+  const onView = useCallback((s: number, e: number) => setWin(w => (Math.abs(w[0] - s) < 0.5 && Math.abs(w[1] - e) < 0.5 ? w : [s, e])), []);
+  const onWin = useCallback((w: [number, number]) => { setWin(w); api.current?.set(w[0], w[1]); }, []);
+  // the plots' side margins: the browser's drawing is its box less SV_PLOT_BOX.pad each side, scaled down under its smallest width
+  const root = useRef<HTMLDivElement>(null), [inset, setInset] = useState({ l: SV_PLOT_BOX.left + SV_PLOT_BOX.pad - 20 - PLOT_L, r: SV_PLOT_BOX.right + SV_PLOT_BOX.pad - 20 - PLOT_R });
+  useLayoutEffect(() => {
+    const el = root.current; if (!el) return;
+    const measure = () => {
+      const bw = el.clientWidth - 2 * SV_PLOT_BOX.pad, k = Math.min(1, bw / SV_PLOT_BOX.minWidth);
+      const l = SV_PLOT_BOX.pad + SV_PLOT_BOX.left * k - 20 - PLOT_L, r = SV_PLOT_BOX.pad + SV_PLOT_BOX.right * k - 20 - PLOT_R;
+      setInset(i => (Math.abs(i.l - l) < 0.01 && Math.abs(i.r - r) < 0.01 ? i : { l, r }));
+    };
+    measure();
+    const ro = new ResizeObserver(measure); ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  // the plots shown after the browser (their probes or bins read meanwhile): the browser comes to the plots' window
+  useLayoutEffect(() => { if (plots) api.current?.set(win[0], win[1]); }, [plots]); // eslint-disable-line react-hooks/exhaustive-deps
+  const link = useMemo<CallLink>(() => ({ home: () => { const e = api.current?.event(); return e ? [e.start, e.end] : callWindow(c); }, inset }), [c, inset]);
+  return (
+    <div ref={root} data-cgh-call-view data-win={`${win[0]}-${win[1]}`}>
+      {plots && <CghCallPlots c={c} chromLen={chromLen} segs={segs} getBands={browser.loaders.getCytobands} win={win} onWin={onWin} link={link} />}
+      <div className="[&>div:first-child]:mt-2" data-cgh-svb>
+        {plots ? <Browser {...browser} hideNavigation onView={onView} viewApi={api} /> : <Browser {...browser} />}
+      </div>
+    </div>
+  );
+}
+
 /** The SV browser's way in: the button (with the number of samples) and the page over it. Each listens to the array-CGH
  * state by itself, so that the SV browser is not redrawn when the calls are annotated. */
 export function CghOpenButton() {
@@ -48,8 +95,8 @@ export function CghOpenButton() {
   const n = s.files.reduce((k, f) => k + f.samples.length, 0);
   return (
     <button onClick={() => cgh.setOpen(true)} className="ml-auto inline-flex items-center gap-1.5 h-[28px] px-2.5 rounded-[6px] border text-[12px] font-medium bg-white border-slate-200 text-slate-700 hover:border-accent-300 hover:bg-accent-50"
-      title="Array-CGH: the calls of your patients (CytoGenomics interval tables, other tables, .xlsx, BED, VCF or zip), each call classified and drawn in this browser (GRCh37)">
-      Array-CGH{n ? <span className="text-[10.5px] font-bold leading-4 px-1.5 rounded-full bg-accent-600 text-white">{n}</span> : null} ▸</button>
+      title="CNVs: the calls of your patients (array-CGH: CytoGenomics interval tables, other tables, .xlsx, BED, VCF or zip; shallow WGS: WisecondorX files; a read-depth scan from the CNV screen), each call classified and drawn in this browser (GRCh37)">
+      CNVs{n ? <span className="text-[10.5px] font-bold leading-4 px-1.5 rounded-full bg-accent-600 text-white">{n}</span> : null} ▸</button>
   );
 }
 export function CghPageSlot({ loadersFor }: { loadersFor: (b: GenomeBuild) => Loaders }) {
@@ -73,7 +120,8 @@ export default function CghPage({ loadersFor, onBack }: { loadersFor: (b: Genome
   const cnvTracks = useCnvRegionTracks(drawn?.build ?? 'GRCh37', { clinGenOn: true });
   /** a call clicked: DEL / DUP over its positions, on the file's build (GRCh37 when it states none) */
   const show = (c: CghCnv, f: CghFile) => {
-    setGenome(false);
+    // a WisecondorX patient keeps its whole genome above the call window (both are read together); any other folds it
+    if (!f.wcx) setGenome(false);
     try { setDrawn(drawOf(c, f)); setError(null); } catch (e) { setError(`${c.chrom}:${c.start}-${c.end}: ${(e as Error).message}`); }
   };
   const loaders = useMemo(() => (drawn ? loadersFor(drawn.build) : null), [drawn?.build, loadersFor]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -92,12 +140,27 @@ export default function CghPage({ loadersFor, onBack }: { loadersFor: (b: Genome
     setDrawn(m ?? null); setError(null); cgh.setShown(m?.cnv.id ?? null);
   }, [s.sample]); // eslint-disable-line react-hooks/exhaustive-deps
   // the call drawn, while its patient is on the list (and is the tab's, before the effect above has run)
-  const c = drawn && (s.sample == null || drawn.cnv.sampleKey === s.sample) && s.files.some(f => f.samples.some(x => x.key === drawn.cnv.sampleKey)) ? drawn.cnv : undefined;
+  const c = drawn && (s.sample == null || drawn.cnv.sampleKey === s.sample) && s.files.some(f => f.samples.some(x => x.key === drawn.cnv.sampleKey))
+    // the call as the store holds it now (a WisecondorX call's bins are counted again when read or masked); a probe call is not in the files
+    ? s.files.flatMap(f => f.samples).find(x => x.key === drawn.cnv.sampleKey)?.cnvs.find(x => x.id === drawn.cnv.id) ?? drawn.cnv : undefined;
   // a male's chrX and chrY outside the PARs (of the call's build): one copy, the call on it (no other homologue)
   const one = !!c && s.sex[c.sampleKey] === 'male' && (c.chrom === 'chrX' || c.chrom === 'chrY') && !(parOf(drawn?.build)[c.chrom] ?? []).some(([a, b]) => c.start >= a && c.end <= b);
+  const hom = !one && c?.copies === 0;
+  // the browser's legend and notes: folded behind one line, the choice kept in the page's view settings
+  const legendFold = useMemo(() => ({ open: s.view.legendOpen, onToggle: (o: boolean) => cgh.setView({ legendOpen: o }) }), [s.view.legendOpen]);
+  const browserProps = useMemo(() => (drawn && rec && full ? { rec, chrom: drawn.cnv.chrom, window: drawn.parsed.window, segColors: colors, flankCopies: one ? 1 : 2, zygosity: hom ? 'hom' as const : 'het' as const,
+    build: drawn.build, loaders: full, rebuild: drawn.parsed.rebuild, strongEvent: true, extraTracks: cnvTracks, compactBar: true, legendFold } : null), [drawn, rec, full, colors, one, hom, cnvTracks, legendFold]);
   const band = c ? bandOfCall(c, s.ann[c.id]) : '', isc = c && drawn ? iscnOfCall(s, c, drawn.build) : null, iscn = isc?.text ?? isc?.file ?? null;
   // the probes of the call's patient (read on first view) and its copy number from the log ratio when the file gives none
   const probes = c && cgh.hasProbes(c.sampleKey) ? cgh.probes(c.sampleKey) : null, mm = c ? refMismatch(s, c) : null, est = c && !mm ? estCopies(c, s.sex[c.sampleKey], drawn?.build) : null;
+  const estNa = c && !est && !mm ? estWhyNot(c, s.sex[c.sampleKey], drawn?.build) : null;
+  // an array's probes, a read-depth scan's bins
+  const U = unitOfKey(s.files, c?.sampleKey), scan = U.one === 'bin';
+  // a WisecondorX patient: its bins' noise is not a DLRS (no quality word), its call has a z-score
+  const wx = c ? s.files.some(f => f.wcx && f.samples.some(x => x.key === c.sampleKey)) : false;
+  const noIscn = !c ? '' : c.fromProbes ? 'From probes: not in the file, not exported. No ISCN: the band and the copy number are both needed to write one.' : mm ? "No ISCN: a normal male's X / Y against a female reference?" : 'The file gives no ISCN, and not both the band and the copy number to write one.';
+  // a probe call's elementary segments (before merging), for its card; a file's call has none
+  const subs = c && (c.fromProbes || c.id.startsWith('pc|')) ? subSegments(cgh.probeCallsOf(c.sampleKey), c) : [];
   // Esc: what is open beyond the base view (told to the store), folded when the store says so
   const busy = useRef(false);
   busy.current = (genome && s.files.length > 0) || !!c || !!error;
@@ -115,48 +178,67 @@ export default function CghPage({ loadersFor, onBack }: { loadersFor: (b: Genome
       <div className="w-full min-h-full pb-4">
         {/* the SV browser's bar, one level down */}
         <div className="sticky top-0 z-30 flex items-center gap-3 px-4 h-12 bg-bar border-b border-bar-line">
-          <button onClick={onBack} className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg text-xs font-medium border bg-bar-ctrl border-bar-line text-bar-text hover:border-accent-300" title="Back to the SV browser (asks first; the patients stay in this tab)">← SV browser</button>
+          {s.back
+            ? <button onClick={() => cgh.leave()} className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg text-xs font-medium border bg-bar-ctrl border-bar-line text-bar-text hover:border-accent-300 max-w-[260px]" data-cgh-back title={`Back to the view ${s.back.label}, as it was left (the patients stay in this tab: their shortcut in the views bar brings this page back)`}><span className="truncate">← {s.back.label}</span></button>
+            : <button onClick={onBack} className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg text-xs font-medium border bg-bar-ctrl border-bar-line text-bar-text hover:border-accent-300" title="Back to the SV browser (asks first; the patients stay in this tab)">← SV browser</button>}
           <span className="text-bar-muted">/</span>
-          <span className="text-sm font-semibold text-bar-text">Array-CGH</span>
+          <span className="text-sm font-semibold text-bar-text">CNVs</span>
           <CghGuideButton />
           <span className="text-[11px] text-bar-muted">
-            CGH-array support implemented by Wallid Deb (CHU Nantes) · <ContactLink email="wallid.deb@chu-nantes.fr" subject="Sashimi viewer — Array-CGH" className="hover:text-bar-text" />
+            CNVs module implemented by Wallid Deb (CHU Nantes) · <ContactLink email="wallid.deb@chu-nantes.fr" subject="Sashimi viewer — CNVs" className="hover:text-bar-text" />
           </span>
           <span className="text-[11px] text-bar-muted">·</span>
-          <span className="text-[11px] text-bar-muted" data-cgh-esc-hint title="Esc folds what is open (the call, its detail, the whole genome) back to the list; Esc again asks to go back to the SV browser">Esc: clear the view · twice: leave</span>
+          <span className="text-[11px] text-bar-muted whitespace-nowrap" data-cgh-esc-hint title={`Esc folds what is open (the call, its detail, the whole genome) back to the list; Esc again asks to go back to ${s.back ? `the view ${s.back.label}` : 'the SV browser'}`}>Esc: clear, then leave</span>
         </div>
         {!s.files.length && (
           <div className={`mx-4 mt-3 rounded-xl border-2 border-dashed ${over ? 'border-accent-400 bg-accent-50' : 'border-slate-300 bg-white'} px-6 py-10 text-center`}>
-            <div className="text-base font-bold">Array-CGH samples</div>
-            <div className="text-xs text-slate-500 mt-1 max-w-2xl mx-auto">Drop here, or add, {CGH_FILES_TEXT}. Read in this page, never sent anywhere.</div>
+            <div className="text-base font-bold" data-cgh-empty-title>CNV samples</div>
+            <div className="text-xs text-slate-600 mt-1">Array-CGH tables and probe files, shallow WGS (WisecondorX files), or a read-depth scan sent by the viewer's CNV screen.</div>
+            <div className="text-xs text-slate-500 mt-1 inline-flex items-center gap-1.5">Drop files here, or add them. Read in this page, never sent anywhere.
+              <Info label="Accepted files" section="inputs" width={380}><div>{CGH_FILES_TEXT[0].toUpperCase() + CGH_FILES_TEXT.slice(1)}.</div></Info></div>
             <div className="mt-4 flex justify-center gap-2"><AddInline /><CghExamplesMenu /></div>
           </div>
         )}
         <CghFrame onShow={show} dropping={over} loadersFor={loadersFor} />
         {error && <div className="mx-4 mt-2 text-[12px] text-red-700">{error}</div>}
         {s.files.length > 0 && <CghGenomePanel open={genome} onToggle={() => setGenome(g => !g)} onOpen={show} loadersFor={loadersFor} />}
-        {genome && drawn && rec && full && c && <button onClick={() => setGenome(false)} data-cgh-call-strip className="mx-4 mt-3 block w-[calc(100%-2rem)] text-left px-5 py-1.5 bg-white border border-slate-200 rounded-xl shadow-sm text-xs font-semibold text-slate-800 hover:border-accent-300"
+        {genome && !wx && drawn && rec && full && c && <button onClick={() => setGenome(false)} data-cgh-call-strip className="mx-4 mt-3 block w-[calc(100%-2rem)] text-left px-5 py-1.5 bg-white border border-slate-200 rounded-xl shadow-sm text-xs font-semibold text-slate-800 hover:border-accent-300"
           title="Show the call window again (folds the whole genome)">▸ Call — {c.sample} · {c.chrom}:{c.start.toLocaleString('en-US')}-{c.end.toLocaleString('en-US')} ({c.kind})</button>}
-        {!genome && drawn && rec && full && c && (
+        {(!genome || wx) && drawn && rec && full && c && (
           <div data-cgh-browser className="mx-4 mt-3 bg-white border border-slate-200 rounded-xl shadow-sm pb-2 overflow-hidden">
-            <div className="px-5 pt-2 flex flex-wrap items-baseline gap-x-2 text-xs">
+            <div className="px-5 pt-2 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs" data-cgh-card>
               <span className="text-sm font-bold">{c.sample}</span>
               {!iscn && band && <span className="font-semibold">{c.chrom.replace(/^chr/, '')}{band.replace(/\s+/g, '')}</span>}
               {iscn
-                ? <span title="Array ISCN as in ISCN 2024, written from the band (the cytogenetic bands at sub-band precision, else the file's), the positions and the copy number (the file's, else from the log ratio), with the mosaic fraction when the log ratio says mosaic; the file's own ISCN beside when it differs"><CallIscnText i={isc!} /></span>
-                : <span className="font-mono text-[12px] text-slate-800" title="The file gives no ISCN, and not both the band and the copy number to write one">{c.chrom}:{c.start.toLocaleString('en-US')}-{c.end.toLocaleString('en-US')} <span className="font-sans text-slate-500">{c.fromProbes ? <i>({c.kind}, from probes: not in the file, not exported)</i> : mm ? `(${c.kind}, no ISCN: a normal male's X / Y against a female reference?)` : `(${c.kind}, no ISCN in the file)`}</span></span>}
-              <span className="text-slate-500">· {c.sizeKb >= 1000 ? `${(c.sizeKb / 1000).toFixed(2)} Mb` : `${c.sizeKb.toFixed(1)} kb`} {c.probes != null ? ` · ${c.probes} probes` : ''}{c.logRatio != null ? ` · log ratio ${c.logRatio.toFixed(2)}` : ''}{c.pval != null ? ` · p ${c.pval.toExponential(1)}` : ''}{one ? ' · drawn with one copy (male)' : c.copies === 0 ? ' · drawn homozygous' : ''}{c.kind === 'gain' ? ' · extra copy drawn in tandem' : ''}</span>
-              {mm && <span className="font-semibold text-violet-800" title={MISMATCH_TIP} data-cgh-mismatch>{mm === 'top' ? 'copies x1? (male; female reference?)' : 'female reference? (no copy estimate)'}</span>}
-              {est && <span className="font-semibold text-slate-700" title={estTip(est, c.logRatio!)} data-cgh-est>copies {est.text}</span>}
-              {probes?.dlrs != null && <span className="text-slate-500" title={DLRS_TIP} data-cgh-dlrs>· DLRS <b className="text-slate-800">{probes.dlrs.toFixed(2)}</b> ({dlrsWord(probes.dlrs)})</span>}
+                ? <span title="ISCN as in ISCN 2024 (arr for an array, seq for sequencing bins), written from the band (the cytogenetic bands at sub-band precision, else the file's), the positions and the copy number (the file's, else from the log ratio), with the mosaic fraction when the log ratio says mosaic; the file's own ISCN beside when it differs"><CallIscnText i={isc!} /></span>
+                : <span className="font-mono text-[12px] text-slate-800" title={noIscn}>{c.chrom}:{c.start.toLocaleString('en-US')}-{c.end.toLocaleString('en-US')} <span className="font-sans text-slate-500">({c.kind})</span></span>}
+              {c.fromProbes && <span className="px-1 rounded border border-fuchsia-200 bg-fuchsia-50 text-fuchsia-800 text-[11px] font-medium" title="A probe call: found in the probes by this page, not in the file, never exported" data-cgh-from-probes>from probes</span>}
+              <span className="text-slate-600 tabular-nums">· {c.sizeKb >= 1000 ? `${(c.sizeKb / 1000).toFixed(2)} Mb` : `${c.sizeKb.toFixed(1)} kb`}{c.probes != null ? ` · ${c.probes} ${U.many}` : ''}{c.logRatio != null ? ` · log R ${c.logRatio.toFixed(2)}` : ''}{c.z != null ? ` · z ${c.z > 0 ? '+' : ''}${c.z.toFixed(1)}` : ''}</span>
+              {mm && <Warn title={MISMATCH_TIP} data-cgh-mismatch>{mm === 'top' ? 'Female reference? Copies x1?' : 'Female reference? No copy estimate'}</Warn>}
+              {est ? <span className="font-semibold text-slate-700" title={estTip(est, c.logRatio!)} data-cgh-est>· copies {est.text}</span>
+                : !mm && estNa ? <span className="font-semibold text-slate-500" title={`No copy number estimated from the log ratio: ${estNa}`} data-cgh-est-na>· copies N/A</span>
+                : !mm && c.copies != null ? <span className="font-semibold text-slate-700" title="The copy number the file gives" data-cgh-copies>· copies {copyText(c)}</span> : null}
+              {!wx && probes?.dlrs != null && dlrsWord(probes.dlrs) === 'poor' && <Warn title={DLRS_TIP} data-cgh-dlrs-poor>DLRS {dlrsNum(probes.dlrs)} poor</Warn>}
+              <Info label="This call" section="drawing">
+                {c.pval != null && <div>p-value (the report's): <b>{c.pval.toExponential(1)}</b></div>}
+                <div>Drawn as a {c.kind === 'loss' ? 'deletion' : `tandem duplication (${scan ? 'the read depth' : 'array-CGH'} gives the copy number, not where the extra copy lies)`}{one ? ', with one copy (male, chrX / chrY outside the PARs)' : c.copies === 0 ? ', homozygous (x0)' : ''}.</div>
+                {est && <div>Copies estimated from the log ratio: {estTip(est, c.logRatio!)}</div>}
+                {!est && !mm && estNa && <div>No copy number estimated from the log ratio: {estNa}.</div>}
+                {!iscn && <div>{noIscn}</div>}
+                {wx && c.z != null && <div>Ratio (log2) and z-score as WisecondorX gives them for this call; not recomputed.</div>}
+                {wx && probes && <div data-cgh-bin-noise title={BIN_NOISE_TIP}>Bin noise of the patient: <b>{cgh.binStats(c.sampleKey)?.noise?.toFixed(3) ?? 'N/A'}</b> (MAD of the differences between neighbouring bins × 1.4826 / √2).</div>}
+                {!wx && probes && <div data-cgh-dlrs title={DLRS_TIP}>DLRS of the patient: <b>{dlrsNum(probes.dlrs)}</b>{probes.dlrs != null ? ` (${dlrsWord(probes.dlrs)})` : ''}, {scan ? "the bins' noise" : "the array's noise"}.</div>}
+              </Info>
             </div>
-            {probes && <CghProbePanel key={c.id} c={c} chromLen={chromLength(drawn.build, c.chrom) ?? 0} segs={cgh.probeCallsOf(c.sampleKey)?.segs.get(c.chrom)} getBands={full.getCytobands} />}
-            <div className="[&>div:first-child]:mt-2" data-cgh-svb>
-              <Browser key={`${drawn.build}|${c.id}`} rec={rec} chrom={c.chrom} window={drawn.parsed.window} segColors={colors} flankCopies={one ? 1 : 2}
-                zygosity={!one && c.copies === 0 ? 'hom' : 'het'} build={drawn.build} loaders={full} rebuild={drawn.parsed.rebuild} strongEvent extraTracks={cnvTracks} />
-            </div>
+            {/* a probe call made of several segments: listed (bounds, probes, mean), for the detail only */}
+            {subs.length > 1 && <div className="px-5 pt-1 text-[11px] text-slate-600" data-cgh-subsegs title={`The segments the segmentation cut inside this ${scan ? '' : 'probe '}call, before adjacent segments of one direction were merged into it: a different amplitude inside the call shows here. For information only: not calls, not exported, no change to the call, its mean or its ISCN.`}>
+              <span className="font-semibold text-slate-800">{subs.length} segments merged</span>
+              {subs.map(g => <span key={g.i0} className="ml-2 whitespace-nowrap"><span className="font-mono text-[10.5px]">{g.start.toLocaleString('en-US')}-{g.end.toLocaleString('en-US')}</span> · {g.n} {g.n === 1 ? U.one : U.many} · mean <b className="text-slate-800">{g.mean.toFixed(2)}</b>;</span>)}
+            </div>}
+            <CghCallView key={`${drawn.build}|${c.id}`} c={c} plots={!!probes} chromLen={chromLength(drawn.build, c.chrom) ?? 0} segs={cgh.probeCallsOf(c.sampleKey)?.segs.get(c.chrom)} browser={browserProps!} />
           </div>
         )}
+        <CghMethods probes={s.files.some(f => f.samples.some(x => cgh.hasProbes(x.key)))} />
       </div>
       <CghProbeDialog />
       <CghGuide />
@@ -165,7 +247,7 @@ export default function CghPage({ loadersFor, onBack }: { loadersFor: (b: Genome
   );
 }
 
-/** "Leave Array-CGH?": Cancel focused (Esc = Cancel, Enter = the focused button); the patients stay in the store */
+/** "Leave CNVs?": Cancel focused (Esc = Cancel, Enter = the focused button); the patients stay in the store */
 function LeaveDialog() {
   const s = useCgh();
   const cancelBtn = useRef<HTMLButtonElement>(null);
@@ -182,14 +264,14 @@ function LeaveDialog() {
   return (
     <div className="fixed inset-0 z-[90] bg-slate-900/30 flex items-center justify-center p-4" onClick={e => { if (e.target === e.currentTarget) cancel(); }} data-cgh-leave>
       <div role="alertdialog" aria-modal="true" aria-labelledby="cgh-leave-title" aria-describedby="cgh-leave-note" className="w-full max-w-[420px] bg-white rounded-xl shadow-xl border border-slate-200 px-5 py-4">
-        <div id="cgh-leave-title" className="text-[14px] font-bold text-slate-900">Leave Array-CGH and go back to the SV browser?</div>
+        <div id="cgh-leave-title" className="text-[14px] font-bold text-slate-900">Leave CNVs and go back to {s.back ? `the view ${s.back.label}` : 'the SV browser'}?</div>
         <div id="cgh-leave-note" className="mt-1.5 text-[12px] text-slate-600 leading-5">
-          The loaded patients, their classes and notes stay in this tab (Array-CGH ▸ brings them back) until the tab is closed or reloaded; export first to keep them in a file.
+          The loaded patients, their classes and notes stay in this tab ({s.back ? 'CNVs ▸ of the SV browser, or the scan\'s shortcut in the views bar, brings them back' : 'CNVs ▸ brings them back'}) until the tab is closed or reloaded; export first to keep them in a file.
           {n > 0 && <div className="mt-1 font-semibold text-amber-700" data-cgh-leave-dirty>{n} patient{n > 1 ? 's' : ''} with unexported changes.</div>}
         </div>
         <div className="mt-4 flex justify-end gap-2">
           <button ref={cancelBtn} onClick={cancel} className={`${btn} border border-slate-300 bg-white text-slate-700 hover:bg-slate-50`} data-cgh-leave-cancel>Cancel</button>
-          <button onClick={() => cgh.setOpen(false)} className={`${btn} bg-accent-600 text-white hover:bg-accent-700`} data-cgh-leave-ok>Leave</button>
+          <button onClick={() => cgh.leave()} className={`${btn} bg-accent-600 text-white hover:bg-accent-700`} data-cgh-leave-ok>Leave</button>
         </div>
       </div>
     </div>

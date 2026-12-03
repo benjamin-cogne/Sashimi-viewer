@@ -130,9 +130,9 @@ export function CghRecurrentDetail({ chrom, start, end, kind, build }: { chrom: 
     : s || e ? <>{s ? <>Start in <b>{s}</b></> : 'Start in no breakpoint / LCR segment'}, {e ? <>end in <b>{e}</b></> : 'end in none'} ({pad}): one end only at a recurrent breakpoint.</>
     : <>Neither end in a breakpoint / LCR segment of the list ({pad}): not the recurrent breakpoints.</>;
   return <div data-cgh-recurrent>
-    <div className="font-semibold text-slate-900">ClinGen recurrent CNVs (list v2.0)</div>
-    {matches.map(m => <div key={m.name}>{shortName(m.name)}: <b>{pct(m.ofRegion)}</b> of the region in the call, <b>{pct(m.ofCall)}</b> of the call{m.piev.includes(type) && <span className="ml-1 rounded-sm border px-0.5 text-[9px] font-bold" style={{ color: COL.piev, borderColor: COL.piev }} title={`AChro-Puce classes this ${type === 'del' ? 'deletion' : 'duplication'} PIEV: susceptibility, reduced penetrance`}>PIEV</span>}</div>)}
-    {!matches.length && <div className="text-slate-500">No recurrent region sharing half of the call and half of itself.</div>}
+    <div className="font-semibold text-slate-900" title="ClinGen recurrent CNV list v2.0: the regions sharing half of the call and half of themselves, and whether the call's ends lie in the list's breakpoint / LCR segments">ClinGen recurrent CNVs</div>
+    {matches.map(m => <div key={m.name} title={`${pct(m.ofRegion)} of the region lies in the call; it is ${pct(m.ofCall)} of the call`}>{shortName(m.name)}: <b>{pct(m.ofRegion)}</b> of the region, <b>{pct(m.ofCall)}</b> of the call{m.piev.includes(type) && <span className="ml-1 rounded-sm border px-0.5 text-[9px] font-bold" style={{ color: COL.piev, borderColor: COL.piev }} title={`AChro-Puce classes this ${type === 'del' ? 'deletion' : 'duplication'} PIEV: susceptibility, reduced penetrance`}>PIEV</span>}</div>)}
+    {!matches.length && <div className="text-slate-500" title="No recurrent region sharing half of the call and half of itself">No region matched.</div>}
     <div>{verdict}</div>
   </div>;
 }

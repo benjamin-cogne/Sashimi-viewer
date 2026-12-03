@@ -5,17 +5,19 @@
  * without a probe file: its calls only, as bars over the chromosomes drawn to scale (no log-ratio axis, no chromosome view).
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { cgh, useCgh, classOf, passes, activeGroups, refMismatch, probeCnv, buildOfKey, LR_SCALES, LR_PRESETS, type CghState } from './cghStore';
+import { cgh, useCgh, classOf, passes, activeGroups, refMismatch, probeCnv, buildOfKey, LR_SCALES, LR_PRESETS, SCAN_CHROM_SCALES, SCAN_CHROM_PRESETS, type CghState } from './cghStore';
 import { fmtBp as fmt, sizeText, type CghCnv, type CghFile } from './cghIntervals';
 import { lowerBound } from './cghProbes';
 import { chromLength } from '../../standalone/assembly';
 import { estCopies } from './cghMosaic';
 import { viewOf } from './cghAnnotate';
-import { isProbeOnly } from './cghProbeOnly';
+import { isProbeOnly, isScan, unitOfKey, unitWords, PROBE_WORDS, type UnitWords } from './cghProbeOnly';
 import { CghProbePanel } from './CghProbePanel';
 import { LEVEL_STYLE } from './cghScore';
 import type { SvGeneLoaders } from './SvGenomeBrowser';
 import type { GenomeBuild } from '../../standalone/ensembl';
+import { Info, Legend, Swatch } from './CghInfo';
+import { POOL_GENOME, poolWidth, binSizeText, type PooledChrom } from './cghWisecondor';
 
 const CHROMS = [...Array.from({ length: 22 }, (_, i) => `chr${i + 1}`), 'chrX', 'chrY'];
 /** L: the left margin, holding the log-ratio range buttons (`LrScale`, LRS_W wide) and the axis labels; L0 without probes (no axis) */
@@ -51,33 +53,39 @@ export function clipMark(g: CanvasRenderingContext2D, x: number, y: number, dir:
 const SB = 'w-full h-[15px] leading-[13px] rounded border text-[9.5px] tabular-nums disabled:opacity-40 disabled:pointer-events-none';
 /** the log-ratio range (±), shared by the whole genome, chromosome and probe panels, kept as a setting: small buttons
  * stacked beside the log-ratio axis (in the plot's left margin), ⊕ narrower on top, the presets, ⊖ wider below */
-export function LrScale({ left = 2, top }: { left?: number; top: number }) {
-  const S = useCgh().view.scale, i = LR_SCALES.indexOf(S);
+export function LrScale({ left = 2, top, U = PROBE_WORDS, own = false, wgs = false }: { left?: number; top: number; U?: UnitWords; /** the chromosome view of a read-depth scan made from the index: its own range, with ±0.2 */ own?: boolean; /** a WisecondorX patient's whole genome and chromosome views (pools of bins): their own range, ±0.5 by default */ wgs?: boolean }) {
+  const v = useCgh().view, S = own ? v.scanChromScale : wgs ? v.wgsScale : v.scale, scales = own ? SCAN_CHROM_SCALES : LR_SCALES, presets = own ? SCAN_CHROM_PRESETS : LR_PRESETS, i = scales.indexOf(S);
+  const put = (x: number) => cgh.setView(own ? { scanChromScale: x } : wgs ? { wgsScale: x } : { scale: x });
   const pre = (v: number) => `${SB} ${S === v ? 'border-accent-300 bg-accent-50 text-accent-700 font-semibold' : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'}`;
   return <div className="absolute z-[5] flex flex-col gap-[2px]" style={{ left, top, width: LRS_W }} data-cgh-scale role="group" aria-label="Log-ratio range"
-    title="Log-ratio axis range, shared by the whole genome, the chromosome and the call's probe panel (kept as a setting); points beyond it are drawn at the edge as small triangles; the colours stay at ±0.2"
+    title={wgs ? 'Log-ratio axis range of the whole genome and chromosome views of a WisecondorX patient, whose points are pools of bins (their own, ±0.5 by default, kept as a setting; the call window keeps the shared range); points beyond it are drawn at the edge as small triangles; the colours stay at ±0.2'
+      : own ? `Log-ratio axis range of the chromosome view of a read-depth scan (its own, ±0.2 by default, kept as a setting; the whole genome and the call's ${U.one} panel keep theirs); points beyond it are drawn at the edge as small triangles; the colours stay at ±0.2`
+      : `Log-ratio axis range, shared by the whole genome, the chromosome and the call's ${U.one} panel (kept as a setting); points beyond it are drawn at the edge as small triangles; the colours stay at ±0.2`}
     onMouseDown={e => e.stopPropagation()} onClick={e => e.stopPropagation()} onMouseMove={e => e.stopPropagation()}>
-    <button className={pre(NaN)} disabled={i <= 0} onClick={() => cgh.setView({ scale: LR_SCALES[i - 1] })} title="Narrower log-ratio range (zoom in)" aria-label="Zoom in on the log ratio">⊕</button>
-    {[...LR_PRESETS].reverse().map(v => <button key={v} onClick={() => cgh.setView({ scale: v })} aria-pressed={S === v} data-scale={v} title={`Log ratio ±${v}`} className={pre(v)}>±{v}</button>)}
-    {!LR_PRESETS.includes(S) && <span className={`${SB} block text-center border-accent-300 bg-accent-50 text-accent-700 font-semibold`}>±{S}</span>}
-    <button className={pre(NaN)} disabled={i >= LR_SCALES.length - 1} onClick={() => cgh.setView({ scale: LR_SCALES[i + 1] })} title="Wider log-ratio range (zoom out: ±3, ±4, ±6, ±8)" aria-label="Zoom out on the log ratio">⊖</button></div>;
+    <button className={pre(NaN)} disabled={i <= 0} onClick={() => put(scales[i - 1])} title="Narrower log-ratio range (zoom in)" aria-label="Zoom in on the log ratio">⊕</button>
+    {[...presets].reverse().map(v => <button key={v} onClick={() => put(v)} aria-pressed={S === v} data-scale={v} title={`Log ratio ±${v}`} className={pre(v)}>±{v}</button>)}
+    {!presets.includes(S) && <span className={`${SB} block text-center border-accent-300 bg-accent-50 text-accent-700 font-semibold`}>±{S}</span>}
+    <button className={pre(NaN)} disabled={i >= scales.length - 1} onClick={() => put(scales[i + 1])} title="Wider log-ratio range (zoom out: ±3, ±4, ±6, ±8)" aria-label="Zoom out on the log ratio">⊖</button></div>;
 }
 /** the stack's height (⊕, the presets, the current range when not a preset, ⊖) */
-export const lrScaleH = (S: number) => (LR_PRESETS.length + 2 + (LR_PRESETS.includes(S) ? 0 : 1)) * 17;
+export const lrScaleH = (S: number, own = false) => ((own ? SCAN_CHROM_PRESETS : LR_PRESETS).length + 2 + ((own ? SCAN_CHROM_PRESETS : LR_PRESETS).includes(S) ? 0 : 1)) * 17;
 /** show / hide the probes' dots (the median line, segments, call shading and bars stay), kept as a setting */
-export function DotsToggle() {
+export function DotsToggle({ U = PROBE_WORDS }: { /** a read-depth scan's: bins */ U?: UnitWords }) {
   const on = useCgh().view.dots;
-  return <label className="inline-flex items-center gap-1 cursor-pointer" title="Show the probes as dots; off, only the median line, the segments and the calls are drawn (kept as a setting, shared by the three views)" data-cgh-dots>
-    <input type="checkbox" checked={on} onChange={e => cgh.setView({ dots: e.target.checked })} className="accent-slate-600" />show probes</label>;
+  return <label className="inline-flex items-center gap-1 cursor-pointer" title={`Show the ${U.many} as dots; off, only the median line, the segments and the calls are drawn (kept as a setting, shared by the three views)`} data-cgh-dots>
+    <input type="checkbox" checked={on} onChange={e => cgh.setView({ dots: e.target.checked })} className="accent-slate-600" />show {U.many}</label>;
 }
 
+/** the legend's dots (probes by their log ratio) and call bars, shared by the three plots */
+export const DotSwatches = ({ wgs, pooled }: { /** a WisecondorX patient: blue above, red below */ wgs?: boolean; /** the points are pools of bins of this width */ pooled?: string }) => <><Swatch color="#111827" label={`${pooled ? `pooled ${pooled}: ` : ''}within ±0.2`} /><Swatch color={wgs ? '#2563eb' : '#dc2626'} label="above" /><Swatch color={wgs ? '#dc2626' : '#16a34a'} label="below" /></>;
+export const BarSwatches = ({ probeCalls, U = PROBE_WORDS }: { probeCalls?: boolean; U?: UnitWords }) => <><Swatch kind="bar" color="#dc2626" label="loss" /><Swatch kind="bar" color="#2563eb" label="gain" />{probeCalls && <Swatch kind="bar" color="#a21caf" label={`${U.one} calls`} title={`Events found in the ${U.many} by this page`} />}</>;
 /** a call's characteristics, for the hover tips (here and in the probe panel) */
 export function callLines(s: CghState, c: CghCnv): string[] {
   const gr = activeGroups(s).byCall.get(c.id);
   const mm = refMismatch(s, c), est = c.copies == null && !mm ? estCopies(c, s.sex[c.sampleKey], buildOfKey(s, c.sampleKey)) : null, lv = c.fromProbes ? null : viewOf(s, c).score?.level;
   return [
     `${c.chrom}:${fmt(c.start)}-${fmt(c.end)} · ${sizeText(c.sizeKb)} · ${c.kind}`,
-    `${c.probes ?? '?'} probes${c.logRatio != null ? ` · mean log ratio ${c.logRatio.toFixed(2)}` : ''}`,
+    `${c.probes ?? '?'} ${unitOfKey(s.files, c.sampleKey).many}${c.logRatio != null ? ` · mean log ratio ${c.logRatio.toFixed(2)}` : ''}`,
     mm ? (mm === 'top' ? 'copies x1? — a normal male against a female reference?' : 'no copy estimate (nested; female reference?)') : c.copies != null ? `copies x${c.copies}${c.copiesHi != null ? `~${c.copiesHi}` : ''} (file)` : est ? `copies ${est.text}` : 'copies not given',
     c.fromProbes ? 'from probes: not in the file, not exported' : `class: ${classOf(s, c).trim() || 'none'} · priority: ${lv ? LEVEL_STYLE[lv].label : 'not read yet'}`,
     ...(gr ? [`CNV group ${gr.label}: ${gr.suggestion}`] : []),
@@ -102,6 +110,8 @@ export function CghGenomePanel({ open, onToggle, onOpen, loadersFor }: { open: b
   const [pick, setPick] = useState<string | null>(null);
   // the active tab's patient; in All patients, the one picked here
   const cur = all.find(a => a.x.key === s.sample) ?? all.find(a => a.x.key === pick) ?? all[0];
+  // the patient drawn: an array's probes, a read-depth scan's bins
+  const U = unitWords([cur?.f]);
   const key = cur?.x.key ?? '', build = cur?.f.build ?? 'GRCh37';
   const probesOk = !!key && cgh.hasProbes(key);
   const [chromSel, setChrom] = useState<string | null>(null), chrom = probesOk ? chromSel : null;
@@ -111,10 +121,12 @@ export function CghGenomePanel({ open, onToggle, onOpen, loadersFor }: { open: b
   useEffect(() => { setChrom(null); setHover(null); }, [s.viewReset]);
   // a scan of one chromosome (cgh.addComputed) opens on it, after the reset above
   useEffect(() => { const c = cgh.takeChrom(); if (c) setChrom(c); }, []);
-  // the quick guide opens a chromosome as a click would (CghGuide.tsx: event `cgh-chrom`, detail chr…)
+  // a chromosome opened from outside as a click would (event `cgh-chrom`, detail chr…: the former tour's step, kept for scripts)
   useEffect(() => { const on = (e: Event) => setChrom((e as CustomEvent<string>).detail); window.addEventListener('cgh-chrom', on); return () => window.removeEventListener('cgh-chrom', on); }, []);
   const box = useRef<HTMLDivElement>(null), base = useRef<HTMLCanvasElement>(null), top = useRef<HTMLCanvasElement>(null), bars = useRef<Bar[]>([]);
-  const S = s.view.scale, dots = s.view.dots, vert = s.view.layout === 'vertical' && !chrom && probesOk;
+  // a WisecondorX patient: its bins pooled per 1 Mb for this view (the mean of each block's bins), on its own range (±0.5 by default)
+  const wx = cur?.f.wcx ?? null, gw = wx ? poolWidth(POOL_GENOME, wx.bin) : 0;
+  const S = wx ? s.view.wgsScale : s.view.scale, dots = s.view.dots, vert = s.view.layout === 'vertical' && !chrom && probesOk;
   const chromPanel = !!chrom && open;
   useEffect(() => {
     const el = box.current; if (!el) return;
@@ -124,31 +136,34 @@ export function CghGenomePanel({ open, onToggle, onOpen, loadersFor }: { open: b
   // read on first view only (some tens of ms for 61k probes)
   const pr = useMemo(() => {
     if (!open || !key || !cgh.hasProbes(key)) return null;
-    const t = performance.now(), p = cgh.probes(key);
-    return p ? { p, ms: performance.now() - t } : null;
-  }, [open, key, cgh.probeGen(key)]); // eslint-disable-line react-hooks/exhaustive-deps
+    const t = performance.now(), p0 = cgh.probes(key), pooled = p0 && gw ? cgh.pooled(key, gw) : null;
+    const p = p0 && pooled ? { ...p0, byChrom: pooled } : p0;
+    return p ? { p, ms: performance.now() - t, noY: !p0!.byChrom.has('chrY') } : null;
+  }, [open, key, cgh.probeGen(key), gw]); // eslint-disable-line react-hooks/exhaustive-deps
+  // a WisecondorX patient without chrY bins (and without a call there): no empty chrY column
+  const CHS = useMemo(() => (wx && pr?.noY && !cur?.x.cnvs.some(c => c.chrom === 'chrY') ? CHROMS.filter(c => c !== 'chrY') : CHROMS), [wx, pr, cur]);
   /** the chromosomes' plots and the canvas height: side by side, one chromosome, or columns (one row, two when narrow) */
   const { segs, H, rows } = useMemo<{ segs: Seg[]; H: number; rows: number }>(() => {
     if (!w) return { segs: [], H: HH, rows: 1 };
-    const lens = CHROMS.map(ch => chromLength(build, ch) ?? 1);
-    if (chrom) return { segs: [{ ch: chrom, to: lens[CHROMS.indexOf(chrom)], vert: false, p0: L, p1: w - R, q0: PT, q1: PB }], H: HH, rows: 1 };
+    const lens = CHS.map(ch => chromLength(build, ch) ?? 1);
+    if (chrom) return { segs: [{ ch: chrom, to: chromLength(build, chrom) ?? 1, vert: false, p0: L, p1: w - R, q0: PT, q1: PB }], H: HH, rows: 1 };
     if (vert) {
-      const rows = w < 1000 ? 2 : 1, n = Math.ceil(CHROMS.length / rows), colW = (w - 8 - VL) / n, ph = rows === 1 ? 400 : 290, k = ph / Math.max(...lens);
+      const rows = w < 1000 ? 2 : 1, n = Math.ceil(CHS.length / rows), colW = (w - 8 - VL) / n, ph = rows === 1 ? 400 : 290, k = ph / Math.max(...lens);
       // each row as tall as its longest chromosome
       const tops = [0]; for (let r = 0; r < rows; r++) tops.push(tops[r] + VT + Math.max(...lens.slice(r * n, (r + 1) * n)) * k + VB);
       return {
         rows, H: Math.ceil(tops[rows]) + 2,
-        segs: CHROMS.map((ch, i) => {
+        segs: CHS.map((ch, i) => {
           const r = Math.floor(i / n), x = 4 + VL + (i % n) * colW + 2, y = tops[r] + VT;
           return { ch, to: lens[i], vert: true, p0: y, p1: y + lens[i] * k, q0: x, q1: x + colW - 4 - VBARS };
         }),
       };
     }
-    const l0 = probesOk ? L : L0, tot = lens.reduce((a, b) => a + b, 0), k = (w - l0 - R - GAP * (CHROMS.length - 1)) / tot;
+    const l0 = probesOk ? L : L0, tot = lens.reduce((a, b) => a + b, 0), k = (w - l0 - R - GAP * (CHS.length - 1)) / tot;
     let x = l0;
     const [q0, q1] = probesOk ? [PT, PB] : [CT, CB];
-    return { H: probesOk ? HH : CH, rows: 1, segs: CHROMS.map((ch, i) => { const sg = { ch, to: lens[i], vert: false, p0: x, p1: x + lens[i] * k, q0, q1 }; x = sg.p1 + GAP; return sg; }) };
-  }, [w, chrom, build, vert, probesOk]);
+    return { H: probesOk ? HH : CH, rows: 1, segs: CHS.map((ch, i) => { const sg = { ch, to: lens[i], vert: false, p0: x, p1: x + lens[i] * k, q0, q1 }; x = sg.p1 + GAP; return sg; }) };
+  }, [w, chrom, build, vert, probesOk, CHS]);
   const calls = cur ? cur.x.cnvs.filter(c => passes(s, c)) : [];
   // a probes-only patient's calls are its probe calls: drawn once, as its calls
   const events = cur && !isProbeOnly(cur.f) ? (cgh.probeCallsOf(key)?.events ?? []).map(e => probeCnv(e, key, cur.x.name)) : [];
@@ -179,7 +194,7 @@ export function CghGenomePanel({ open, onToggle, onOpen, loadersFor }: { open: b
         g.strokeStyle = '#cbd5e1'; g.strokeRect(Math.round(sg.q0) + 0.5, Math.round(sg.p0) + 0.5, Math.round(sg.q1 - sg.q0) - 1, Math.round(sg.p1 - sg.p0) - 1);
         g.fillStyle = '#334155'; g.fillText(sg.ch.slice(3), (sg.q0 + sg.q1) / 2, sg.p0 - 8);
         // the axis under the first column of each row
-        if (i % Math.ceil(CHROMS.length / rows) === 0) {
+        if (i % Math.ceil(CHS.length / rows) === 0) {
           g.fillStyle = '#64748b'; g.font = '9px Inter, ui-sans-serif, system-ui, sans-serif';
           g.textAlign = 'left'; g.fillText(lrLabel(-S), sg.q0, sg.p1 + 8); g.textAlign = 'right'; g.fillText(lrLabel(S), sg.q1, sg.p1 + 8);
           g.textAlign = 'center'; g.font = '10px Inter, ui-sans-serif, system-ui, sans-serif';
@@ -226,15 +241,16 @@ export function CghGenomePanel({ open, onToggle, onOpen, loadersFor }: { open: b
       med.push(pts);
     };
     const paint = () => {
-      const d = chrom ? 2 : 1.5;
+      // pools of bins (a WisecondorX patient): larger dots, blue above and red below as its calls, and no median line (each dot is already a mean)
+      const d = gw ? 3 : chrom ? 2 : 1.5;
       // each colour present in a cell drawn (a red probe is not hidden by a black one of the same cell); off: the median line only
-      if (dots) for (const [cls, col] of [[1, '#111827'], [2, '#dc2626'], [4, '#16a34a']] as const) {
+      if (dots) for (const [cls, col] of (wx ? [[1, '#334155'], [2, '#2563eb'], [4, '#dc2626']] : [[1, '#111827'], [2, '#dc2626'], [4, '#16a34a']]) as [number, string][]) {
         g.fillStyle = col; g.beginPath();
-        for (let k = 0; k < grid.length; k++) if (grid[k] & cls) g.rect(Math.floor(k / rws) - d / 4, (k % rws) - d / 4, d, d);
+        for (let k = 0; k < grid.length; k++) if (grid[k] & cls) { const x = Math.floor(k / rws), y = k % rws; if (gw) { g.moveTo(x + 1.6, y); g.arc(x, y, 1.6, 0, 2 * Math.PI); } else g.rect(x - d / 4, y - d / 4, d, d); }
         g.fill();
       }
       if (dots) for (const up of [true, false]) {
-        g.fillStyle = up ? '#dc2626' : '#16a34a'; g.beginPath();
+        g.fillStyle = wx ? (up ? '#2563eb' : '#dc2626') : up ? '#dc2626' : '#16a34a'; g.beginPath();
         for (const c of clip) if (c.hi === up) {
           const e = lrOf(c.sg, up ? 1e9 : -1e9, S);
           if (c.sg.vert) clipMark(g, e, c.at, up ? 'r' : 'l'); else clipMark(g, c.at, e, up ? 'u' : 'd');
@@ -242,7 +258,7 @@ export function CghGenomePanel({ open, onToggle, onOpen, loadersFor }: { open: b
         g.fill();
       }
       g.strokeStyle = '#1e3a8a'; g.lineWidth = dots ? (vert ? 1 : 1.2) : 1.6;
-      for (const pts of med) { g.beginPath(); pts.forEach(([x, y], j) => (j ? g.lineTo(x, y) : g.moveTo(x, y))); g.stroke(); }
+      if (!gw || !dots) for (const pts of med) { g.beginPath(); pts.forEach(([x, y], j) => (j ? g.lineTo(x, y) : g.moveTo(x, y))); g.stroke(); }
       done();
     };
     // a large array (1M probes) is read a few chromosomes a task (under ~60 ms each), so the page keeps answering; 61k probes: at once
@@ -254,7 +270,7 @@ export function CghGenomePanel({ open, onToggle, onOpen, loadersFor }: { open: b
     };
     run();
     return () => clearTimeout(timer);
-  }, [w, segs, H, pr, open, S, probesOk, dots]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [w, segs, H, pr, open, S, probesOk, dots, gw]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // the calls: file calls (loss red, gain blue) and probe calls (purple), cheap, redrawn with the state
   // the CNV groups of the patient (not split back) whose calls are drawn: an outline around their bars
@@ -285,6 +301,15 @@ export function CghGenomePanel({ open, onToggle, onOpen, loadersFor }: { open: b
     bars.current = out;
   }, [w, segs, H, open, barKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // a read-depth scan's whole genome: Ctrl / ⌘ + wheel or a pinch over it does not zoom the page (nothing to zoom here: a click opens a chromosome)
+  const scanPatient = !!cur && (isScan(cur.f) || !!cur.f.wcx);
+  useEffect(() => {
+    const el = box.current; if (!el || !scanPatient) return;
+    const f = (e: WheelEvent) => { if (e.ctrlKey || e.metaKey) e.preventDefault(); };
+    el.addEventListener('wheel', f, { passive: false });
+    return () => el.removeEventListener('wheel', f);
+  }, [open, !!cur, chromPanel, scanPatient]); // eslint-disable-line react-hooks/exhaustive-deps
+
   if (!cur) return null;
   const name = cur.x.name, male = s.sex[key] === 'male';
   if (!open) return (
@@ -313,7 +338,7 @@ export function CghGenomePanel({ open, onToggle, onOpen, loadersFor }: { open: b
     }
     if (best < 0) { setHover(null); return; }
     const [px, py] = xyOf(sg, (q.start[best] + q.end[best]) / 2, q.lr[best], S);
-    setHover({ x: px, y: py, dot: [px, py], title: q.name[best] || 'probe', lines: [`${sg.ch}:${fmt(q.start[best])}-${fmt(q.end[best])} · log ratio ${q.lr[best].toFixed(3)}${Math.abs(q.lr[best]) > S ? ` (beyond ±${S})` : ''}`] });
+    setHover({ x: px, y: py, dot: [px, py], title: gw ? `pool of ${(q as PooledChrom).n[best]} bins` : q.name[best] || 'probe', lines: [`${sg.ch}:${fmt(q.start[best])}-${fmt(q.end[best])} · ${gw ? 'mean ratio (log2)' : 'log ratio'} ${q.lr[best].toFixed(3)}${Math.abs(q.lr[best]) > S ? ` (beyond ±${S})` : ''}`] });
   };
   const onClick = (e: React.MouseEvent) => {
     const rc = e.currentTarget.getBoundingClientRect(), x = e.clientX - rc.left, y = e.clientY - rc.top;
@@ -323,7 +348,7 @@ export function CghGenomePanel({ open, onToggle, onOpen, loadersFor }: { open: b
     if (chrom || !probesOk) return;
     const sg = segAt(x, y); if (sg) { setChrom(sg.ch); setHover(null); }
   };
-  const step = (d: number) => setChrom(c => CHROMS[(CHROMS.indexOf(c!) + d + CHROMS.length) % CHROMS.length]);
+  const step = (d: number) => setChrom(c => CHS[(CHS.indexOf(c!) + d + CHS.length) % CHS.length]);
   const lay = s.view.layout;
   return (
     <div className="mx-4 mt-3 bg-white border border-slate-200 rounded-xl shadow-sm pb-2" data-cgh-genome>
@@ -339,16 +364,26 @@ export function CghGenomePanel({ open, onToggle, onOpen, loadersFor }: { open: b
           <button className={BTN} onClick={() => step(1)} title="Next chromosome" aria-label="Next chromosome">→</button></span>}
         {!chrom && probesOk && <span className="inline-flex rounded border border-slate-200 overflow-hidden" role="group" aria-label="Layout" data-cgh-layout title="Chromosomes side by side (position across), or as columns (position down from pter, log ratio across); kept as a setting. A chromosome's own view stays horizontal.">
           {(['horizontal', 'vertical'] as const).map(v => <button key={v} onClick={() => cgh.setView({ layout: v })} aria-pressed={lay === v} className={`h-[22px] px-1.5 text-[11px] ${lay === v ? 'bg-accent-50 text-accent-700 font-semibold' : 'bg-white text-slate-600 hover:bg-slate-50'}`}>{v}</button>)}</span>}
-        {probesOk && !(chromPanel && pr) && <DotsToggle />}
-        {!probesOk ? <span className="text-slate-400" data-cgh-calls-only>· no probe file for this patient: its calls (as listed) on the chromosomes, to scale · bars: <span className="text-red-600">loss</span> / <span className="text-blue-600">gain</span> · click a bar: open the call</span>
-        : <span className="text-slate-400">· {chrom ? 'click a call bar: open it' : vert ? 'click a chromosome: its probes, a call bar: the call · position down from pter, log ratio across' : 'click a chromosome: its probes, a call bar: the call'} · dots black within ±0.2, red above, green below · bars: <span className="text-red-600">loss</span> / <span className="text-blue-600">gain</span> (calls listed), <span className="text-fuchsia-700">probe calls</span> · {chromPanel && pr ? 'every probe, as in the call\'s probe panel' : `clipped at ±${S} (▲▼ beyond)`}{male ? ' · male: X and Y near −1 (one copy, not normalised)' : ''}</span>}
+        {probesOk && !(chromPanel && pr) && <DotsToggle U={U} />}
+        {!(chromPanel && pr) && (!probesOk
+          ? <Legend data-cgh-calls-only><span>calls only</span><BarSwatches />
+              <Info label="Whole genome: calls only" section="drawing"><div>No probe file for this patient: its calls (as listed) are drawn as bars over the chromosomes, to scale.</div><div>Click a bar to open the call.</div></Info></Legend>
+          : <Legend data-cgh-genome-legend>{gw ? <span data-cgh-pool title={`For the drawing only: bins pooled in fixed blocks of ${binSizeText(gw)}, each point the mean of its bins with a value (a block with under a fifth of its bins valued is left out). The calls are WisecondorX's and use every bin.`}>bins pooled per {binSizeText(gw)}</span> : null}<DotSwatches wgs={!!wx} /><BarSwatches probeCalls={!wx || events.length > 0} U={U} />{!gw && <Swatch kind="line" color="#1e3a8a" label="median" title="The median of each pixel line" />}{groups.length > 0 && <Swatch kind="box" color="#7c3aed" label="CNV group" />}
+              <Info label="Whole genome" section="drawing">
+                <div>Click a chromosome: its {U.many}. Click a call bar: the call.</div>
+                {wx ? <div>Dots: {gw ? `pools of bins (${binSizeText(gw)}, the mean of each block; for the drawing only), ` : ''}black within ±0.2, blue above, red below. Bars: WisecondorX's calls as listed (loss / gain){events.length ? ', and the page\'s own bin calls' : ''}.</div>
+                  : <div>Dots: black within ±0.2, red above, green below. Bars: the calls listed (loss / gain) and the {U.one} calls.</div>}
+                <div>Clipped at ±{S}: a {U.one} beyond is a triangle at the edge (▲▼). The range buttons are left of the axis.</div>
+                {vert && <div>Vertical: position down from pter, log ratio across.</div>}
+                {male && <div>Male: X and Y near −1 (one copy against a reference of two), not normalised.</div>}
+              </Info></Legend>)}
       </div>
       {chromPanel && pr ? <CghProbePanel key={`${key}|${chrom}`} at={{ sampleKey: key, chrom }} chromLen={chromLength(build, chrom) ?? 0} segs={cgh.probeCallsOf(key)?.segs.get(chrom)} getBands={loadersFor(build).getCytobands}
         calls={[...calls, ...events].filter(c => c.chrom === chrom)} onCall={c => { cgh.setShown(c.id); onOpen(c, cur.f); }} />
       : <div ref={box} className="relative mt-1 mx-1 select-none cursor-pointer" onMouseMove={onMove} onMouseLeave={() => setHover(null)} onClick={onClick}>
         <canvas ref={base} style={{ width: '100%', height: H, display: 'block' }} data-cgh-genome-probes data-layout={vert ? 'vertical' : 'horizontal'} />
         <canvas ref={top} style={{ width: '100%', height: H, display: 'block', position: 'absolute', inset: 0 }} />
-        {probesOk && segs.length > 0 && <LrScale top={vert ? Math.max(0, segs[0].p1 - lrScaleH(S)) : PT + Math.max(0, (PH - lrScaleH(S)) / 2)} />}
+        {probesOk && segs.length > 0 && <LrScale U={U} wgs={!!wx} top={vert ? Math.max(0, segs[0].p1 - lrScaleH(S)) : PT + Math.max(0, (PH - lrScaleH(S)) / 2)} />}
         {hover?.dot && <div className="absolute pointer-events-none rounded-full border-2 border-slate-900" style={{ left: hover.dot[0] - 4, top: hover.dot[1] - 4, width: 8, height: 8 }} />}
         {hover && <CghTip x={hover.x} y={hover.y} w={w} title={hover.title} lines={hover.lines} />}
       </div>}
