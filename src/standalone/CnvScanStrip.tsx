@@ -118,6 +118,7 @@ function setGc(key: string, on: boolean) {
   // the strip says "switching…" first
   setTimeout(() => {
     if (entries.get(key) !== e || !patientOf(key)) return;
+    try {
     const t0 = performance.now(), from = e.gc ? 'on' : 'off', to = on ? 'on' : 'off';
     const snap = cgh.computedSnapshot(key);
     if (snap) e.vars[from] = { v: e.vars[from]?.v ?? e.scan.variant(e.gc), snap };
@@ -132,6 +133,7 @@ function setGc(key: string, on: boolean) {
     e.scan = { ...e.scan, about: next.v.about, lengths: next.v.lengths }; e.gc = on; notify();
     const done = () => { if (entries.get(key) !== e) return true; if (!ready(key)) return false; e.switching = false; e.switchMs = Math.round(performance.now() - t0); notify(); return true; };
     if (!done()) { const off = cgh.subscribe(() => { if (done()) off(); }); }
+    } catch (err) { e.switching = false; e.gcWhy = `not switched: ${err instanceof Error ? err.message : String(err)}`; notify(); } // never left on "switching…"
   }, 0);
 }
 
@@ -144,7 +146,8 @@ function CnvScanStrip({ k }: { k: string }) {
   const s = useCgh(), e = entries.get(k), patient = s.files.flatMap(f => f.samples).find(x => x.key === k);
   if (!e || !patient) return null;
   const { scan } = e, a = scan.about, calls = patient.cnvs, busy = !ready(k);
-  const unchecked = calls.filter(c => !noteOf(s, c).startsWith(NOTE)), cost = costOf(e, unchecked.length);
+  const unchecked = calls.filter(c => !noteOf(s, c)), // as the check does: a call with a note of the user's own is not checked
+     cost = costOf(e, unchecked.length);
   const verdicts = calls.map(c => noteOf(s, c)).filter(n => n.startsWith(NOTE));
   const confirmed = verdicts.filter(n => n.startsWith(`${NOTE} confirmed`)).length;
   const seg = (on: boolean) => `h-[22px] px-2 text-[11.5px] ${e.gc === on ? 'bg-accent-50 text-accent-700 font-semibold' : 'bg-white text-slate-600 hover:bg-slate-50'} disabled:pointer-events-none`;

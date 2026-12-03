@@ -80,7 +80,7 @@ export function CghReadsTrack({ c, src, win, onWin, chromLen, inset }: { c: CghC
   }, [src, c.chrom]);
   const whole = !!data && coversCall(c, data);
   const cal = useMemo(() => (idx && data ? indexScale(idx, data) : null), [idx, data]);
-  const allBp = allWin.end - allWin.start, allBytes = idx ? indexBytes(idx, allWin.start, allWin.end) : src.cost(c.chrom, allBp) || null;
+  const allBp = allWin.end - allWin.start, allBytes = idx && !src.indexNotBytes ? indexBytes(idx, allWin.start, allWin.end) : src.cost(c.chrom, allBp) || null;
   const allRule = loadAllRule(allBp, allBytes);
 
   const minSupport = src.shallow ? 1 : MIN_SUPPORT;

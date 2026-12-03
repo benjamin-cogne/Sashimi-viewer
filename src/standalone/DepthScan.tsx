@@ -89,6 +89,10 @@ export function DepthScanButton({ ds, samples, build, chromOfView, onResult }: {
   /** consecutive bins a call needs (CBS's segment of that many bins or more), remembered in this browser */
   const [minBins, setMinBinsState] = useState(() => { try { const v = Number(localStorage.getItem(MIN_BINS_KEY)); return v >= 2 && v <= 100 ? v : SCAN_MIN_BINS; } catch { return SCAN_MIN_BINS; } });
   const setMinBins = (v: number) => { const n = Math.max(2, Math.min(100, Math.round(v) || SCAN_MIN_BINS)); setMinBinsState(n); try { localStorage.setItem(MIN_BINS_KEY, String(n)); } catch { /* storage blocked */ } };
+  /** the field while it is typed (kept within 2–100 when left, not at each key: 12 could not be typed) */
+  const [minBinsText, setMinBinsText] = useState<string | null>(null);
+  // a scan still running when the button goes (the viewer remounted): stopped, it would open the CNVs page later
+  useEffect(() => () => abort.current?.abort(), []);
   /** what the reads scan would decode, by the indexes */
   const [estimate, setEstimate] = useState<{ key: string; bytes: number } | null>(null);
   const chrom = (() => { const c = chromOfView(); return c && MAIN.test(canon(c)) ? canon(c) : null; })();
@@ -273,7 +277,8 @@ export function DepthScanButton({ ds, samples, build, chromOfView, onResult }: {
         <label className="flex items-center gap-2" title="A call needs this many consecutive bins in one segment (CBS) with a mean |log2| of 0.3 or more against a reference sample, 0.4 without. Fewer bins see smaller events and give more false calls; with the index, bins are not independent (GC and mappability waves span several), 5 by default">
           <span className="w-16 text-slate-500">Calls</span>
           <span className="text-slate-500">≥</span>
-          <input type="number" min={2} max={100} step={1} value={minBins} onChange={e => setMinBins(Number(e.target.value))} aria-label="Consecutive bins a call needs"
+          <input type="number" min={2} max={100} step={1} value={minBinsText ?? minBins} onChange={e => setMinBinsText(e.target.value)} onBlur={() => { if (minBinsText != null) setMinBins(Number(minBinsText)); setMinBinsText(null); }}
+            onKeyDown={e => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }} aria-label="Consecutive bins a call needs"
             className="w-12 border border-slate-200 rounded-md px-1.5 py-0.5 bg-white text-[12px] tabular-nums" />
           <span className="text-slate-500">consecutive bins</span>
           <span className="text-slate-400 tabular-nums" data-min-call-size>≈ {(() => { const b = source === 'reads' ? binKb * 1000 : sc === 'chrom' ? BIN_CHROM : BIN_GENOME, v = b * minBins; return v >= 1e6 ? `${(v / 1e6).toFixed(1)} Mb` : `${Math.round(v / 1000)} kb`; })()}{source === 'index' && sample.kind === 'cram' ? '+' : ''}</span>

@@ -434,7 +434,7 @@ export const cgh = {
     cgh.askLeave();
   },
   /** leave the page: asked first when patients are loaded (they stay in the store) */
-  askLeave() { if (state.files.length) set({ leaving: true }); else cgh.setOpen(false); },
+  askLeave() { if (state.files.length) set({ leaving: true }); else cgh.leave(); },
   setLeaving(leaving: boolean) { set({ leaving }); },
   setHelp(help: boolean) { set({ help }); },
   setAnn(id: string, a: CnvAnn) { set({ ann: { ...state.ann, [id]: a } }); },

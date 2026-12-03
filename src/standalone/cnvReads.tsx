@@ -28,7 +28,7 @@ export function registerScanReads(scan: CnvScan, ds: LocalDataSource, to: {
   let index: Promise<Map<string, IndexBins> | null> | null = null;
   const indexOf = () => (index ??= ds.indexDepth(scan.sample.id, INDEX_BIN).then(d => (d ? new Map(d.chroms.map(c => [c.chrom, { bin: d.bin, v: c.v }])) : null)).catch(() => { index = null; return null; }));
   cghReads.register(scan.cghKey, {
-    label: scan.sample.file.name, bin: scan.bin, remote: !!c0?.remote, shallow: scan.source === 'reads',
+    label: scan.sample.file.name, bin: scan.bin, remote: !!c0?.remote, shallow: scan.source === 'reads', indexNotBytes: scan.sample.kind === 'cram',
     // the chromosome's bytes per base by the index, and a BGZF block at each end
     cost: (chrom, bp) => { const b = c0?.bytes.get(chrom) ?? 0, len = scan.lengths.get(chrom) ?? 0; return len > 0 ? (b / len) * bp + 2 * 65536 : 0; },
     load: async (chrom, start, end, signal) => {

@@ -1733,7 +1733,7 @@ function App() {
             toolbarExtra={build !== 'custom' ? <DepthScanButton ds={ds} samples={samples} build={build} chromOfView={() => viewerStateRef.current?.view.chrom ?? shown?.chrom ?? null} onResult={r => {
               const fromTab = activeIdRef.current;
               registerScanReads(r, ds, {
-                viewer: (l, pad) => { cgh.setOpen(false); setSvBrowser(false); viewerAddress(); cnvOpenRef.current(l, pad, fromTab); },
+                viewer: (l, pad) => { cgh.setOpen(false); setSvBrowser(false); setSvInit(null); viewerAddress(); cnvOpenRef.current(l, pad, fromTab); },
                 // the SV browser's own entry (a description given to its search box, as a #sv= link does), on the scan's build
                 svBrowser: text => { cgh.setOpen(false); setSvInit({ text, build: r.build, key: Date.now(), fromCall: true }); setSvBrowser(true); },
               });

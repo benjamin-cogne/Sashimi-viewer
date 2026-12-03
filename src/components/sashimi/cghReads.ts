@@ -18,6 +18,8 @@ export interface CghReadsSource {
   remote: boolean;
   /** shallow sequencing (depth counted from the reads): junctions are rarely seen */
   shallow: boolean;
+  /** the index's values are not bytes (a CRAM's index counts slices): the bytes of a stretch come from `cost` only */
+  indexNotBytes?: boolean;
   /** bytes the reads of `bp` bases of this chromosome cost, by the index (an estimate) */
   cost: (chrom: string, bp: number) => number;
   /** coverage and structural evidence of a window (0-based half-open) */
