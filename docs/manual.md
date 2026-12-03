@@ -94,9 +94,12 @@ index also opens a file at once. Its chip says how it is read, its samples and i
   of text, and 1000 Genomes' 2,052 sites × 2,504 samples 0.23 MB instead of 26 MB
   ([embedded format § 7](embedded-format.md#7-variants-stream-vcf-records-variants-of-the-payload)).
 
-- **One track per sample** (up to 16 per file; a file without sample columns: one track of its sites), under the
-  transcript, above the alignments, which they do not depend on: a VCF is shown on its own, with or without BAM / CRAM.
-  The tracks can be dragged among the panels, hidden (*hide*, shown again from the ⋯ menu).
+- **Its samples are samples like the BAMs'**: the sample picker (*+ Add sample* / *N / M shown*) lists them under
+  *Variants (VCF)* (a file without sample columns: one entry, its sites), searchable; a click shows the sample's
+  variants as a track, a second click removes it, at any time; *Show all* / *Hide all* take them too. A file added shows
+  all its samples up to 16 (a trio, a family), else the first only (a cohort: the others from the picker). The tracks
+  stand under the transcript, above the alignments, which they do not depend on (a VCF is shown with or without BAM /
+  CRAM), and can be dragged among the panels; sessions keep the samples shown.
 - **Lollipops**: a disc per allele the sample carries, half filled when heterozygous, full when homozygous or
   hemizygous, dashed when its FILTER is not PASS; its colour is its consequence on the transcript shown (stop / start
   lost, frameshift, splice, missense, in-frame, synonymous, UTR, intron, other). The *VCF* section of the toolbar
