@@ -12,7 +12,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { BTN, CghTip } from './CghGenome';
 import { Info, Legend, Swatch } from './CghInfo';
 import { CopyButton } from './CghIscnView';
-import { CghProbePanel, PLOT_L as L, PLOT_R as R, callMargin, callWindow, clampWindow, plotWheel } from './CghProbePanel';
+import { CghProbePanel, PLOT_L as L, PLOT_R as R, callMargin, clampWindow, plotWheel, fmtPos, type CallLink } from './CghProbePanel';
 import type { CghCnv } from './cghIntervals';
 import type { ProbeSeg } from './cghSegment';
 import type { Cytoband } from './svNomenclature';
@@ -21,14 +21,13 @@ import { arcLocus, arcsOfEvidence, bpText, cghReads, coversCall, indexBytes, ind
   LOAD_ALL_MARGIN_MAX, LOAD_ALL_MAX_BP, LOAD_ALL_MAX_BYTES, REBUILD_BINS, type ArcClass, type CghReadsSource, type IndexBins, type ReadArc, type ReadsWindowData } from './cghReads';
 import { CghRebuild } from './CghRebuild';
 
-/** the bins around a call and, for a patient with a reads source, the reads track under them on the same window */
-export function CghCallPlots({ c, chromLen, segs, getBands }: { c: CghCnv; chromLen: number; segs?: ProbeSeg[]; getBands?: (chrom: string) => Promise<Cytoband[]> }) {
+/** the bins around a call and, for a patient with a reads source, the reads track under them, on the call view's window
+ * (`win`, `onWin`, `link`: held by the page and shared with the browser below) */
+export function CghCallPlots({ c, chromLen, segs, getBands, win, onWin, link }: { c: CghCnv; chromLen: number; segs?: ProbeSeg[]; getBands?: (chrom: string) => Promise<Cytoband[]>; win: [number, number]; onWin: (w: [number, number]) => void; link: CallLink }) {
   const src = cghReads.of(c.sampleKey);
-  const [win, setWin] = useState<[number, number]>(() => callWindow(c));
-  if (!src) return <CghProbePanel c={c} chromLen={chromLen} segs={segs} getBands={getBands} />;
   return <>
-    <CghProbePanel c={c} chromLen={chromLen} segs={segs} getBands={getBands} win={win} onWin={setWin} />
-    <CghReadsTrack c={c} src={src} win={win} onWin={setWin} chromLen={chromLen} />
+    <CghProbePanel c={c} chromLen={chromLen} segs={segs} getBands={getBands} win={win} onWin={onWin} link={link} />
+    {src && <CghReadsTrack c={c} src={src} win={win} onWin={onWin} chromLen={chromLen} inset={link.inset} />}
   </>;
 }
 
@@ -43,13 +42,12 @@ const DEPTH_COLOR = '#8696ab', INDEX_COLOR = '#d3dbe6';
 const END_HALF = 1500;
 const ENDS_KEY = 'sashimi.cghEndReads';
 let panelSeq = 0;
-const fmtPos = (bp: number, step: number) => (step >= 1e6 ? `${(bp / 1e6).toFixed(0)} Mb` : step >= 1e5 ? `${(bp / 1e6).toFixed(1)} Mb` : step >= 1e4 ? `${(bp / 1e6).toFixed(2)} Mb` : `${(bp / 1e3).toFixed(0)} kb`);
 
 type Geo = { a: ReadArc; x1: number; x2: number; h: number };
 type Mark = { x: number; kind: 'clip' | 'else'; text: string };
 
 /** `win`, `onWin`: the window shared with the bins above; a drag, a wheel on either moves both */
-export function CghReadsTrack({ c, src, win, onWin, chromLen }: { c: CghCnv; src: CghReadsSource; win: [number, number]; onWin?: (w: [number, number]) => void; chromLen: number }) {
+export function CghReadsTrack({ c, src, win, onWin, chromLen, inset }: { c: CghCnv; src: CghReadsSource; win: [number, number]; onWin?: (w: [number, number]) => void; chromLen: number; /** side margins that put the data area over the browser's (px) */ inset?: { l: number; r: number } }) {
   const wins = useMemo(() => readWindows(c, src.bin, callMargin(c), chromLen), [c, src, chromLen]);
   const bp = wins.reduce((t, x) => t + x.end - x.start, 0);
   // the whole call: its window, what it holds by the index, and whether it may be read
@@ -299,7 +297,7 @@ export function CghReadsTrack({ c, src, win, onWin, chromLen }: { c: CghCnv; src
           <div>An arc joins the two ends of a junction; its number is the split reads plus the discordant pairs behind it ({minSupport} or more shown, 1 kb or more apart). Dashed: pairs only.</div>
           <div>Every read counts (no mapping-quality filter), as in the viewer. Evidence for the reviewer: nothing here changes the call.</div>
         </Info></Legend></div>
-      <div ref={box} className={`relative mt-1 select-none ${onWin ? 'cursor-grab' : ''}`} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={() => { drag.current = null; }} onPointerCancel={() => { drag.current = null; }} onPointerLeave={() => setTip(null)} data-cgh-reads-plot
+      <div ref={box} style={inset ? { marginLeft: inset.l, marginRight: inset.r } : undefined} className={`relative mt-1 select-none ${onWin ? 'cursor-grab' : ''}`} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={() => { drag.current = null; }} onPointerCancel={() => { drag.current = null; }} onPointerLeave={() => setTip(null)} data-cgh-reads-plot
         data-win={`${Math.round(from)}-${Math.round(to)}`}>
         <canvas ref={cv} style={{ width: '100%', height: H, display: 'block' }} />
         {tip && <CghTip x={tip.x} y={tip.y} w={w} title={tip.title} lines={tip.lines} />}

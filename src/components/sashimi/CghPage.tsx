@@ -4,8 +4,8 @@
  * GRCh37), with its tracks. Esc folds what is open (back to the list, the whole genome folded); on that base view, Esc or
  * the bar's ← SV browser asks before going back to the SV browser.
  */
-import { memo, useEffect, useMemo, useRef, useState } from 'react';
-import SvGenomeBrowser, { type SvGeneLoaders } from './SvGenomeBrowser';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import SvGenomeBrowser, { SV_PLOT_BOX, type SvGeneLoaders, type SvViewApi } from './SvGenomeBrowser';
 import { parseSv, type ParsedSv } from './svNomenclature';
 import { segmentColors } from './svColors';
 import { chromLength } from '../../standalone/assembly';
@@ -18,7 +18,7 @@ import { bandOfCall } from './cghAnnotate';
 import ContactLink from '../ContactLink';
 import { useCnvRegionTracks } from './PanelAppCnvTrack';
 import { CghGuide, CghGuideButton } from './CghGuide';
-import { callMargin } from './CghProbePanel';
+import { callMargin, callWindow, PLOT_L, PLOT_R, type CallLink } from './CghProbePanel';
 import { CghCallPlots } from './CghReadsTrack';
 import { DLRS_TIP, dlrsWord, dlrsNum } from './cghProbes';
 import { estCopies, estTip, estWhyNot, parOf } from './cghMosaic';
@@ -47,6 +47,44 @@ function drawOf(c: CghCnv, f: CghFile): Drawn {
 /** the browser redrawn only when its own props change, not at each answer of the annotations */
 const Browser = memo(SvGenomeBrowser);
 // one track object per build: the memoised browser redraws only when it changes
+
+/**
+ * The call view: the call's plots (probes / bins, reads) and the browser under them on ONE window. The window is held
+ * here; the plots take it as `win` / `onWin`, the browser is told through its handle (it moves once per frame) and tells
+ * back each view it draws (its own drags, flights, keys). The plots' margins are set so that their data area lies over
+ * the browser's; the browser's own ideogram and position / zoom controls are left out (the plot's serve both). Without
+ * probes there is no plot: the browser alone, with its own navigation.
+ */
+function CghCallView({ c, plots, chromLen, segs, browser }: { c: CghCnv; plots: boolean; chromLen: number; segs?: Parameters<typeof CghCallPlots>[0]['segs'];
+  browser: Omit<React.ComponentProps<typeof SvGenomeBrowser>, 'hideNavigation' | 'onView' | 'viewApi'> }) {
+  const [win, setWin] = useState<[number, number]>(() => callWindow(c));
+  const api = useRef<SvViewApi | null>(null);
+  // the browser's view, as it draws it: kept unless it is the window already (a move that came from the plots)
+  const onView = useCallback((s: number, e: number) => setWin(w => (Math.abs(w[0] - s) < 0.5 && Math.abs(w[1] - e) < 0.5 ? w : [s, e])), []);
+  const onWin = useCallback((w: [number, number]) => { setWin(w); api.current?.set(w[0], w[1]); }, []);
+  // the plots' side margins: the browser's drawing is its box less SV_PLOT_BOX.pad each side, scaled down under its smallest width
+  const root = useRef<HTMLDivElement>(null), [inset, setInset] = useState({ l: SV_PLOT_BOX.left + SV_PLOT_BOX.pad - 20 - PLOT_L, r: SV_PLOT_BOX.right + SV_PLOT_BOX.pad - 20 - PLOT_R });
+  useLayoutEffect(() => {
+    const el = root.current; if (!el) return;
+    const measure = () => {
+      const bw = el.clientWidth - 2 * SV_PLOT_BOX.pad, k = Math.min(1, bw / SV_PLOT_BOX.minWidth);
+      const l = SV_PLOT_BOX.pad + SV_PLOT_BOX.left * k - 20 - PLOT_L, r = SV_PLOT_BOX.pad + SV_PLOT_BOX.right * k - 20 - PLOT_R;
+      setInset(i => (Math.abs(i.l - l) < 0.01 && Math.abs(i.r - r) < 0.01 ? i : { l, r }));
+    };
+    measure();
+    const ro = new ResizeObserver(measure); ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  const link = useMemo<CallLink>(() => ({ home: () => { const e = api.current?.event(); return e ? [e.start, e.end] : callWindow(c); }, inset }), [c, inset]);
+  return (
+    <div ref={root} data-cgh-call-view data-win={`${win[0]}-${win[1]}`}>
+      {plots && <CghCallPlots c={c} chromLen={chromLen} segs={segs} getBands={browser.loaders.getCytobands} win={win} onWin={onWin} link={link} />}
+      <div className="[&>div:first-child]:mt-2" data-cgh-svb>
+        {plots ? <Browser {...browser} hideNavigation onView={onView} viewApi={api} /> : <Browser {...browser} />}
+      </div>
+    </div>
+  );
+}
 
 /** The SV browser's way in: the button (with the number of samples) and the page over it. Each listens to the array-CGH
  * state by itself, so that the SV browser is not redrawn when the calls are annotated. */
@@ -103,6 +141,9 @@ export default function CghPage({ loadersFor, onBack }: { loadersFor: (b: Genome
   const c = drawn && (s.sample == null || drawn.cnv.sampleKey === s.sample) && s.files.some(f => f.samples.some(x => x.key === drawn.cnv.sampleKey)) ? drawn.cnv : undefined;
   // a male's chrX and chrY outside the PARs (of the call's build): one copy, the call on it (no other homologue)
   const one = !!c && s.sex[c.sampleKey] === 'male' && (c.chrom === 'chrX' || c.chrom === 'chrY') && !(parOf(drawn?.build)[c.chrom] ?? []).some(([a, b]) => c.start >= a && c.end <= b);
+  const hom = !one && c?.copies === 0;
+  const browserProps = useMemo(() => (drawn && rec && full ? { rec, chrom: drawn.cnv.chrom, window: drawn.parsed.window, segColors: colors, flankCopies: one ? 1 : 2, zygosity: hom ? 'hom' as const : 'het' as const,
+    build: drawn.build, loaders: full, rebuild: drawn.parsed.rebuild, strongEvent: true, extraTracks: cnvTracks } : null), [drawn, rec, full, colors, one, hom, cnvTracks]);
   const band = c ? bandOfCall(c, s.ann[c.id]) : '', isc = c && drawn ? iscnOfCall(s, c, drawn.build) : null, iscn = isc?.text ?? isc?.file ?? null;
   // the probes of the call's patient (read on first view) and its copy number from the log ratio when the file gives none
   const probes = c && cgh.hasProbes(c.sampleKey) ? cgh.probes(c.sampleKey) : null, mm = c ? refMismatch(s, c) : null, est = c && !mm ? estCopies(c, s.sex[c.sampleKey], drawn?.build) : null;
@@ -187,11 +228,7 @@ export default function CghPage({ loadersFor, onBack }: { loadersFor: (b: Genome
               <span className="font-semibold text-slate-800">{subs.length} segments merged</span>
               {subs.map(g => <span key={g.i0} className="ml-2 whitespace-nowrap"><span className="font-mono text-[10.5px]">{g.start.toLocaleString('en-US')}-{g.end.toLocaleString('en-US')}</span> · {g.n} {g.n === 1 ? U.one : U.many} · mean <b className="text-slate-800">{g.mean.toFixed(2)}</b>;</span>)}
             </div>}
-            {probes && <CghCallPlots key={c.id} c={c} chromLen={chromLength(drawn.build, c.chrom) ?? 0} segs={cgh.probeCallsOf(c.sampleKey)?.segs.get(c.chrom)} getBands={full.getCytobands} />}
-            <div className="[&>div:first-child]:mt-2" data-cgh-svb>
-              <Browser key={`${drawn.build}|${c.id}`} rec={rec} chrom={c.chrom} window={drawn.parsed.window} segColors={colors} flankCopies={one ? 1 : 2}
-                zygosity={!one && c.copies === 0 ? 'hom' : 'het'} build={drawn.build} loaders={full} rebuild={drawn.parsed.rebuild} strongEvent extraTracks={cnvTracks} />
-            </div>
+            <CghCallView key={`${drawn.build}|${c.id}`} c={c} plots={!!probes} chromLen={chromLength(drawn.build, c.chrom) ?? 0} segs={cgh.probeCallsOf(c.sampleKey)?.segs.get(c.chrom)} browser={browserProps!} />
           </div>
         )}
         <CghMethods probes={s.files.some(f => f.samples.some(x => cgh.hasProbes(x.key)))} />

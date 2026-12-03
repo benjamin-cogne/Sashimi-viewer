@@ -1,8 +1,10 @@
 /**
  * The probes' log ratios around the call drawn (CGH_Log_Ratio.txt of its patient), above the browser: one dot per probe
  * of the visible window (black within ±0.2, red above, green below), a moving median, the call shaded with its mean log
- * ratio. Its own window (zoom / pan buttons, slider, drag, Ctrl / ⌘ + wheel): the SV browser's window is internal to it,
- * so the two are not synced. Without a call (`at`), the same drawing is the whole genome panel's chromosome view, with the
+ * ratio. Its window (zoom / pan buttons, slider, drag, Ctrl / ⌘ + wheel) is the call view's: held by the page and shared
+ * with the browser below (`link`), whose tracks lie on the same x-axis under the plot (CghCallView in CghReadsTrack.tsx);
+ * this panel carries the only ideogram and the only position / zoom controls. Without a call (`at`), the same drawing is
+ * the whole genome panel's chromosome view, with its own window and the
  * chromosome's call bars above (`calls`, a click opens one through `onCall`). Under the plot, the chromosome's ideogram
  * (`getBands`: the cytogenetic bands of the build, drawn with the SV browser's stains) with the window boxed; a click or a
  * drag on it moves the window.
@@ -21,7 +23,8 @@ import { POOL_CALL, POOL_CHROM, POOL_MEDIAN, poolWidth, wcxWindow, binSizeText, 
 
 /** L: the left margin, holding the log-ratio range buttons and the axis labels (as the whole genome's) */
 const H0 = 190, L = 60, R = 8, T0 = 8, B = 20, THR = 0.2, MIN_SPAN = 20_000;
-const fmtPos = (bp: number, step: number) => (step >= 1e6 ? `${(bp / 1e6).toFixed(0)} Mb` : step >= 1e5 ? `${(bp / 1e6).toFixed(1)} Mb` : step >= 1e4 ? `${(bp / 1e6).toFixed(2)} Mb` : `${(bp / 1e3).toFixed(0)} kb`);
+/** a tick's label; under 1 kb per tick (reached from the browser's zoom) the kb keep the decimals that tell the ticks apart */
+export const fmtPos = (bp: number, step: number) => (step >= 1e6 ? `${(bp / 1e6).toFixed(0)} Mb` : step >= 1e5 ? `${(bp / 1e6).toFixed(1)} Mb` : step >= 1e4 ? `${(bp / 1e6).toFixed(2)} Mb` : `${(bp / 1e3).toFixed(step >= 1e3 ? 0 : step >= 100 ? 1 : step >= 10 ? 2 : 3)} kb`);
 
 /** the margin each side of a call: half its size, at least 100 kb (this panel and the browser below open on it) */
 export const callMargin = (c: CghCnv) => Math.max((c.end - c.start) / 2, 100_000);
@@ -61,8 +64,12 @@ export function clampWindow(a: number, b: number, len: number): [number, number]
   const x = Math.round(Math.max(0, Math.min(len - s, (a + b) / 2 - s / 2)));
   return [x, x + Math.round(s)];
 }
-/** `win`, `onWin`: the window held by the parent (a track under the plot follows it); without them the panel keeps its own */
-export function CghProbePanel({ c, at, chromLen, segs, calls, onCall, getBands, win: winProp, onWin }: { c?: CghCnv; at?: { sampleKey: string; chrom: string }; chromLen: number; segs?: ProbeSeg[]; calls?: CghCnv[]; onCall?: (c: CghCnv) => void; getBands?: (chrom: string) => Promise<Cytoband[]>; win?: [number, number]; onWin?: (w: [number, number]) => void }) {
+/** the call view's shared window, as the page hands it to its plots: the window the "call" button returns to, and the
+ * plots' side margins (px, beyond the panel's own) that put their data area over the browser's */
+export type CallLink = { home: () => [number, number]; inset: { l: number; r: number } };
+/** `win`, `onWin`: the window held by the parent (a track under the plot follows it); without them the panel keeps its own.
+ * `link`: the window is also the browser's below */
+export function CghProbePanel({ c, at, chromLen, segs, calls, onCall, getBands, win: winProp, onWin, link }: { c?: CghCnv; at?: { sampleKey: string; chrom: string }; chromLen: number; segs?: ProbeSeg[]; calls?: CghCnv[]; onCall?: (c: CghCnv) => void; getBands?: (chrom: string) => Promise<Cytoband[]>; win?: [number, number]; onWin?: (w: [number, number]) => void; link?: CallLink }) {
   const sk = c?.sampleKey ?? at?.sampleKey ?? '', chrom = c?.chrom ?? at?.chrom ?? '';
   // call bars above the plot: file calls (loss red, gain blue), then probe calls (purple)
   const T = calls ? T0 + 22 : T0, H = H0 + T - T0;
@@ -72,8 +79,10 @@ export function CghProbePanel({ c, at, chromLen, segs, calls, onCall, getBands, 
   // read on first view (61k probes: some tens of ms), then kept
   const gen = cgh.probeGen(sk), raw = useMemo(() => cgh.probes(sk)?.byChrom.get(chrom) ?? null, [sk, chrom, gen]); // eslint-disable-line react-hooks/exhaustive-deps
   const p = useMemo(() => (pw && raw ? cgh.pooled(sk, pw)?.get(chrom) ?? null : raw), [sk, chrom, gen, raw, pw]); // eslint-disable-line react-hooks/exhaustive-deps
-  const home = (): [number, number] => (c ? (wx ? wcxWindow(c, chromLen) : around(c)) : [0, chromLen]);
-  const [ownWin, setOwnWin] = useState<[number, number]>(home);
+  // the wide window of a WisecondorX call (10 Mb on whole megabases): the "context" button
+  const context = c && wx ? wcxWindow(c, chromLen) : null;
+  const home = (): [number, number] => (c ? link?.home() ?? around(c) : [0, chromLen]);
+  const [ownWin, setOwnWin] = useState<[number, number]>(() => (c ? around(c) : [0, chromLen]));
   const win = winProp ?? ownWin, setWin = onWin ?? setOwnWin;
   const bars = useRef<Bar[]>([]), drag = useRef<{ x: number; from: number; to: number; moved: boolean } | null>(null);
   const [w, setW] = useState(0);
@@ -86,7 +95,8 @@ export function CghProbePanel({ c, at, chromLen, segs, calls, onCall, getBands, 
   const scanFile = s.files.find(f => isScan(f) && f.samples.some(x => x.key === sk)), isScanPatient = !!scanFile;
   const ownScale = !c && scanFile?.scan?.source === 'index', wgsScale = !!wx && !c, CLIP = ownScale ? s.view.scanChromScale : wgsScale ? s.view.wgsScale : s.view.scale;
   // the plots of a patient whose points are bins take the call window's gestures; a WisecondorX patient's points are blue above, red below (as its calls)
-  const gest = isScanPatient || !!wx, UP = wx ? '#2563eb' : '#dc2626', DOWN = wx ? '#dc2626' : '#16a34a';
+  // so do the plots that share the browser's window (its gestures)
+  const gest = isScanPatient || !!wx || !!link, UP = wx ? '#2563eb' : '#dc2626', DOWN = wx ? '#dc2626' : '#16a34a';
   // the z-score lane under the call window (the raw bins' z-scores, as the bins file gives them)
   const zl = !!wx && !!c && !!raw?.z, ZH = 64, ZG = 8, HC = H + (zl ? ZG + ZH : 0);
   const box = useRef<HTMLDivElement>(null), cv = useRef<HTMLCanvasElement>(null), zone = useRef<HTMLDivElement>(null);
@@ -259,7 +269,8 @@ export function CghProbePanel({ c, at, chromLen, segs, calls, onCall, getBands, 
           <button className={BTN} title="Left by half the window" aria-label="Pan left" onClick={() => go(from - span / 2, to - span / 2)}>←</button>
           <button className={BTN} title="Right by half the window" aria-label="Pan right" onClick={() => go(from + span / 2, to + span / 2)}>→</button>
           <button className={BTN} onClick={() => setWin([0, len])}>whole chromosome</button>
-          {c && <button className={BTN} title={wx ? 'Back to the call: 10 Mb around it (twice its size for a call over 5 Mb)' : 'Back to the call, centred, ± half its size (at least ± 100 kb)'} onClick={() => setWin(home())}>call</button>}
+          {c && <button className={BTN} title="Back to the call, centred, ± half its size (at least ± 100 kb; a gain a little wider, for its rebuilt chromosome): the window it opens on" onClick={() => setWin(home())} data-cgh-win-call>call</button>}
+          {context && <button className={BTN} title="The call in its context: 10 Mb around it, on whole megabases (twice its size for a call over 5 Mb)" onClick={() => setWin(context)} data-cgh-win-context>context</button>}
         </span>
         <input type="range" min={0} max={Math.max(0, Math.round(len - span))} step={Math.max(1, Math.round(span / 50))} value={Math.round(from)} disabled={span >= len} onChange={e => { const a = Number(e.target.value); go(a, a + span); }}
           aria-label="Move along the chromosome" title="Move the window along the chromosome (also: drag the plot; Ctrl / ⌘ + wheel zooms)" className="w-32 accent-slate-500" data-cgh-pan />
@@ -277,11 +288,11 @@ export function CghProbePanel({ c, at, chromLen, segs, calls, onCall, getBands, 
         <Info label={c ? `Log ratio (${U.many})` : 'Chromosome view'} section="drawing">
           {wx ? <div>{pw ? `Each point is a pool of bins (fixed blocks of ${binSizeText(pw)}, the mean of the bins with a value; for the drawing only)` : 'Each bin of the window a dot'}: black within ±0.2 (dashed), blue above, red below{pw && c ? '; the raw bins in light grey' : ''}; the dark blue line is the moving median{pw ? ` of ${POOL_MEDIAN} pools` : ''}.{zl ? ' Under the plot, the z-score of each bin as WisecondorX gives it.' : ''}</div>
             : <div>Each {U.one} of the window a dot: black within ±0.2 (dashed), red above, green below; the dark blue line is the moving median.</div>}
-          {c ? <div>The call is shaded, its mean log ratio an orange segment. Own window, not synced with the browser below.</div> : <div>Click a call bar to open the call.</div>}
+          {c ? <div>The call is shaded, its mean log ratio an orange segment. {link ? ' One window with the genes below: moving or zooming either moves both, and a gene lies under its ' + U.many + '.' : ''}</div> : <div>Click a call bar to open the call.</div>}
           {segs && <div>Purple: the {U.one}-call segments.</div>}
           <div>Clipped at ±{CLIP}: a {U.one} beyond is a triangle at the edge (▲▼). Drag the plot or the ideogram to move; Ctrl / ⌘ + wheel zooms{gest ? ' (a pinch too); a sideways swipe or Shift + wheel moves' : ''}.</div>
         </Info></Legend></div>
-      <div ref={zone}>
+      <div ref={zone} style={link ? { marginLeft: link.inset.l, marginRight: link.inset.r } : undefined}>
       <div ref={box} className={`relative mt-1 select-none ${barTip ? 'cursor-pointer' : 'cursor-grab'}`} onMouseMove={onMove} onMouseDown={onDown} onClick={onClick} onMouseLeave={() => { setHover(null); setCallTip(null); setBarTip(null); drag.current = null; }} data-cgh-probe-plot>
         <canvas ref={cv} style={{ width: '100%', height: HC, display: 'block' }} />
         <LrScale U={U} own={ownScale} wgs={wgsScale} top={T + Math.max(0, (H - T - B - lrScaleH(CLIP, ownScale)) / 2)} />

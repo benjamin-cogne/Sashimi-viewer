@@ -42,6 +42,10 @@ const MONO = 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
 const X0 = 112;
 let VW = 1200, X1 = VW - 14, PW = X1 - X0, XC = (X0 + X1) / 2;
 const setWidth = (w: number) => { VW = w; X1 = w - 14; PW = X1 - X0; XC = (X0 + X1) / 2; };
+/** where the drawing's data area lies in its box, for a plot stacked on the same x-axis (the CNVs page): its left and right margins, the smallest width drawn, the box's side padding (px) */
+export const SV_PLOT_BOX = { left: X0, right: 14, minWidth: 760, pad: 12 } as const;
+/** the view moved from outside (`viewApi`): `set` moves it at once (no flight), `event` gives the stretch the "event" button fits */
+export interface SvViewApi { set: (start: number, end: number) => void; event: () => { start: number; end: number } }
 const DGV_LANE_H = 9, DGV_MAX_LANES = 8;
 const DGV_COLOR = { loss: '#dc2626', gain: '#2563eb', both: '#7c3aed', unknown: '#64748b' } as const;
 /** under each rebuilt chromosome: its junctions' labels, then its own coordinates */
@@ -142,6 +146,15 @@ interface Props {
   strongEvent?: boolean;
   /** tracks the caller draws under AChro-Puce, each with its toggle and legend (the known CNV regions: PanelApp, ClinGen) */
   extraTracks?: SvExtraTrack[];
+  /**
+   * The three below are for a caller that holds the navigation itself (the CNVs page, its call plot on the same window);
+   * all off by default. `hideNavigation`: no ideogram, no position text and no zoom buttons here.
+   */
+  hideNavigation?: boolean;
+  /** told the stretch in view each time it changes (0-based, fractional while moving) */
+  onView?: (start: number, end: number) => void;
+  /** filled with the handle that moves the view from outside */
+  viewApi?: React.MutableRefObject<SvViewApi | null>;
 }
 /** a caller's track: `layout` gives its height and drawing (y from 0) for the stretch in view, x(pos) the x of a 0-based position */
 export interface SvExtraTrack {
@@ -337,7 +350,7 @@ const achroChrom = (r: AchroRegion) => `chr${r.name.match(/^(\d+|X|Y)[pq]/)?.[1]
 
 // ======================== Component ========================
 
-export default function SvGenomeBrowser({ rec: eventRec, chrom, window: eventWin, segColors, flankCopies, zygosity, build, loaders, rebuild, focus, highlight, variant, onGeneSummary, strongEvent, extraTracks = NO_TRACKS }: Props) {
+export default function SvGenomeBrowser({ rec: eventRec, chrom, window: eventWin, segColors, flankCopies, zygosity, build, loaders, rebuild, focus, highlight, variant, onGeneSummary, strongEvent, extraTracks = NO_TRACKS, hideNavigation = false, onView, viewApi }: Props) {
   // the drawing as wide as its box, in px
   const [vw, setVw] = useState(1200);
   setWidth(vw);
@@ -884,6 +897,25 @@ export default function SvGenomeBrowser({ rec: eventRec, chrom, window: eventWin
 
   const zoomTo = (lo: number, hi: number) => { const pad = (hi - lo) * 0.15 + 200; flyTo(lo - pad, hi + pad); };
   const eventView = () => { const r = eventRange(); flyTo(r.s, r.e); };
+  // a caller holding the navigation: told each view (before the paint, so its own plot moves in the same frame), and given the handle
+  const onViewRef = useRef(onView); onViewRef.current = onView;
+  useLayoutEffect(() => { onViewRef.current?.(vp.s, vp.e); }, [vp.s, vp.e]);
+  const apiRef = useRef<SvViewApi | null>(null);
+  apiRef.current = {
+    set: (s, e) => {
+      const v = vpRef.current, sp0 = v.e - v.s, sp1 = e - s;
+      if (Math.abs(v.s - s) < 0.5 && Math.abs(v.e - e) < 0.5) return;
+      // a zoom lines the rebuilt chromosomes up on the point that stays (else on the new centre); a move keeps the line-up
+      const fix = Math.abs(sp1 - sp0) < 1 ? undefined : (s * sp0 - v.s * sp1) / (sp0 - sp1);
+      moveTo(s, e, fix === undefined ? undefined : fix >= s && fix <= e ? fix : (s + e) / 2);
+    },
+    event: () => { const r = eventRange(); const c = clampVp(r.s, r.e); return { start: c.s, end: c.e }; },
+  };
+  useLayoutEffect(() => {
+    if (!viewApi) return;
+    viewApi.current = { set: (s, e) => apiRef.current?.set(s, e), event: () => apiRef.current!.event() };
+    return () => { viewApi.current = null; };
+  }, [viewApi]);
 
   // ======================== layout ========================
   const shown = (g: SvGene) => (mode === 'mane' || lod !== 'full' ? [g.principal] : g.transcripts);
@@ -995,7 +1027,7 @@ export default function SvGenomeBrowser({ rec: eventRec, chrom, window: eventWin
   });
 
   // ---- vertical layout ----
-  let y = IDEO_Y + IDEO_H + LENS_H;
+  let y = hideNavigation ? 6 : IDEO_Y + IDEO_H + LENS_H;
   const yRuler = y; y += RULER_H;
   const yRefTad = domains.length ? y : -1; if (domains.length) y += TAD_H + 6;
   const yRefGenes = y; y += keep('ref', lod === 'density' ? refItems.height + 40 : refItems.height) + 4;
@@ -1241,7 +1273,7 @@ export default function SvGenomeBrowser({ rec: eventRec, chrom, window: eventWin
     if (e.button !== 0) return;
     anim.current = {}; suppressClick.current = false;
     const x = toSvgX(e.clientX), yy = toSvgY(e.clientY);
-    const kind = yy < IDEO_Y + IDEO_H + 4 ? 'ideo' : (e.ctrlKey || e.metaKey) && x >= X0 && x <= X1 ? 'select' : yy >= yRuler && yy < yRuler + RULER_H ? 'band' : 'pan';
+    const kind = !hideNavigation && yy < IDEO_Y + IDEO_H + 4 ? 'ideo' : (e.ctrlKey || e.metaKey) && x >= X0 && x <= X1 ? 'select' : yy >= yRuler && yy < yRuler + RULER_H ? 'band' : 'pan';
     dragRef.current = { kind, x0: x, vp0: vpRef.current, moved: false, samples: [{ x: e.clientX, t: performance.now() }], id: e.pointerId, der: kind === 'select' ? derAt(yy)?.name : undefined };
     if (kind === 'ideo') { const sp = vpRef.current.e - vpRef.current.s, p = ideoPos(x); flyTo(p - sp / 2, p + sp / 2, 320); }
   };
@@ -1384,6 +1416,7 @@ export default function SvGenomeBrowser({ rec: eventRec, chrom, window: eventWin
       </defs>
       <rect width={VW} height={H} fill={`url(#${sid('bg')})`} rx={12} />
       {/* ideogram: the whole chromosome, the part in view boxed, the event's breakpoints marked */}
+      {!hideNavigation && <>
       <text x={14} y={IDEO_Y + 10} fontSize={11} fontWeight={700} fill={C.text}>{chrom}</text>
       <g clipPath={`url(#${sid('ideo')})`}>
         <rect x={X0} y={IDEO_Y} width={PW} height={IDEO_H} fill={STAIN.gneg} />
@@ -1396,6 +1429,7 @@ export default function SvGenomeBrowser({ rec: eventRec, chrom, window: eventWin
       {rec && bpKey.split(',').filter(Boolean).map(p => <path key={`ibp${p}`} d={`M${ix(+p)},${IDEO_Y - 1} l-3,-5 h6 z`} fill={C.lost} />)}
       <path d={`M${ix(Math.max(0, vp.s))},${IDEO_Y + IDEO_H} L${X0},${IDEO_Y + IDEO_H + LENS_H} H${X1} L${ix(Math.max(0, vp.s)) + vl},${IDEO_Y + IDEO_H} Z`} fill={`url(#${sid('lens')})`} />
       <rect x={ix(Math.max(0, vp.s)) - 1} y={IDEO_Y - 2} width={vl + 2} height={IDEO_H + 4} rx={3} fill={C.accent} fillOpacity={0.12} stroke={C.accent} strokeWidth={1.4} />
+      </>}
       {/* track names */}
       <g fontSize={10.5} fill={C.muted}>
         {domains.length > 0 && <text x={14} y={yRefTad + TAD_H - 6}>TADs</text>}
@@ -1944,7 +1978,7 @@ export default function SvGenomeBrowser({ rec: eventRec, chrom, window: eventWin
             {[0, 250e3, 500e3, 1e6, 2e6, 3e6].map(v => <option key={v} value={v}>{v === 0 ? 'off' : v >= 1e6 ? `${v / 1e6} Mb` : `${v / 1e3} kb`}</option>)}
           </select>
         </label>}
-        <span className="ml-auto flex items-center gap-1">
+        {!hideNavigation && <span className="ml-auto flex items-center gap-1">
           <span className="font-mono text-[11px] text-slate-600 mr-1 tabular-nums" title="The stretch in view">{chrom}:{fmt(vp.s + 1)}-{fmt(vp.e)} <span className="text-slate-400">· {kb(span)}</span></span>
           <span className="inline-flex border border-slate-200 rounded-[6px] overflow-hidden bg-white" role="group" aria-label="Zoom">
             <button className={btn} onClick={() => flyTo(vp.s - span * 0.5, vp.e + span * 0.5, 300)} title="Zoom out (−, Ctrl + wheel, Shift + double-click)" aria-label="Zoom out"><Icon name="minus" size={14} /></button>
@@ -1952,7 +1986,7 @@ export default function SvGenomeBrowser({ rec: eventRec, chrom, window: eventWin
             {rec && <button className={`${btn} border-l border-slate-200 px-2 text-xs font-medium`} onClick={eventView} title="Fit the event (E)">event</button>}
             <button className={`${btn} border-l border-slate-200 px-2 text-xs font-medium`} onClick={() => { const w = wholeView(); flyTo(w.s, w.e, 700); }} title="The whole chromosome (and the rebuilt one's ends)">{chrom.replace(/^chr/, 'chr ')}</button>
           </span>
-        </span>
+        </span>}
       </div>
       {rec && showDgv && loaders.getPopulationSvs && <DgvSummary cnv={cnv} loading={pop.loading} error={pop.error} />}
       {rec && showAchro && <AchroSummary cnv={cnv} placed={achroPlaced} />}
