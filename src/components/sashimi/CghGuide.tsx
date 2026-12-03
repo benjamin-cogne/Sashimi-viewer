@@ -60,7 +60,7 @@ const STEPS: Step[] = [
   { title: 'The genes under the call', target: () => q('[data-cgh-svb]'), maxH: 340, enter: callOpen,
     body: <>The SV browser's own view of the call: the same tracks (genes, DGV, ClinVar, AChro-Puce, PanelApp, ClinGen) and the same gestures. <B>Legend &amp; notes ▸</B> under it opens its legend.</> },
   { title: 'Reads at the breakpoints', target: () => q('[data-cgh-reads]'), maxH: 420, enter: callOpen,
-    body: <>Only for a patient made by a <B>read-depth scan</B> of an alignment (the viewer's CNV screen): under the bins, the depth and the junctions the reads show, the breakpoints, the chromosome rebuilt from the junctions (<B>details ▸</B>) and the reads at each end. Imported files have no reads.</> },
+    body: <>Only for a patient made by a <B>read-depth scan</B> of an alignment (the viewer's CNV screen): under the bins, the depth and the junctions the reads show, the breakpoints, the chromosome rebuilt from the junctions (<B>details ▸</B>) and the reads at each end. <B>Open in the viewer</B> opens the reads viewer at the call, with every alignment loaded for the patient. Imported files have no reads.</> },
   { title: 'Methods', target: () => q('[data-cgh-disclaimer]'), enter: () => { const d = q<HTMLDetailsElement>('[data-cgh-methods]'); if (d) d.open = true; },
     body: <><B>ⓘ Methods</B>, the last card of the page: every formula, threshold and reference, in sections; each <B>i</B> button of the page opens its section. A complementary tool: check everything in the reference software.</> },
 ];
