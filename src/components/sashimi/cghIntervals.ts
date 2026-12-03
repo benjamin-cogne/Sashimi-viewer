@@ -240,7 +240,7 @@ function parseInterval(lines: string[], id: string, fileName: string, base: stri
     if (s0 != null && end != null && end < s0) { [s0, end] = [end, s0]; swapped++; }
     const start = s0 != null && shift ? s0 + 1 : s0;
     if (!chrom || start == null || end == null || end < start) { skip(`line ${i + 1}: ${!chrom ? 'chromosome' : 'start / end'} not a position (${l.slice(0, 40)})`); warnings.push(`line ${i + 1} not read: ${l.slice(0, 60)}`); continue; }
-    if (iscn) iscnBuild ??= cghBuild(iscn.match(/arr\s*\[([^\]]+)\]/i)?.[1]);
+    if (iscn) iscnBuild ??= cghBuild(iscn.match(/(?:arr|seq)\s*\[([^\]]+)\]/i)?.[1]);
     const typeText = c.type >= 0 ? (f[c.type] ?? '').trim() : '';
     let cn = iscnCopies(iscn);
     if (cn.copies == null && !cn.amp) { const n = c.copies >= 0 ? copiesOf(f[c.copies]) : null; if (n != null) cn = { copies: n, copiesHi: null, amp: false }; }

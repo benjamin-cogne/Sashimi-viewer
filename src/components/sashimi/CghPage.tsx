@@ -75,6 +75,8 @@ function CghCallView({ c, plots, chromLen, segs, browser }: { c: CghCnv; plots: 
     const ro = new ResizeObserver(measure); ro.observe(el);
     return () => ro.disconnect();
   }, []);
+  // the plots shown after the browser (their probes or bins read meanwhile): the browser comes to the plots' window
+  useLayoutEffect(() => { if (plots) api.current?.set(win[0], win[1]); }, [plots]); // eslint-disable-line react-hooks/exhaustive-deps
   const link = useMemo<CallLink>(() => ({ home: () => { const e = api.current?.event(); return e ? [e.start, e.end] : callWindow(c); }, inset }), [c, inset]);
   return (
     <div ref={root} data-cgh-call-view data-win={`${win[0]}-${win[1]}`}>
@@ -138,7 +140,9 @@ export default function CghPage({ loadersFor, onBack }: { loadersFor: (b: Genome
     setDrawn(m ?? null); setError(null); cgh.setShown(m?.cnv.id ?? null);
   }, [s.sample]); // eslint-disable-line react-hooks/exhaustive-deps
   // the call drawn, while its patient is on the list (and is the tab's, before the effect above has run)
-  const c = drawn && (s.sample == null || drawn.cnv.sampleKey === s.sample) && s.files.some(f => f.samples.some(x => x.key === drawn.cnv.sampleKey)) ? drawn.cnv : undefined;
+  const c = drawn && (s.sample == null || drawn.cnv.sampleKey === s.sample) && s.files.some(f => f.samples.some(x => x.key === drawn.cnv.sampleKey))
+    // the call as the store holds it now (a WisecondorX call's bins are counted again when read or masked); a probe call is not in the files
+    ? s.files.flatMap(f => f.samples).find(x => x.key === drawn.cnv.sampleKey)?.cnvs.find(x => x.id === drawn.cnv.id) ?? drawn.cnv : undefined;
   // a male's chrX and chrY outside the PARs (of the call's build): one copy, the call on it (no other homologue)
   const one = !!c && s.sex[c.sampleKey] === 'male' && (c.chrom === 'chrX' || c.chrom === 'chrY') && !(parOf(drawn?.build)[c.chrom] ?? []).some(([a, b]) => c.start >= a && c.end <= b);
   const hom = !one && c?.copies === 0;

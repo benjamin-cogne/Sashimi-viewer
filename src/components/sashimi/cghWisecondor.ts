@@ -35,10 +35,10 @@ export function wcxKindOf(bytes: Uint8Array, fileName: string): WcxKind | null {
   if (EXPORT_MARK.test(head)) return 'export';
   return HEADS[head.trim().toLowerCase().split('\t').map(x => x.trim()).join('\t')] ?? null;
 }
-/** the patient a file is of: its name without folders, `.gz`, extension, the suffix of the four files, and an upload prefix (8 hexadecimal characters and a dash) */
+/** the patient a file is of: its name without folders, `.gz`, extension, the suffix of the four files, and an upload prefix (8 hexadecimal characters, one a letter at least, and a dash) */
 export function wcxStem(fileName: string): string {
   const leaf = leafOf(fileName).replace(/\.gz$/i, '').replace(/\.(bed|txt|tsv)$/i, '').replace(/\.wisecondorx-calls$/i, '').replace(/_(bins|aberrations|segments|statistics)$/i, '');
-  const cut = leaf.replace(/^[0-9a-f]{8}-(?=.)/i, '');
+  const cut = leaf.replace(/^(?=\d*[a-f])[0-9a-f]{8}-(?=.)/i, ''); // never eight digits alone: a date in front of the name is the patient's
   return cut || leaf;
 }
 /** the bin size of a bins file: the commonest end − start + 1 of its first rows (null: no row read) */
@@ -257,7 +257,7 @@ export function exportWcx(file: CghFile, at: Date, o: { stats?: WcxStats | null;
     `# Source: ${WCX} files (shallow whole-genome sequencing)`,
     `# Calls file: ${w.calls ? flat(w.calls) : 'none (bins only: no call listed)'}`,
     `# Bins file: ${w.bins ? flat(w.bins) : 'none'}`,
-    `# Bin size: ${w.bin ? binSizeText(w.bin) : 'not known (no bins file)'}`,
+    `# Bin size: ${w.bin ? `${binSizeText(w.bin)}${w.bin >= 1000 ? ` (${w.bin} bp)` : ''}` : 'not known (no bins file)'}`,
     ...(st ? [`# Bins: ${st.n} (${st.noValue} without value); bin noise ${st.noise != null ? st.noise.toFixed(3) : 'N/A'}${st.noY ? '; no chrY bins' : ''}`] : []),
     ...(o.mask ? [`# ${MASK_HEAD}: ${maskStateText(o.mask)}${o.mask.on ? `; calls with ${MASK_CALL_SHARE * 100} % or more of their length in these bands say yes in the column "${MASK_COL}" (marked on the page, listed as any other)` : ''}`] : []),
     `# Sample: ${file.samples.map(x => x.name).join(', ')}`,
@@ -277,7 +277,7 @@ export function exportWcx(file: CghFile, at: Date, o: { stats?: WcxStats | null;
 export interface WcxExportRead extends WcxCalls { stem: string; build: GenomeBuild | null; bin: number | null; calls: string | null; sex: 'male' | 'female' | null;
   /** the mask the table was exported with: on, off; null: not stated, or not applied then */ mask: boolean | null; /** its rows marked as lying in masked bands */ inMask: number }
 /** the bin size a header line gives (10 kb, 1 Mb, 500 bp) */
-const binOfText = (t: string): number | null => { const m = t.match(/([\d.]+)\s*(bp|kb|Mb)\b/); return m ? Math.round(Number(m[1]) * (m[2] === 'Mb' ? 1e6 : m[2] === 'kb' ? 1000 : 1)) : null; };
+const binOfText = (t: string): number | null => { const x = t.match(/\((\d+) bp\)/); if (x) return Number(x[1]); const m = t.match(/([\d.]+)\s*(bp|kb|Mb)\b/); return m ? Math.round(Number(m[1]) * (m[2] === 'Mb' ? 1e6 : m[2] === 'kb' ? 1000 : 1)) : null; };
 /** an exported table read back: the calls with their classes and notes, the sample, the build and the bin size its header states */
 export function parseWcxExport(text: string, key: (stem: string) => string, fileName: string): WcxExportRead {
   const lines = text.replace(/^﻿/, '').split(/\r\n|\n|\r/), meta = new Map<string, string>();
@@ -287,16 +287,16 @@ export function parseWcxExport(text: string, key: (stem: string) => string, file
   const h = lines[hi].split('\t').map(x => x.trim()), col = (n: string) => h.indexOf(n);
   const cC = col('Chromosome'), cS = col('Start'), cE = col('Stop'), cT = col('Type'), cN = col('#Bins'), cR = col('Ratio (log2)'), cZ = col('z-score'), cK = col('Classification'), cM = col('Comment'), cX = col(MASK_COL);
   if (cC < 0 || cS < 0 || cE < 0 || cT < 0) throw new Error('columns Chromosome, Start, Stop, Type not found');
-  const stem = meta.get('Sample')?.split(',')[0].trim() || wcxStem(fileName), k = key(stem), cnvs: CghCnv[] = [];
+  const stem = meta.get('Sample')?.trim() || wcxStem(fileName), k = key(stem), cnvs: CghCnv[] = [];
   let skipped = 0, firstSkip: string | null = null, marked = 0;
   for (let i = hi + 1; i < lines.length; i++) {
     if (!lines[i].trim()) continue;
     const f = lines[i].split('\t'), chrom = cghChrom(f[cC] ?? ''), start = pos(f[cS]), end = pos(f[cE]), t = (f[cT] ?? '').trim().toLowerCase();
-    if (cX >= 0 && /^yes$/i.test((f[cX] ?? '').trim())) marked++;
+    const inMask = cX >= 0 && /^yes$/i.test((f[cX] ?? '').trim()); if (inMask) marked++;
     const kind = t === 'gain' ? 'gain' as const : t === 'loss' ? 'loss' as const : null;
     if (!chrom || !(start >= 1 && end >= start) || !kind) { skipped++; firstSkip ??= `line ${i + 1}: chromosome, coordinates or type not read`; continue; }
     const n = cN >= 0 ? num(f[cN]) : null;
-    cnvs.push(wcxCall(k, stem, cnvs.length, { chrom, start, end, kind, ratio: cR >= 0 ? num(f[cR]) : null, z: cZ >= 0 ? num(f[cZ]) : null, probes: n != null && Number.isInteger(n) ? n : null,
+    cnvs.push(wcxCall(k, stem, cnvs.length, { chrom, start, end, kind, ratio: cR >= 0 ? num(f[cR]) : null, z: cZ >= 0 ? num(f[cZ]) : null, probes: n != null && Number.isInteger(n) && !inMask ? n : null, // a row in masked bands: its count left the masked bins out, so it is not a count of the call's bins (counted again with the bins file)
       classification: cK >= 0 ? (f[cK] ?? '').trim() : '', note: cM >= 0 ? (f[cM] ?? '').trim() : '' }));
   }
   const calls = meta.get('Calls file') ?? null, sx = meta.get('Sex')?.toLowerCase(), mk = meta.get(MASK_HEAD) ?? '';

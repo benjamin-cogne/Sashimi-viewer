@@ -73,9 +73,9 @@ export function CghProbePanel({ c, at, chromLen, segs, calls, onCall, getBands, 
   const sk = c?.sampleKey ?? at?.sampleKey ?? '', chrom = c?.chrom ?? at?.chrom ?? '';
   // call bars above the plot: file calls (loss red, gain blue), then probe calls (purple)
   const T = calls ? T0 + 22 : T0, H = H0 + T - T0;
-  // a WisecondorX patient (its file does not change while the panel is shown): its bins pooled in fixed blocks for the
+  // a WisecondorX patient (its file as the store holds it: a segments file can be added meanwhile): its bins pooled in fixed blocks for the
   // drawing (50 kb around a call, 100 kb on a chromosome), the raw bins kept for the grey dots, the z-score lane and the means
-  const wx = useMemo(() => cgh.get().files.find(f => f.wcx && f.samples.some(x => x.key === sk)), [sk]), pw = wx ? poolWidth(c ? POOL_CALL : POOL_CHROM, wx.wcx!.bin) : 0;
+  const wx = useCgh().files.find(f => f.wcx && f.samples.some(x => x.key === sk)), pw = wx ? poolWidth(c ? POOL_CALL : POOL_CHROM, wx.wcx!.bin) : 0;
   // read on first view (61k probes: some tens of ms), then kept
   const gen = cgh.probeGen(sk), raw = useMemo(() => cgh.probes(sk)?.byChrom.get(chrom) ?? null, [sk, chrom, gen]); // eslint-disable-line react-hooks/exhaustive-deps
   const p = useMemo(() => (pw && raw ? cgh.pooled(sk, pw)?.get(chrom) ?? null : raw), [sk, chrom, gen, raw, pw]); // eslint-disable-line react-hooks/exhaustive-deps

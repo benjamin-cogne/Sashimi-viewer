@@ -61,6 +61,13 @@ const file = (name: string, b: Uint8Array | string) => new File([typeof b === 's
   eq('stem: segments, statistics', [wcxStem('D_segments.bed'), wcxStem('D_statistics.txt')], ['D', 'D']);
   eq('stem: upload prefix cut', wcxStem('0a1b2c3d-DEMO_bins.bed'), 'DEMO');
   eq('stem: export', wcxStem('DEMO.wisecondorx-calls.txt'), 'DEMO');
+  eq('stem: a date in front is the patient\'s (two runs of one name stay two patients)', [wcxStem('20240115-S1_bins.bed'), wcxStem('20240222-S1_aberrations.bed')], ['20240115-S1', '20240222-S1']);
+  {
+    const t = (bin: string, name: string, row: string) => `# Bin size: ${bin}\n# Sample: ${name}\nChromosome\tStart\tStop\tType\t#Bins\tIn masked bands\n${row}\n`;
+    const r1 = parseWcxExport(t('12.3 kb (12345 bp)', 'DUPONT,Jean', 'chr1\t1\t50000\tLoss\t4\tno'), x => x, 'x.txt'), r2 = parseWcxExport(t('10 kb', 'A', 'chr1\t1\t50000\tGain\t0\tyes'), x => x, 'x.txt');
+    eq('export read back: the exact bin size, a name with a comma whole, the count kept', [r1.bin, r1.stem, r1.cnvs[0].probes], [12345, 'DUPONT,Jean', 4]);
+    eq('export read back: an older header, and a row in masked bands has no count (never under the minimum for it)', [r2.bin, r2.cnvs[0].probes, isAnalysed(r2.cnvs[0], 3, 0)], [10000, null, true]);
+  }
   eq('stem: no suffix', wcxStem('other.bed'), 'other');
   // ---- bin size, words ----
   eq('bin size', wcxBinSize(u8(binsText())), 10000);
@@ -139,7 +146,7 @@ const file = (name: string, b: Uint8Array | string) => new File([typeof b === 's
     { band: () => 'p36', copies: c => (c.kind === 'gain' ? 'x3' : 'x1'), iscn: () => 'arr', cls: c => c.classification, note: c => c.note });
   const ls = out.trimEnd().split('\n');
   eq('export: source line', ls[0], '# Source: WisecondorX files (shallow whole-genome sequencing)');
-  eq('export: bin size, build', [ls.find(l => l.startsWith('# Bin size')), ls.find(l => l.startsWith('# Build'))], ['# Bin size: 10 kb', '# Build: GRCh38 (chosen at import: the WisecondorX files state none)']);
+  eq('export: bin size, build', [ls.find(l => l.startsWith('# Bin size')), ls.find(l => l.startsWith('# Build'))], ['# Bin size: 10 kb (10000 bp)', '# Build: GRCh38 (chosen at import: the WisecondorX files state none)']);
   eq('export: columns', ls.find(l => l.startsWith('Chromosome')), 'Chromosome\tStart\tStop\tCytoband\tSize(kb)\tType\t#Bins\tRatio (log2)\tz-score\tCopies\tISCN\tClassification\tComment\tIn masked bands');
   eq('export: a row', ls[ls.length - 2], 'chr1\t6000001\t6400000\tp36\t400.00\tGain\t40\t0.5771\t31.25\tx3\tarr\tLikely benign\tseen before\tno');
   eq('export recognised', wcxKindOf(u8(out), 'DEMO.wisecondorx-calls.txt'), 'export');

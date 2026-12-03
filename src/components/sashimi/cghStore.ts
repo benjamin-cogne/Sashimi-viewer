@@ -357,8 +357,8 @@ async function nextCalls() {
       // a probe file stating no build: the one chosen for its patient in the import question (the PARs), else GRCh37 as before
       const r = await detectOff(pr.build ? pr : { ...pr, build: fileBuildOf(k) }, probeOptsOf(k), state.sex[k] === 'male');
       // kept only when the settings, sex and probes are still those it was computed for (else asked again)
-      if (callsKey(k) === key && probeGen.get(k) === gen && cgh.hasProbes(k)) { const probeErrors = { ...state.probeErrors }; delete probeErrors[k]; set({ probeCalls: { ...state.probeCalls, [k]: { ...r, key } }, probeErrors }); applyProbeOnly(k); }
-      else if (cgh.hasProbes(k) && !callsQueue.includes(k)) callsQueue.push(k);
+      if (callsKey(k) === key && probeGen.get(k) === gen && cgh.hasProbes(k) && (!fileOfKey(k)?.wcx || state.binCalls[k])) { const probeErrors = { ...state.probeErrors }; delete probeErrors[k]; set({ probeCalls: { ...state.probeCalls, [k]: { ...r, key } }, probeErrors }); applyProbeOnly(k); }
+      else if (cgh.hasProbes(k) && !callsQueue.includes(k) && (!fileOfKey(k)?.wcx || state.binCalls[k])) callsQueue.push(k);
     }
   } catch (x) {
     // said on the patient's *Probe calls* line; not asked again until the settings, sex or probes change
@@ -584,7 +584,7 @@ export const cgh = {
           const n = read.length;
           // a table whose columns are not recognised is asked only when the zip holds no table read by itself
           // one patient per zip: its probe log ratios go with its sample(s) (by name when several)
-          const ss = read.flatMap(x => x.samples);
+          const ss = read.filter(x => !x.wcx).flatMap(x => x.samples);
           // a probe file whose signal is asked goes, after its dialog, where a native one goes: to the zip's only table (`target`;
           // a table waiting for its columns is asked first, and names its sample then: `mapped`), else by sample name
           const zip = `${f.name}#${++zipSeq}`;
@@ -634,7 +634,7 @@ export const cgh = {
       }
     }
     // a probe log-ratio file alone: the sample(s) of that name, loaded, waiting or read now; none: a probe-only patient
-    const pool = [...state.files, ...waiting, ...files], all = pool.flatMap(x => x.samples);
+    const pool = [...state.files, ...waiting, ...files], all = pool.filter(x => !x.wcx).flatMap(x => x.samples); // never a WisecondorX patient: its bins are its own
     for (const p0 of loose) {
       let p = p0;
       const named = p.clash ? [] : all.filter(x => x.name === p.sample), to = named.filter(x => fits(x, p, pool));
