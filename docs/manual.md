@@ -353,8 +353,12 @@ function (nonsense, frameshift, splice donor / acceptor, start lost) above the l
 escape NMD on the transcript shown (50–55-nt rule; red otherwise), missense below it (triangles), the others on it
 (diamonds); filled: pathogenic, hollow: likely pathogenic. A mark gathers the variants within 3 px and says how many;
 its tooltip lists them (classification, review stars, gene, p. and c. names, consequence; for one variant its
-conditions, review status, origin and why it escapes NMD); a click opens the variant's ClinVar page, or zooms in to
-several. With too many variants for a mark each (the VCF tracks' threshold), or past 1 Mb, the track is a histogram
+conditions, review status, origin and why it escapes NMD). A click on one variant (or on several at one place once
+the view is 150 bp or less) opens it in the variant panel on the right, as a VCF variant: its ClinVar classification
+(significance, review stars and status, conditions, origin, type, ClinVar's name and consequence, a link to its page)
+instead of the call, then its consequence on each transcript computed from ClinVar's allele, the NMD test and the
+**splicing predictions** (SpliceAI and Pangolin; the row goes to the Splicing predictions track); the mark picked is
+ringed. A variant whose allele ClinVar does not give opens its ClinVar page; a mark gathering several zooms in to them. With too many variants for a mark each (the VCF tracks' threshold), or past 1 Mb, the track is a histogram
 alone, without marks or counts: loss of function above the line, missense below, log heights; a bin's tooltip counts
 it, a click zooms in. It loads up to 4 Mb.
 *VUS* (beside the switch, off by default) adds the variants of uncertain significance: grey, smaller, on a shorter
@@ -1064,10 +1068,11 @@ model of that very accession and version (UCSC's NCBI RefSeq track), the referen
 genome; when UCSC lacks that version, for an Ensembl transcript (`ENST…:c.`) or a notation it does not read, by
 Ensembl's Variant Recoder (rest.ensembl.org, slower). Its genomic name follows HGVS: the indel at its most 3′ position
 on the + strand, a duplication named `dup` (`NM_007294.4:c.68_69del` → `NC_000017.11:g.43124030_43124031del`, as
-Ensembl). Each is drawn on every view; *go to…* (Show) centres on one. A variant naming its bases (a substitution, an
+Ensembl), and the variant is drawn there, whichever way it was typed (a left-aligned VCF line, a c. name on a minus
+strand gene). Each is drawn on every view; *go to…* (Show) centres on one. A variant naming its bases (a substitution, an
 indel, a transcript name, a VCF-like line) has *predict splicing* next to its label: SpliceAI and Pangolin as for a
-VCF variant (±500 bp, masked), its row in the **Splicing predictions** track. Saved with sessions (with the genomic
-name of one typed on a transcript) and exports.
+VCF variant (±500 bp, masked), its row in the **Splicing predictions** track. Saved with sessions (with its genomic name
+and allele) and exports.
 
 **Deep links** open the viewer on a variant from another tool (MobiDetails, a report). Parameters go in the fragment
 (`#…`, never sent to a server) or the query string. The page opens on the variant with its marker; BAM/CRAM files

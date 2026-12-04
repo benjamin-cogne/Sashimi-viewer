@@ -78,6 +78,20 @@ async function hgvsgOf(build: GenomeBuild, chrom: string, v: VcfAllele, refAt: R
   return hgvsG(al, ncAccession(build, chrom) ?? chrom, win ? seqAt : undefined) ?? null;
 }
 
+/**
+ * Where a VCF allele is drawn and named: its genomic name (hgvsgOf) and the span that name gives, so that an indel
+ * sits at its 3′ position whichever way it was typed (left-aligned in a VCF, on the transcript's 3′ end in a c. name).
+ */
+export async function placeAllele(build: GenomeBuild, chrom: string, v: VcfAllele, refAt: RefAt): Promise<{ hgvsg: string | null; start: number; end: number; kind: KnownVariant['kind'] }> {
+  const hgvsg = await hgvsgOf(build, chrom, v, refAt), g = hgvsg ? parseHgvsGenomic(hgvsg) : null;
+  const kind = kindOfVcfAllele(v.ref, v.alt);
+  if (g) return { hgvsg, start: g.start, end: g.end, kind };
+  // no name: the bases the allele changes (an anchored indel: after its anchor base)
+  const anchored = v.ref.length !== v.alt.length && v.ref[0] === v.alt[0];
+  const start = anchored ? v.pos : v.pos - 1;
+  return { hgvsg, start, end: Math.max(start + 1, v.pos - 1 + v.ref.length), kind };
+}
+
 /** A genomic HGVS name: its span and kind (parseHgvsGenomic), and its VCF allele from the reference. */
 export async function resolveGenomic(text: string, build: GenomeBuild, refAt: RefAt): Promise<Resolved | { error: string }> {
   const g = parseHgvsGenomic(text);
@@ -92,7 +106,8 @@ export async function resolveGenomic(text: string, build: GenomeBuild, refAt: Re
     if ('error' in r) return r;
     vcf = r;
   }
-  return { chrom: g.chrom, start: g.start, end: g.end, kind: g.kind, vcf, hgvsg: vcf ? await hgvsgOf(build, g.chrom, vcf, refAt) : null, via: 'genomic' };
+  if (!vcf) return { chrom: g.chrom, start: g.start, end: g.end, kind: g.kind, vcf, hgvsg: null, via: 'genomic' };
+  return { chrom: g.chrom, ...(await placeAllele(build, g.chrom, vcf, refAt)), vcf, via: 'genomic' };
 }
 
 const ENSEMBL = (build: GenomeBuild) => (build === 'GRCh38' ? 'https://rest.ensembl.org' : 'https://grch37.rest.ensembl.org');
@@ -136,7 +151,7 @@ export async function resolveTranscriptHgvs(text: string, build: GenomeBuild, re
       else if (op) {
         const v = await vcfOf(tx.chrom, span.start, op.type === 'ins' ? span.start + 1 : span.end, op, refAt, tx.strand < 0);
         if ('error' in v) return { error: `${text}: ${v.error}` };
-        return { chrom: tx.chrom, start: span.start, end: span.end, kind: kindOfVcfAllele(v.ref, v.alt), vcf: v, hgvsg: await hgvsgOf(build, tx.chrom, v, refAt), via: 'refseq', gene: td.gene_name || geneInBrackets, transcript: td.transcript_id, cdna: cpart };
+        return { chrom: tx.chrom, ...(await placeAllele(build, tx.chrom, v, refAt)), vcf: v, via: 'refseq', gene: td.gene_name || geneInBrackets, transcript: td.transcript_id, cdna: cpart };
       }
     } else if (!td) notes.push(`${acc} is not among UCSC's RefSeq models on ${build}`);
   }

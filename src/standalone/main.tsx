@@ -41,7 +41,7 @@ import { findIndexUrl, isRemote, probeUrl, sameSource, sizeLabel, type SampleFil
 import type { KnownVariant, LibraryEvidence, LibraryStrand, LibraryType, SampleCoverage, StrandEvidence } from '../components/sashimi/types';
 import { breakpointsOf } from './alignments';
 import { safeFileName, serializePlotSvg, stackSvgs } from '../components/sashimi/svgExport';
-import { isTranscriptHgvs, resolveGenomic, resolveTranscriptHgvs } from './variantResolve';
+import { isTranscriptHgvs, placeAllele, resolveGenomic, resolveTranscriptHgvs } from './variantResolve';
 import { describeLink, parseLink, parseLinkFiles, variantOfInterest, parseSvLink, parsePageLink, svLinkHref, type LinkFile } from './link';
 import { cgh } from '../components/sashimi/cghStore';
 import { Icon, MenuItem, Popover, Segmented } from '../components/sashimi/controls';
@@ -704,10 +704,10 @@ function App() {
     } else {
       v = variantOfInterest(text, knownLabel, id);
       if (!v) { setKnownError(`"${text}" is not a locus (chr17:43,094,464 or chr17:43,094,464-43,094,470), an HGVS name (chr19:g.54189435G>A, NC_000019.10:g.54189435G>A, NM_024298.5:c.-101C>T) or a VCF-like line (19-54189435-G-A)`); return; }
-      // a genomic indel: its VCF allele from the reference (a substitution or a VCF-like line already has it)
-      if (!v.vcf && /g\./i.test(text) && hb) {
-        const r = await resolveGenomic(text, hb, refAt);
-        if (!('error' in r)) v = { ...v, ...(r.vcf ? { vcf: r.vcf } : {}), ...(r.hgvsg ? { hgvsg: r.hgvsg } : {}) };
+      // a genomic indel: its VCF allele from the reference; any allele: drawn where its genomic name puts it (3′ rule)
+      if (hb && (v.vcf || /g\./i.test(text))) {
+        const r = v.vcf ? { chrom: v.chrom, vcf: v.vcf, ...(await placeAllele(hb, v.chrom, v.vcf, refAt)) } : await resolveGenomic(text, hb, refAt);
+        if (!('error' in r) && r.vcf) v = { ...v, start: r.start, end: r.end, vcf: r.vcf, ...(r.hgvsg ? { hgvsg: r.hgvsg } : {}) };
       }
     }
     setKnownError(null);
@@ -1234,7 +1234,8 @@ function App() {
   const applySession = useCallback((session: SessionFile) => {
     // a variant typed on a transcript comes back from its genomic name, kept with it
     if (session.knownVariants) setKnown(session.knownVariants.map(k => {
-      const v = variantOfInterest(k.hgvsg ?? k.text, k.label, `user${nextKnownId.current++}`);
+      const v0 = variantOfInterest(k.hgvsg ?? k.text, k.label, `user${nextKnownId.current++}`);
+      const v = v0 && k.vcf ? { ...v0, vcf: k.vcf } : v0;
       if (!v || !k.hgvsg) return v;
       const tx = /^\s*([A-Z]{2}_?\d+(?:\.\d+)?)(?:\s*\(([^)]*)\))?\s*:\s*([cn]\.\S+)/i.exec(k.text);
       return { ...v, text: k.text, hgvsg: k.hgvsg, label: k.label || v.label, ...(tx ? { cdna: `${tx[1]}:${tx[3]}`, gene: tx[2] || undefined } : {}) };

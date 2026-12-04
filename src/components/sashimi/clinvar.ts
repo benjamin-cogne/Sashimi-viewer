@@ -29,6 +29,10 @@ export interface ClinvarVariant {
   len: number;
   /** ClinVar's molecular consequence (the first one, as UCSC keeps it), and its class */
   conseq: string; effect: ClinvarEffect;
+  /** the allele as ClinVar's VCF writes it (UCSC's vcfDesc: chr17:43124016:CCAGATGGGACA>C), when given */
+  vcf: { pos: number; ref: string; alt: string } | null;
+  /** its dbSNP id, when it has one */
+  rsid: string | null;
 }
 
 /**
@@ -82,7 +86,14 @@ export function parseClinvarItem(it: Record<string, unknown>, vus = false): Clin
     kind, type, genes, conditions: strip(it.phenotypeList), stars: Number(it._starCount ?? it.score) || 0, review,
     origin: ORIGIN[String(it._originCode ?? '').toUpperCase()] ?? strip(it.origin), hgvs, protein, len: Number(it._varLen) || end - start,
     conseq: strip(it.molConseq), effect: clinvarEffect(strip(it.molConseq), protein),
+    vcf: vcfOfDesc(it.vcfDesc), rsid: /^rs\d+$/.test(strip(it.snpId)) ? strip(it.snpId) : null,
   };
+}
+
+/** UCSC's `vcfDesc` (`chr17:43124016:CCAGATGGGACA>C`, ClinVar's VCF allele, 1-based) as {pos, ref, alt}. */
+function vcfOfDesc(d: unknown): ClinvarVariant['vcf'] {
+  const m = /^[^:]*:(\d+):([ACGTN]+)>([ACGTN]+)$/i.exec(strip(d));
+  return m ? { pos: Number(m[1]), ref: m[2].toUpperCase(), alt: m[3].toUpperCase() } : null;
 }
 
 /** ClinVar's page of a variant. */

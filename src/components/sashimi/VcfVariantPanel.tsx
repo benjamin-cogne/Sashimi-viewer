@@ -2,7 +2,8 @@
  * The panel of a VCF variant clicked in a variant track, docked on the right of the viewer, beside the plot (which narrows to make room): the call (alleles, quality,
  * filter, the sample's genotype and FORMAT values), its consequence on every transcript of the gene (from the file's VEP
  * / SnpEff annotation when it has one for that transcript, else computed: vcfConsequence.ts), the scores and frequencies
- * the file carries, and the NMD test on the transcript chosen, which the splicing cartoon can play.
+ * the file carries, and the NMD test on the transcript chosen, which the splicing cartoon can play. A ClinVar variant
+ * (the ClinVar track) opens here too, its allele as a record without samples: its classification instead of the call.
  */
 import { deltaClass, isShownTx, mergedTranscripts, type SpliceSite, type SpliceTx, type SplicePrediction } from './spliceLookup';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -10,6 +11,7 @@ import type { SashimiDataSource } from './datasource';
 import type { TranscriptModel } from './types';
 import type { TxModel } from './geometry';
 import type { SpliceStory } from './spliceModel';
+import { clinvarUrl, type ClinvarVariant } from './clinvar';
 import {
   CONS, ZYG_TEXT, alleleOf, alleleSpan, annotatedConsequences, clinvarOf, filterPassed, sameTranscript, sampleFields, scoresOf, termText, zygosityOf,
   type TxConsequence, type VcfHeader, type VcfRecord,
@@ -17,7 +19,11 @@ import {
 } from './vcfModel';
 import { computeConsequence, nmdTest, seqFromWindows, txSequence, txWindows, type NmdTest, type TxSeq } from './vcfConsequence';
 
-export interface VcfSelection { file: string; header: VcfHeader; rec: VcfRecord; a: number; sampleIdx: number | null }
+export interface VcfSelection {
+  file: string; header: VcfHeader; rec: VcfRecord; a: number; sampleIdx: number | null;
+  /** a ClinVar variant (its record built from ClinVar's VCF allele): its classification shown instead of the call */
+  clinvar?: ClinvarVariant;
+}
 
 /** a gene's transcript as the viewer models it (0-based half-open, exon ranks in transcription order) */
 export function txModelOf(t: TranscriptModel, chrom: string, geneName: string): TxModel {
@@ -51,7 +57,7 @@ export default function VcfVariantPanel({ sel, ds, tx, ts, chrom, build, apiFreq
   onCartoon: (story: SpliceStory, tx: TxModel, label: string) => void;
   onGo: (locus: { chrom: string; start: number; end: number }) => void;
 }) {
-  const { rec, header, a, sampleIdx } = sel;
+  const { rec, header, a, sampleIdx, clinvar: cv } = sel;
   const al = useMemo(() => alleleOf(rec, a), [rec, a]);
   const span = useMemo(() => alleleSpan(al, rec), [al, rec]);
   const annotated = useMemo(() => annotatedConsequences(rec, header, a), [rec, header, a]);
@@ -109,7 +115,7 @@ export default function VcfVariantPanel({ sel, ds, tx, ts, chrom, build, apiFreq
   const refN = ad[0], altN = ad[a];
   const vaf = Number.isFinite(refN) && Number.isFinite(altN) && refN + altN > 0 ? altN / (refN + altN) : null;
   const { scores, freq } = useMemo(() => scoresOf(rec, al, main?.c.source === 'file' ? main.c : annotated[0] ?? null), [rec, al, main, annotated]);
-  const clin = clinvarOf(rec, annotated[0] ?? null);
+  const clin = cv ? cv.sign : clinvarOf(rec, annotated[0] ?? null);
   // the NMD test: on the transcript chosen (the one shown by default)
   const [nmdTx, setNmdTx] = useState<string | null>(null);
   const [nmd, setNmd] = useState<{ tx: TxModel; test: NmdTest } | { error: string } | null>(null);
@@ -155,6 +161,7 @@ export default function VcfVariantPanel({ sel, ds, tx, ts, chrom, build, apiFreq
         <button type="button" onClick={onClose} className="w-7 h-7 grid place-items-center rounded-md text-slate-400 hover:text-slate-700 hover:bg-slate-100 text-lg leading-none" title="Close the panel (Esc)" aria-label="Close the variant panel">×</button>
       </div>
       <div className="flex-1 overflow-y-auto px-4 py-3 space-y-4">
+        {cv ? <ClinvarSection v={cv} /> : (
         <section>
           <H>Call · {sel.file}</H>
           <div className="grid grid-cols-4 gap-1.5">
@@ -174,6 +181,7 @@ export default function VcfVariantPanel({ sel, ds, tx, ts, chrom, build, apiFreq
           )}
           {rec.alts.length > 1 && <div className="mt-1 text-[11px] text-slate-500">multi-allelic: ALT {a} of {rec.alts.length} ({rec.alts.join(', ')})</div>}
         </section>
+        )}
 
         <section>
           <H>Consequence per transcript{rows.length > ROWS_SHOWN ? ` · ${listed.length} of ${rows.length}` : ''}</H>
@@ -267,7 +275,7 @@ export default function VcfVariantPanel({ sel, ds, tx, ts, chrom, build, apiFreq
           </section>
         )}
 
-        <section>
+        {!cv && <section>
           <details>
             <summary className="cursor-pointer text-[10.5px] font-bold tracking-[.08em] uppercase text-slate-500">All INFO and FORMAT fields</summary>
             <div className="mt-2 space-y-0.5 font-mono text-[10.5px]">
@@ -279,16 +287,43 @@ export default function VcfVariantPanel({ sel, ds, tx, ts, chrom, build, apiFreq
               ))}
             </div>
           </details>
-        </section>
+        </section>}
       </div>
       <div className="flex flex-wrap gap-1.5 px-4 py-2.5 border-t border-slate-100">
         <button type="button" onClick={() => onGo({ chrom, start: Math.max(1, rec.pos - 40), end: rec.pos + rec.ref.length + 40 })} className="h-7 px-3 rounded-md text-[12px] font-semibold bg-accent-600 text-white hover:bg-accent-700">Zoom to it</button>
         <button type="button" onClick={() => void navigator.clipboard?.writeText(`${chrom}\t${rec.pos}\t${rec.id}\t${rec.ref}\t${rec.alts[a - 1]}`)} className="h-7 px-3 rounded-md text-[12px] border border-slate-200 hover:bg-slate-50" title="Copy CHROM POS ID REF ALT">Copy VCF line</button>
         {main?.c.hgvsc && <button type="button" onClick={() => void navigator.clipboard?.writeText(`${main.c.hgvsc}${main.c.hgvsp ? ` ${main.c.hgvsp}` : ''}`)} className="h-7 px-3 rounded-md text-[12px] border border-slate-200 hover:bg-slate-50">Copy HGVS</button>}
         {build !== 'custom' && <a className="h-7 px-3 rounded-md text-[12px] border border-slate-200 hover:bg-slate-50 inline-flex items-center" href={`https://gnomad.broadinstitute.org/variant/${gnomadId}?dataset=${dataset}`} target="_blank" rel="noreferrer">gnomAD</a>}
-        {rec.id && /^rs\d+$/.test(rec.id) && <a className="h-7 px-3 rounded-md text-[12px] border border-slate-200 hover:bg-slate-50 inline-flex items-center" href={`https://www.ncbi.nlm.nih.gov/clinvar/?term=${rec.id}`} target="_blank" rel="noreferrer">ClinVar</a>}
+        {cv && <a className="h-7 px-3 rounded-md text-[12px] border border-slate-200 hover:bg-slate-50 inline-flex items-center" href={clinvarUrl(cv)} target="_blank" rel="noreferrer" data-clinvar-link>ClinVar</a>}
+        {!cv && rec.id && /^rs\d+$/.test(rec.id) && <a className="h-7 px-3 rounded-md text-[12px] border border-slate-200 hover:bg-slate-50 inline-flex items-center" href={`https://www.ncbi.nlm.nih.gov/clinvar/?term=${rec.id}`} target="_blank" rel="noreferrer">ClinVar</a>}
       </div>
     </aside>
+  );
+}
+
+/** A ClinVar variant's classification: significance and review, conditions, origin, ClinVar's own names. */
+function ClinvarSection({ v }: { v: ClinvarVariant }) {
+  const cells: [string, string][] = [['Significance', v.sign], ['Review', `${'★'.repeat(v.stars)}${'☆'.repeat(Math.max(0, 4 - v.stars))}`], ['Origin', v.origin || '·'], ['Type', v.type || v.kind]];
+  return (
+    <section data-clinvar-section>
+      <H>ClinVar · {v.id}</H>
+      <div className="grid grid-cols-4 gap-1.5">
+        {cells.map(([k, x]) => (
+          <div key={k} className={`rounded-md bg-slate-50 px-2 py-1 min-w-0 ${k === 'Significance' || k === 'Type' ? 'col-span-2' : ''}`} title={k === 'Review' ? v.review : x}>
+            <div className="text-[10px] text-slate-500">{k}</div>
+            <div className={`font-semibold text-[12px] truncate ${k === 'Significance' ? (v.code === 'VUS' ? 'text-amber-800' : 'text-red-800') : ''}`}>{x}</div>
+          </div>
+        ))}
+      </div>
+      <div className="mt-2 space-y-1 text-[11.5px]">
+        <div><span className="text-slate-500">Review status:</span> {v.review || '·'}</div>
+        <div><span className="text-slate-500">Conditions:</span> {v.conditions || 'not given'}</div>
+        {(v.hgvs || v.protein) && <div className="font-mono text-[11px] break-all"><span className="font-sans text-slate-500">ClinVar's name:</span> {v.hgvs}{v.protein ? ` ${v.protein}` : ''}</div>}
+        {v.conseq && <div><span className="text-slate-500">Molecular consequence (ClinVar):</span> {v.conseq}</div>}
+        {v.genes.length > 0 && <div><span className="text-slate-500">Gene:</span> {v.genes.join(', ')}{v.rsid ? <span className="text-slate-500"> · {v.rsid}</span> : null}</div>}
+      </div>
+      <div className="text-[10.5px] text-slate-500 mt-1">From UCSC's ClinVar track; the consequences below are computed in the page from ClinVar's allele.</div>
+    </section>
   );
 }
 

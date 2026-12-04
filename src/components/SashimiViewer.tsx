@@ -24,7 +24,7 @@ import { clinvarUrl, type ClinvarVariant } from './sashimi/clinvar';
 import { maxDelta, mergedTranscripts, type SplicePrediction, type SpliceProfilePoint, type SpliceSite, type SpliceTx } from './sashimi/spliceLookup';
 import { predictNmd } from './sashimi/nmd';
 import VcfVariantPanel, { type VcfSelection } from './sashimi/VcfVariantPanel';
-import { CONS, CONS_CATS, popFreqOf, vafOf, alleleKey, type GnomadFreq, alleleOf, alleleSpan, annotatedConsequences, filterPassed, sameTranscript, termText, zygosityOf, type ConsCat, type TxConsequence, type VcfHeader, type VcfRecord, type Allele } from './sashimi/vcfModel';
+import { CONS, CONS_CATS, parseVcfHeader, parseVcfRecord, popFreqOf, vafOf, alleleKey, type GnomadFreq, alleleOf, alleleSpan, annotatedConsequences, filterPassed, sameTranscript, termText, zygosityOf, type ConsCat, type TxConsequence, type VcfHeader, type VcfRecord, type Allele } from './sashimi/vcfModel';
 import { computeConsequence, seqFromWindows, txSequence, txWindows, type TxSeq } from './sashimi/vcfConsequence';
 import SvCartoon from './sashimi/SvCartoon';
 import { plainCopy } from './sashimi/SvNomenclatureBox';
@@ -506,6 +506,8 @@ const PROT_INTRON_V = 40, PROT_PANEL_H = 54;
 const SPLICE_HEAD_H = 20, SPLICE_ROW_H = 72;
 const CLINVAR_PANEL_H = 84, CLINVAR_MAX_WINDOW = 4_000_000, CLINVAR_SUM_SPAN = 1_000_000, CLINVAR_TILE = 100_000;
 const CLIN_VUS = '#94a3b8';
+/** the header of a ClinVar variant's record (no sample, no INFO), for the variant panel */
+const CLINVAR_HEADER = parseVcfHeader(['#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO']);
 const CLIN_COLOR = { lof: '#be123c', lofesc: '#ea580c', missense: '#6d28d9', inframe: '#64748b', other: '#94a3b8' } as const;
 const SNP_PANEL_H = 46;        // common-SNP track: header + lollipops
 const KNOWN_ROW_H = 15;        // known-variant panel: one row per stacked variant; the first row shares the line with the panel title
@@ -2225,8 +2227,8 @@ export default function SashimiViewer({
     return n;
   }, [vcfItems, vcfProtein, viewStart, viewEnd]);
   // the panel of a variant whose file was removed, or of another chromosome, closes
-  useEffect(() => { if (vcfSel && !vcfKeys.includes(vcfKeyOf(vcfSel.file, vcfSel.sampleIdx != null ? vcfSel.header.samples[vcfSel.sampleIdx] : ''))) setVcfSel(null); }, [vcfKeys]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => { if (vcfSel && (!vcfFiles.some(f => f.file === vcfSel.file) || !sameChromName(canonicalContig(vcfSel.rec.chrom), currentChrom))) setVcfSel(null); }, [vcfFiles, currentChrom]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (vcfSel && !vcfSel.clinvar && !vcfKeys.includes(vcfKeyOf(vcfSel.file, vcfSel.sampleIdx != null ? vcfSel.header.samples[vcfSel.sampleIdx] : ''))) setVcfSel(null); }, [vcfKeys]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (vcfSel && ((!vcfSel.clinvar && !vcfFiles.some(f => f.file === vcfSel.file)) || !sameChromName(canonicalContig(vcfSel.rec.chrom), currentChrom))) setVcfSel(null); }, [vcfFiles, currentChrom]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /** each track's rows: entities (folded) or transcripts (unfolded) packed left to right with room for their names */
   /**
@@ -7137,6 +7139,12 @@ export default function SashimiViewer({
   /** the NMD prediction of ClinVar's loss-of-function variants of the gene shown, on its transcript (nmd.ts, as the SV browser) */
   const clinvarNmdTx = useMemo(() => (tx && tx.cdsStart != null && tx.cdsEnd != null
     ? { id: tx.transcriptId, gene: tx.geneName, strand: (tx.strand > 0 ? 1 : -1) as 1 | -1, start: tx.start, end: tx.end, exons: tx.exons, cdsStart: tx.cdsStart, cdsEnd: tx.cdsEnd, status: null } : null), [tx]);
+  /** A ClinVar variant in the variant panel: ClinVar's allele as a record without samples (VcfVariantPanel). */
+  const openClinvar = (v: ClinvarVariant) => {
+    if (!v.vcf) return;
+    const rec = parseVcfRecord(`${currentChrom}\t${v.vcf.pos}\t${v.rsid ?? v.id}\t${v.vcf.ref}\t${v.vcf.alt}\t.\t.\t.`);
+    if (rec) setVcfSel({ file: 'ClinVar', header: CLINVAR_HEADER, rec, a: 1, sampleIdx: null, clinvar: v });
+  };
   const renderClinvar = (yOff: number) => {
     const H = CLINVAR_PANEL_H, top = yOff + 18, mid = top + (H - 18) / 2 - 1, half = (H - 18) / 2 - 9;
     const all = clinvarView.list.filter(v => clinvarVus || v.code !== 'VUS');
@@ -7152,10 +7160,13 @@ export default function SashimiViewer({
     const stars = (n: number) => '★'.repeat(n) + '☆'.repeat(Math.max(0, 4 - n));
     const line = (v: ClinvarVariant) => `${v.sign} ${stars(v.stars)} · ${v.genes.join(', ') || '?'} · ${v.protein ?? ''}${v.protein && v.hgvs ? ' · ' : ''}${v.hgvs ?? `${currentChrom}:${(v.start + 1).toLocaleString('en-US')}`}${v.conseq ? ` · ${v.conseq}` : ''}`;
     const tip = (vs: ClinvarVariant[], side: Side) => `${vs.length === 1 ? '' : `${vs.length} ClinVar variants\n`}${vs.slice(0, 8).map(line).join('\n')}${vs.length > 8 ? `\n… and ${vs.length - 8} more` : ''}${
-      vs.length === 1 ? `\n${vs[0].conditions || 'condition not given'}\n${vs[0].review}${vs[0].origin ? ` · ${vs[0].origin}` : ''}${side === 'lofesc' ? `\npredicted to escape NMD: ${predictNmd(vs[0], clinvarNmdTx).why}` : ''}` : ''}\nclick: ${vs.length === 1 ? 'its ClinVar page' : 'zoom in to them'}`;
+      vs.length === 1 ? `\n${vs[0].conditions || 'condition not given'}\n${vs[0].review}${vs[0].origin ? ` · ${vs[0].origin}` : ''}${side === 'lofesc' ? `\npredicted to escape NMD: ${predictNmd(vs[0], clinvarNmdTx).why}` : ''}` : ''}\nclick: ${vs.length === 1 ? (vs[0].vcf ? 'its details (consequences, NMD test, splicing predictions)' : 'its ClinVar page') : 'zoom in to them'}`;
     const act = (vs: ClinvarVariant[]) => (e: React.MouseEvent) => {
       e.stopPropagation();
-      if (vs.length === 1) window.open(clinvarUrl(vs[0]), '_blank', 'noopener');
+      // one variant (or several at one place, the view already narrow): its details in the variant panel when ClinVar
+      // gives its allele, else its ClinVar page
+      const one = vs.length === 1 || (viewEnd - viewStart <= 150 && new Set(vs.map(v => v.start)).size === 1) ? vs.find(v => v.vcf) ?? vs[0] : null;
+      if (one) { if (one.vcf) openClinvar(one); else window.open(clinvarUrl(one), '_blank', 'noopener'); }
       else { void goToLocus({ chrom: currentChrom, start: Math.min(...vs.map(v => v.start)) + 1, end: Math.max(...vs.map(v => v.end)) }, 30); }
     };
     const marks: JSX.Element[] = [];
@@ -7225,6 +7236,7 @@ export default function SashimiViewer({
             {up ? <circle cx={x} cy={mid - stem} r={r} fill={fill} stroke={stroke} strokeWidth={sw} />
               : side === 'missense' ? <path d={`M${x},${mid + stem + r * 1.25}L${x + r * 1.15},${mid + stem - r * 0.75}L${x - r * 1.15},${mid + stem - r * 0.75}Z`} fill={fill} stroke={stroke} strokeWidth={sw} strokeLinejoin="round" />
                 : <path d={`M${x},${mid - r}L${x + r},${mid}L${x},${mid + r}L${x - r},${mid}Z`} fill={fill} stroke={stroke} strokeWidth={sw} />}
+            {vcfSel?.clinvar && vs.some(v => v.id === vcfSel.clinvar!.id) && <circle cx={x} cy={up ? mid - stem : side === 'missense' ? mid + stem : mid} r={r + 3.2} fill="none" stroke="#7c3aed" strokeWidth={1.6} data-clinvar-picked />}
             {counted.has(bin) && !vus && <text x={x} y={up ? mid - stem - r - 1.5 : side === 'missense' ? mid + stem + r * 1.25 + 8 : mid - r - 2} fontSize={7.5} textAnchor="middle" fill={col} pointerEvents="none">{vs.length}</text>}
           </g>,
         );
@@ -9072,7 +9084,7 @@ export default function SashimiViewer({
           onSplice={ds.getSplicePredictions && (build === 'GRCh38' || build === 'GRCh37') ? opts => {
             const it = (vcfItems.get(vcfSel.file) ?? []).find(x => x.rec === vcfSel.rec && x.a === vcfSel.a);
             const alt = vcfSel.rec.alts[vcfSel.a - 1] ?? '';
-            studySplice({ chrom: vcfSel.rec.chrom, pos: vcfSel.rec.pos, ref: vcfSel.rec.ref, alt, label: it?.cons.hgvsc?.replace(/^[^:]*:/, '') ?? `g.${vcfSel.rec.pos}${vcfSel.rec.ref}>${alt}` }, opts);
+            studySplice({ chrom: vcfSel.rec.chrom, pos: vcfSel.rec.pos, ref: vcfSel.rec.ref, alt, label: it?.cons.hgvsc?.replace(/^[^:]*:/, '') ?? vcfSel.clinvar?.hgvs?.replace(/^[^:]*:/, '') ?? `g.${vcfSel.rec.pos}${vcfSel.rec.ref}>${alt}` }, opts);
           } : undefined}
           onClose={() => setVcfSel(null)} onCartoon={(story, t, label) => setVcfCartoon({ story, tx: t, label })} onGo={l => { void goToLocus(l); }} />}
       </div>
