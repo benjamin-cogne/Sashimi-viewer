@@ -197,7 +197,7 @@ A track's *reads* chip shows its reads; *★ make primary* promotes it. **⋯** 
 |---|---|
 | **Arcs** (RNA) | *Reads \| Usage* labels · *min* reads (3) or *min* % (1 %) · *Retention* · *n hidden · show* |
 | **Structure** (all DNA) | *min* reads for a structural hint: 3, or 20 on tracks deeper than 200× (*auto*) |
-| **Show** | *Reads* (RNA) · *Strands* · *Variants* + *min VAF* (RNA) · *All transcripts* · *SNPs* + *AF ≥* · *Equal introns* · *Known variants* + *go to…* |
+| **Show** | *Reads* (RNA) · *Strands* · *Variants* + *min VAF* (RNA) · *All transcripts* · *SNPs* + *AF ≥* · *ClinVar* · *Equal introns* · *Known variants* + *go to…* |
 | **Layers** (DNA) | **C** Coverage · **V** Variants · **M** Methylation · **R** Reads, for all DNA samples; *CpG islands only*; *min VAF* |
 | **Depth** | *shared* (heights comparable) · *own* · *% max* (default: shapes comparable) |
 | **Filters** | *Minimum MAPQ*, *Secondary alignments* (a badge counts those on) |
@@ -324,6 +324,17 @@ both carry it at ≥ 70 %. **Dashed red circle**: *to check* (mosaic, artefact, 
 **?**: on neither haplotype of its set; **grey dot**: not phased (< 3 reads per haplotype, or a red cell). Each phase
 set is a band in its own hue; a red **⫽** means no read linked two sets. **HP 1 / HP 2 are the tool's labels, not a
 parental origin**, arbitrary within each set, and need not match the `0|1` order of the pipeline's VCF.
+
+**ClinVar track** (*Show › ClinVar*, off by default, human builds). ClinVar's pathogenic and likely pathogenic
+short variants (under 50 bp; UCSC's ClinVar track through its API), drawn as the SV browser draws them: loss of
+function (nonsense, frameshift, splice donor / acceptor, start lost) above the line, in orange when predicted to
+escape NMD on the transcript shown (50–55-nt rule; red otherwise), missense below it (triangles), the others on it
+(diamonds); filled: pathogenic, hollow: likely pathogenic. A mark gathers the variants within 3 px and says how many;
+its tooltip lists them (classification, review stars, gene, p. and c. names, consequence; for one variant its
+conditions, review status, origin and why it escapes NMD); a click opens the variant's ClinVar page, or zooms in to
+several. Past 1 Mb the track is a histogram (loss of function above, missense below); it loads up to 4 Mb. The panel
+moves among the others by its grip; sessions keep the switch. An exported page reads ClinVar online, as it does the
+common SNPs.
 
 **Common SNP balance.** With *SNPs* and **V** on, the track label gives the heterozygous common SNPs (0.2–0.8) and
 flags *allele imbalance?* (median deviation from 0.5 > 0.15 over ≥ 5 SNPs) or *no heterozygous SNP (LOH / UPD?)*

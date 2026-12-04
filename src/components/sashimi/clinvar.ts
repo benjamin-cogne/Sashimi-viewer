@@ -68,6 +68,12 @@ export function parseClinvarItem(it: Record<string, unknown>): ClinvarVariant | 
   const genes = String(it.geneId ?? '').split(/[,;]\s*/).map(g => g.split('|').pop()!.trim()).filter(g => g && !/^\d+$/.test(g));
   let hgvs: string | null = null, protein: string | null = null;
   try { const t = JSON.parse(String(it._jsonHgvsTable || '[]')); if (Array.isArray(t) && Array.isArray(t[0])) { hgvs = t[0][0] ? String(t[0][0]) : null; protein = t[0][1] ? String(t[0][1]) : null; } } catch { /* none */ }
+  // UCSC's table often starts with an empty row ("-", "-"): the variant's ClinVar title then names it
+  // ("NM_007294.4(BRCA1):c.2130del (p.Lys711fs)", the first line of the track's mouse-over)
+  const title = strip(String(it._mouseOver ?? '').split(/<br\s*\/?>/i)[0]);
+  const tc = /^([A-Z]{2}_\d+(?:\.\d+)?)(?:\([^)]*\))?:([cngmr]\.\S+)/.exec(title), tp = /\((p\.[^)]+)\)\s*$/.exec(title);
+  if (!hgvs || hgvs === '-') hgvs = tc ? `${tc[1]}:${tc[2]}` : null;
+  if (!protein || protein === '-') protein = tp ? tp[1] : null;
   const review = strip(it.reviewStatus).replace(/^.*?based on:\s*/i, '');
   const vid = Number(it._variantId);
   return {
