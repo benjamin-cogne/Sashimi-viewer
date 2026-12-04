@@ -507,7 +507,7 @@ const PROT_INTRON_V = 40, PROT_PANEL_H = 54;
 const SPLICE_HEAD_H = 34, SPLICE_TITLE_H = 20, SPLICE_LANE_H = 100, SPLICE_ROW_H = SPLICE_TITLE_H + 2 * SPLICE_LANE_H + 8;
 const CLINVAR_PANEL_H = 84, CLINVAR_MAX_WINDOW = 4_000_000, CLINVAR_SUM_SPAN = 1_000_000, CLINVAR_TILE = 100_000;
 const CLIN_VUS = '#94a3b8';
-/** the header of a ClinVar variant's record (no sample, no INFO), for the variant panel */
+/** the header of a record without sample or INFO (a ClinVar or a known variant), for the variant panel */
 const CLINVAR_HEADER = parseVcfHeader(['#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO']);
 const CLIN_COLOR = { lof: '#be123c', lofesc: '#ea580c', missense: '#6d28d9', inframe: '#64748b', other: '#94a3b8' } as const;
 const SNP_PANEL_H = 46;        // common-SNP track: header + lollipops
@@ -2228,8 +2228,8 @@ export default function SashimiViewer({
     return n;
   }, [vcfItems, vcfProtein, viewStart, viewEnd]);
   // the panel of a variant whose file was removed, or of another chromosome, closes
-  useEffect(() => { if (vcfSel && !vcfSel.clinvar && !vcfKeys.includes(vcfKeyOf(vcfSel.file, vcfSel.sampleIdx != null ? vcfSel.header.samples[vcfSel.sampleIdx] : ''))) setVcfSel(null); }, [vcfKeys]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => { if (vcfSel && ((!vcfSel.clinvar && !vcfFiles.some(f => f.file === vcfSel.file)) || !sameChromName(canonicalContig(vcfSel.rec.chrom), currentChrom))) setVcfSel(null); }, [vcfFiles, currentChrom]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (vcfSel && !vcfSel.clinvar && !vcfSel.known && !vcfKeys.includes(vcfKeyOf(vcfSel.file, vcfSel.sampleIdx != null ? vcfSel.header.samples[vcfSel.sampleIdx] : ''))) setVcfSel(null); }, [vcfKeys]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (vcfSel && ((!vcfSel.clinvar && !vcfSel.known && !vcfFiles.some(f => f.file === vcfSel.file)) || !sameChromName(canonicalContig(vcfSel.rec.chrom), currentChrom))) setVcfSel(null); }, [vcfFiles, currentChrom]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /** each track's rows: entities (folded) or transcripts (unfolded) packed left to right with room for their names */
   /**
@@ -7204,6 +7204,12 @@ export default function SashimiViewer({
     const rec = parseVcfRecord(`${currentChrom}\t${v.vcf.pos}\t${v.rsid ?? v.id}\t${v.vcf.ref}\t${v.vcf.alt}\t.\t.\t.`);
     if (rec) setVcfSel({ file: 'ClinVar', header: CLINVAR_HEADER, rec, a: 1, sampleIdx: null, clinvar: v });
   };
+  /** A known variant in the variant panel: its allele as a record without samples, its names in place of the call. */
+  const openKnown = (v: KnownVariant) => {
+    if (!v.vcf) return;
+    const rec = parseVcfRecord(`${v.chrom}\t${v.vcf.pos}\t.\t${v.vcf.ref}\t${v.vcf.alt}\t.\t.\t.`);
+    if (rec) setVcfSel({ file: 'Known variants', header: CLINVAR_HEADER, rec, a: 1, sampleIdx: null, known: v });
+  };
   const renderClinvar = (yOff: number) => {
     const H = CLINVAR_PANEL_H, top = yOff + 18, mid = top + (H - 18) / 2 - 1, half = (H - 18) / 2 - 9;
     const all = clinvarView.list.filter(v => clinvarVus || v.code !== 'VUS');
@@ -7339,7 +7345,10 @@ export default function SashimiViewer({
     const off = cx < PLOT_LEFT ? 'left' : cx > plotRight ? 'right' : null;
     const r = small ? 3.5 : 5;
     const stop = (e: React.MouseEvent) => e.stopPropagation();
-    const onClick = (e: React.MouseEvent) => { e.stopPropagation(); jumpToVariant(v); };
+    // a variant naming its bases: its details in the variant panel (and the view brought to it when it is off-screen);
+    // else the view centred on it
+    const picked = !!vcfSel?.known && vcfSel.known.id === v.id;
+    const onClick = (e: React.MouseEvent) => { e.stopPropagation(); if (v.vcf) { openKnown(v); if (off) jumpToVariant(v); } else jumpToVariant(v); };
     if (off) {
       if (!withLabel) return null;
       const x = off === 'left' ? PLOT_LEFT + 6 : plotRight - 6;
@@ -7373,7 +7382,7 @@ export default function SashimiViewer({
     return (
       <g key={v.id} style={{ cursor: 'pointer' }} onMouseDown={stop} onClick={onClick}>
         {point
-          ? <path d={`M${cx},${mid - r} L${cx + r},${mid} L${cx},${mid + r} L${cx - r},${mid} Z`} fill={color} stroke={INK.bg} strokeWidth={0.8} />
+          ? <>{picked && <circle cx={cx} cy={mid} r={r + 3.5} fill="none" stroke="#7c3aed" strokeWidth={1.6} data-known-picked />}<path d={`M${cx},${mid - r} L${cx + r},${mid} L${cx},${mid + r} L${cx - r},${mid} Z`} fill={color} stroke={INK.bg} strokeWidth={0.8} /></>
           : <rect x={l} y={mid - (small ? 3 : 5)} width={Math.max(2, rr - l)} height={small ? 6 : 10} rx={1.5} fill={color} opacity={0.55} stroke={color} strokeWidth={0.8} />}
         {label}
       </g>
@@ -9143,7 +9152,7 @@ export default function SashimiViewer({
           onSplice={ds.getSplicePredictions && (build === 'GRCh38' || build === 'GRCh37') ? opts => {
             const it = (vcfItems.get(vcfSel.file) ?? []).find(x => x.rec === vcfSel.rec && x.a === vcfSel.a);
             const alt = vcfSel.rec.alts[vcfSel.a - 1] ?? '';
-            studySplice({ chrom: vcfSel.rec.chrom, pos: vcfSel.rec.pos, ref: vcfSel.rec.ref, alt, label: it?.cons.hgvsc?.replace(/^[^:]*:/, '') ?? vcfSel.clinvar?.hgvs?.replace(/^[^:]*:/, '') ?? `g.${vcfSel.rec.pos}${vcfSel.rec.ref}>${alt}` }, opts);
+            studySplice({ chrom: vcfSel.rec.chrom, pos: vcfSel.rec.pos, ref: vcfSel.rec.ref, alt, label: it?.cons.hgvsc?.replace(/^[^:]*:/, '') ?? vcfSel.clinvar?.hgvs?.replace(/^[^:]*:/, '') ?? vcfSel.known?.cdna?.replace(/^[^:]*:/, '') ?? vcfSel.known?.label ?? `g.${vcfSel.rec.pos}${vcfSel.rec.ref}>${alt}` }, opts);
           } : undefined}
           onClose={() => setVcfSel(null)} onCartoon={(story, t, label) => setVcfCartoon({ story, tx: t, label })} onGo={l => { void goToLocus(l); }} />}
       </div>

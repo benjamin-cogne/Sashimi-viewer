@@ -3,7 +3,8 @@
  * filter, the sample's genotype and FORMAT values), its consequence on every transcript of the gene (from the file's VEP
  * / SnpEff annotation when it has one for that transcript, else computed: vcfConsequence.ts), the scores and frequencies
  * the file carries, and the NMD test on the transcript chosen, which the splicing cartoon can play. A ClinVar variant
- * (the ClinVar track) opens here too, its allele as a record without samples: its classification instead of the call.
+ * (the ClinVar track) or a known variant (typed by the user) opens here too, its allele as a record without samples: its
+ * classification, or its names as typed and on the genome, instead of the call.
  */
 import { deltaClass, isShownTx, mergedTranscripts, type SpliceSite, type SpliceTx, type SplicePrediction } from './spliceLookup';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -12,6 +13,7 @@ import type { TranscriptModel } from './types';
 import type { TxModel } from './geometry';
 import type { SpliceStory } from './spliceModel';
 import { clinvarUrl, type ClinvarVariant } from './clinvar';
+import type { KnownVariant } from './types';
 import {
   CONS, ZYG_TEXT, alleleOf, alleleSpan, annotatedConsequences, clinvarOf, filterPassed, sameTranscript, sampleFields, scoresOf, termText, zygosityOf,
   type TxConsequence, type VcfHeader, type VcfRecord,
@@ -23,6 +25,8 @@ export interface VcfSelection {
   file: string; header: VcfHeader; rec: VcfRecord; a: number; sampleIdx: number | null;
   /** a ClinVar variant (its record built from ClinVar's VCF allele): its classification shown instead of the call */
   clinvar?: ClinvarVariant;
+  /** a known variant (the Known variants panel): its names instead of the call */
+  known?: KnownVariant;
 }
 
 /** a gene's transcript as the viewer models it (0-based half-open, exon ranks in transcription order) */
@@ -57,7 +61,7 @@ export default function VcfVariantPanel({ sel, ds, tx, ts, chrom, build, apiFreq
   onCartoon: (story: SpliceStory, tx: TxModel, label: string) => void;
   onGo: (locus: { chrom: string; start: number; end: number }) => void;
 }) {
-  const { rec, header, a, sampleIdx, clinvar: cv } = sel;
+  const { rec, header, a, sampleIdx, clinvar: cv, known: kv } = sel;
   const al = useMemo(() => alleleOf(rec, a), [rec, a]);
   const span = useMemo(() => alleleSpan(al, rec), [al, rec]);
   const annotated = useMemo(() => annotatedConsequences(rec, header, a), [rec, header, a]);
@@ -161,7 +165,7 @@ export default function VcfVariantPanel({ sel, ds, tx, ts, chrom, build, apiFreq
         <button type="button" onClick={onClose} className="w-7 h-7 grid place-items-center rounded-md text-slate-400 hover:text-slate-700 hover:bg-slate-100 text-lg leading-none" title="Close the panel (Esc)" aria-label="Close the variant panel">×</button>
       </div>
       <div className="flex-1 overflow-y-auto px-4 py-3 space-y-4">
-        {cv ? <ClinvarSection v={cv} /> : (
+        {cv ? <ClinvarSection v={cv} /> : kv ? <KnownSection v={kv} rec={rec} /> : (
         <section>
           <H>Call · {sel.file}</H>
           <div className="grid grid-cols-4 gap-1.5">
@@ -275,7 +279,7 @@ export default function VcfVariantPanel({ sel, ds, tx, ts, chrom, build, apiFreq
           </section>
         )}
 
-        {!cv && <section>
+        {!cv && !kv && <section>
           <details>
             <summary className="cursor-pointer text-[10.5px] font-bold tracking-[.08em] uppercase text-slate-500">All INFO and FORMAT fields</summary>
             <div className="mt-2 space-y-0.5 font-mono text-[10.5px]">
@@ -295,9 +299,31 @@ export default function VcfVariantPanel({ sel, ds, tx, ts, chrom, build, apiFreq
         {main?.c.hgvsc && <button type="button" onClick={() => void navigator.clipboard?.writeText(`${main.c.hgvsc}${main.c.hgvsp ? ` ${main.c.hgvsp}` : ''}`)} className="h-7 px-3 rounded-md text-[12px] border border-slate-200 hover:bg-slate-50">Copy HGVS</button>}
         {build !== 'custom' && <a className="h-7 px-3 rounded-md text-[12px] border border-slate-200 hover:bg-slate-50 inline-flex items-center" href={`https://gnomad.broadinstitute.org/variant/${gnomadId}?dataset=${dataset}`} target="_blank" rel="noreferrer">gnomAD</a>}
         {cv && <a className="h-7 px-3 rounded-md text-[12px] border border-slate-200 hover:bg-slate-50 inline-flex items-center" href={clinvarUrl(cv)} target="_blank" rel="noreferrer" data-clinvar-link>ClinVar</a>}
-        {!cv && rec.id && /^rs\d+$/.test(rec.id) && <a className="h-7 px-3 rounded-md text-[12px] border border-slate-200 hover:bg-slate-50 inline-flex items-center" href={`https://www.ncbi.nlm.nih.gov/clinvar/?term=${rec.id}`} target="_blank" rel="noreferrer">ClinVar</a>}
+        {!cv && !kv && rec.id && /^rs\d+$/.test(rec.id) && <a className="h-7 px-3 rounded-md text-[12px] border border-slate-200 hover:bg-slate-50 inline-flex items-center" href={`https://www.ncbi.nlm.nih.gov/clinvar/?term=${rec.id}`} target="_blank" rel="noreferrer">ClinVar</a>}
       </div>
     </aside>
+  );
+}
+
+/** A known variant's names: as typed, on the genome (NC_…:g., 3′ rule), as VCF, and its label. */
+function KnownSection({ v, rec }: { v: KnownVariant; rec: VcfRecord }) {
+  const rows: [string, string | undefined][] = [
+    ['Typed', v.text], ['Label', v.label !== v.text ? v.label : undefined], ['Transcript', v.cdna], ['Genomic', v.hgvsg],
+    ['VCF', `${rec.chrom} ${rec.pos} ${rec.ref} ${rec.alts[0]}`], ['Build', v.build ?? undefined],
+  ];
+  return (
+    <section data-known-section>
+      <H>Known variant{v.gene ? ` · ${v.gene}` : ''}</H>
+      <div className="space-y-0.5">
+        {rows.filter(([, x]) => x).map(([k, x]) => (
+          <div key={k} className="grid grid-cols-[78px_minmax(0,1fr)] gap-2 items-baseline">
+            <span className="text-[11px] text-slate-500">{k}</span>
+            <span className="font-mono text-[11.5px] break-all select-all">{x}</span>
+          </div>
+        ))}
+      </div>
+      <div className="text-[10.5px] text-slate-500 mt-1">The genomic name follows the HGVS 3′ rule on the + strand; the c. and p. names below are computed in the page on each transcript from this allele.</div>
+    </section>
   );
 }
 

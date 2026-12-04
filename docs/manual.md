@@ -1072,7 +1072,11 @@ genome; when UCSC lacks that version, for an Ensembl transcript (`ENST…:c.`) o
 Ensembl's Variant Recoder (rest.ensembl.org, slower). Its genomic name follows HGVS: the indel at its most 3′ position
 on the + strand, a duplication named `dup` (`NM_007294.4:c.68_69del` → `NC_000017.11:g.43124030_43124031del`, as
 Ensembl), and the variant is drawn there, whichever way it was typed (a left-aligned VCF line, a c. name on a minus
-strand gene). Each is drawn on every view; *go to…* (Show) centres on one. A variant naming its bases (a substitution, an
+strand gene). Each is drawn on every view; *go to…* (Show) centres on one. A click on a variant naming its bases
+opens it in the variant panel on the right, as a VCF or ClinVar variant: its names (as typed, its label, on the
+transcript, on the genome, as VCF) instead of the call, then its c. and p. names and consequence on each transcript,
+the NMD test and the splicing predictions (the marker picked is ringed; one off-screen is brought into view); a
+locus or interval alone centres the view on it. A variant naming its bases (a substitution, an
 indel, a transcript name, a VCF-like line) has *predict splicing* next to its label: SpliceAI and Pangolin as for a
 VCF variant (±500 bp, masked), its row in the **Splicing predictions** track. Saved with sessions (with its genomic name
 and allele) and exports.
