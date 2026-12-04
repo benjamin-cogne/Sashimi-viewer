@@ -460,7 +460,7 @@ const ANN_HEAD_H = 18, ANN_ROW_H = 18, ANN_MAX_ROWS = 10, ANN_MAX_ROWS_EXPANDED 
 /** the stops of the VCF tracks' population-frequency cursor: all, then at most 5 %, 1 %, 0.1 %, 0.01 % */
 const VCF_AF_STOPS: (number | null)[] = [null, 0.05, 0.01, 0.001, 0.0001];
 /** a VCF's samples shown as tracks when it is added: all of them up to this many (a trio, a family), else the first only (a cohort: the others from the sample picker) */
-const VCF_TRACK_H = 104, VCF_PROTEIN_H = 78, VCF_MAX_WINDOW = 2_000_000, VCF_DEFAULT_SHOWN = 16;
+const VCF_TRACK_H = 118, VCF_PROTEIN_H = 78, VCF_MAX_WINDOW = 2_000_000, VCF_DEFAULT_SHOWN = 16;
 /** a VCF track's key in the panel order: its file and sample ('' for a file without samples) */
 const vcfKeyOf = (file: string, sample: string) => `vcf:${file}\t${sample}`;
 const vcfKeyParts = (k: string) => { const [file, sample = ''] = k.slice(4).split('\t'); return { file, sample }; };
@@ -488,7 +488,7 @@ const GTEX_MIN_TPM = 1;      // below this median TPM a GTEx tissue track only s
  * above the line (those predicted to escape NMD in orange), missense below, the rest on it; a histogram past 1 Mb.
  */
 /** protein view: an intron's width in exon-base units; the protein panel's height */
-const PROT_INTRON_V = 40, PROT_PANEL_H = 40;
+const PROT_INTRON_V = 40, PROT_PANEL_H = 54;
 const CLINVAR_PANEL_H = 84, CLINVAR_MAX_WINDOW = 4_000_000, CLINVAR_SUM_SPAN = 1_000_000;
 const CLIN_VUS = '#94a3b8';
 const CLIN_COLOR = { lof: '#be123c', lofesc: '#ea580c', missense: '#6d28d9', inframe: '#64748b', other: '#94a3b8' } as const;
@@ -4556,7 +4556,7 @@ export default function SashimiViewer({
   const clinvarPanelH = showClinvar ? CLINVAR_PANEL_H : 0;
   /** the annotation panels' heights, by their key in the panel order (0: not shown, no room taken) */
   const annotH: Record<string, number> = { tx: transcriptPanelH, seq: seqPanelH, known: knownPanelH, snps: snpPanelH, clinvar: clinvarPanelH, prot: proteinShown ? PROT_PANEL_H : 0, alt: altPanelH, ...Object.fromEntries(annFiles.map(f => [`ann:${f}`, annPanelH(f)])),
-    ...Object.fromEntries(vcfKeys.map(k => [k, proteinShown ? VCF_PROTEIN_H + 4 : VCF_TRACK_H])) };
+    ...Object.fromEntries(vcfKeys.map(k => [k, proteinShown ? VCF_PROTEIN_H + 20 : VCF_TRACK_H])) };
   /**
    * The panels under the ruler in the order drawn: the stored order (panels dragged by their grips) of those shown, each
    * one it does not name at its default place, after the panel that comes before it by default.
@@ -6736,17 +6736,17 @@ export default function SashimiViewer({
           {pass && z === 'het' && <path d={`M${x},${cy - r} A${r},${r} 0 0 0 ${x},${cy + r} Z`} fill={c.color} />}
           {!onProtein && (() => {
             const c0 = it.cons.hgvsc?.replace(/^[^:]*:/, '');
-            if (!c0 || (!sel && x - lastLabel < 13)) return null;
+            if (!c0 || (!sel && x - lastLabel < 16)) return null;
             lastLabel = x;
             // one row above the highest of the four disc levels, so that a name never crosses a disc stacked above its own
             const text = c0.length > 16 ? `${c0.slice(0, 15)}…` : c0, ly = base - 13 - 3 * 9 - 9;
             return <>
               {cy - r > ly + 2 && <line x1={x} y1={cy - r} x2={x} y2={ly + 1} stroke="#cbd5e1" strokeWidth={0.8} strokeDasharray="1.5 1.5" />}
-              <text x={x} y={ly} fontSize={8.5} fontWeight={sel ? 700 : 600} fill={sel ? INK.text : c.fg} transform={`rotate(-35 ${x} ${ly})`} data-vcf-hgvsc>{text}</text>
+              <text x={x} y={ly} fontSize={10.5} fontWeight={sel ? 700 : 600} fill={sel ? INK.text : c.fg} transform={`rotate(-35 ${x} ${ly})`} data-vcf-hgvsc>{text}</text>
             </>;
           })()}
           {labelled && (sel || it.cons.cat === 'stop' || it.cons.cat === 'frameshift' || (placed.length <= 15 && (it.cons.cat === 'missense' || it.cons.cat === 'inframe'))) && it.cons.hgvsp &&
-            <text x={x + r + 2} y={down ? cy + r + 5 : cy - r + 1} fontSize={8.5} fontWeight={600} fill={sel ? INK.text : c.fg} transform={`rotate(${down ? 28 : -28} ${x + r + 2} ${down ? cy + r + 5 : cy - r + 1})`}>{it.cons.hgvsp.replace(/^[^:]*:/, '').replace(/^p\.\(|\)$/g, '')}</text>}
+            <text x={x + r + 2} y={down ? cy + r + 6 : cy - r + 1} fontSize={10.5} fontWeight={600} fill={sel ? INK.text : c.fg} transform={`rotate(${down ? 28 : -28} ${x + r + 2} ${down ? cy + r + 6 : cy - r + 1})`}>{it.cons.hgvsp.replace(/^[^:]*:/, '').replace(/^p\.\(|\)$/g, '')}</text>}
           <rect x={x - 7} y={down ? base : cy - 9} width={14} height={Math.abs(base - cy) + 9} fill="transparent" />
         </g>,
       );
@@ -6920,10 +6920,10 @@ export default function SashimiViewer({
     parts.forEach((p, i) => {
       const [l, r] = px([p.a, p.b]);
       if (r <= l) return;
-      els.push(<rect key={`p${i}`} x={l} y={y + 2} width={Math.max(1, r - l)} height={7} rx={Math.min(3.5, (r - l) / 2)} fill="#cbd5e1" />);
+      els.push(<rect key={`p${i}`} x={l} y={y + 4} width={Math.max(1, r - l)} height={9} rx={Math.min(4.5, (r - l) / 2)} fill="#cbd5e1" />);
       // the residue the exon starts with (transcription order), where there is room
       const first = Math.floor(p.off / 3) + 1, xStart = plus ? l : r;
-      if (r - l > 26) els.push(<text key={`n${i}`} x={plus !== reverse ? l + 1 : r - 1} y={y + 22} fontSize={7.5} fill={INK.muted} textAnchor={plus !== reverse ? 'start' : 'end'}>{first}</text>);
+      if (r - l > 30) els.push(<text key={`n${i}`} x={plus !== reverse ? l + 1 : r - 1} y={y + 31} fontSize={9.5} fill={INK.muted} textAnchor={plus !== reverse ? 'start' : 'end'}>{first}</text>);
       void xStart;
     });
     doms.forEach((dm, k) => {
@@ -6935,8 +6935,8 @@ export default function SashimiViewer({
       els.push(
         <g key={`d${k}`} style={{ cursor: 'zoom-in' }} data-prot-domain onClick={e => { e.stopPropagation(); void goToLocus({ chrom: currentChrom, start: g0 + 1, end: g1 }, 30); }}>
           <title>{`${dm.description || dm.id} (${dm.type} ${dm.id}): residues ${dm.start}–${dm.end}${pieces.length > 1 ? ` · over ${pieces.length} exons` : ''}\nclick: zoom in to it`}</title>
-          {boxes.map(([l, r], j) => <rect key={j} x={l} y={y} width={Math.max(1.5, r - l)} height={11} rx={Math.min(3, (r - l) / 2)} fill={col} opacity={0.9} />)}
-          {widest[1] - widest[0] > 46 && <text x={(widest[0] + widest[1]) / 2} y={y + 8.5} fontSize={7.5} textAnchor="middle" fill="#1e293b" pointerEvents="none">{(dm.description || dm.id).slice(0, Math.floor((widest[1] - widest[0]) / 4.6))}</text>}
+          {boxes.map(([l, r], j) => <rect key={j} x={l} y={y} width={Math.max(1.5, r - l)} height={17} rx={Math.min(4, (r - l) / 2)} fill={col} opacity={0.9} />)}
+          {widest[1] - widest[0] > 40 && <text x={(widest[0] + widest[1]) / 2} y={y + 12.5} fontSize={10.5} fontWeight={600} textAnchor="middle" fill="#1e293b" pointerEvents="none">{(dm.description || dm.id).slice(0, Math.floor((widest[1] - widest[0]) / 6.2))}</text>}
         </g>,
       );
     });
