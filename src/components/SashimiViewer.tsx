@@ -6654,8 +6654,8 @@ export default function SashimiViewer({
     const els: JSX.Element[] = [];
     const labelled = vcfProtein && placed.length <= 40;
     // too many alleles for a disc each (they would pile up past four levels): a histogram of 4-px bins stacked by
-    // consequence class, on a log scale, the rare high-impact alleles (stop, frameshift, splice donor / acceptor) marked
-    // above it; a bin's tooltip counts it, a click zooms in to it (one high-impact allele: its panel)
+    // consequence class, on a log scale, and nothing else (no disc, no name); a bin's tooltip counts it and names its
+    // high-impact alleles, a click zooms in to it
     const dense = placed.length > Math.max(80, plotWidth / 6);
     if (dense) {
       const BIN = 4, top = down ? base : yOff + 18, H = Math.max(8, (down ? yOff + h - 4 - base : base - top) - 9);
@@ -6701,16 +6701,6 @@ export default function SashimiViewer({
             {segs}
           </g>,
         );
-        if (b.high.length) {
-          const worst = b.high.find(it => it.cons.cat === 'stop') ?? b.high.find(it => it.cons.cat === 'frameshift') ?? b.high[0];
-          const cx = x0 + BIN / 2, cy = down ? base + hh + 5 : base - hh - 5;
-          els.push(
-            <g key={`h${k}`} data-vcf-dot style={{ cursor: 'pointer' }} onClick={e => { e.stopPropagation(); if (b.high.length === 1 || vcfProtein) select(worst); else void goToLocus({ chrom: currentChrom, start: b.lo + 1, end: Math.max(b.lo + 1, b.hi) }, 50); }}>
-              <title>{`${b.high.length} high-impact allele${b.high.length === 1 ? '' : 's'}: ${b.high.slice(0, 8).map(it => it.cons.hgvsp?.replace(/^[^:]*:/, '') ?? it.cons.hgvsc ?? '').join(', ')}\nclick: ${b.high.length === 1 || vcfProtein ? 'its details' : 'zoom in to them'}`}</title>
-              <path d={down ? `M${cx - 3.5},${cy + 4} L${cx + 3.5},${cy + 4} L${cx},${cy - 1.5} Z` : `M${cx - 3.5},${cy - 4} L${cx + 3.5},${cy - 4} L${cx},${cy + 1.5} Z`} fill={CONS[worst.cons.cat].color} stroke="#fff" strokeWidth={0.6} />
-            </g>,
-          );
-        }
       }
     }
     // on the genome: each allele's HGVS c. name above its disc (the transcript shown's), slanted; one of two close
@@ -6935,8 +6925,10 @@ export default function SashimiViewer({
       else { if (onProt) setVcfProtein(false); void goToLocus({ chrom: currentChrom, start: Math.min(...vs.map(v => v.start)) + 1, end: Math.max(...vs.map(v => v.end)) }, 30); }
     };
     const marks: JSX.Element[] = [];
-    const sum = !onProt && viewEnd - viewStart > CLINVAR_SUM_SPAN;
     const placed = list.map(v => ({ v, x: xOf(v), side: sideOf(v) })).filter(p => p.x >= PLOT_LEFT && p.x <= plotRight);
+    // too many variants for a mark each (as the VCF tracks decide it), or a window past 1 Mb: the histogram alone, no
+    // mark and no count of single variants
+    const sum = placed.length > Math.max(80, plotWidth / 6) || (!onProt && viewEnd - viewStart > CLINVAR_SUM_SPAN);
     if (sum) {
       // a mirrored histogram of 4-px bins: loss of function stacked above the line (NMD escape on top), missense below
       const BIN = 4, bins = new Map<number, { vs: ClinvarVariant[]; lof: number; esc: number; mis: number; other: number; vusLof: number; vusMis: number }>();
@@ -6947,18 +6939,23 @@ export default function SashimiViewer({
         if (p.v.code === 'VUS') { if (p.side === 'lof' || p.side === 'lofesc') b.vusLof++; else if (p.side === 'missense') b.vusMis++; else b.other++; }
         else if (p.side === 'lof') b.lof++; else if (p.side === 'lofesc') b.esc++; else if (p.side === 'missense') b.mis++; else b.other++;
       }
+      // log heights (a dense exon does not flatten the rest), each side's bar shared out among its classes
       let max = 1; for (const b of bins.values()) max = Math.max(max, b.lof + b.esc + b.vusLof, b.mis + b.vusMis);
+      const hOf = (n: number) => (n > 0 ? Math.max(2, ((half + 4) * Math.log1p(n)) / Math.log1p(max)) : 0);
       for (const [k, b] of bins) {
-        const x = PLOT_LEFT + k * BIN, w = BIN - 0.8, u = half / max;
+        const x = PLOT_LEFT + k * BIN, w = BIN - 0.8;
+        const up = b.lof + b.esc + b.vusLof, dn = b.mis + b.vusMis, hu = hOf(up), hd = hOf(dn);
+        const seg = (n: number, of: number, h: number) => (of ? (h * n) / of : 0);
+        const hLof = seg(b.lof, up, hu), hEsc = seg(b.esc, up, hu), hVusL = seg(b.vusLof, up, hu), hMis = seg(b.mis, dn, hd), hVusM = seg(b.vusMis, dn, hd);
         marks.push(
           <g key={`b${k}`} style={{ cursor: 'zoom-in' }} onClick={act(b.vs.length === 1 ? [b.vs[0], b.vs[0]] : b.vs)} data-clinvar-bin>
-            <title>{`${b.vs.length} ClinVar variant${b.vs.length === 1 ? '' : 's'}: ${b.lof + b.esc} loss of function${b.esc ? ` (${b.esc} predicted to escape NMD)` : ''}, ${b.mis} missense, ${b.other} other${b.vusLof + b.vusMis ? `; of uncertain significance: ${b.vusLof} loss of function, ${b.vusMis} missense` : ''}\nclick: zoom in`}</title>
+            <title>{`${b.vs.length} ClinVar variant${b.vs.length === 1 ? '' : 's'}: ${b.lof + b.esc} loss of function${b.esc ? ` (${b.esc} predicted to escape NMD)` : ''}, ${b.mis} missense, ${b.other} other${b.vusLof + b.vusMis ? `; of uncertain significance: ${b.vusLof} loss of function, ${b.vusMis} missense` : ''}\nclick: zoom in${onProt ? ', on the genome' : ''}`}</title>
             <rect x={x} y={top} width={BIN} height={H - 20} fill="transparent" />
-            {b.lof > 0 && <rect x={x} y={mid - b.lof * u} width={w} height={b.lof * u} fill={CLIN_COLOR.lof} />}
-            {b.esc > 0 && <rect x={x} y={mid - (b.lof + b.esc) * u} width={w} height={b.esc * u} fill={CLIN_COLOR.lofesc} />}
-            {b.vusLof > 0 && <rect x={x} y={mid - (b.lof + b.esc + b.vusLof) * u} width={w} height={b.vusLof * u} fill={CLIN_VUS} />}
-            {b.mis > 0 && <rect x={x} y={mid} width={w} height={b.mis * u} fill={CLIN_COLOR.missense} />}
-            {b.vusMis > 0 && <rect x={x} y={mid + b.mis * u} width={w} height={b.vusMis * u} fill={CLIN_VUS} />}
+            {hLof > 0 && <rect x={x} y={mid - hLof} width={w} height={hLof} fill={CLIN_COLOR.lof} />}
+            {hEsc > 0 && <rect x={x} y={mid - hLof - hEsc} width={w} height={hEsc} fill={CLIN_COLOR.lofesc} />}
+            {hVusL > 0 && <rect x={x} y={mid - hu} width={w} height={hVusL} fill={CLIN_VUS} />}
+            {hMis > 0 && <rect x={x} y={mid} width={w} height={hMis} fill={CLIN_COLOR.missense} />}
+            {hVusM > 0 && <rect x={x} y={mid + hMis} width={w} height={hVusM} fill={CLIN_VUS} />}
             {b.other > 0 && <rect x={x} y={mid - 1.5} width={w} height={3} fill={CLIN_COLOR.inframe} fillOpacity={0.5} />}
           </g>,
         );
@@ -7003,7 +7000,7 @@ export default function SashimiViewer({
     const n = (side: Side) => pl.filter(p => p.side === side).length;
     const status = clinvarStatus.error ? clinvarStatus.error : clinvarStatus.loading ? 'loading…' : !clinvar ? ''
       : onProt && !coding ? 'the transcript shown is not coding: no protein to place them on'
-      : `${pl.length.toLocaleString('en-US')} pathogenic / likely pathogenic variant${pl.length === 1 ? '' : 's'} ${onProt ? `on ${tx?.transcriptId}` : 'in view'}${clinvarVus ? ` · ${nVus.toLocaleString('en-US')} of uncertain significance` : ''}${pl.length ? ` · ${n('lof') + n('lofesc')} loss of function${n('lofesc') ? ` (${n('lofesc')} NMD escape)` : ''} · ${n('missense')} missense · ${n('mid')} other` : ''}${sum ? ` · histogram: zoom in below ${formatBp(CLINVAR_SUM_SPAN)} for each variant` : ''}`;
+      : `${pl.length.toLocaleString('en-US')} pathogenic / likely pathogenic variant${pl.length === 1 ? '' : 's'} ${onProt ? `on ${tx?.transcriptId}` : 'in view'}${clinvarVus ? ` · ${nVus.toLocaleString('en-US')} of uncertain significance` : ''}${pl.length ? ` · ${n('lof') + n('lofesc')} loss of function${n('lofesc') ? ` (${n('lofesc')} NMD escape)` : ''} · ${n('missense')} missense · ${n('mid')} other` : ''}${sum ? ' · density (zoom in for each variant)' : ''}`;
     return (
       <g fontFamily={FONT} data-clinvar-track>
         <defs><clipPath id={`${idPrefix}sashimi-clip-clinvar`}><rect x={PLOT_LEFT} y={yOff} width={plotWidth} height={H} /></clipPath></defs>
@@ -8014,7 +8011,7 @@ export default function SashimiViewer({
                 ]} />
             )}
             {human && !!ds.getClinvar && <Pill on={showClinvar} onChange={setShowClinvar} label="ClinVar" icon="snp"
-              title="Track of ClinVar's pathogenic and likely pathogenic short variants (under 50 bp; UCSC's ClinVar track, via its API), drawn as in the SV browser: loss of function (nonsense, frameshift, splice donor / acceptor, start lost) above the line, in orange when predicted to escape NMD on the transcript shown (50–55-nt rule), missense below it (triangles), the others on it; filled: pathogenic, hollow: likely pathogenic. A mark gathers the variants within 3 px (its tooltip lists them; a click opens the variant's ClinVar page, or zooms in to several). Past 1 Mb: a histogram. Off by default." />}
+              title="Track of ClinVar's pathogenic and likely pathogenic short variants (under 50 bp; UCSC's ClinVar track, via its API), drawn as in the SV browser: loss of function (nonsense, frameshift, splice donor / acceptor, start lost) above the line, in orange when predicted to escape NMD on the transcript shown (50–55-nt rule), missense below it (triangles), the others on it; filled: pathogenic, hollow: likely pathogenic. A mark gathers the variants within 3 px (its tooltip lists them; a click opens the variant's ClinVar page, or zooms in to several). Too many for a mark each (or past 1 Mb): a histogram alone, loss of function above the line, missense below (log heights; a bin's tooltip counts it, a click zooms in). Off by default." />}
             {showClinvar && <Pill size="sm" on={clinvarVus} onChange={setClinvarVus} label="VUS" icon="snp"
               title="Show ClinVar's variants of uncertain significance too: grey, smaller, on a shorter stem, at the same place as the pathogenic ones of their kind (loss of function above the line, missense below). Conflicting, benign and likely benign classifications are not shown. Off by default." />}
             <Pill on={equalIntrons} onChange={toggleEqualIntrons} disabled={!tx || intronsOf(tx).length === 0} label="Equal introns" icon="equal"

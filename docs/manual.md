@@ -122,11 +122,11 @@ index also opens a file at once. Its chip says how it is read, its samples and i
   or the genotypes. What was read is kept for the page's life, and an HTML export carries it (the exported page needs
   no network for it). Alleles are matched in their minimal representation (shared end bases trimmed), as gnomAD names
   them; a symbolic allele (`<DEL>`) is not looked up.
-- **Many alleles** (more than a disc each can hold, as on a whole gene of gnomAD): the track turns into a histogram of
-  4-px bins stacked by consequence class (log height, so that a dense exon does not flatten the rest), with the
-  high-impact alleles (stop, frameshift, splice donor / acceptor) marked by a triangle above their bin. A bin's tooltip
-  counts its alleles by class (and the sample's heterozygous / homozygous ones), a click zooms in to it; a triangle
-  of one allele opens its panel. Zoomed in far enough, the discs come back.
+- **Many alleles** (more than a disc each can hold, as on a whole gene of gnomAD): the track is a histogram alone, of
+  4-px bins stacked by consequence class (log height, so that a dense exon does not flatten the rest): no disc and no
+  name. A bin's tooltip counts its alleles by class (and the sample's heterozygous / homozygous ones) and names its
+  high-impact ones (stop, frameshift, splice donor / acceptor); a click zooms in to it. Zoomed in far enough, the discs
+  come back.
 - **On the protein** (*VCF › Protein*, or *on the protein* in a track): the alleles of the whole transcript shown are
   drawn on its protein, at their residue, with its domains (InterPro / Pfam, as in the splicing cartoon) and the
   changes written; a non-coding allele stands at its exon join, a UTR one at the protein's ends.
@@ -332,7 +332,9 @@ escape NMD on the transcript shown (50–55-nt rule; red otherwise), missense be
 (diamonds); filled: pathogenic, hollow: likely pathogenic. A mark gathers the variants within 3 px and says how many;
 its tooltip lists them (classification, review stars, gene, p. and c. names, consequence; for one variant its
 conditions, review status, origin and why it escapes NMD); a click opens the variant's ClinVar page, or zooms in to
-several. Past 1 Mb the track is a histogram (loss of function above, missense below); it loads up to 4 Mb.
+several. With too many variants for a mark each (the VCF tracks' threshold), or past 1 Mb, the track is a histogram
+alone, without marks or counts: loss of function above the line, missense below, log heights; a bin's tooltip counts
+it, a click zooms in. It loads up to 4 Mb.
 *VUS* (beside the switch, off by default) adds the variants of uncertain significance: grey, smaller, on a shorter
 stem, at the place of their kind (conflicting, benign and likely benign classifications are never shown).
 **On the protein**: the *Genome | Protein* switch (the *VCF* section; it shows with the ClinVar track alone too) is
