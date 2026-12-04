@@ -217,7 +217,11 @@ function geneModels(build: GenomeBuild, geneName: string, geneId?: string, hint?
       const [select, mane] = await Promise.all([selectAccessions(build, locus.chrom, start, end), maneStatus(build, locus.chrom, start, end)]);
       return { symbol: mine[0].symbol || geneName, chrom: locus.chrom, strand, start, end, models: mine, select, mane, build38: build === 'GRCh38' };
     };
-    geneCache.set(key, run().catch(e => { geneCache.delete(key); throw e; }));
+    const p = run();
+    geneCache.set(key, p.catch(e => { geneCache.delete(key); throw e; }));
+    // once found, the gene is also kept under its bare name and symbol: a later ask by name alone (the variant panel,
+    // the HGVS resolver) is answered without a second search
+    void p.then(g => { for (const n of [geneName, g.symbol]) { const k = `${build}|${(n || '').toUpperCase()}|`; if (n && !geneCache.has(k)) geneCache.set(k, p); } }).catch(() => {});
   }
   return geneCache.get(key)!;
 }

@@ -9,7 +9,7 @@
 import { deltaClass, isShownTx, mergedTranscripts, type SpliceSite, type SpliceTx, type SplicePrediction } from './spliceLookup';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { SashimiDataSource } from './datasource';
-import type { TranscriptModel } from './types';
+import type { AllTranscripts, TranscriptModel } from './types';
 import type { TxModel } from './geometry';
 import type { SpliceStory } from './spliceModel';
 import { clinvarUrl, type ClinvarVariant } from './clinvar';
@@ -48,8 +48,10 @@ const Disc = ({ color, z, size = 14, dashed = false }: { color: string; z: 'het'
 export const shortHgvs = (h: string | undefined) => (h ? h.replace(/^[^:]*:/, '') : undefined);
 const H = ({ children }: { children: React.ReactNode }) => <div className="text-[10.5px] font-bold tracking-[.08em] uppercase text-slate-500 mb-1.5">{children}</div>;
 
-export default function VcfVariantPanel({ sel, ds, tx, ts, chrom, build, apiFreq, splice, onSplice, onClose, onCartoon, onGo }: {
+export default function VcfVariantPanel({ sel, ds, tx, ts, chrom, build, apiFreq, splice, onSplice, onClose, onCartoon, onGo, geneTranscripts }: {
   sel: VcfSelection; ds: SashimiDataSource; tx: TxModel | null; ts: TxSeq | null; chrom: string; build: string;
+  /** the gene's transcripts as the viewer asks for them (its id and region: the same cached request), when it is the gene shown */
+  geneTranscripts?: (geneName: string) => Promise<AllTranscripts> | null;
   /** the allele's splicing predictions (SpliceAI-lookup), when asked: loading, an error, or the result */
   splice?: { status: 'loading' } | { status: 'error'; error: string } | { status: 'done'; result: SplicePrediction };
   /** ask the splicing predictions (the viewer runs them and adds the variant to its Splicing predictions track) */
@@ -72,7 +74,7 @@ export default function VcfVariantPanel({ sel, ds, tx, ts, chrom, build, apiFreq
   useEffect(() => {
     if (!tx) { setModels([]); return; }
     let off = false;
-    ds.getAllTranscripts(tx.geneName).then(d => {
+    (geneTranscripts?.(tx.geneName) ?? ds.getAllTranscripts(tx.geneName)).then(d => {
       if (off) return;
       const ms = d.transcripts.map(t => txModelOf(t, chrom, tx.geneName)).filter(m => span[0] < m.end + 5000 && span[1] > m.start - 5000);
       // the transcript shown first, MANE Select next
@@ -80,7 +82,7 @@ export default function VcfVariantPanel({ sel, ds, tx, ts, chrom, build, apiFreq
       setModels(ms.length ? ms : [tx]);
     }).catch(() => { if (!off) setModels([tx]); });
     return () => { off = true; };
-  }, [ds, tx, chrom, span]);
+  }, [ds, tx, chrom, span]); // eslint-disable-line react-hooks/exhaustive-deps -- geneTranscripts: a new function each render, the same request
   // one row per transcript: the file's consequence when it lists it, else the one computed here; then the file's other transcripts
   const rows = useMemo(() => {
     const out: { model: TxModel | null; c: TxConsequence; shown: boolean; mane: boolean }[] = [];

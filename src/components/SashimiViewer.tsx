@@ -2093,6 +2093,18 @@ export default function SashimiViewer({
   const gnomadAllowed = !!ds.getGnomadFrequencies && (build === 'GRCh38' || build === 'GRCh37');
   /** the variant clicked: its panel on the right */
   const [vcfSel, setVcfSel] = useState<VcfSelection | null>(null);
+  /**
+   * The gene's transcripts as the viewer asks for them (its id and region hint: one cached request, ucsc.ts), for the
+   * variant panel; null for another gene. Asked ahead as soon as a variant could be opened (VCF, ClinVar, known
+   * variants), so that the panel's consequences need not wait for it.
+   */
+  const geneTranscripts = useCallback((name: string) => (name === currentGeneName ? ds.getAllTranscripts(currentGeneName, currentGeneId, hintRef.current) : null), [ds, currentGeneName, currentGeneId]);
+  const variantsHere = vcfFiles.length > 0 || showClinvarAsked || primaryKnown.length > 0;
+  useEffect(() => {
+    if (!variantsHere || !tx || tx.geneName !== currentGeneName) return;
+    geneTranscripts(currentGeneName)?.catch(() => { /* the panel says it when it opens */ });
+  }, [variantsHere, tx, currentGeneName, geneTranscripts]);
+
   /** an NMD test played in the splicing cartoon */
   const [vcfCartoon, setVcfCartoon] = useState<{ story: SpliceStory; tx: TxModel; label: string } | null>(null);
   type VcfFileData = { header: VcfHeader; records: VcfRecord[]; capped: boolean } | { error: string };
@@ -9154,7 +9166,7 @@ export default function SashimiViewer({
             const alt = vcfSel.rec.alts[vcfSel.a - 1] ?? '';
             studySplice({ chrom: vcfSel.rec.chrom, pos: vcfSel.rec.pos, ref: vcfSel.rec.ref, alt, label: it?.cons.hgvsc?.replace(/^[^:]*:/, '') ?? vcfSel.clinvar?.hgvs?.replace(/^[^:]*:/, '') ?? vcfSel.known?.cdna?.replace(/^[^:]*:/, '') ?? vcfSel.known?.label ?? `g.${vcfSel.rec.pos}${vcfSel.rec.ref}>${alt}` }, opts);
           } : undefined}
-          onClose={() => setVcfSel(null)} onCartoon={(story, t, label) => setVcfCartoon({ story, tx: t, label })} onGo={l => { void goToLocus(l); }} />}
+          geneTranscripts={geneTranscripts} onClose={() => setVcfSel(null)} onCartoon={(story, t, label) => setVcfCartoon({ story, tx: t, label })} onGo={l => { void goToLocus(l); }} />}
       </div>
       {showGroupsDialog && (
         <div className="fixed inset-0 z-50 bg-black/40 flex items-start justify-center p-6 overflow-y-auto" onMouseDown={() => setShowGroupsDialog(false)}>
