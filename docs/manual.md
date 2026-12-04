@@ -133,8 +133,22 @@ index also opens a file at once. Its chip says how it is read, its samples and i
 - **Consequences**: from the file's own annotation when it has one for the transcript (VEP `CSQ`, SnpEff `ANN`, their
   sub-fields read from the header), else computed in the page on MANE Select and every other transcript of the gene:
   the transcript is built from the reference with the allele and translated (the splicing cartoon's model), HGVS c.
-  and p. written from it (indels where the VCF puts them, not shifted 3′). Splice donor / acceptor: the two intronic
-  bases at each exon end; splice region: exon 1–3, intron 3–8 bp (Ensembl's).
+  and p. written from it. A file annotated on the Ensembl transcript that is the MANE match of the RefSeq one shown
+  (VEP's `MANE_SELECT`) is read for it.
+  - **HGVS**: a deletion or an insertion in a repeat is named at its most 3′ position on the transcript (the 3′ rule:
+    a VCF holds it left-aligned on the genome, the 5′ end on a plus-strand gene), an insertion copying the bases before
+    it is a `dup`; its consequence is read at that position too, so that the c. name, the p. name and the term agree
+    (`c.1del` is a start loss). A stop brought by an in-frame indel is written `p.(Lys2_Cys3insTer)` /
+    `p.(Ser4_Gln5delinsTer)`; a deletion across an exon's edge `p.?`. The 3′ rule needs the bases around the allele:
+    the whole transcript is read up to 300 kb; beyond, its exons ± 150 bp (a deep intronic indel of a longer gene is
+    named where the VCF puts it).
+  - **Splice terms** (Ensembl's): donor / acceptor, the two intronic bases; donor region +3 to +6, its 5th base apart;
+    polypyrimidine tract −3 to −17; splice region, the exon's 3 bases and the intron's 3 to 8.
+  - **Checked** against VEP's own HGVS on every gnomAD v4.1 exome allele of BRCA1 (minus strand, 14,701) and BRCA2
+    (plus strand, 18,175) on their MANE transcripts: c. identical for all, p. for all but one (an insertion at an
+    exon's first base); the terms differ only for indels in a repeat at an exon's edge, which VEP reads where the VCF
+    puts them. `scripts/vcf-hgvs-check.ts` checks that an allele and its mirror image on the other strand get the same
+    names and terms.
 - **The panel** (a click on a disc), docked on the right of the viewer (the plot narrows beside it, and it stays in
   view while the page scrolls), closed by × or Esc: the call (QUAL, FILTER, GT, DP,
   GQ, VAF, AD as a bar, PS), the consequence on each transcript (the shown one, MANE Select and those the file

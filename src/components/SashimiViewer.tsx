@@ -22,7 +22,7 @@ import { fusionFrame, fusionHgvs, fusionPeptide, type FusionEnd, type FusionPept
 import SpliceCartoon from './sashimi/SpliceCartoon';
 import VcfVariantPanel, { type VcfSelection } from './sashimi/VcfVariantPanel';
 import { CONS, CONS_CATS, popFreqOf, vafOf, alleleKey, type GnomadFreq, alleleOf, alleleSpan, annotatedConsequences, filterPassed, sameTranscript, termText, zygosityOf, type ConsCat, type TxConsequence, type VcfHeader, type VcfRecord, type Allele } from './sashimi/vcfModel';
-import { computeConsequence, txSequence, txWindows, type TxSeq } from './sashimi/vcfConsequence';
+import { computeConsequence, seqFromWindows, txSequence, txWindows, type TxSeq } from './sashimi/vcfConsequence';
 import SvCartoon from './sashimi/SvCartoon';
 import { plainCopy } from './sashimi/SvNomenclatureBox';
 import { jointOf, jointReads, TEMPLATE_SPAN, type SvJoint } from './sashimi/svJoint';
@@ -2014,7 +2014,7 @@ export default function SashimiViewer({
     Promise.all(ws.map(([x, y]) => ds.getReference(currentChrom, x, y))).then(got => {
       if (off) return;
       if (got.some(g => g == null)) { setVcfTs({ id: m.transcriptId, ts: null }); return; }
-      setVcfTs({ id: m.transcriptId, ts: txSequence(m, (x, y) => { for (let i = 0; i < ws.length; i++) if (x >= ws[i][0] && y <= ws[i][1]) return got[i]!.slice(x - ws[i][0], y - ws[i][0]); return 'N'.repeat(y - x); }) });
+      setVcfTs({ id: m.transcriptId, ts: txSequence(m, seqFromWindows(ws, got as string[])) });
     }).catch(() => { if (!off) setVcfTs({ id: m.transcriptId, ts: null }); });
     return () => { off = true; };
   }, [vcfFiles.length, tx]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -2031,6 +2031,7 @@ export default function SashimiViewer({
   }, [vcfProtein, tx]); // eslint-disable-line react-hooks/exhaustive-deps
   type VcfItem = { rec: VcfRecord; a: number; al: Allele; span: [number, number]; cons: TxConsequence & { aa: number | null }; freq: number | null };
   /** each file's alleles with their consequence on the transcript shown: the file's own for it, else computed */
+  const vcfAnnMemo = useRef(new WeakMap<VcfRecord, { tx: string; by: { ann: TxConsequence[]; fromFile: TxConsequence | undefined; freq: number | null }[] }>());
   const vcfItems = useMemo(() => {
     const out = new Map<string, VcfItem[]>();
     if (!vcfData || vcfData.chrom !== currentChrom) return out;
@@ -2043,10 +2044,18 @@ export default function SashimiViewer({
         if (al.raw === '*' || al.raw === '<NON_REF>' || al.raw === '<*>') continue;
         const span = alleleSpan(al, rec);
         const computed = tx ? computeConsequence(al, span, tx, vcfTxSeq) : null;
-        const ann = d.header.csq ? annotatedConsequences(rec, d.header, a) : [];
-        const fromFile = tx ? ann.find(x => sameTranscript(x.transcript, tx.transcriptId)) : undefined;
+        // the file's annotation and frequency of the allele: read once per record (the consequences are computed
+        // again when the transcript's sequence arrives), and only the entry of the transcript shown
+        let memo = vcfAnnMemo.current.get(rec);
+        if (!memo || memo.tx !== (tx?.transcriptId ?? '')) vcfAnnMemo.current.set(rec, memo = { tx: tx?.transcriptId ?? '', by: [] });
+        const m0 = memo.by[a] ??= (() => {
+          const list = d.header.csq ? annotatedConsequences(rec, d.header, a, tx?.transcriptId ?? '#first') : [];
+          const own = tx ? list.find(x => sameTranscript(x.transcript, tx.transcriptId) || Object.values(x.fields ?? {}).some(v => sameTranscript(v, tx.transcriptId))) : undefined;
+          return { ann: list, fromFile: own, freq: popFreqOf(rec, a, own ?? list[0] ?? null, d.header) };
+        })();
+        const ann = m0.ann, fromFile = m0.fromFile;
         const cons = fromFile ? { ...fromFile, aa: computed?.aa ?? null } : computed ?? (ann[0] ? { ...ann[0], aa: null } : { transcript: '', terms: ['sequence_variant'], cat: 'other' as ConsCat, source: 'computed' as const, aa: null });
-        list.push({ rec, a, al, span, cons, freq: popFreqOf(rec, a, fromFile ?? ann[0] ?? null) });
+        list.push({ rec, a, al, span, cons, freq: m0.freq });
       }
       out.set(f.file, list);
     }

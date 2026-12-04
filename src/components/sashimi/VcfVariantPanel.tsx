@@ -14,7 +14,7 @@ import {
   type TxConsequence, type VcfHeader, type VcfRecord,
   alleleKey, type GnomadFreq,
 } from './vcfModel';
-import { computeConsequence, nmdTest, txSequence, txWindows, type NmdTest, type TxSeq } from './vcfConsequence';
+import { computeConsequence, nmdTest, seqFromWindows, txSequence, txWindows, type NmdTest, type TxSeq } from './vcfConsequence';
 
 export interface VcfSelection { file: string; header: VcfHeader; rec: VcfRecord; a: number; sampleIdx: number | null }
 
@@ -91,7 +91,7 @@ export default function VcfVariantPanel({ sel, ds, tx, ts, chrom, build, apiFreq
       const p = (async () => {
         const ws = txWindows(m), got = await Promise.all(ws.map(([x, y]) => ds.getReference(chrom, x, y)));
         if (got.some(g => g == null)) return null;
-        return txSequence(m, (x, y) => { for (let i = 0; i < ws.length; i++) if (x >= ws[i][0] && y <= ws[i][1]) return got[i]!.slice(x - ws[i][0], y - ws[i][0]); return 'N'.repeat(y - x); });
+        return txSequence(m, seqFromWindows(ws, got as string[]));
       })().catch(() => null);
       seqs.current.set(m.transcriptId, p);
       void p.then(v => setSeqOf(prev => ({ ...prev, [m.transcriptId]: v })));
