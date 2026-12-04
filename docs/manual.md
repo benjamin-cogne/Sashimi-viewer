@@ -63,7 +63,10 @@ spliced: RNA; < 0.2 %: DNA). RNA chips add the strandedness, **REV** (dUTP), **F
 Files of one name in different folders take the folders that tell them apart (`p1/Aligned.sortedByCoord.out`).
 
 **Moving.** Drag to pan · Ctrl+drag zooms into a region · Ctrl+scroll zooms at the cursor · double-click resets ·
-Shift+drag inspects a repeat · right-click a highlight removes it. The search box **inside the plot** (next to the
+Shift+drag selects a stretch: its length shows as you drag and in the box it leaves, green with its codon count
+when it is a multiple of 3, amber with the remainder when not (a loss or gain of it would shift the frame); when it
+crosses an intron of the CDS shown, its coding bases (exonic, within the CDS) are counted too, as they decide a
+deletion's frame; the box also inspects a repeat there · right-click a highlight removes it. The search box **inside the plot** (next to the
 gene name) also takes positions on the transcript drawn: `c.234`, `c.-12`, `c.*30`, `c.288+1`, `c.234_267`, whole
 descriptions (`c.2033dup`: the change is ignored), `n.412`, `12`, `exon 12`, `exons 3-5`. A position the transcript
 does not have is refused with the reason (often a sign it was written against another transcript).
@@ -178,7 +181,8 @@ index also opens a file at once. Its chip says how it is read, its samples and i
   orange bars. Gains above a lane's line, losses below, the strongest changes named at their site, the variant as a
   dashed violet line through both lanes; on the view's axis, so they line up with the sequence, the exons and an RNA-seq
   sample's junctions; *zoom* frames the variant and its sites, *remove* / *clear* drop rows. The answers are kept:
-  a variant is never asked twice, sessions and HTML exports carry them (an exported page shows them offline). The
+  a variant is never asked twice: the browser keeps the last 200 answers across visits (its local storage; not in a
+  private window), sessions and HTML exports carry them (an exported page shows them offline). The
   servers are for interactive use only (blocked past about 150 variants in 7 minutes from an address): nothing is
   asked but what is clicked, one variant at a time, and their refusal is shown as it comes.
 - **NMD test** on the transcript chosen (the one shown, or any row clicked): the transcript built with the allele and
@@ -361,7 +365,8 @@ the view is 150 bp or less) opens it in the variant panel on the right, as a VCF
 (significance, review stars and status, conditions, origin, type, ClinVar's name and consequence, a link to its page)
 instead of the call, then its consequence on each transcript computed from ClinVar's allele, the NMD test and the
 **splicing predictions** (SpliceAI and Pangolin; the row goes to the Splicing predictions track); the mark picked is
-ringed. A variant whose allele ClinVar does not give opens its ClinVar page; a mark gathering several zooms in to them. With too many variants for a mark each (the VCF tracks' threshold), or past 1 Mb, the track is a histogram
+ringed. A variant whose allele ClinVar does not give opens its ClinVar page; a mark gathering several zooms in to them. Zoomed in to the bases (more than a pixel a base), the marks, their
+stems and the track grow, up to nearly twice their size at 8 pixels a base. With too many variants for a mark each (the VCF tracks' threshold), or past 1 Mb, the track is a histogram
 alone, without marks or counts: loss of function above the line, missense below, log heights; a bin's tooltip counts
 it, a click zooms in. It loads up to 4 Mb.
 *VUS* (beside the switch, off by default) adds the variants of uncertain significance: grey, smaller, on a shorter

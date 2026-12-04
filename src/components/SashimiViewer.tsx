@@ -504,7 +504,7 @@ const GTEX_MIN_TPM = 1;      // below this median TPM a GTEx tissue track only s
 const PROT_INTRON_V = 40, PROT_PANEL_H = 54;
 /** Splicing predictions track: its header, and a row per variant studied */
 /** the Splicing predictions track: its header, and per variant a title line then one lane per model (SpliceAI, Pangolin) */
-const SPLICE_HEAD_H = 34, SPLICE_TITLE_H = 20, SPLICE_LANE_H = 100, SPLICE_ROW_H = SPLICE_TITLE_H + 2 * SPLICE_LANE_H + 8;
+const SPLICE_HEAD_H = 34, SPLICE_TITLE_H = 20, SPLICE_LANE_H = 124, SPLICE_ROW_H = SPLICE_TITLE_H + 2 * SPLICE_LANE_H + 8;
 const CLINVAR_PANEL_H = 84, CLINVAR_MAX_WINDOW = 4_000_000, CLINVAR_SUM_SPAN = 1_000_000, CLINVAR_TILE = 100_000;
 const CLIN_VUS = '#94a3b8';
 /** the header of a record without sample or INFO (a ClinVar or a known variant), for the variant panel */
@@ -3175,6 +3175,19 @@ export default function SashimiViewer({
    * variant site), so the site marks let the press through to the pan and ignore such a click.
    */
   const panMoved = useRef(false);
+  /**
+   * A stretch's length [start, end) and whether it keeps the reading frame: its bases, and (when it touches the CDS of
+   * the transcript shown) its coding bases alone, the exonic ones within the CDS, which decide a deletion's frame.
+   */
+  const frameOf = (start: number, end: number): { n: number; coding: number | null } => {
+    const n = Math.max(0, end - start);
+    if (!tx || tx.cdsStart == null || tx.cdsEnd == null) return { n, coding: null };
+    const a = Math.max(start, tx.cdsStart), b = Math.min(end, tx.cdsEnd);
+    if (b <= a) return { n, coding: null };
+    let coding = 0;
+    for (const e of tx.exons) coding += Math.max(0, Math.min(b, e.end) - Math.max(a, e.start));
+    return { n, coding: coding || null };
+  };
   const handleMouseDown = useCallback((e: React.MouseEvent) => {
     if (e.button !== 0) return;
     const { x } = svgPoint(e);
@@ -4639,7 +4652,10 @@ export default function SashimiViewer({
    * the samples' tracks right below it (their lollipops hang down from it).
    */
   const proteinShown = onProtein && (showClinvar || vcfKeys.length > 0);
-  const clinvarPanelH = showClinvar ? CLINVAR_PANEL_H : 0;
+  /** ClinVar's marks at base resolution: ×1 at one base a pixel or less, up to ×1.9 at 8 pixels a base, the track taller with them */
+  const clinvarZf = 1 + 0.9 * Math.min(1, Math.max(0, Math.log2(plotWidth / Math.max(1, viewEnd - viewStart)) / 3));
+  const clinvarH = Math.round(CLINVAR_PANEL_H + 40 * (clinvarZf - 1) / 0.9);
+  const clinvarPanelH = showClinvar ? clinvarH : 0;
   /** the annotation panels' heights, by their key in the panel order (0: not shown, no room taken) */
   const annotH: Record<string, number> = { tx: transcriptPanelH, seq: seqPanelH, known: knownPanelH, snps: snpPanelH, clinvar: clinvarPanelH, prot: proteinShown ? PROT_PANEL_H : 0, splice: spliceStudies.length ? SPLICE_HEAD_H + spliceStudies.length * SPLICE_ROW_H + 4 : 0, alt: altPanelH, ...Object.fromEntries(annFiles.map(f => [`ann:${f}`, annPanelH(f)])),
     ...Object.fromEntries(vcfKeys.map(k => [k, proteinShown ? VCF_PROTEIN_H + 20 : VCF_TRACK_H])) };
@@ -7124,8 +7140,8 @@ export default function SashimiViewer({
         { model: 'pangolin', name: 'Pangolin', cite: 'Zeng & Li 2022', color: PAN },
       ];
       lanes.forEach((ln, li) => {
-        // the lane's name plate on top (26 px), the bars below it
-        const lt = top + SPLICE_TITLE_H + li * SPLICE_LANE_H, half = (SPLICE_LANE_H - 26) / 2 - 4, mid = lt + 26 + 4 + half;
+        // the lane's name plate on top (26 px), a strip for the gains' names (14), the bars, a strip for the losses' (14)
+        const LAB = 14, lt = top + SPLICE_TITLE_H + li * SPLICE_LANE_H, half = (SPLICE_LANE_H - 26 - 2 * LAB - 6) / 2, mid = lt + 26 + LAB + 2 + half;
         els.push(
           <g key={`lane${i}${li}`} data-splice-lane={ln.model}>
             <rect x={PLOT_LEFT + 1} y={lt + 1} width={plotWidth - 2} height={SPLICE_LANE_H - 2} fill={li === 0 ? '#f8fafc' : '#fffbf5'} />
@@ -7153,16 +7169,30 @@ export default function SashimiViewer({
               <title>{`${ln.name} at ${st.chrom}:${p.pos.toLocaleString('en-US')} (${rel} from the variant)\n${what} (Δ ${d >= 0 ? '+' : ''}${d.toFixed(2)})`}</title></rect>);
           });
         });
-        // the model's strongest changes on the transcript reported first, named at their site
+        // the model's strongest changes on the transcript reported first, named in the strips above (gains) and below
+        // (losses) the bars, centred on their site and pushed apart so that no name covers a bar or another name
         const named: [keyof SpliceTx, string, boolean, string][] = ln.model === 'spliceai'
           ? [['ag', 'AG', true, ACC], ['al', 'AL', false, ACC], ['dg', 'DG', true, DON], ['dl', 'DL', false, DON]]
           : [['sg', 'gain', true, PAN], ['sl', 'loss', false, PAN]];
-        if (best) for (const [k, name, up, c] of named) {
-          const site = best[k] as SpliceSite | undefined;
-          if (!site || site.ds < 0.2) continue;
-          const x = scale.x(site.pos - 1 + 0.5);
-          if (!inView(x)) continue;
-          els.push(<text key={`n${ln.model}${i}${name}`} x={x + 6} y={up ? mid - half + 9 : mid + half - 1} fontSize={10.5} fontWeight={700} fill={c} pointerEvents="none">{`${name} ${site.ds.toFixed(2)}`}</text>);
+        if (best) for (const up of [true, false]) {
+          const labs = named.filter(([, , u]) => u === up).map(([k, name, , c]) => {
+            const site = best[k] as SpliceSite | undefined;
+            if (!site || site.ds < 0.2) return null;
+            const x = scale.x(site.pos - 1 + 0.5), t = `${name} ${site.ds.toFixed(2)}`, w = t.length * 6 + 4;
+            return inView(x) ? { x, t, w, c, key: name } : null;
+          }).filter((l): l is NonNullable<typeof l> => !!l).sort((a, b) => a.x - b.x);
+          let edge = PLOT_LEFT + 2;
+          for (const l of labs) {
+            const lx = Math.min(right - 52 - l.w, Math.max(edge, l.x - l.w / 2));
+            edge = lx + l.w + 6;
+            const y = up ? mid - half - 5 : mid + half + 12;
+            els.push(
+              <g key={`n${ln.model}${i}${l.key}`} pointerEvents="none">
+                {Math.abs(lx + l.w / 2 - l.x) > l.w / 2 && <line x1={l.x} x2={lx + l.w / 2} y1={up ? mid - half : mid + half} y2={up ? y + 2 : y - 9} stroke={l.c} strokeWidth={0.8} />}
+                <text x={lx + l.w / 2} y={y} fontSize={10.5} fontWeight={700} fill={l.c} textAnchor="middle">{l.t}</text>
+              </g>,
+            );
+          }
         }
       });
       // each lane's name and its Δ scores, over a white plate so the bars do not hide them
@@ -7223,7 +7253,7 @@ export default function SashimiViewer({
     if (rec) setVcfSel({ file: 'Known variants', header: CLINVAR_HEADER, rec, a: 1, sampleIdx: null, known: v });
   };
   const renderClinvar = (yOff: number) => {
-    const H = CLINVAR_PANEL_H, top = yOff + 18, mid = top + (H - 18) / 2 - 1, half = (H - 18) / 2 - 9;
+    const H = clinvarH, top = yOff + 18, mid = top + (H - 18) / 2 - 1, half = (H - 18) / 2 - 9;
     const all = clinvarView.list.filter(v => clinvarVus || v.code !== 'VUS');
     const list = all.filter(v => v.end > viewStart && v.start < viewEnd);
     const xOf = (v: ClinvarVariant) => scale.x((v.start + v.end) / 2);
@@ -7289,6 +7319,8 @@ export default function SashimiViewer({
         let b = bins.get(k); if (!b) bins.set(k, b = { x: PLOT_LEFT + i * 3, side: p.side, vus, vs: [] });
         b.vs.push(p.v);
       }
+      // zoomed in to the bases, larger marks: ×1 at one base a pixel or less, up to ×1.9 at 8 pixels a base and more
+      const zf = clinvarZf;
       // uncertain first, then likely pathogenic, so that a pathogenic mark is drawn over its neighbours
       const rank = (b: { vus: boolean; vs: ClinvarVariant[] }) => (b.vus ? 0 : b.vs.some(v => v.code === 'PG') ? 2 : 1);
       const order = [...bins.values()].sort((p, q) => rank(p) - rank(q));
@@ -7304,17 +7336,17 @@ export default function SashimiViewer({
         // of uncertain significance: grey, a shorter stem (under the pathogenic ones), the same shape and side
         const col = vus ? CLIN_VUS : side === 'mid' ? CLIN_COLOR[vs.some(v => v.effect === 'inframe') ? 'inframe' : 'other'] : CLIN_COLOR[side];
         const filled = !vus && vs.some(v => v.code === 'PG'), fill = vus ? '#e2e8f0' : filled ? col : '#ffffff', sw = filled ? 0.9 : vus ? 1 : 1.4, stroke = filled ? '#ffffff' : col;
-        const stem = vus ? Math.min(half - 12, 5 + 1.6 * Math.log2(vs.length)) : Math.min(half - 4, 12 + 2.4 * Math.log2(vs.length)), r = vus ? 2.8 : (vs.length > 1 ? 4.1 : 3.5) + (filled ? 0.3 : 0);
+        const stem = (vus ? Math.min(half - 12, (5 + 1.6 * Math.log2(vs.length)) * zf) : Math.min(half - 4 - 2 * zf, (12 + 2.4 * Math.log2(vs.length)) * zf)), r = (vus ? 2.8 : (vs.length > 1 ? 4.1 : 3.5) + (filled ? 0.3 : 0)) * zf;
         marks.push(
           <g key={`${side}:${vus ? 'u' : 'p'}:${vs[0].id}:${vs[0].start}`} style={{ cursor: 'pointer' }} onClick={act(vs)} data-clinvar-mark={vus ? 'vus' : side}>
             <title>{tip(vs, side)}</title>
-            <rect x={x - 3} y={up ? top : side === 'missense' ? mid : mid - 5} width={6} height={side === 'mid' ? 10 : half + 4} fill="transparent" />
-            {side !== 'mid' && <line x1={x} x2={x} y1={mid} y2={up ? mid - stem : mid + stem} stroke={col} strokeOpacity={0.55} strokeWidth={1.1} />}
+            <rect x={x - 3 * zf} y={up ? top : side === 'missense' ? mid : mid - 5 * zf} width={6 * zf} height={side === 'mid' ? 10 * zf : half + 4} fill="transparent" />
+            {side !== 'mid' && <line x1={x} x2={x} y1={mid} y2={up ? mid - stem : mid + stem} stroke={col} strokeOpacity={0.55} strokeWidth={1.1 * Math.min(zf, 1.5)} />}
             {up ? <circle cx={x} cy={mid - stem} r={r} fill={fill} stroke={stroke} strokeWidth={sw} />
               : side === 'missense' ? <path d={`M${x},${mid + stem + r * 1.25}L${x + r * 1.15},${mid + stem - r * 0.75}L${x - r * 1.15},${mid + stem - r * 0.75}Z`} fill={fill} stroke={stroke} strokeWidth={sw} strokeLinejoin="round" />
                 : <path d={`M${x},${mid - r}L${x + r},${mid}L${x},${mid + r}L${x - r},${mid}Z`} fill={fill} stroke={stroke} strokeWidth={sw} />}
             {vcfSel?.clinvar && vs.some(v => v.id === vcfSel.clinvar!.id) && <circle cx={x} cy={up ? mid - stem : side === 'missense' ? mid + stem : mid} r={r + 3.2} fill="none" stroke="#7c3aed" strokeWidth={1.6} data-clinvar-picked />}
-            {counted.has(bin) && !vus && <text x={x} y={up ? mid - stem - r - 1.5 : side === 'missense' ? mid + stem + r * 1.25 + 8 : mid - r - 2} fontSize={7.5} textAnchor="middle" fill={col} pointerEvents="none">{vs.length}</text>}
+            {counted.has(bin) && !vus && <text x={x} y={up ? mid - stem - r - 1.5 : side === 'missense' ? mid + stem + r * 1.25 + 8 : mid - r - 2} fontSize={7.5 * Math.min(zf, 1.4)} textAnchor="middle" fill={col} pointerEvents="none">{vs.length}</text>}
           </g>,
         );
       }
@@ -8717,7 +8749,19 @@ export default function SashimiViewer({
           {regionSelect && (() => {
             const x1 = Math.min(regionSelect.startX, regionSelect.currentX);
             const x2 = Math.max(regionSelect.startX, regionSelect.currentX);
-            return <rect data-export="skip" x={x1} y={0} width={x2 - x1} height={totalHeight} fill={withAlpha(regionSelect.repeat ? REPEAT_COLOR : INK.select, 0.12)} stroke={regionSelect.repeat ? REPEAT_COLOR : INK.select} strokeWidth={1} strokeDasharray="4 2" />;
+            // the stretch's length as the drag goes, and whether it keeps the frame (Shift+drag: the bases selected)
+            const a = Math.floor(scale.invert(x1)), b = Math.ceil(scale.invert(x2)), f = frameOf(Math.min(a, b), Math.max(a, b));
+            const t = `${f.n.toLocaleString('en-US')} bp · ${f.n % 3 === 0 ? '×3 ✓' : `not ×3 (+${f.n % 3})`}${f.coding != null && f.coding !== f.n ? ` · coding ${f.coding.toLocaleString('en-US')} bp ${f.coding % 3 === 0 ? '×3 ✓' : `(+${f.coding % 3})`}` : ''}`;
+            const w = t.length * 6.3 + 12, lx = Math.min(plotRight - w, Math.max(PLOT_LEFT, (x1 + x2) / 2 - w / 2));
+            return (
+              <g data-export="skip" pointerEvents="none">
+                <rect x={x1} y={0} width={x2 - x1} height={totalHeight} fill={withAlpha(regionSelect.repeat ? REPEAT_COLOR : INK.select, 0.12)} stroke={regionSelect.repeat ? REPEAT_COLOR : INK.select} strokeWidth={1} strokeDasharray="4 2" />
+                {regionSelect.repeat && x2 - x1 > 5 && <g data-sel-frame>
+                  <rect x={lx} y={RULER_H + 4} width={w} height={18} rx={4} fill="#ffffff" stroke={f.n % 3 === 0 ? '#15803d' : '#b45309'} />
+                  <text x={lx + w / 2} y={RULER_H + 17} textAnchor="middle" fontSize={11} fontWeight={700} fill={f.n % 3 === 0 ? '#15803d' : '#b45309'}>{t}</text>
+                </g>}
+              </g>
+            );
           })()}
           {/* A stretch picked for the repeat inspector (Shift+drag) */}
           {repeatSel && (() => {
@@ -8744,8 +8788,18 @@ export default function SashimiViewer({
         {repeatSel && (() => {
           const xa = scale.x(repeatSel.start), xb = scale.x(repeatSel.end), l = Math.max(PLOT_LEFT, Math.min(xa, xb));
           return (
-            <div className="absolute z-20 flex items-center gap-2 rounded-lg border border-orange-300 bg-white px-2 py-1 text-[11.5px] shadow-lg" style={{ left: Math.min(l, svgWidth - 360), top: RULER_H + 6 }} onMouseDown={e => e.stopPropagation()}>
+            <div className="absolute z-20 flex items-center gap-2 rounded-lg border border-orange-300 bg-white px-2 py-1 text-[11.5px] shadow-lg" style={{ left: Math.max(0, Math.min(l, svgWidth - 620)), top: RULER_H + 6 }} onMouseDown={e => e.stopPropagation()}>
               <span className="font-mono text-slate-600">{currentChrom}:{(repeatSel.start + 1).toLocaleString('en-US')}-{repeatSel.end.toLocaleString('en-US')}</span>
+              {(() => {
+                const f = frameOf(repeatSel.start, repeatSel.end), ok = f.n % 3 === 0;
+                return (
+                  <span data-sel-frame className={`rounded px-1.5 py-0.5 font-semibold ${ok ? 'bg-emerald-50 text-emerald-800' : 'bg-amber-50 text-amber-800'}`}
+                    title={`${f.n} bp selected: ${ok ? `${f.n / 3} codons, a multiple of 3 (its loss or gain keeps the reading frame)` : `not a multiple of 3 (${f.n} = 3 × ${Math.floor(f.n / 3)} + ${f.n % 3}): its loss or gain shifts the reading frame`}${f.coding != null ? `\non ${tx?.transcriptId}: ${f.coding} coding bases in the selection (exons within the CDS), ${f.coding % 3 === 0 ? 'a multiple of 3' : `not a multiple of 3 (+${f.coding % 3})`}` : ''}`}>
+                    {f.n.toLocaleString('en-US')} bp · {ok ? `×3 ✓ (${(f.n / 3).toLocaleString('en-US')} codons)` : `not ×3 (+${f.n % 3})`}
+                    {f.coding != null && f.coding !== f.n && <> · coding {f.coding.toLocaleString('en-US')} bp {f.coding % 3 === 0 ? '×3 ✓' : `(+${f.coding % 3})`}</>}
+                  </span>
+                );
+              })()}
               <button disabled={repeatSel.busy} onClick={() => void openRepeat({ start: repeatSel.start, end: repeatSel.end })} className="rounded-md bg-orange-600 px-2 py-0.5 font-semibold text-white hover:bg-orange-700 disabled:opacity-50"
                 title="Find the tandem repeat in the selection (its motif from the reference) and size it in every sample's reads">{repeatSel.busy ? 'Looking…' : '⟲ Inspect repeat'}</button>
               {repeatSel.error && <span className="text-red-700 max-w-[260px]">{repeatSel.error}</span>}
@@ -9231,7 +9285,7 @@ export default function SashimiViewer({
         </div>
       )}
       <div className={`px-5 pb-2 text-[10.5px] ${t.muted}`}>
-        Drag to pan · Ctrl+drag to zoom into a region · Shift+drag to inspect a repeat · Ctrl+scroll to zoom around the cursor · double-click to reset · right-click a searched locus to remove its highlight · drag an arc up or down to change its height (its ends stay put) · click for the position, c. position and depths (again or Esc to close) · click an arc (HGVS, frame, share vs canonical) or an exon (depth-based usage) for details
+        Drag to pan · Ctrl+drag to zoom into a region · Shift+drag to select a stretch (its length, whether it is a multiple of 3, the repeat inspector) · Ctrl+scroll to zoom around the cursor · double-click to reset · right-click a searched locus to remove its highlight · drag an arc up or down to change its height (its ends stay put) · click for the position, c. position and depths (again or Esc to close) · click an arc (HGVS, frame, share vs canonical) or an exon (depth-based usage) for details
       </div>
     </div>
   );
