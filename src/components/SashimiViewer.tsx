@@ -21,7 +21,7 @@ import type { ExonPhase } from './sashimi/geometry';
 import { fusionFrame, fusionHgvs, fusionPeptide, type FusionEnd, type FusionPeptide } from './sashimi/fusionFrame';
 import SpliceCartoon from './sashimi/SpliceCartoon';
 import { clinvarUrl, type ClinvarVariant } from './sashimi/clinvar';
-import { maxDelta, mergedTranscripts, type SplicePrediction, type SpliceProfilePoint, type SpliceSite, type SpliceTx } from './sashimi/spliceLookup';
+import { deltaClass, mergedTranscripts, type SplicePrediction, type SpliceSite, type SpliceTx } from './sashimi/spliceLookup';
 import { predictNmd } from './sashimi/nmd';
 import VcfVariantPanel, { type VcfSelection } from './sashimi/VcfVariantPanel';
 import { CONS, CONS_CATS, parseVcfHeader, parseVcfRecord, popFreqOf, vafOf, alleleKey, type GnomadFreq, alleleOf, alleleSpan, annotatedConsequences, filterPassed, sameTranscript, termText, zygosityOf, type ConsCat, type TxConsequence, type VcfHeader, type VcfRecord, type Allele } from './sashimi/vcfModel';
@@ -503,7 +503,8 @@ const GTEX_MIN_TPM = 1;      // below this median TPM a GTEx tissue track only s
 /** protein view: an intron's width in exon-base units; the protein panel's height */
 const PROT_INTRON_V = 40, PROT_PANEL_H = 54;
 /** Splicing predictions track: its header, and a row per variant studied */
-const SPLICE_HEAD_H = 20, SPLICE_ROW_H = 72;
+/** the Splicing predictions track: its header, and per variant a title line then one lane per model (SpliceAI, Pangolin) */
+const SPLICE_HEAD_H = 34, SPLICE_TITLE_H = 20, SPLICE_LANE_H = 100, SPLICE_ROW_H = SPLICE_TITLE_H + 2 * SPLICE_LANE_H + 8;
 const CLINVAR_PANEL_H = 84, CLINVAR_MAX_WINDOW = 4_000_000, CLINVAR_SUM_SPAN = 1_000_000, CLINVAR_TILE = 100_000;
 const CLIN_VUS = '#94a3b8';
 /** the header of a ClinVar variant's record (no sample, no INFO), for the variant panel */
@@ -7057,22 +7058,44 @@ export default function SashimiViewer({
    */
   const renderSplice = (yOff: number) => {
     const els: JSX.Element[] = [];
-    const ACC = '#0d9488', DON = '#2563eb', PAN = '#7c2d12';
+    // SpliceAI: acceptor and donor; Pangolin: one splice-site probability (gain and loss)
+    const ACC = '#0d9488', DON = '#2563eb', PAN = '#c2410c';
+    const DCOL: Record<string, { bg: string; fg: string }> = { high: { bg: '#fee2e2', fg: '#991b1b' }, mid: { bg: '#ffedd5', fg: '#9a3412' }, low: { bg: '#fef3c7', fg: '#92400e' }, none: { bg: '#f1f5f9', fg: '#475569' } };
+    const right = PLOT_LEFT + plotWidth;
+    const inView = (x: number) => x >= PLOT_LEFT && x <= right;
+    /** chips of a model's Δ scores (AG 0.97 …), coloured by the usual cut-offs, from x */
+    const chips = (key: string, x0: number, y: number, items: { name: string; site: SpliceSite | undefined; hint: string }[]) => {
+      let x = x0;
+      return items.map(({ name, site, hint }) => {
+        const ds = site?.ds ?? 0, c = DCOL[deltaClass(ds)], t = `${name} ${site ? ds.toFixed(2) : '·'}`, w = t.length * 6.3 + 10;
+        const el = (
+          <g key={`${key}${name}`}>
+            <title>{site ? `${hint}: Δ ${ds.toFixed(2)} at ${site.rel > 0 ? '+' : ''}${site.rel} bp (${st0(site)})${site.ref != null && site.alt != null ? `; probability ${site.ref.toFixed(2)} with REF → ${site.alt.toFixed(2)} with ALT` : ''}` : `${hint}: not given`}</title>
+            <rect x={x} y={y - 11} width={w} height={15} rx={3} fill={c.bg} />
+            <text x={x + 5} y={y} fontSize={10.5} fontWeight={700} fill={c.fg} fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace">{t}</text>
+          </g>
+        );
+        x += w + 4;
+        return el;
+      });
+    };
+    const st0 = (site: SpliceSite) => `position ${site.pos.toLocaleString('en-US')}`;
     spliceStudies.forEach((st, i) => {
-      const top = yOff + SPLICE_HEAD_H + i * SPLICE_ROW_H, mid = top + SPLICE_ROW_H / 2 + 4, half = SPLICE_ROW_H / 2 - 9;
+      const top = yOff + SPLICE_HEAD_H + i * SPLICE_ROW_H;
       const r = st.result, vx = scale.x(st.pos - 1 + 0.5);
       const txs = r ? mergedTranscripts(r, tx?.transcriptId ?? null) : [];
-      const best = txs[0], mx = maxDelta(best);
+      const best = txs[0], mxAi = Math.max(0, ...[best?.ag, best?.al, best?.dg, best?.dl].map(x => x?.ds ?? 0)), mxPa = Math.max(0, ...[best?.sg, best?.sl].map(x => x?.ds ?? 0));
+      const col = (m: number) => (m >= 0.5 ? '#b91c1c' : m >= 0.2 ? '#c2410c' : INK.muted);
+      if (i > 0) els.push(<line key={`sep${i}`} x1={PLOT_LEFT} y1={top - 3} x2={right} y2={top - 3} stroke={INK.grid} strokeWidth={1.2} />);
       els.push(
         <g key={`row${i}`} data-splice-row={spliceKey(st)}>
-          <line x1={PLOT_LEFT} y1={mid} x2={PLOT_LEFT + plotWidth} y2={mid} stroke={INK.grid} />
-          <text x={PLOT_LEFT + 8} y={top + 11} fontSize={10}>
+          <text x={PLOT_LEFT + 8} y={top + 13} fontSize={11.5}>
             <tspan fill={INK.text} fontWeight={700}>{st.label}</tspan>
             <tspan fill={INK.muted}>{`  ${st.chrom}:${st.pos.toLocaleString('en-US')} ${st.ref}>${st.alt}  `}</tspan>
             {st.status === 'loading' && <tspan fill={INK.muted}>predicting…</tspan>}
             {st.status === 'error' && <tspan fill={UNIQUE_COLOR}>{(st.error ?? '').slice(0, 120)}</tspan>}
-            {st.status === 'done' && <tspan fill={mx >= 0.5 ? '#b91c1c' : mx >= 0.2 ? '#c2410c' : INK.muted} fontWeight={600}>{`max Δ ${mx.toFixed(2)}`}</tspan>}
-            {st.status === 'done' && best && <tspan fill={INK.muted}>{` on ${best.gene} ${best.refseq[0] ?? best.transcriptId}${r!.masked ? ' · masked' : ' · raw'} · ±${r!.distance} bp`}</tspan>}
+            {st.status === 'done' && <><tspan fill={INK.muted}>SpliceAI max Δ </tspan><tspan fill={col(mxAi)} fontWeight={700}>{mxAi.toFixed(2)}</tspan><tspan fill={INK.muted}>{' · Pangolin max Δ '}</tspan><tspan fill={col(mxPa)} fontWeight={700}>{mxPa.toFixed(2)}</tspan></>}
+            {st.status === 'done' && best && <tspan fill={INK.muted}>{`  on ${best.gene} ${best.refseq[0] ?? best.transcriptId}${r!.masked ? ' · masked' : ' · raw'} · ±${r!.distance} bp`}</tspan>}
             {r && <tspan fill="#0c625b" fontWeight={600} textDecoration="underline" style={{ cursor: 'pointer' }} data-splice-zoom onClick={e => {
               e.stopPropagation();
               // the variant and every site the models changed, with a margin
@@ -7081,55 +7104,91 @@ export default function SashimiViewer({
             }}>{'  zoom'}<title>Zoom in to the variant and the sites the models change</title></tspan>}
             <tspan fill="#0c625b" fontWeight={600} textDecoration="underline" style={{ cursor: 'pointer' }} onClick={e => { e.stopPropagation(); setSpliceStudies(prev => prev.filter((_, k) => k !== i)); }}>{'  remove'}</tspan>
           </text>
-          {vx >= PLOT_LEFT && vx <= PLOT_LEFT + plotWidth && <path d={`M${vx - 4},${mid - half - 3} L${vx + 4},${mid - half - 3} L${vx},${mid - half + 3} Z`} fill="#7c3aed"><title>{`${st.label}: the variant`}</title></path>}
         </g>,
       );
-      if (!r) return;
-      const bars = (pts: SpliceProfilePoint[], model: 'spliceai' | 'pangolin') => pts.forEach((p, k) => {
-        const x = scale.x(p.pos - 1 + 0.5);
-        if (x < PLOT_LEFT || x > PLOT_LEFT + plotWidth) return;
-        const dA = p.altA - p.refA, dD = p.altD - p.refD;
-        // a base's width at this zoom: bars as wide as half a base (3 px at least), Pangolin's tick beside them
-        const bw = Math.max(3.2, Math.min(10, Math.abs(scale.x(p.pos) - scale.x(p.pos - 1)) * 0.45));
-        const tip = model === 'spliceai'
-          ? `SpliceAI at ${st.chrom}:${p.pos.toLocaleString('en-US')} (${p.pos - st.pos > 0 ? '+' : ''}${p.pos - st.pos} bp)\nacceptor ${p.refA.toFixed(2)} → ${p.altA.toFixed(2)} (Δ ${dA >= 0 ? '+' : ''}${dA.toFixed(2)})\ndonor ${p.refD.toFixed(2)} → ${p.altD.toFixed(2)} (Δ ${dD >= 0 ? '+' : ''}${dD.toFixed(2)})`
-          : `Pangolin at ${st.chrom}:${p.pos.toLocaleString('en-US')} (${p.pos - st.pos > 0 ? '+' : ''}${p.pos - st.pos} bp)\nsplice gain ${p.refA.toFixed(2)} → ${p.altA.toFixed(2)} · splice loss ${p.refD.toFixed(2)} → ${p.altD.toFixed(2)}`;
-        if (model === 'spliceai') {
-          for (const [d, col, key] of [[dA, ACC, 'a'], [dD, DON, 'd']] as [number, string, string][]) {
-            if (Math.abs(d) < 0.02) continue;
-            const hgt = Math.max(1.5, Math.abs(d) * half);
-            els.push(<rect key={`s${i}${key}${k}`} x={x - bw * 0.6} y={d > 0 ? mid - hgt : mid} width={bw} height={hgt} fill={col} opacity={0.85}><title>{tip}</title></rect>);
-          }
-        } else {
-          const g = p.altA - p.refA, l = p.altD - p.refD;
-          for (const [d, key] of [[g, 'g'], [l, 'l']] as [number, string][]) {
-            if (Math.abs(d) < 0.02) continue;
-            const hgt = Math.max(1.5, Math.abs(d) * half);
-            els.push(<rect key={`p${i}${key}${k}`} x={x + bw * 0.45} y={d > 0 ? mid - hgt : mid} width={Math.max(1.4, bw * 0.35)} height={hgt} fill={PAN}><title>{tip}</title></rect>);
-          }
+      // one lane per model: Δ probability (ALT − REF) from −1 (below) to +1 (above), guides at ±0.5 and ±0.2
+      const lanes: { model: 'spliceai' | 'pangolin'; name: string; cite: string; color: string }[] = [
+        { model: 'spliceai', name: 'SpliceAI', cite: 'Jaganathan 2019', color: DON },
+        { model: 'pangolin', name: 'Pangolin', cite: 'Zeng & Li 2022', color: PAN },
+      ];
+      lanes.forEach((ln, li) => {
+        // the lane's name plate on top (26 px), the bars below it
+        const lt = top + SPLICE_TITLE_H + li * SPLICE_LANE_H, half = (SPLICE_LANE_H - 26) / 2 - 4, mid = lt + 26 + 4 + half;
+        els.push(
+          <g key={`lane${i}${li}`} data-splice-lane={ln.model}>
+            <rect x={PLOT_LEFT + 1} y={lt + 1} width={plotWidth - 2} height={SPLICE_LANE_H - 2} fill={li === 0 ? '#f8fafc' : '#fffbf5'} />
+            {[0.5, -0.5].map(g => <line key={g} x1={PLOT_LEFT} y1={mid - g * half} x2={right} y2={mid - g * half} stroke={INK.grid} strokeDasharray="3 4" />)}
+            <line x1={PLOT_LEFT} y1={mid} x2={right} y2={mid} stroke="#94a3b8" />
+            {[[1, '+1 gain'], [0.5, '+0.5'], [-0.5, '−0.5'], [-1, '−1 loss']].map(([g, t]) => <text key={t} x={right - 6} y={mid - (g as number) * half + 3} fontSize={9} textAnchor="end" fill={INK.muted}>{t}</text>)}
+            {inView(vx) && <line x1={vx} x2={vx} y1={lt + 2} y2={lt + SPLICE_LANE_H - 2} stroke="#7c3aed" strokeWidth={1} strokeDasharray="2 2" opacity={0.7} />}
+          </g>,
+        );
+        if (!r) return;
+        const res = ln.model === 'spliceai' ? r.spliceai : r.pangolin;
+        res.profile.forEach((p, k) => {
+          const x = scale.x(p.pos - 1 + 0.5);
+          if (!inView(x)) return;
+          // as wide as most of a base at this zoom (3 px at least)
+          const bw = Math.max(3, Math.min(14, Math.abs(scale.x(p.pos) - scale.x(p.pos - 1)) * 0.7));
+          const rel = `${p.pos - st.pos > 0 ? '+' : ''}${p.pos - st.pos} bp`;
+          const parts: [number, string, string][] = ln.model === 'spliceai'
+            ? [[p.altA - p.refA, ACC, `acceptor ${p.refA.toFixed(2)} → ${p.altA.toFixed(2)}`], [p.altD - p.refD, DON, `donor ${p.refD.toFixed(2)} → ${p.altD.toFixed(2)}`]]
+            : [[p.altA - p.refA, PAN, `splice site (gain) ${p.refA.toFixed(2)} → ${p.altA.toFixed(2)}`], [p.altD - p.refD, PAN, `splice site (loss) ${p.refD.toFixed(2)} → ${p.altD.toFixed(2)}`]];
+          parts.forEach(([d, c, what], q) => {
+            if (Math.abs(d) < 0.02) return;
+            const hgt = Math.max(2, Math.abs(d) * half);
+            els.push(<rect key={`${ln.model}${i}${k}${q}`} x={x - bw / 2} y={d > 0 ? mid - hgt : mid} width={bw} height={hgt} fill={c} opacity={0.9}>
+              <title>{`${ln.name} at ${st.chrom}:${p.pos.toLocaleString('en-US')} (${rel} from the variant)\n${what} (Δ ${d >= 0 ? '+' : ''}${d.toFixed(2)})`}</title></rect>);
+          });
+        });
+        // the model's strongest changes on the transcript reported first, named at their site
+        const named: [keyof SpliceTx, string, boolean, string][] = ln.model === 'spliceai'
+          ? [['ag', 'AG', true, ACC], ['al', 'AL', false, ACC], ['dg', 'DG', true, DON], ['dl', 'DL', false, DON]]
+          : [['sg', 'gain', true, PAN], ['sl', 'loss', false, PAN]];
+        if (best) for (const [k, name, up, c] of named) {
+          const site = best[k] as SpliceSite | undefined;
+          if (!site || site.ds < 0.2) continue;
+          const x = scale.x(site.pos - 1 + 0.5);
+          if (!inView(x)) continue;
+          els.push(<text key={`n${ln.model}${i}${name}`} x={x + 6} y={up ? mid - half + 9 : mid + half - 1} fontSize={10.5} fontWeight={700} fill={c} pointerEvents="none">{`${name} ${site.ds.toFixed(2)}`}</text>);
         }
       });
-      bars(r.spliceai.profile, 'spliceai');
-      bars(r.pangolin.profile, 'pangolin');
-      // the strongest changes of the transcript reported first, named where they are
-      if (best) for (const [k, name, up] of [['ag', 'AG', true], ['al', 'AL', false], ['dg', 'DG', true], ['dl', 'DL', false]] as [keyof SpliceTx, string, boolean][]) {
-        const site = best[k] as SpliceSite | undefined;
-        if (!site || site.ds < 0.2) continue;
-        const x = scale.x(site.pos - 1 + 0.5);
-        if (x < PLOT_LEFT || x > PLOT_LEFT + plotWidth) continue;
-        els.push(<text key={`n${i}${name}`} x={x + 4} y={up ? mid - half + 6 : mid + half} fontSize={9.5} fontWeight={700} fill={name[0] === 'A' ? ACC : DON} pointerEvents="none">{`${name} ${site.ds.toFixed(2)}`}</text>);
-      }
+      // each lane's name and its Δ scores, over a white plate so the bars do not hide them
+      lanes.forEach((ln, li) => {
+        const lt = top + SPLICE_TITLE_H + li * SPLICE_LANE_H;
+        const items = ln.model === 'spliceai'
+          ? [{ name: 'AG', site: best?.ag, hint: 'acceptor gain' }, { name: 'AL', site: best?.al, hint: 'acceptor loss' }, { name: 'DG', site: best?.dg, hint: 'donor gain' }, { name: 'DL', site: best?.dl, hint: 'donor loss' }]
+          : [{ name: 'gain', site: best?.sg, hint: 'splice gain' }, { name: 'loss', site: best?.sl, hint: 'splice loss' }];
+        const err = r && (ln.model === 'spliceai' ? r.spliceai.error : r.pangolin.error);
+        const nameW = ln.name.length * 7.4 + 12, plateW = nameW + (err ? Math.min(60, err.length) * 5.6 : items.reduce((w, it) => w + `${it.name} 0.00`.length * 6.3 + 14, 0)) + 8;
+        els.push(
+          <g key={`plate${i}${li}`} data-splice-lane-head={ln.model}>
+            <rect x={PLOT_LEFT + 4} y={lt + 4} width={plateW} height={20} rx={4} fill="#ffffff" fillOpacity={0.92} stroke={ln.color} strokeOpacity={0.35} />
+            <text x={PLOT_LEFT + 10} y={lt + 18} fontSize={12} fontWeight={800} fill={ln.color}>{ln.name}<title>{ln.model === 'spliceai'
+              ? `SpliceAI (${ln.cite}): change in the probability that each base is a splice acceptor (teal) or donor (blue), ALT − REF; AG/AL acceptor gain/loss, DG/DL donor gain/loss. Cut-offs 0.2 · 0.5 · 0.8.`
+              : `Pangolin (${ln.cite}): change in the probability that each base is a splice site (acceptor or donor together), ALT − REF; gain above, loss below. Cut-offs as SpliceAI's.`}</title></text>
+            {err ? <text x={PLOT_LEFT + 4 + nameW} y={lt + 18} fontSize={10.5} fill={UNIQUE_COLOR}>{err.slice(0, 60)}</text>
+              : r ? chips(`c${i}${li}`, PLOT_LEFT + 4 + nameW, lt + 18, items) : null}
+          </g>,
+        );
+      });
     });
-    const n = spliceStudies.length;
+    const n = spliceStudies.length, H = SPLICE_HEAD_H + n * SPLICE_ROW_H + 4;
     return (
       <g fontFamily={FONT} data-splice-track>
-        <defs><clipPath id={`${idPrefix}sashimi-clip-splice`}><rect x={PLOT_LEFT} y={yOff} width={plotWidth} height={SPLICE_HEAD_H + n * SPLICE_ROW_H + 4} /></clipPath></defs>
-        <rect x={PLOT_LEFT} y={yOff} width={plotWidth} height={SPLICE_HEAD_H + n * SPLICE_ROW_H + 4} fill="none" stroke={INK.grid} strokeWidth={1} rx={4} />
-        <text x={PLOT_LEFT + 8} y={yOff + 13} fontSize={10}>
+        <defs><clipPath id={`${idPrefix}sashimi-clip-splice`}><rect x={PLOT_LEFT} y={yOff} width={plotWidth} height={H} /></clipPath></defs>
+        <rect x={PLOT_LEFT} y={yOff} width={plotWidth} height={H} fill="none" stroke={INK.grid} strokeWidth={1} rx={4} />
+        <text x={PLOT_LEFT + 8} y={yOff + 14} fontSize={12}>
           <tspan fill={INK.text} fontWeight={700}>Splicing predictions</tspan>
-          <tspan fill={INK.muted}>{`  ${n} variant${n === 1 ? '' : 's'} studied (SpliceAI-lookup) · change of splice-site probability, ALT − REF: gain above, loss below  `}</tspan>
-          <tspan fill={ACC}>■ SpliceAI acceptor</tspan><tspan fill={INK.muted}>{' · '}</tspan><tspan fill={DON}>■ SpliceAI donor</tspan><tspan fill={INK.muted}>{' · '}</tspan><tspan fill={PAN}>▌ Pangolin</tspan>
+          <tspan fill={INK.muted}>{`  ${n} variant${n === 1 ? '' : 's'} (SpliceAI-lookup, Broad Institute)`}</tspan>
           <tspan fill="#0c625b" fontWeight={600} textDecoration="underline" style={{ cursor: 'pointer' }} onClick={e => { e.stopPropagation(); setSpliceStudies([]); }}>{'   clear'}</tspan>
+        </text>
+        <text x={PLOT_LEFT + 8} y={yOff + 28} fontSize={10.5}>
+          <tspan fill={INK.muted}>bars: Δ splice-site probability ALT − REF at each base, gain up, loss down ·  </tspan>
+          <tspan fill={DON} fontWeight={700}>SpliceAI</tspan><tspan fill={INK.muted}> lane: </tspan><tspan fill={ACC} fontWeight={600}>■ acceptor</tspan><tspan fill={INK.muted}>{' '}</tspan><tspan fill={DON} fontWeight={600}>■ donor</tspan>
+          <tspan fill={INK.muted}>{' ·  '}</tspan><tspan fill={PAN} fontWeight={700}>Pangolin</tspan><tspan fill={INK.muted}> lane: </tspan><tspan fill={PAN} fontWeight={600}>■ splice site</tspan>
+          <tspan fill={INK.muted}>{' ·  Δ scores: '}</tspan>
+          <tspan fill={DCOL.low.fg} fontWeight={700}>≥0.2</tspan><tspan fill={INK.muted}>{' '}</tspan><tspan fill={DCOL.mid.fg} fontWeight={700}>≥0.5</tspan><tspan fill={INK.muted}>{' '}</tspan><tspan fill={DCOL.high.fg} fontWeight={700}>≥0.8</tspan>
         </text>
         <g clipPath={`url(#${idPrefix}sashimi-clip-splice)`}>{els}</g>
       </g>

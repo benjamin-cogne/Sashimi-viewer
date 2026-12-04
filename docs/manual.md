@@ -170,10 +170,13 @@ index also opens a file at once. Its chip says how it is read, its samples and i
   the usual cut-offs), its position from the variant and the site's probability with REF → ALT; the transcript shown
   first (by its RefSeq id), then MANE Select, MANE Plus Clinical, canonical. *masked* (default, for interpretation as
   the SpliceAI authors advise: a gain of an annotated site or a loss of an unannotated one counts 0) or *raw*;
-  ±50 to 10,000 bp (default 500). Each variant studied gets a row in the **Splicing predictions** track: the change
-  of splice-site probability (ALT − REF) at every position the models report, SpliceAI's acceptor (green) and donor
-  (blue) as bars, Pangolin's as thin dark ticks, gains above the row's line, losses below, the strongest changes named
-  (AG, AL, DG, DL with their score); on the view's axis, so they line up with the sequence, the exons and an RNA-seq
+  ±50 to 10,000 bp (default 500). Each variant studied gets a row in the **Splicing predictions** track: a title
+  line (the variant, each model's largest Δ, the transcript), then one lane per model, each with its own scale (Δ from
+  −1 to +1, dashed at ±0.5) and its name plate listing its Δ scores coloured by the cut-offs (0.2, 0.5, 0.8):
+  **SpliceAI** (AG acceptor gain, AL acceptor loss, DG donor gain, DL donor loss), its acceptor (teal) and donor (blue)
+  probability changes as bars; **Pangolin** (splice gain, splice loss: one splice-site probability), its changes as
+  orange bars. Gains above a lane's line, losses below, the strongest changes named at their site, the variant as a
+  dashed violet line through both lanes; on the view's axis, so they line up with the sequence, the exons and an RNA-seq
   sample's junctions; *zoom* frames the variant and its sites, *remove* / *clear* drop rows. The answers are kept:
   a variant is never asked twice, sessions and HTML exports carry them (an exported page shows them offline). The
   servers are for interactive use only (blocked past about 150 variants in 7 minutes from an address): nothing is
