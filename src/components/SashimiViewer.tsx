@@ -4533,10 +4533,15 @@ export default function SashimiViewer({
   const seqRows = sequenceRows(stripRef, 0, 2);
   const seqPanelH = !seqRows ? 0 : seqRows.drawn ? seqRows.aaRowH + seqRows.revRowH + seqRows.seqRowH + 2 : SEQ_NOTE_H;
   const snpPanelH = showSnps ? SNP_PANEL_H : 0;
+  /**
+   * On the protein with the ClinVar track and VCF tracks shown: one protein for them all, drawn under the ClinVar
+   * track, the samples' tracks right below it (they do not draw their own).
+   */
+  const proteinMerged = vcfProtein && showClinvar && vcfKeys.length > 0 && !!tx && tx.cdsStart != null && tx.cdsEnd != null;
   const clinvarPanelH = showClinvar ? CLINVAR_PANEL_H + (vcfProtein ? 22 : 0) : 0;
   /** the annotation panels' heights, by their key in the panel order (0: not shown, no room taken) */
   const annotH: Record<string, number> = { tx: transcriptPanelH, seq: seqPanelH, known: knownPanelH, snps: snpPanelH, clinvar: clinvarPanelH, alt: altPanelH, ...Object.fromEntries(annFiles.map(f => [`ann:${f}`, annPanelH(f)])),
-    ...Object.fromEntries(vcfKeys.map(k => [k, vcfProtein ? VCF_PROTEIN_H : VCF_TRACK_H])) };
+    ...Object.fromEntries(vcfKeys.map(k => [k, vcfProtein ? (proteinMerged ? VCF_PROTEIN_H - 16 : VCF_PROTEIN_H) : VCF_TRACK_H])) };
   /**
    * The panels under the ruler in the order drawn: the stored order (panels dragged by their grips) of those shown, each
    * one it does not name at its default place, after the panel that comes before it by default.
@@ -4552,8 +4557,14 @@ export default function SashimiViewer({
       for (let j = i - 1; j >= 0; j--) { const p = out.indexOf(def[j]); if (p >= 0) { at = p + 1; break; } }
       out.splice(at, 0, k); have.add(k);
     });
+    if (proteinMerged) {
+      // ClinVar, its protein, then the samples, together, where the first of the VCF tracks stands
+      const set = new Set(['clinvar', ...vcfKeys]), group = ['clinvar', ...out.filter(k => k !== 'clinvar' && set.has(k))];
+      const at = out.findIndex(k => k !== 'clinvar' && set.has(k)), before = out.slice(0, at).filter(k => !set.has(k));
+      return [...before, ...group, ...out.slice(at).filter(k => !set.has(k))];
+    }
     return out;
-  }, [panelOrder, displayTracks, annFiles, vcfKeys]);
+  }, [panelOrder, displayTracks, annFiles, vcfKeys, proteinMerged]);
   /**
    * Each sample's colour: by its place among the sample tracks as they are drawn (panels dragged, samples added or made
    * primary included), so that the second track on screen is never orange or yellow (see TRACK_COLORS). Groups and
@@ -6623,7 +6634,7 @@ export default function SashimiViewer({
     const sIdx = f && sample ? f.samples.indexOf(sample) : -1;
     const h = annotH[key];
     const plotRight = PLOT_LEFT + plotWidth;
-    const base = yOff + h - (vcfProtein ? 22 : 9);
+    const base = yOff + h - (vcfProtein && !proteinMerged ? 22 : 9);
     const d = vcfData?.chrom === currentChrom ? vcfData.files[file] : undefined;
     const protLen = vcfTxSeq?.canonical.protein.length ?? 0;
     const items = (vcfItems.get(file) ?? []).filter(it => (sIdx < 0 || zygosityOf(it.rec, sIdx, it.a) != null));
@@ -6741,7 +6752,7 @@ export default function SashimiViewer({
       : `${placed.length.toLocaleString('en-US')} allele${placed.length === 1 ? '' : 's'}${vcfProtein ? ` on ${tx?.transcriptId}` : ' in view'}${dense ? ' · density by consequence (zoom in for each allele)' : ''}${items.length - shown.length ? ` · ${items.length - shown.length} filtered out` : ''}${d.capped ? ' · more not read: zoom in' : ''}`;
     // the protein under the lollipops: its length and domains
     const prot: JSX.Element[] = [];
-    if (vcfProtein && protLen > 1) {
+    if (vcfProtein && protLen > 1 && !proteinMerged) {
       prot.push(<rect key="bar" x={PLOT_LEFT} y={base + 2} width={plotWidth} height={7} rx={3.5} fill="#e2e8f0" />);
       const doms = vcfDomains && vcfDomains.id === tx?.transcriptId ? vcfDomains.list : [];
       doms.forEach((dm, k) => {
@@ -6751,7 +6762,7 @@ export default function SashimiViewer({
           {xb - xa > 46 && <text x={(xa + xb) / 2} y={base + 8.5} fontSize={7.5} textAnchor="middle" fill="#1e293b">{(dm.description || dm.id).slice(0, Math.floor((xb - xa) / 4.6))}</text>}</g>);
       });
       prot.push(<text key="l" x={PLOT_LEFT} y={base + 20} fontSize={8} fill={INK.muted}>1</text>, <text key="r" x={plotRight} y={base + 20} fontSize={8} fill={INK.muted} textAnchor="end">{protLen} aa</text>);
-    } else if (!vcfProtein) prot.push(<line key="base" x1={PLOT_LEFT} y1={base} x2={plotRight} y2={base} stroke={INK.grid} />);
+    } else if (!vcfProtein || proteinMerged) prot.push(<line key="base" x1={PLOT_LEFT} y1={base} x2={plotRight} y2={base} stroke={INK.grid} />);
     return (
       <g key={`vcf-${key}`} fontFamily={FONT} data-vcf-track={key}>
         <defs><clipPath id={`${idPrefix}sashimi-clip-vcf-${ti}`}><rect x={PLOT_LEFT - 8} y={yOff} width={plotWidth + 16} height={h} /></clipPath></defs>
