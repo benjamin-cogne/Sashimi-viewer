@@ -47,7 +47,7 @@ export interface SessionFile {
   views?: SessionView[];
   activeView?: number;
   /** variants of interest entered in the header (notation as typed, label shown), drawn on every view */
-  knownVariants?: { text: string; label: string }[];
+  knownVariants?: { text: string; label: string; hgvsg?: string }[];
 }
 /** An annotation file, by name (and path in the run folder) and size. */
 export interface SessionAnnotation { file: string; size: number; path?: string; /** its tabix index (.tbi / .csi) */ index?: string; indexPath?: string }
@@ -77,7 +77,7 @@ export function buildSession(args: {
   /** every registered view with its own state (the active one included) */
   views?: { label: string; state: ViewerState }[];
   activeView?: number;
-  knownVariants?: { text: string; label: string }[];
+  knownVariants?: { text: string; label: string; hgvsg?: string }[];
 }): SessionFile {
   const { build, samples, fasta, state } = args;
   const folder = args.folder ?? null;
@@ -109,7 +109,7 @@ export function buildSession(args: {
     viewer: state ? viewerOf(state) : null,
     views: views && views.length ? views : undefined,
     activeView: views && views.length ? Math.min(Math.max(0, args.activeView ?? 0), views.length - 1) : undefined,
-    knownVariants: args.knownVariants?.length ? args.knownVariants.map(k => ({ text: k.text, label: k.label })) : undefined,
+    knownVariants: args.knownVariants?.length ? args.knownVariants.map(k => ({ text: k.text, label: k.label, ...(k.hgvsg && k.hgvsg !== k.text ? { hgvsg: k.hgvsg } : {}) })) : undefined,
   };
 }
 
@@ -170,7 +170,7 @@ export function parseSession(text: string): SessionFile {
     : undefined;
   const activeView = views?.length ? Math.min(Math.max(0, Number(raw.activeView) || 0), views.length - 1) : undefined;
   const knownVariants = Array.isArray(raw.knownVariants)
-    ? raw.knownVariants.filter((k: any) => k && typeof k.text === 'string' && k.text.trim()).map((k: any) => ({ text: String(k.text), label: typeof k.label === 'string' ? k.label : '' }))
+    ? raw.knownVariants.filter((k: any) => k && typeof k.text === 'string' && k.text.trim()).map((k: any) => ({ text: String(k.text), label: typeof k.label === 'string' ? k.label : '', ...(typeof k.hgvsg === 'string' && k.hgvsg ? { hgvsg: k.hgvsg } : {}) }))
     : undefined;
   return { app: SESSION_APP, version: raw.version, saved: String(raw.saved || ''), build, folder: typeof raw.folder === 'string' ? raw.folder : null, samples, fasta: raw.fasta && typeof raw.fasta.file === 'string' ? raw.fasta : null,
     annotations: Array.isArray(raw.annotations) ? raw.annotations.filter((a: any) => a && typeof a.file === 'string').map((a: any) => ({ file: String(a.file), size: Number(a.size) || 0, path: typeof a.path === 'string' ? a.path : undefined, index: typeof a.index === 'string' ? a.index : undefined, indexPath: typeof a.indexPath === 'string' ? a.indexPath : undefined })) : undefined,

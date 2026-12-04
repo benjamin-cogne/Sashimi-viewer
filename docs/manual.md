@@ -1056,9 +1056,18 @@ confidence** filtered, the threshold estimated per **100 kb block** (a CpG's val
 
 ## Variants of interest and deep links
 
-**Known variants** (app bar): a locus, interval, HGVS g. (`chr17:g.43094464A>G`, `NC_000017.11:g.43094464A>G`) or
-VCF-like line, with a label (`BRCA1 p.Glu23Asp`). Each is drawn on every view; *go to…* (Show) centres on one.
-Saved with sessions and exports.
+**Known variants** (app bar): a locus, interval, HGVS g. (`chr19:g.54189435G>A`, `NC_000019.10:g.54189435G>A`),
+an HGVS name on a RefSeq transcript (`NM_024298.5:c.-101C>T`, `NM_007294.4(BRCA1):c.68_69del`, `n.` for a
+non-coding one) or VCF-like line (`19-54189435-G-A`), with a label (`BRCA1 p.Glu23Asp`; for a transcript name, its
+gene and c. by default). A transcript name is mapped to the genome on the page's build (GRCh38 / GRCh37) by the RefSeq
+model of that very accession and version (UCSC's NCBI RefSeq track), the reference base it names checked against the
+genome; when UCSC lacks that version, for an Ensembl transcript (`ENST…:c.`) or a notation it does not read, by
+Ensembl's Variant Recoder (rest.ensembl.org, slower). Its genomic name follows HGVS: the indel at its most 3′ position
+on the + strand, a duplication named `dup` (`NM_007294.4:c.68_69del` → `NC_000017.11:g.43124030_43124031del`, as
+Ensembl). Each is drawn on every view; *go to…* (Show) centres on one. A variant naming its bases (a substitution, an
+indel, a transcript name, a VCF-like line) has *predict splicing* next to its label: SpliceAI and Pangolin as for a
+VCF variant (±500 bp, masked), its row in the **Splicing predictions** track. Saved with sessions (with the genomic
+name of one typed on a transcript) and exports.
 
 **Deep links** open the viewer on a variant from another tool (MobiDetails, a report). Parameters go in the fragment
 (`#…`, never sent to a server) or the query string. The page opens on the variant with its marker; BAM/CRAM files

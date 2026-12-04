@@ -431,6 +431,11 @@ export interface KnownVariant {
   source: 'indication' | 'diagnostic' | 'chromosome_map';
   /** build inferred from the notation (NC_ accession version, ISCN bracket); null when unknown */
   build: 'GRCh38' | 'GRCh37' | null;
+  /** the allele as VCF writes it (1-based, an indel anchored on the base before), when the notation names its bases:
+   *  what splicing predictions ask for */
+  vcf?: { pos: number; ref: string; alt: string };
+  /** its genomic name on the build (NC_…:g.), when it was typed on a transcript or worked out from the reference */
+  hgvsg?: string;
 }
 
 /** A common variant of the SNP track (0-based half-open), with one allele frequency per frequency project. */

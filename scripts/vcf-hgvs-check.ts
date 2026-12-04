@@ -3,10 +3,10 @@
  * invented gene: (1) strand symmetry: an allele on a transcript and its mirror image on the mirrored transcript (the
  * other strand of the reverse-complemented genome) are the same event, so their c. name, p. name and consequence must
  * be identical whichever way the VCF anchors it; (2) the 3′ rule and dup on known cases; (3) the splice terms by
- * intronic position.
+ * intronic position; (4) the genomic name (g.): the 3′ rule and dup on the + strand, whatever the transcript's strand.
  *   npx esbuild scripts/vcf-hgvs-check.ts --bundle --platform=node --format=esm --outfile=<tmp>/vcf-hgvs-check.mjs && node <tmp>/vcf-hgvs-check.mjs
  */
-import { computeConsequence, txSequence } from '../src/components/sashimi/vcfConsequence';
+import { computeConsequence, hgvsG, txSequence } from '../src/components/sashimi/vcfConsequence';
 import { alleleOf, alleleSpan, parseVcfRecord } from '../src/components/sashimi/vcfModel';
 import { translateCodon, type TxModel } from '../src/components/sashimi/geometry';
 
@@ -114,6 +114,26 @@ ok('alleles were named', named > 4000, named);
   ok('-5: splice region and polypyrimidine tract', x.terms.includes('splice_region_variant') && x.terms.includes('splice_polypyrimidine_tract_variant'), x.terms);
   const edge = both(exons[0][1] - 2, exons[0][1] + 3, '');
   ok('a deletion across the exon\'s end: donor lost, protein not predicted', edge[0].terms[0] === 'splice_donor_variant' && edge[0].hgvsp === 'p.?' && edge[1].hgvsp === 'p.?', [edge[0].terms, edge[0].hgvsp]);
+}
+
+// ---- 4. g.: a deletion in a run named at its last base, an insertion of the run's base a dup of it ----
+{
+  const seqAt = (a: number, b: number) => fwd.slice(a, b);
+  const gname = (s0: number, e0: number, alt: string) => {
+    const anchored = s0 === e0 || alt === '';
+    const pos0 = anchored ? s0 - 1 : s0, ref = fwd.slice(pos0, e0), a = anchored ? fwd[s0 - 1] + alt : alt;
+    return hgvsG(alleleOf(parseVcfRecord(`chr1\t${pos0 + 1}\t.\t${ref}\t${a}\t50\tPASS\t.`)!, 1), 'NC_TEST.1', seqAt);
+  };
+  let runs = 0;
+  for (let p = 160; p < L - 160 && runs < 200; p++) {
+    let q = p; while (fwd[q] === fwd[p]) q++;
+    if (q - p < 2 || fwd[p - 1] === fwd[p]) continue;
+    runs++;
+    ok(`g. del in a run ${p}`, gname(p, p + 1, '') === `NC_TEST.1:g.${q}del` && gname(q - 1, q, '') === `NC_TEST.1:g.${q}del`, [gname(p, p + 1, ''), q]);
+    ok(`g. dup in a run ${p}`, gname(p, p, fwd[p]) === `NC_TEST.1:g.${q}dup`, [gname(p, p, fwd[p]), q]);
+    ok(`g. substitution ${p}`, gname(p, p + 1, fwd[p] === 'A' ? 'C' : 'A') === `NC_TEST.1:g.${p + 1}${fwd[p]}>${fwd[p] === 'A' ? 'C' : 'A'}`);
+  }
+  ok('runs to test g. on', runs > 50, runs);
 }
 
 console.log(`vcf-hgvs-check: ${pass} passed, ${fail} failed`);

@@ -22,7 +22,7 @@ const AA3: Record<string, string> = { A: 'Ala', R: 'Arg', N: 'Asn', D: 'Asp', C:
 export const aa3 = (c: string | undefined) => (c ? AA3[c] ?? 'Xaa' : '?');
 const aaRun = (s: string) => s.split('').map(aa3).join('');
 const COMP: Record<string, string> = { A: 'T', C: 'G', G: 'C', T: 'A', N: 'N' };
-const rc = (s: string) => s.split('').reverse().map(c => COMP[c] ?? 'N').join('');
+export const rc = (s: string) => s.split('').reverse().map(c => COMP[c] ?? 'N').join('');
 
 /**
  * The HGVS 3′ rule: a deletion or an insertion moved to its most 3′ position on the transcript, as far as the
@@ -146,8 +146,21 @@ function spliceTerms(tx: TxModel, s: number, e: number, ins: boolean): { terms: 
 export function hgvsC(given: Allele, tx: TxModel, seqAt?: (start: number, end: number) => string): string | undefined {
   if (given.kind === 'sv' || given.kind === 'other') return undefined;
   const al = seqAt ? shift3prime(given, tx, seqAt) : given;
-  const plus = tx.strand > 0, cp = (p: number) => cdnaPosition(p, tx).bare;
-  const pre = `${tx.transcriptId}:${tx.cdsStart == null ? 'n' : 'c'}.`;
+  return nameAllele(al, tx.strand > 0, p => cdnaPosition(p, tx).bare, `${tx.transcriptId}:${tx.cdsStart == null ? 'n' : 'c'}.`, seqAt);
+}
+
+/**
+ * HGVS g. of an allele on a chromosome's RefSeq accession (`acc`: NC_000019.10): with the reference, an indel at its
+ * most 3′ position on the + strand and an insertion copying the bases before it a duplication, as hgvsC.
+ */
+export function hgvsG(given: Allele, acc: string, seqAt?: (start: number, end: number) => string): string | undefined {
+  if (given.kind === 'sv' || given.kind === 'other') return undefined;
+  const al = seqAt ? shift3prime(given, { strand: 1 } as TxModel, seqAt) : given;
+  return nameAllele(al, true, p => String(p + 1), `${acc}:g.`, seqAt);
+}
+
+/** The HGVS description of an allele already at its 3′ position, `cp` numbering a 0-based genomic position on the strand. */
+function nameAllele(al: Allele, plus: boolean, cp: (p: number) => string, pre: string, seqAt?: (start: number, end: number) => string): string {
   const s = al.pos0, e = al.pos0 + al.ref.length;
   const first = plus ? s : e - 1, last = plus ? e - 1 : s;
   const alt = plus ? al.alt : rc(al.alt);

@@ -41,6 +41,7 @@ import { findIndexUrl, isRemote, probeUrl, sameSource, sizeLabel, type SampleFil
 import type { KnownVariant, LibraryEvidence, LibraryStrand, LibraryType, SampleCoverage, StrandEvidence } from '../components/sashimi/types';
 import { breakpointsOf } from './alignments';
 import { safeFileName, serializePlotSvg, stackSvgs } from '../components/sashimi/svgExport';
+import { isTranscriptHgvs, resolveGenomic, resolveTranscriptHgvs } from './variantResolve';
 import { describeLink, parseLink, parseLinkFiles, variantOfInterest, parseSvLink, parsePageLink, svLinkHref, type LinkFile } from './link';
 import { cgh } from '../components/sashimi/cghStore';
 import { Icon, MenuItem, Popover, Segmented } from '../components/sashimi/controls';
@@ -678,15 +679,41 @@ function App() {
 
   /** Sets the variants of interest: the data source serves them for every sample and the viewer fetches them again. */
   const setKnown = useCallback((list: KnownVariant[]) => { ds.knownVariants = list; knownSeq.current++; setKnownVars(list); }, [ds]);
-  const addKnown = useCallback(() => {
+  const [knownBusy, setKnownBusy] = useState(false);
+  /** the reference bases for the resolver (variantResolve.ts) */
+  const refAt = useCallback((chrom: string, start: number, end: number) => ds.getReference(chrom, start, end).catch(() => null), [ds]);
+  /**
+   * A typed variant: a transcript HGVS name (NM_024298.5:c.-101C>T) is mapped to the genome first (its RefSeq model,
+   * else Ensembl); a genomic indel gets its VCF allele from the reference, for splicing predictions.
+   */
+  const addKnown = useCallback(async () => {
     const text = knownLocus.trim();
     if (!text) return;
-    const v = variantOfInterest(text, knownLabel, `user${nextKnownId.current++}`);
-    if (!v) { setKnownError(`"${text}" is not a locus (chr17:43,094,464 or chr17:43,094,464-43,094,470), an HGVS genomic notation or a VCF-like line`); return; }
+    const id = `user${nextKnownId.current++}`;
+    const hb: GenomeBuild | null = isHumanBuild(build) ? build as GenomeBuild : null;
+    let v: KnownVariant | null = null;
+    if (isTranscriptHgvs(text)) {
+      if (!hb) { setKnownError('a transcript HGVS name is mapped on GRCh38 or GRCh37 only: give its genomic position on this genome'); return; }
+      setKnownBusy(true); setKnownError(null);
+      const r = await resolveTranscriptHgvs(text, hb, refAt);
+      setKnownBusy(false);
+      if ('error' in r) { setKnownError(r.error); return; }
+      const cdna = `${r.transcript ?? ''}:${r.cdna ?? ''}`;
+      v = { id, kind: r.kind, chrom: r.chrom, start: r.start, end: r.end, label: knownLabel.trim() || `${r.gene ? `${r.gene} ` : ''}${r.cdna}`, gene: r.gene, cdna,
+        text, source: 'indication', build: null, ...(r.vcf ? { vcf: r.vcf } : {}), ...(r.hgvsg ? { hgvsg: r.hgvsg } : {}) };
+    } else {
+      v = variantOfInterest(text, knownLabel, id);
+      if (!v) { setKnownError(`"${text}" is not a locus (chr17:43,094,464 or chr17:43,094,464-43,094,470), an HGVS name (chr19:g.54189435G>A, NC_000019.10:g.54189435G>A, NM_024298.5:c.-101C>T) or a VCF-like line (19-54189435-G-A)`); return; }
+      // a genomic indel: its VCF allele from the reference (a substitution or a VCF-like line already has it)
+      if (!v.vcf && /g\./i.test(text) && hb) {
+        const r = await resolveGenomic(text, hb, refAt);
+        if (!('error' in r)) v = { ...v, ...(r.vcf ? { vcf: r.vcf } : {}), ...(r.hgvsg ? { hgvsg: r.hgvsg } : {}) };
+      }
+    }
     setKnownError(null);
-    setKnown([...knownVars, v]);
+    setKnown([...ds.knownVariants, v]);
     setKnownLocus(''); setKnownLabel('');
-  }, [knownLocus, knownLabel, knownVars, setKnown]);
+  }, [knownLocus, knownLabel, build, ds, refAt, setKnown]);
   const removeKnown = useCallback((id: string) => setKnown(knownVars.filter(v => v.id !== id)), [knownVars, setKnown]);
 
   const changeBuild = (b: Assembly) => { setBuild(b); ds.setReference({ build: b, fasta: fastaRef.current }); if (liftTo === b || !isHumanBuild(b)) setLiftTo(null); };
@@ -1205,7 +1232,13 @@ function App() {
 
   /** Applies a loaded session with the files present: names, order, options, then the gene and window. */
   const applySession = useCallback((session: SessionFile) => {
-    if (session.knownVariants) setKnown(session.knownVariants.map(k => variantOfInterest(k.text, k.label, `user${nextKnownId.current++}`)).filter((v): v is KnownVariant => !!v).map((v, i) => ({ ...v, id: `session${i + 1}` })));
+    // a variant typed on a transcript comes back from its genomic name, kept with it
+    if (session.knownVariants) setKnown(session.knownVariants.map(k => {
+      const v = variantOfInterest(k.hgvsg ?? k.text, k.label, `user${nextKnownId.current++}`);
+      if (!v || !k.hgvsg) return v;
+      const tx = /^\s*([A-Z]{2}_?\d+(?:\.\d+)?)(?:\s*\(([^)]*)\))?\s*:\s*([cn]\.\S+)/i.exec(k.text);
+      return { ...v, text: k.text, hgvsg: k.hgvsg, label: k.label || v.label, ...(tx ? { cdna: `${tx[1]}:${tx[3]}`, gene: tx[2] || undefined } : {}) };
+    }).filter((v): v is KnownVariant => !!v).map((v, i) => ({ ...v, id: `session${i + 1}` })));
     const now = samplesRef.current;
     const { matched } = matchSession(session, now);
     // the session's names (a session saved before names were kept apart may give two samples one: numbered)
@@ -1631,16 +1664,17 @@ function App() {
                 buttonClass="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg text-xs font-medium border border-bar-line bg-bar-ctrl text-bar-text hover:bg-bar-line whitespace-nowrap"
                 button={<><Icon name="marker" size={14} />Known variants{knownVars.length ? ` · ${knownVars.length}` : ''}<Icon name="plus" size={12} className="text-bar-muted" /></>}>
                 <form onSubmit={e => { e.preventDefault(); addKnown(); }} className="p-1 space-y-2">
-                  <input value={knownLocus} onChange={e => { setKnownLocus(e.target.value); setKnownError(null); }} placeholder="chr17:43,094,464" spellCheck={false} autoFocus aria-label="Variant locus"
+                  <input value={knownLocus} onChange={e => { setKnownLocus(e.target.value); setKnownError(null); }} placeholder="chr17:43,094,464 · chr19:g.54189435G>A · NM_024298.5:c.-101C>T" spellCheck={false} autoFocus aria-label="Variant locus"
                     className={`w-full border rounded-lg px-2 py-1.5 text-xs bg-white font-mono outline-none ${knownError ? 'border-red-400' : 'border-slate-200 focus:border-accent-300'}`}
-                    title="Where the variant is: chr:position, chr:start-end, an HGVS genomic notation (chr17:g.43094464A>G, NC_000017.11:g.43094464A>G) or a VCF-like line (chr17 43094464 A G)" />
+                    title="Where the variant is: chr:position, chr:start-end, an HGVS genomic name (chr19:g.54189435G>A, NC_000019.10:g.54189435G>A), an HGVS name on a RefSeq transcript (NM_024298.5:c.-101C>T, NM_007294.4(BRCA1):c.68_69del: mapped to the genome by its RefSeq model, else by Ensembl) or a VCF-like line (19-54189435-G-A). Those naming their bases can be sent to SpliceAI and Pangolin from the viewer." />
                   <div className="flex gap-2">
                     <input value={knownLabel} onChange={e => setKnownLabel(e.target.value)} placeholder="label, e.g. BRCA1 p.Glu23Asp" aria-label="Variant label"
                       className="flex-1 border border-slate-200 rounded-lg px-2 py-1.5 text-xs bg-white outline-none focus:border-accent-300"
                       title="Text drawn next to the variant (gene and change, sample, anything); the locus itself when empty" />
-                    <button type="submit" disabled={!knownLocus.trim()} className="px-3 rounded-lg text-xs font-medium bg-accent-600 text-white hover:bg-accent-700 disabled:opacity-40">Add</button>
+                    <button type="submit" disabled={!knownLocus.trim() || knownBusy} className="px-3 rounded-lg text-xs font-medium bg-accent-600 text-white hover:bg-accent-700 disabled:opacity-40">{knownBusy ? 'Mapping…' : 'Add'}</button>
                   </div>
                   {knownError && <div className="text-[11.5px] text-red-600">{knownError}</div>}
+                  {knownBusy && <div className="text-[11.5px] text-slate-500" role="status">Mapping the transcript name to the genome (RefSeq model from UCSC, else Ensembl Variant Recoder)…</div>}
                 </form>
               </Popover>
               {knownVars.map(v => (

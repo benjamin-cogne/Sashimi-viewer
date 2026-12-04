@@ -580,4 +580,28 @@ export async function getClinvar(build: GenomeBuild, which: 'sv' | 'snv', chrom:
   return (await trackWindow(build, which === 'sv' ? 'clinvarCnv' : 'clinvarMain', chrom, start, end)).map(it => parseClinvarItem(it, !!opts?.vus)).filter((v): v is ClinvarVariant => !!v);
 }
 
+/**
+ * A RefSeq transcript by its accession (NM_024298.5): UCSC's search places it, the RefSeq models of that window give
+ * it, with the very version asked (c. numbering changes between versions); without a version, the one UCSC has.
+ * null when UCSC does not know it (another version, a retired accession).
+ */
+export async function getRefseqTranscript(build: GenomeBuild, accession: string): Promise<TranscriptData | null> {
+  const acc = accession.trim(), stem = acc.replace(/\.\d+$/, '');
+  const d = await getJson(`${UCSC_API}/search?genome=${GENOME[build]};search=${encodeURIComponent(acc)}`);
+  const hits = searchHits(d).filter(h => h.end > h.start && h.name.toUpperCase().startsWith(stem.toUpperCase()));
+  for (const h of hits) {
+    const chrom = viewerChrom(h.chrom);
+    const models = await genePreds(build, 'ncbiRefSeq', chrom, h.start - 1, h.end).catch(() => [] as GenePred[]);
+    const m = models.find(g => (acc.includes('.') ? g.name === acc : g.name.replace(/\.\d+$/, '') === stem));
+    if (!m) continue;
+    const exons = m.exons.map((e, i) => ({ start: e.start + 1, end: e.end, rank: m.strand > 0 ? i + 1 : m.exons.length - i }));
+    return {
+      gene_name: m.symbol || stem, transcript_id: m.name, translation_id: null, model_kind: 'chosen', biotype: biotypeOf(m),
+      source: 'refseq', chrom, strand: m.strand, start: m.txStart + 1, end: m.txEnd, exons,
+      cds_start: isCoding(m) ? m.cdsStart + 1 : null, cds_end: isCoding(m) ? m.cdsEnd : null,
+    };
+  }
+  return null;
+}
+
 export const _internal = { parseGenePred, codingOffset, searchHits, trackItems };

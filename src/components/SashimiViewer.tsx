@@ -1888,7 +1888,7 @@ export default function SashimiViewer({
     for (const v of sorted) {
       const xa = scale.x(v.start), xb = scale.x(v.end);
       const left = Math.max(PLOT_LEFT, Math.min(xa, xb)), right = Math.min(PLOT_LEFT + plotWidth, Math.max(xa, xb));
-      const lo = Math.min(left, right) - 6, hi = Math.max(left + 8, right) + v.label.length * 5.4 + 12;
+      const lo = Math.min(left, right) - 6, hi = Math.max(left + 8, right) + v.label.length * 5.4 + (v.vcf && ds.getSplicePredictions ? 82 : 0) + 12;
       let row = rows.find(r => r.spans.every(([a, b]) => hi < a || lo > b));
       if (!row) { row = { items: [], spans: [] }; rows.push(row); }
       row.items.push(v); row.spans.push([lo, hi]);
@@ -7285,8 +7285,19 @@ export default function SashimiViewer({
       );
     }
     const l = Math.max(PLOT_LEFT, left), rr = Math.min(plotRight, right);
+    const lx = point ? cx + r + 3 : Math.min(l + 4, plotRight - v.label.length * 5.4 - 4);
+    // a variant naming its bases (VCF-like, an HGVS substitution or indel, a transcript name mapped to the genome): its
+    // splicing predictions (SpliceAI-lookup) on demand, as for a VCF variant
+    const sv = withLabel && v.vcf && ds.getSplicePredictions ? { chrom: v.chrom, ...v.vcf } : null;
+    const study = sv ? spliceStudies.find(x => spliceKey(x) === spliceKey(sv)) : undefined;
     const label = withLabel ? (
-      <text x={point ? cx + r + 3 : Math.min(l + 4, plotRight - v.label.length * 5.4 - 4)} y={mid + 3.5} fill={color} fontSize={9} fontWeight={600}>{v.label}</text>
+      <text x={lx} y={mid + 3.5} fill={color} fontSize={9} fontWeight={600}>{v.label}
+        {sv && <tspan fill={study?.status === 'error' ? UNIQUE_COLOR : '#0c625b'} fontWeight={600} textDecoration={study ? undefined : 'underline'} data-known-splice={v.id}
+          onClick={e => { e.stopPropagation(); if (study?.status !== 'loading') studySplice({ ...sv, label: v.cdna ? v.cdna.replace(/^[^:]*:/, '') : v.label }, { distance: study?.distance ?? 500, masked: study?.masked ?? true }); }}>
+          {'  '}{study?.status === 'loading' ? 'splicing…' : study?.status === 'done' ? 'splicing ✓' : study?.status === 'error' ? 'splicing: retry' : 'predict splicing'}
+          <title>{study?.status === 'done' ? 'SpliceAI and Pangolin predictions are in the Splicing predictions track; click to compute them again' : `SpliceAI and Pangolin (SpliceAI-lookup, Broad Institute) for ${v.chrom}-${sv.pos}-${sv.ref}-${sv.alt}: ±500 bp, masked scores; the result opens in the Splicing predictions track`}</title>
+        </tspan>}
+      </text>
     ) : null;
     return (
       <g key={v.id} style={{ cursor: 'pointer' }} onMouseDown={stop} onClick={onClick}>
