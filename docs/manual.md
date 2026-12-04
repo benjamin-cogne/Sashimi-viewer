@@ -339,7 +339,8 @@ stem, at the place of their kind (conflicting, benign and likely benign classifi
 one switch for every VCF track and the ClinVar track: on *Protein*, ClinVar's variants of the transcript shown stand
 at their residue over the protein and its domains, whatever the window (a transcript up to 4 Mb). With VCF tracks
 shown too, there is one protein for them all: the ClinVar track above it, the samples' tracks right below (they do
-not draw their own), the group standing where the first VCF track is. The panel
+not draw their own; their lollipops hang down from a line under the track's title, the histogram of a dense track
+too), the group standing where the first VCF track is. The panel
 moves among the others by its grip; sessions keep the switch. An exported page reads ClinVar online, as it does the
 common SNPs.
 

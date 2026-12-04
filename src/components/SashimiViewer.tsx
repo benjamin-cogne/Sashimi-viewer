@@ -4541,7 +4541,7 @@ export default function SashimiViewer({
   const clinvarPanelH = showClinvar ? CLINVAR_PANEL_H + (vcfProtein ? 22 : 0) : 0;
   /** the annotation panels' heights, by their key in the panel order (0: not shown, no room taken) */
   const annotH: Record<string, number> = { tx: transcriptPanelH, seq: seqPanelH, known: knownPanelH, snps: snpPanelH, clinvar: clinvarPanelH, alt: altPanelH, ...Object.fromEntries(annFiles.map(f => [`ann:${f}`, annPanelH(f)])),
-    ...Object.fromEntries(vcfKeys.map(k => [k, vcfProtein ? (proteinMerged ? VCF_PROTEIN_H - 16 : VCF_PROTEIN_H) : VCF_TRACK_H])) };
+    ...Object.fromEntries(vcfKeys.map(k => [k, vcfProtein ? (proteinMerged ? VCF_PROTEIN_H + 4 : VCF_PROTEIN_H) : VCF_TRACK_H])) };
   /**
    * The panels under the ruler in the order drawn: the stored order (panels dragged by their grips) of those shown, each
    * one it does not name at its default place, after the panel that comes before it by default.
@@ -6634,7 +6634,10 @@ export default function SashimiViewer({
     const sIdx = f && sample ? f.samples.indexOf(sample) : -1;
     const h = annotH[key];
     const plotRight = PLOT_LEFT + plotWidth;
-    const base = yOff + h - (vcfProtein && !proteinMerged ? 22 : 9);
+    // one protein for the ClinVar and VCF tracks (it is drawn above them): the lollipops hang down from a line under
+    // the track's title, towards the samples, instead of standing on the track's floor
+    const down = proteinMerged;
+    const base = down ? yOff + 20 : yOff + h - (vcfProtein ? 22 : 9);
     const d = vcfData?.chrom === currentChrom ? vcfData.files[file] : undefined;
     const protLen = vcfTxSeq?.canonical.protein.length ?? 0;
     const items = (vcfItems.get(file) ?? []).filter(it => (sIdx < 0 || zygosityOf(it.rec, sIdx, it.a) != null));
@@ -6655,7 +6658,7 @@ export default function SashimiViewer({
     // above it; a bin's tooltip counts it, a click zooms in to it (one high-impact allele: its panel)
     const dense = placed.length > Math.max(80, plotWidth / 6);
     if (dense) {
-      const BIN = 4, top = yOff + 18, H = Math.max(8, base - top - 9);
+      const BIN = 4, top = down ? base : yOff + 18, H = Math.max(8, (down ? yOff + h - 4 - base : base - top) - 9);
       const isHigh = (it: VcfItem) => it.cons.cat === 'stop' || it.cons.cat === 'frameshift' || it.cons.terms.some(t => t === 'splice_donor_variant' || t === 'splice_acceptor_variant');
       type Bin = { n: number; by: Partial<Record<ConsCat, number>>; het: number; hom: number; lo: number; hi: number; aaLo: number; aaHi: number; high: VcfItem[] };
       const bins = new Map<number, Bin>();
@@ -6681,8 +6684,9 @@ export default function SashimiViewer({
           const m = b.by[c.k];
           if (!m) continue;
           const sh = (hh * m) / b.n;
-          y -= sh;
+          if (!down) y -= sh;
           segs.push(<rect key={c.k} x={x0} y={y} width={BIN - 0.6} height={sh} fill={c.color} />);
+          if (down) y += sh;
         }
         const where = vcfProtein ? (b.aaLo <= b.aaHi ? `residues ${b.aaLo}–${b.aaHi}` : 'outside the coding sequence')
           : `${currentChrom}:${(b.lo + 1).toLocaleString('en-US')}-${b.hi.toLocaleString('en-US')}`;
@@ -6693,17 +6697,17 @@ export default function SashimiViewer({
           <g key={`b${k}`} data-vcf-bin style={{ cursor: vcfProtein ? 'default' : 'zoom-in' }}
             onClick={e => { e.stopPropagation(); if (!vcfProtein) void goToLocus({ chrom: currentChrom, start: b.lo + 1, end: Math.max(b.lo + 1, b.hi) }, Math.max(50, Math.round((b.hi - b.lo) * 0.5))); }}>
             <title>{title}</title>
-            <rect x={x0 - 0.5} y={top} width={BIN} height={base - top} fill="transparent" />
+            <rect x={x0 - 0.5} y={top} width={BIN} height={down ? yOff + h - 4 - base : base - top} fill="transparent" />
             {segs}
           </g>,
         );
         if (b.high.length) {
           const worst = b.high.find(it => it.cons.cat === 'stop') ?? b.high.find(it => it.cons.cat === 'frameshift') ?? b.high[0];
-          const cx = x0 + BIN / 2, cy = base - hh - 5;
+          const cx = x0 + BIN / 2, cy = down ? base + hh + 5 : base - hh - 5;
           els.push(
             <g key={`h${k}`} data-vcf-dot style={{ cursor: 'pointer' }} onClick={e => { e.stopPropagation(); if (b.high.length === 1 || vcfProtein) select(worst); else void goToLocus({ chrom: currentChrom, start: b.lo + 1, end: Math.max(b.lo + 1, b.hi) }, 50); }}>
               <title>{`${b.high.length} high-impact allele${b.high.length === 1 ? '' : 's'}: ${b.high.slice(0, 8).map(it => it.cons.hgvsp?.replace(/^[^:]*:/, '') ?? it.cons.hgvsc ?? '').join(', ')}\nclick: ${b.high.length === 1 || vcfProtein ? 'its details' : 'zoom in to them'}`}</title>
-              <path d={`M${cx - 3.5},${cy - 4} L${cx + 3.5},${cy - 4} L${cx},${cy + 1.5} Z`} fill={CONS[worst.cons.cat].color} stroke="#fff" strokeWidth={0.6} />
+              <path d={down ? `M${cx - 3.5},${cy + 4} L${cx + 3.5},${cy + 4} L${cx},${cy - 1.5} Z` : `M${cx - 3.5},${cy - 4} L${cx + 3.5},${cy - 4} L${cx},${cy + 1.5} Z`} fill={CONS[worst.cons.cat].color} stroke="#fff" strokeWidth={0.6} />
             </g>,
           );
         }
@@ -6716,14 +6720,14 @@ export default function SashimiViewer({
       level = x - lastX < 9 ? (level + 1) % 4 : 0; lastX = x;
       const c = CONS[it.cons.cat], z = sIdx >= 0 ? zygosityOf(it.rec, sIdx, it.a) : 'hom';
       const sel = !!vcfSel && vcfSel.rec === it.rec && vcfSel.a === it.a && vcfSel.file === file && (vcfSel.sampleIdx ?? -1) === sIdx;
-      const r = sel ? 7 : 5, cy = base - 13 - level * 9, pass = filterPassed(it.rec);
+      const r = sel ? 7 : 5, cy = down ? base + 13 + level * 9 : base - 13 - level * 9, pass = filterPassed(it.rec);
       const title = `${it.cons.hgvsp?.replace(/^[^:]*:/, '') ?? ''}${it.cons.hgvsp ? '  ' : ''}${it.cons.hgvsc ?? `${it.rec.chrom}:${it.rec.pos} ${it.rec.ref}>${it.rec.alts[it.a - 1]}`}\n${it.cons.terms.map(termText).join(', ')}${it.cons.where ? ` · ${it.cons.where}` : ''} (${it.cons.source === 'file' ? 'from the file' : 'computed'} on ${it.cons.transcript || 'no transcript'})\n` +
         `${sIdx >= 0 ? `${sample}: ${z === 'het' ? 'heterozygous' : z === 'hom' ? 'homozygous' : 'hemizygous'} · ` : ''}QUAL ${it.rec.qual ?? '.'} · ${it.rec.filter}${it.rec.id && it.rec.id !== '.' ? ` · ${it.rec.id}` : ''}${(() => { const f = freqOfItem(it), api = apiFreqOf(it); return f != null ? ` · gnomAD AF ${f < 0.001 && f > 0 ? f.toExponential(1) : f.toFixed(4)}${api ? ` (API ${api.version})` : ''}` : api === null ? ' · not in gnomAD' : ''; })()}\nclick for its details and the NMD test`;
       els.push(
         <g key={`${j}-${it.rec.pos}-${it.a}`} style={{ cursor: 'pointer' }} data-vcf-dot
           onClick={e => { e.stopPropagation(); setVcfSel({ file, header: (d as { header: VcfHeader }).header, rec: it.rec, a: it.a, sampleIdx: sIdx >= 0 ? sIdx : null }); }}>
           <title>{title}</title>
-          <line x1={x} y1={base} x2={x} y2={cy + r} stroke="#94a3b8" strokeWidth={1.2} />
+          <line x1={x} y1={base} x2={x} y2={down ? cy - r : cy + r} stroke="#94a3b8" strokeWidth={1.2} />
           {sel && <circle cx={x} cy={cy} r={r + 4} fill={c.color} opacity={0.18} />}
           <circle cx={x} cy={cy} r={r} fill={!pass ? '#fff' : z === 'het' ? '#fff' : c.color} stroke={c.color} strokeWidth={1.6} strokeDasharray={pass ? undefined : '2 1.5'} />
           {pass && z === 'het' && <path d={`M${x},${cy - r} A${r},${r} 0 0 0 ${x},${cy + r} Z`} fill={c.color} />}
@@ -6739,8 +6743,8 @@ export default function SashimiViewer({
             </>;
           })()}
           {labelled && (sel || it.cons.cat === 'stop' || it.cons.cat === 'frameshift' || (placed.length <= 15 && (it.cons.cat === 'missense' || it.cons.cat === 'inframe'))) && it.cons.hgvsp &&
-            <text x={x + r + 2} y={cy - r + 1} fontSize={8.5} fontWeight={600} fill={sel ? INK.text : c.fg} transform={`rotate(-28 ${x + r + 2} ${cy - r + 1})`}>{it.cons.hgvsp.replace(/^[^:]*:/, '').replace(/^p\.\(|\)$/g, '')}</text>}
-          <rect x={x - 7} y={cy - 9} width={14} height={base - cy + 9} fill="transparent" />
+            <text x={x + r + 2} y={down ? cy + r + 5 : cy - r + 1} fontSize={8.5} fontWeight={600} fill={sel ? INK.text : c.fg} transform={`rotate(${down ? 28 : -28} ${x + r + 2} ${down ? cy + r + 5 : cy - r + 1})`}>{it.cons.hgvsp.replace(/^[^:]*:/, '').replace(/^p\.\(|\)$/g, '')}</text>}
+          <rect x={x - 7} y={down ? base : cy - 9} width={14} height={Math.abs(base - cy) + 9} fill="transparent" />
         </g>,
       );
     });
