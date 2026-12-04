@@ -163,6 +163,21 @@ index also opens a file at once. Its chip says how it is read, its samples and i
   file carries (REVEL, AlphaMissense, CADD, SpliceAI's largest delta and where, PrimateAI, BayesDel, SIFT, PolyPhen,
   gnomAD AF, ClinVar's significance), every INFO and FORMAT field with the header's description, and links (gnomAD,
   ClinVar for an rs id).
+- **Splicing predictions** (the panel's *Predict splicing*, GRCh38 / GRCh37): the variant's SpliceAI (Jaganathan
+  K et al., Cell 2019) and Pangolin (Zeng T & Li YI, Genome Biol 2022) scores from SpliceAI-lookup (Broad Institute,
+  github.com/broadinstitute/SpliceAI-lookup), for each GENCODE transcript it overlaps: SpliceAI's acceptor gain /
+  loss and donor gain / loss, Pangolin's splice gain / loss, each with its Δ score (coloured from 0.2, 0.5 and 0.8,
+  the usual cut-offs), its position from the variant and the site's probability with REF → ALT; the transcript shown
+  first (by its RefSeq id), then MANE Select, MANE Plus Clinical, canonical. *masked* (default, for interpretation as
+  the SpliceAI authors advise: a gain of an annotated site or a loss of an unannotated one counts 0) or *raw*;
+  ±50 to 10,000 bp (default 500). Each variant studied gets a row in the **Splicing predictions** track: the change
+  of splice-site probability (ALT − REF) at every position the models report, SpliceAI's acceptor (green) and donor
+  (blue) as bars, Pangolin's as thin dark ticks, gains above the row's line, losses below, the strongest changes named
+  (AG, AL, DG, DL with their score); on the view's axis, so they line up with the sequence, the exons and an RNA-seq
+  sample's junctions; *zoom* frames the variant and its sites, *remove* / *clear* drop rows. The answers are kept:
+  a variant is never asked twice, sessions and HTML exports carry them (an exported page shows them offline). The
+  servers are for interactive use only (blocked past about 150 variants in 7 minutes from an address): nothing is
+  asked but what is clicked, one variant at a time, and their refusal is shown as it comes.
 - **NMD test** on the transcript chosen (the one shown, or any row clicked): the transcript built with the allele and
   translated, its premature stop judged by the 50–55-nt rule (in the last exon, within 55 nt of the last junction, or
   within 150 nt of the start: escapes; else degraded), the protein change and the domains kept, lost or cut. A splice

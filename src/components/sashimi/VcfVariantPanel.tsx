@@ -4,6 +4,7 @@
  * / SnpEff annotation when it has one for that transcript, else computed: vcfConsequence.ts), the scores and frequencies
  * the file carries, and the NMD test on the transcript chosen, which the splicing cartoon can play.
  */
+import { deltaClass, isShownTx, mergedTranscripts, type SpliceSite, type SpliceTx, type SplicePrediction } from './spliceLookup';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { SashimiDataSource } from './datasource';
 import type { TranscriptModel } from './types';
@@ -37,8 +38,12 @@ const Disc = ({ color, z, size = 14, dashed = false }: { color: string; z: 'het'
 export const shortHgvs = (h: string | undefined) => (h ? h.replace(/^[^:]*:/, '') : undefined);
 const H = ({ children }: { children: React.ReactNode }) => <div className="text-[10.5px] font-bold tracking-[.08em] uppercase text-slate-500 mb-1.5">{children}</div>;
 
-export default function VcfVariantPanel({ sel, ds, tx, ts, chrom, build, apiFreq, onClose, onCartoon, onGo }: {
+export default function VcfVariantPanel({ sel, ds, tx, ts, chrom, build, apiFreq, splice, onSplice, onClose, onCartoon, onGo }: {
   sel: VcfSelection; ds: SashimiDataSource; tx: TxModel | null; ts: TxSeq | null; chrom: string; build: string;
+  /** the allele's splicing predictions (SpliceAI-lookup), when asked: loading, an error, or the result */
+  splice?: { status: 'loading' } | { status: 'error'; error: string } | { status: 'done'; result: SplicePrediction };
+  /** ask the splicing predictions (the viewer runs them and adds the variant to its Splicing predictions track) */
+  onSplice?: (opts: { distance: number; masked: boolean }) => void;
   /** the allele's frequency from the gnomAD API when its file gives none (null: not in gnomAD; undefined: not read) */
   apiFreq?: GnomadFreq | null;
   onClose: () => void;
@@ -255,6 +260,13 @@ export default function VcfVariantPanel({ sel, ds, tx, ts, chrom, build, apiFreq
           </section>
         )}
 
+        {onSplice && (
+          <section data-splice-section>
+            <H>Splicing predictions · SpliceAI and Pangolin</H>
+            <SplicePanel splice={splice} onSplice={onSplice} shownTx={tx?.transcriptId ?? null} build={build} />
+          </section>
+        )}
+
         <section>
           <details>
             <summary className="cursor-pointer text-[10.5px] font-bold tracking-[.08em] uppercase text-slate-500">All INFO and FORMAT fields</summary>
@@ -277,5 +289,80 @@ export default function VcfVariantPanel({ sel, ds, tx, ts, chrom, build, apiFreq
         {rec.id && /^rs\d+$/.test(rec.id) && <a className="h-7 px-3 rounded-md text-[12px] border border-slate-200 hover:bg-slate-50 inline-flex items-center" href={`https://www.ncbi.nlm.nih.gov/clinvar/?term=${rec.id}`} target="_blank" rel="noreferrer">ClinVar</a>}
       </div>
     </aside>
+  );
+}
+
+const SITE_LABELS: [keyof SpliceTx, string, string][] = [
+  ['ag', 'Acceptor gain', 'SpliceAI'], ['al', 'Acceptor loss', 'SpliceAI'], ['dg', 'Donor gain', 'SpliceAI'], ['dl', 'Donor loss', 'SpliceAI'],
+  ['sg', 'Splice gain', 'Pangolin'], ['sl', 'Splice loss', 'Pangolin'],
+];
+const DELTA_BG: Record<string, string> = { high: 'bg-red-100 text-red-900', mid: 'bg-orange-100 text-orange-900', low: 'bg-amber-50 text-amber-900', none: 'text-slate-500' };
+
+/** The splicing predictions of the allele: the button and options, then a table per transcript. */
+function SplicePanel({ splice, onSplice, shownTx, build }: { splice: Parameters<typeof VcfVariantPanel>[0]['splice']; onSplice: (o: { distance: number; masked: boolean }) => void; shownTx: string | null; build: string }) {
+  const [distance, setDistance] = useState(splice?.status === 'done' ? splice.result.distance : 500);
+  const [masked, setMasked] = useState(splice?.status === 'done' ? splice.result.masked : true);
+  const [all, setAll] = useState(false);
+  const human = build === 'GRCh38' || build === 'GRCh37';
+  if (!human) return <div className="text-slate-500">SpliceAI-lookup serves GRCh38 and GRCh37 only.</div>;
+  const result = splice?.status === 'done' ? splice.result : null;
+  const txs = result ? mergedTranscripts(result, shownTx) : [];
+  const listed = all ? txs : txs.slice(0, 3);
+  const fmt = (x: number | null) => (x == null ? '·' : x.toFixed(2));
+  return (
+    <div className="space-y-2">
+      <div className="flex flex-wrap items-center gap-2 text-[11.5px]">
+        <button type="button" data-splice-run onClick={() => onSplice({ distance, masked })} disabled={splice?.status === 'loading'}
+          className="h-7 px-3 rounded-md text-[12px] font-medium bg-violet-600 text-white hover:bg-violet-700 disabled:opacity-50"
+          title="Ask SpliceAI-lookup (Broad Institute) for this variant's SpliceAI and Pangolin scores; the variant is added to the Splicing predictions track. Interactive use only: a few variants a minute.">
+          {splice?.status === 'loading' ? 'Predicting…' : result ? 'Predict again' : 'Predict splicing'}
+        </button>
+        <label className="inline-flex items-center gap-1" title="Masked scores (for variant interpretation, the SpliceAI authors' advice): a gain of an annotated site, or a loss of an unannotated one, set to 0. Raw: every change (for alternative splicing).">
+          <select value={masked ? 'masked' : 'raw'} onChange={e => setMasked(e.target.value === 'masked')} className="border border-slate-200 rounded px-1 py-0.5 bg-white">
+            <option value="masked">masked</option><option value="raw">raw</option>
+          </select>
+        </label>
+        <label className="inline-flex items-center gap-1" title="How far from the variant a gained or lost site is looked for, in bases (SpliceAI-lookup's default 500, at most 10,000)">
+          ± <select value={distance} onChange={e => setDistance(Number(e.target.value))} className="border border-slate-200 rounded px-1 py-0.5 bg-white">
+            {[50, 500, 1000, 5000, 10000].map(d => <option key={d} value={d}>{d.toLocaleString('en-US')} bp</option>)}
+          </select>
+        </label>
+      </div>
+      {splice?.status === 'error' && <div className="text-red-700 text-[11.5px]">{splice.error}</div>}
+      {result && (
+        <>
+          {(result.spliceai.error || result.pangolin.error) && (
+            <div className="text-[11px] text-amber-800">{result.spliceai.error ? `SpliceAI: ${result.spliceai.error}` : ''}{result.spliceai.error && result.pangolin.error ? ' · ' : ''}{result.pangolin.error ? `Pangolin: ${result.pangolin.error}` : ''}</div>
+          )}
+          {!txs.length && !result.spliceai.error && <div className="text-slate-500">No transcript scored (the variant overlaps no GENCODE exon or intron).</div>}
+          {listed.map(t => (
+            <div key={t.transcriptId} className={`rounded-md border px-2 py-1.5 ${isShownTx(t, shownTx) ? 'border-violet-300 bg-violet-50/40' : 'border-slate-200'}`} data-splice-tx={t.transcriptId}>
+              <div className="text-[11px] mb-1"><b>{t.gene}</b> <span className="font-mono">{t.transcriptId}</span>{t.refseq[0] ? <span className="font-mono text-slate-500"> / {t.refseq[0]}</span> : null}
+                <span className="text-slate-500">{t.priority === 'MS' ? ' · MANE Select' : t.priority === 'MP' ? ' · MANE Plus Clinical' : t.priority === 'C' ? ' · canonical' : ''}{isShownTx(t, shownTx) ? ' · the transcript shown' : ''}{t.type && t.type !== 'protein_coding' ? ` · ${t.type.replace(/_/g, ' ')}` : ''}</span></div>
+              <table className="w-full text-[11px] tabular-nums">
+                <tbody>
+                  {SITE_LABELS.map(([k, label, model]) => {
+                    const st = t[k] as SpliceSite | undefined;
+                    if (!st) return null;
+                    const cls = deltaClass(st.ds);
+                    return (
+                      <tr key={k} title={`${model} ${label.toLowerCase()}: Δ ${st.ds.toFixed(2)} at ${st.rel > 0 ? '+' : ''}${st.rel} bp (position ${st.pos.toLocaleString('en-US')}); probability ${fmt(st.ref)} with REF → ${fmt(st.alt)} with ALT`}>
+                        <td className="pr-2 text-slate-500 w-[58px]">{model}</td>
+                        <td className="pr-2">{label}</td>
+                        <td className={`px-1.5 rounded text-right font-mono font-semibold ${DELTA_BG[cls]}`}>{st.ds.toFixed(2)}</td>
+                        <td className="pl-2 text-right font-mono text-slate-600">{st.rel > 0 ? '+' : ''}{st.rel} bp</td>
+                        <td className="pl-2 text-right font-mono text-slate-500">{fmt(st.ref)}→{fmt(st.alt)}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          ))}
+          {txs.length > 3 && <button type="button" className="text-[11.5px] underline text-accent-700" onClick={() => setAll(v => !v)}>{all ? 'the first ones only' : `all ${txs.length} transcripts`}</button>}
+          <div className="text-[10.5px] text-slate-500">Δ score: 0.2 high recall, 0.5 recommended, 0.8 high precision (Jaganathan 2019). {result.masked ? 'Masked' : 'Raw'} scores, ±{result.distance.toLocaleString('en-US')} bp, GENCODE transcripts; position: of the site gained or lost, from the variant. Source: SpliceAI-lookup (Broad Institute).</div>
+        </>
+      )}
+    </div>
   );
 }
