@@ -106,7 +106,7 @@ index also opens a file at once. Its chip says how it is read, its samples and i
   filters the consequences (with their counts in view; *protein-changing and splice* in one click). On the genome,
   each disc carries its **HGVS c.** name on the transcript shown, slanted, on one row above the discs (one of two
   neighbours closer than 13 px left unnamed, past 16 characters shortened: the tooltip and the panel give it whole);
-  on the protein, the p. names of the protein-changing ones. The panel's title gives the c. name first, then the p.
+  in the protein view, the p. names of the protein-changing ones. The panel's title gives the c. name first, then the p.
 - **More filters** in the *VCF* section: *min VAF* (sample tracks: the allele's AD count over the sum of AD, else its
   AF / VAF field; a call without them is kept) and the *gnomAD AF* cursor (all, ≤ 5 %, ≤ 1 %, ≤ 0.1 %, ≤ 0.01 %): the
   highest population frequency the file gives the allele (VEP `gnomADe_AF` / `gnomADg_AF` / `MAX_AF`, INFO keys such
@@ -127,9 +127,16 @@ index also opens a file at once. Its chip says how it is read, its samples and i
   name. A bin's tooltip counts its alleles by class (and the sample's heterozygous / homozygous ones) and names its
   high-impact ones (stop, frameshift, splice donor / acceptor); a click zooms in to it. Zoomed in far enough, the discs
   come back.
-- **On the protein** (*VCF › Protein*, or *on the protein* in a track): the alleles of the whole transcript shown are
-  drawn on its protein, at their residue, with its domains (InterPro / Pfam, as in the splicing cartoon) and the
-  changes written; a non-coding allele stands at its exon join, a UTR one at the protein's ends.
+- **Protein view** (*VCF › Protein*, or *protein view* in a track's title): the same view on the transcript's own
+  axis, not another picture. Exons keep their width, introns are drawn short (40 exon-base units each) or, with
+  *No introns*, removed (each keeps one base's width, so that every position still has a place and the axis can be
+  zoomed and panned); the flanks are compressed as *Equal introns* compresses them. A **Protein** panel shows the
+  protein of the transcript, each residue at its codon (so it is cut at the introns), its domains (InterPro / Pfam; a
+  domain over several exons in pieces; a click zooms in to it) and the first residue of each exon. The ClinVar track
+  stands above it, the samples' tracks right below it (their lollipops hang down, with their p. names), and every
+  other track (gene model, coverage, junctions, reads) is drawn on the same axis: a ClinVar hot spot, a domain, a
+  sample's variant and the reads over that exon line up, and zoom, pan and clicks work as on the genome. A variant in
+  an intron or a UTR stays at its own place (with *No introns*, intronic ones gather at the exon joins).
 - **Consequences**: from the file's own annotation when it has one for the transcript (VEP `CSQ`, SnpEff `ANN`, their
   sub-fields read from the header), else computed in the page on MANE Select and every other transcript of the gene:
   the transcript is built from the reference with the allele and translated (the splicing cartoon's model), HGVS c.
@@ -337,12 +344,8 @@ alone, without marks or counts: loss of function above the line, missense below,
 it, a click zooms in. It loads up to 4 Mb.
 *VUS* (beside the switch, off by default) adds the variants of uncertain significance: grey, smaller, on a shorter
 stem, at the place of their kind (conflicting, benign and likely benign classifications are never shown).
-**On the protein**: the *Genome | Protein* switch (the *VCF* section; it shows with the ClinVar track alone too) is
-one switch for every VCF track and the ClinVar track: on *Protein*, ClinVar's variants of the transcript shown stand
-at their residue over the protein and its domains, whatever the window (a transcript up to 4 Mb). With VCF tracks
-shown too, there is one protein for them all: the ClinVar track above it, the samples' tracks right below (they do
-not draw their own; their lollipops hang down from a line under the track's title, the histogram of a dense track
-too), the group standing where the first VCF track is. The panel
+The *Genome | Protein* switch (the *VCF* section; it shows with the ClinVar track alone too) puts the ClinVar track
+in the protein view with the VCF tracks (above the protein panel; see *Protein view* under the VCF tracks). The panel
 moves among the others by its grip; sessions keep the switch. An exported page reads ClinVar online, as it does the
 common SNPs.
 
