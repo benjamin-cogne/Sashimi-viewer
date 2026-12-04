@@ -460,7 +460,7 @@ const ANN_HEAD_H = 18, ANN_ROW_H = 18, ANN_MAX_ROWS = 10, ANN_MAX_ROWS_EXPANDED 
 /** the stops of the VCF tracks' population-frequency cursor: all, then at most 5 %, 1 %, 0.1 %, 0.01 % */
 const VCF_AF_STOPS: (number | null)[] = [null, 0.05, 0.01, 0.001, 0.0001];
 /** a VCF's samples shown as tracks when it is added: all of them up to this many (a trio, a family), else the first only (a cohort: the others from the sample picker) */
-const VCF_TRACK_H = 118, VCF_PROTEIN_H = 78, VCF_MAX_WINDOW = 2_000_000, VCF_DEFAULT_SHOWN = 16;
+const VCF_TRACK_H = 104, VCF_PROTEIN_H = 78, VCF_MAX_WINDOW = 2_000_000, VCF_DEFAULT_SHOWN = 16;
 /** a VCF track's key in the panel order: its file and sample ('' for a file without samples) */
 const vcfKeyOf = (file: string, sample: string) => `vcf:${file}\t${sample}`;
 const vcfKeyParts = (k: string) => { const [file, sample = ''] = k.slice(4).split('\t'); return { file, sample }; };
@@ -6719,8 +6719,12 @@ export default function SashimiViewer({
     // on the genome: each allele's HGVS c. name above its disc (the transcript shown's), slanted; one of two close
     // neighbours unnamed (its name in the tooltip), the selected one always
     let lastLabel = -99;
+    // each disc's level (close neighbours stacked, up to four), then the top of the stack around it: its name starts
+    // just above that, not above the highest level a track can hold
+    const levels = placed.map(({ x }) => { level = x - lastX < 9 ? (level + 1) % 4 : 0; lastX = x; return level; });
+    const stackTop = (j: number) => { let m = levels[j]; for (let k = j - 1; k >= 0 && placed[j].x - placed[k].x < 18; k--) m = Math.max(m, levels[k]); for (let k = j + 1; k < placed.length && placed[k].x - placed[j].x < 18; k++) m = Math.max(m, levels[k]); return m; };
     if (!dense) placed.forEach(({ it, x }, j) => {
-      level = x - lastX < 9 ? (level + 1) % 4 : 0; lastX = x;
+      level = levels[j];
       const c = CONS[it.cons.cat], z = sIdx >= 0 ? zygosityOf(it.rec, sIdx, it.a) : 'hom';
       const sel = !!vcfSel && vcfSel.rec === it.rec && vcfSel.a === it.a && vcfSel.file === file && (vcfSel.sampleIdx ?? -1) === sIdx;
       const r = sel ? 7 : 5, cy = down ? base + 13 + level * 9 : base - 13 - level * 9, pass = filterPassed(it.rec);
@@ -6738,15 +6742,15 @@ export default function SashimiViewer({
             const c0 = it.cons.hgvsc?.replace(/^[^:]*:/, '');
             if (!c0 || (!sel && x - lastLabel < 16)) return null;
             lastLabel = x;
-            // one row above the highest of the four disc levels, so that a name never crosses a disc stacked above its own
-            const text = c0.length > 16 ? `${c0.slice(0, 15)}…` : c0, ly = base - 13 - 3 * 9 - 9;
+            // just above the discs stacked around it, so that a name never crosses a disc stacked above its own
+            const text = c0.length > 16 ? `${c0.slice(0, 15)}…` : c0, ly = base - 13 - stackTop(j) * 9 - 5 - 4;
             return <>
               {cy - r > ly + 2 && <line x1={x} y1={cy - r} x2={x} y2={ly + 1} stroke="#cbd5e1" strokeWidth={0.8} strokeDasharray="1.5 1.5" />}
               <text x={x} y={ly} fontSize={10.5} fontWeight={sel ? 700 : 600} fill={sel ? INK.text : c.fg} transform={`rotate(-35 ${x} ${ly})`} data-vcf-hgvsc>{text}</text>
             </>;
           })()}
           {labelled && (sel || it.cons.cat === 'stop' || it.cons.cat === 'frameshift' || (placed.length <= 15 && (it.cons.cat === 'missense' || it.cons.cat === 'inframe'))) && it.cons.hgvsp &&
-            <text x={x + r + 2} y={down ? cy + r + 6 : cy - r + 1} fontSize={10.5} fontWeight={600} fill={sel ? INK.text : c.fg} transform={`rotate(${down ? 28 : -28} ${x + r + 2} ${down ? cy + r + 6 : cy - r + 1})`}>{it.cons.hgvsp.replace(/^[^:]*:/, '').replace(/^p\.\(|\)$/g, '')}</text>}
+            <text x={x + r + 1} y={down ? cy + 5 : cy - r + 1} fontSize={10.5} fontWeight={600} fill={sel ? INK.text : c.fg} transform={`rotate(${down ? 28 : -28} ${x + r + 1} ${down ? cy + 5 : cy - r + 1})`}>{it.cons.hgvsp.replace(/^[^:]*:/, '').replace(/^p\.\(|\)$/g, '')}</text>}
           <rect x={x - 7} y={down ? base : cy - 9} width={14} height={Math.abs(base - cy) + 9} fill="transparent" />
         </g>,
       );
