@@ -574,10 +574,10 @@ export async function getDgvGold(build: GenomeBuild, chrom: string, start: numbe
 
 /**
  * ClinVar variants classified pathogenic or likely pathogenic over a window: `sv` from the track of variants of 50 bp
- * or more (clinvarCnv), `snv` from that of the shorter ones (clinvarMain).
+ * or more (clinvarCnv), `snv` from that of the shorter ones (clinvarMain); with `vus`, those of uncertain significance too.
  */
-export async function getClinvar(build: GenomeBuild, which: 'sv' | 'snv', chrom: string, start: number, end: number): Promise<ClinvarVariant[]> {
-  return (await trackWindow(build, which === 'sv' ? 'clinvarCnv' : 'clinvarMain', chrom, start, end)).map(parseClinvarItem).filter((v): v is ClinvarVariant => !!v);
+export async function getClinvar(build: GenomeBuild, which: 'sv' | 'snv', chrom: string, start: number, end: number, opts?: { vus?: boolean }): Promise<ClinvarVariant[]> {
+  return (await trackWindow(build, which === 'sv' ? 'clinvarCnv' : 'clinvarMain', chrom, start, end)).map(it => parseClinvarItem(it, !!opts?.vus)).filter((v): v is ClinvarVariant => !!v);
 }
 
 export const _internal = { parseGenePred, codingOffset, searchHits, trackItems };

@@ -83,7 +83,7 @@ export function buildSession(args: {
   const folder = args.folder ?? null;
   const nameOf = (id: number | null | undefined) => samples.find(s => s.id === id)?.name ?? null;
   const viewerOf = (state: ViewerState): SessionViewer => ({
-    equalIntrons: state.equalIntrons, intronWidth: state.intronWidth ?? null, allTranscripts: state.allTranscripts, commonSnps: state.commonSnps, clinvar: state.clinvar || undefined, snpMinAf: state.snpMinAf,
+    equalIntrons: state.equalIntrons, intronWidth: state.intronWidth ?? null, allTranscripts: state.allTranscripts, commonSnps: state.commonSnps, clinvar: state.clinvar || undefined, clinvarVus: state.clinvarVus || undefined, snpMinAf: state.snpMinAf,
     depthAxis: state.depthAxis, minMapq: state.minMapq,
     reads: state.reads, readsAll: state.readsAll, readsSample: nameOf(state.readsSample), collapseReads: state.collapseReads, minVafPct: state.minVafPct,
     minJunctionReads: state.minJunctionReads, minJunctionReadsSet: state.minJunctionReadsSet, minUsagePct: state.minUsagePct, arcLabels: state.arcLabels, intronRetention: state.intronRetention,
@@ -152,6 +152,7 @@ export function parseSession(text: string): SessionFile {
     hiddenAnnTracks: Array.isArray(v.hiddenAnnTracks) ? v.hiddenAnnTracks.filter((x: any) => typeof x === 'string') : undefined,
     expandedAnnTracks: Array.isArray(v.expandedAnnTracks) ? v.expandedAnnTracks.filter((x: any) => typeof x === 'string') : undefined,
     clinvar: v.clinvar === true ? true : undefined,
+    clinvarVus: v.clinvarVus === true ? true : undefined,
     vcfProtein: v.vcfProtein === true ? true : undefined,
     vcfOff: Array.isArray(v.vcfOff) ? v.vcfOff.filter((x: any) => typeof x === 'string') : undefined,
     vcfMinVaf: typeof v.vcfMinVaf === 'number' && v.vcfMinVaf > 0 && v.vcfMinVaf <= 100 ? v.vcfMinVaf : undefined,

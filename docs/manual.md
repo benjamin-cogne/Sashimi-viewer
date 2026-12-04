@@ -197,7 +197,7 @@ A track's *reads* chip shows its reads; *★ make primary* promotes it. **⋯** 
 |---|---|
 | **Arcs** (RNA) | *Reads \| Usage* labels · *min* reads (3) or *min* % (1 %) · *Retention* · *n hidden · show* |
 | **Structure** (all DNA) | *min* reads for a structural hint: 3, or 20 on tracks deeper than 200× (*auto*) |
-| **Show** | *Reads* (RNA) · *Strands* · *Variants* + *min VAF* (RNA) · *All transcripts* · *SNPs* + *AF ≥* · *ClinVar* · *Equal introns* · *Known variants* + *go to…* |
+| **Show** | *Reads* (RNA) · *Strands* · *Variants* + *min VAF* (RNA) · *All transcripts* · *SNPs* + *AF ≥* · *ClinVar* + *VUS* · *Equal introns* · *Known variants* + *go to…* |
 | **Layers** (DNA) | **C** Coverage · **V** Variants · **M** Methylation · **R** Reads, for all DNA samples; *CpG islands only*; *min VAF* |
 | **Depth** | *shared* (heights comparable) · *own* · *% max* (default: shapes comparable) |
 | **Filters** | *Minimum MAPQ*, *Secondary alignments* (a badge counts those on) |
@@ -332,7 +332,12 @@ escape NMD on the transcript shown (50–55-nt rule; red otherwise), missense be
 (diamonds); filled: pathogenic, hollow: likely pathogenic. A mark gathers the variants within 3 px and says how many;
 its tooltip lists them (classification, review stars, gene, p. and c. names, consequence; for one variant its
 conditions, review status, origin and why it escapes NMD); a click opens the variant's ClinVar page, or zooms in to
-several. Past 1 Mb the track is a histogram (loss of function above, missense below); it loads up to 4 Mb. The panel
+several. Past 1 Mb the track is a histogram (loss of function above, missense below); it loads up to 4 Mb.
+*VUS* (beside the switch, off by default) adds the variants of uncertain significance: grey, smaller, on a shorter
+stem, at the place of their kind (conflicting, benign and likely benign classifications are never shown).
+**On the protein**: the *Genome | Protein* switch (the *VCF* section; it shows with the ClinVar track alone too) is
+one switch for every VCF track and the ClinVar track: on *Protein*, ClinVar's variants of the transcript shown stand
+at their residue over the protein and its domains, whatever the window (a transcript up to 4 Mb). The panel
 moves among the others by its grip; sessions keep the switch. An exported page reads ClinVar online, as it does the
 common SNPs.
 

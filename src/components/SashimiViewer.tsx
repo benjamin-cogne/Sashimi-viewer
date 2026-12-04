@@ -24,7 +24,7 @@ import { clinvarUrl, type ClinvarVariant } from './sashimi/clinvar';
 import { predictNmd } from './sashimi/nmd';
 import VcfVariantPanel, { type VcfSelection } from './sashimi/VcfVariantPanel';
 import { CONS, CONS_CATS, popFreqOf, vafOf, alleleKey, type GnomadFreq, alleleOf, alleleSpan, annotatedConsequences, filterPassed, sameTranscript, termText, zygosityOf, type ConsCat, type TxConsequence, type VcfHeader, type VcfRecord, type Allele } from './sashimi/vcfModel';
-import { computeConsequence, seqFromWindows, txSequence, txWindows, type TxSeq } from './sashimi/vcfConsequence';
+import { aaOfLabel, computeConsequence, seqFromWindows, txSequence, txWindows, type TxSeq } from './sashimi/vcfConsequence';
 import SvCartoon from './sashimi/SvCartoon';
 import { plainCopy } from './sashimi/SvNomenclatureBox';
 import { jointOf, jointReads, TEMPLATE_SPAN, type SvJoint } from './sashimi/svJoint';
@@ -130,6 +130,8 @@ export interface ViewerSettings {
   equalIntrons: boolean; allTranscripts: boolean; commonSnps: boolean; snpMinAf: number;
   /** the ClinVar track of pathogenic / likely pathogenic short variants (default off; human builds) */
   clinvar?: boolean;
+  /** the ClinVar track shows the variants of uncertain significance too (default off) */
+  clinvarVus?: boolean;
   /** width of every intron in equal-introns mode, bp-equivalents; null = default (median exon length, 80–300) */
   intronWidth: number | null;
   depthAxis: DepthAxis;
@@ -484,6 +486,7 @@ const GTEX_MIN_TPM = 1;      // below this median TPM a GTEx tissue track only s
  * above the line (those predicted to escape NMD in orange), missense below, the rest on it; a histogram past 1 Mb.
  */
 const CLINVAR_PANEL_H = 84, CLINVAR_MAX_WINDOW = 4_000_000, CLINVAR_SUM_SPAN = 1_000_000;
+const CLIN_VUS = '#94a3b8';
 const CLIN_COLOR = { lof: '#be123c', lofesc: '#ea580c', missense: '#6d28d9', inframe: '#64748b', other: '#94a3b8' } as const;
 const SNP_PANEL_H = 46;        // common-SNP track: header + lollipops
 const KNOWN_ROW_H = 15;        // known-variant panel: one row per stacked variant; the first row shares the line with the panel title
@@ -1428,9 +1431,12 @@ export default function SashimiViewer({
   const [snps, setSnps] = useState<{ chrom: string; start: number; end: number; list: CommonSnp[] } | null>(null);
   const [snpStatus, setSnpStatus] = useState<{ loading: boolean; error?: string }>({ loading: false });
   const snpSeq = useRef(0);
+  /** the variants (VCF tracks, ClinVar track) drawn on the protein of the transcript shown (its domains under them) instead of the genome */
+  const [vcfProtein, setVcfProtein] = useState(!!init.vcfProtein);
   // ---- ClinVar: pathogenic / likely pathogenic short variants of the window (UCSC's clinvarMain track) ----
   const [showClinvarAsked, setShowClinvar] = useState(init.clinvar ?? false);
   const showClinvar = showClinvarAsked && human && !!ds.getClinvar;
+  const [clinvarVus, setClinvarVus] = useState(init.clinvarVus ?? false);
   const [clinvar, setClinvar] = useState<{ chrom: string; start: number; end: number; list: ClinvarVariant[] } | null>(null);
   const [clinvarStatus, setClinvarStatus] = useState<{ loading: boolean; error?: string }>({ loading: false });
   const clinvarSeq = useRef(0);
@@ -1729,19 +1735,22 @@ export default function SashimiViewer({
 
   useEffect(() => {
     if (!showClinvar) return;
-    if (viewEnd - viewStart > CLINVAR_MAX_WINDOW) { setClinvarStatus({ loading: false, error: `zoom in below ${formatBp(CLINVAR_MAX_WINDOW)} to load ClinVar` }); return; }
-    if (clinvar && clinvar.chrom === currentChrom && clinvar.start <= viewStart && clinvar.end >= viewEnd) { if (clinvarStatus.error) setClinvarStatus({ loading: false }); return; }
+    // on the protein: the whole transcript shown, whatever the window
+    const onProt = vcfProtein && tx && tx.cdsStart != null;
+    const [n0, n1] = onProt ? [tx.start, tx.end] : [viewStart, viewEnd];
+    if (n1 - n0 > CLINVAR_MAX_WINDOW) { setClinvarStatus({ loading: false, error: onProt ? `the transcript is longer than ${formatBp(CLINVAR_MAX_WINDOW)}: ClinVar is not loaded on its protein` : `zoom in below ${formatBp(CLINVAR_MAX_WINDOW)} to load ClinVar` }); return; }
+    if (clinvar && clinvar.chrom === currentChrom && clinvar.start <= n0 && clinvar.end >= n1) { if (clinvarStatus.error) setClinvarStatus({ loading: false }); return; }
     const seq = ++clinvarSeq.current;
-    const margin = Math.min(200_000, viewEnd - viewStart);
-    const s0 = Math.max(0, viewStart - margin), e0 = viewEnd + margin;
+    const margin = onProt ? 100 : Math.min(200_000, viewEnd - viewStart);
+    const s0 = Math.max(0, n0 - margin), e0 = n1 + margin;
     const timer = window.setTimeout(() => {
       setClinvarStatus({ loading: true });
-      ds.getClinvar!('snv', currentChrom, s0, e0)
+      ds.getClinvar!('snv', currentChrom, s0, e0, { vus: true })
         .then(list => { if (seq === clinvarSeq.current) { setClinvar({ chrom: currentChrom, start: s0, end: e0, list }); setClinvarStatus({ loading: false }); } })
         .catch(e => { if (seq === clinvarSeq.current) setClinvarStatus({ loading: false, error: e?.message || String(e) }); });
     }, 250);
     return () => window.clearTimeout(timer);
-  }, [showClinvar, currentChrom, viewStart, viewEnd, clinvar]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [showClinvar, currentChrom, viewStart, viewEnd, clinvar, vcfProtein, tx]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /** Common SNPs in the window above the frequency threshold, and a position index for the read variant sites. */
   const visibleSnps = useMemo(() => {
@@ -1997,8 +2006,6 @@ export default function SashimiViewer({
   }, [vcfFiles]); // eslint-disable-line react-hooks/exhaustive-deps
   const vcfKeys = useMemo(() => { const all = new Set(vcfAllKeys); return vcfShownKeys.filter(k => all.has(k)); }, [vcfAllKeys, vcfShownKeys]);
   const toggleVcfKey = useCallback((k: string) => setVcfShownKeys(p => (p.includes(k) ? p.filter(x => x !== k) : [...p, k])), []);
-  /** the variants drawn on the protein of the transcript shown (its domains under them) instead of the genome */
-  const [vcfProtein, setVcfProtein] = useState(!!init.vcfProtein);
   /** consequence classes not drawn */
   const [vcfOff, setVcfOff] = useState<ConsCat[]>(() => (init.vcfOff ?? []).filter((k): k is ConsCat => CONS_CATS.some(c => c.k === k)));
   /** minimum VAF of a sample's allele, %; the highest population frequency kept (null: all) */
@@ -4526,7 +4533,7 @@ export default function SashimiViewer({
   const seqRows = sequenceRows(stripRef, 0, 2);
   const seqPanelH = !seqRows ? 0 : seqRows.drawn ? seqRows.aaRowH + seqRows.revRowH + seqRows.seqRowH + 2 : SEQ_NOTE_H;
   const snpPanelH = showSnps ? SNP_PANEL_H : 0;
-  const clinvarPanelH = showClinvar ? CLINVAR_PANEL_H : 0;
+  const clinvarPanelH = showClinvar ? CLINVAR_PANEL_H + (vcfProtein ? 22 : 0) : 0;
   /** the annotation panels' heights, by their key in the panel order (0: not shown, no room taken) */
   const annotH: Record<string, number> = { tx: transcriptPanelH, seq: seqPanelH, known: knownPanelH, snps: snpPanelH, clinvar: clinvarPanelH, alt: altPanelH, ...Object.fromEntries(annFiles.map(f => [`ann:${f}`, annPanelH(f)])),
     ...Object.fromEntries(vcfKeys.map(k => [k, vcfProtein ? VCF_PROTEIN_H : VCF_TRACK_H])) };
@@ -6884,7 +6891,18 @@ export default function SashimiViewer({
     ? { id: tx.transcriptId, gene: tx.geneName, strand: (tx.strand > 0 ? 1 : -1) as 1 | -1, start: tx.start, end: tx.end, exons: tx.exons, cdsStart: tx.cdsStart, cdsEnd: tx.cdsEnd, status: null } : null), [tx]);
   const renderClinvar = (yOff: number) => {
     const H = CLINVAR_PANEL_H, top = yOff + 18, mid = top + (H - 18) / 2 - 1, half = (H - 18) / 2 - 9;
-    const list = clinvar && clinvar.chrom === currentChrom ? clinvar.list.filter(v => v.end > viewStart && v.start < viewEnd) : [];
+    // on the protein (the VCF tracks' switch): each variant of the transcript shown at its residue, as the VCF tracks
+    // place theirs (a non-coding one at its exon join, a UTR one at the protein's ends)
+    const coding = !!tx && tx.cdsStart != null && tx.cdsEnd != null;
+    const protLen = coding ? Math.max(1, Math.round(tx!.exons.reduce((t, x) => t + Math.max(0, Math.min(x.end, tx!.cdsEnd!) - Math.max(x.start, tx!.cdsStart!)), 0) / 3) - 1) : 0;
+    const onProt = vcfProtein;
+    const all = clinvar && clinvar.chrom === currentChrom ? clinvar.list.filter(v => clinvarVus || v.code !== 'VUS') : [];
+    const list = onProt ? (coding ? all.filter(v => v.end > tx!.start && v.start < tx!.end) : []) : all.filter(v => v.end > viewStart && v.start < viewEnd);
+    const xOf = (v: ClinvarVariant) => {
+      if (!onProt) return scale.x((v.start + v.end) / 2);
+      const aa = aaOfLabel(cdnaPosition(tx!.strand > 0 ? v.start : Math.max(v.start, v.end - 1), tx!).bare, protLen);
+      return PLOT_LEFT + (protLen > 1 ? (aa - 1) / (protLen - 1) : 0.5) * plotWidth;
+    };
     type Side = 'lof' | 'lofesc' | 'missense' | 'mid';
     const sideOf = (v: ClinvarVariant): Side => {
       if (v.effect === 'missense') return 'missense';
@@ -6895,86 +6913,104 @@ export default function SashimiViewer({
     const stars = (n: number) => '★'.repeat(n) + '☆'.repeat(Math.max(0, 4 - n));
     const line = (v: ClinvarVariant) => `${v.sign} ${stars(v.stars)} · ${v.genes.join(', ') || '?'} · ${v.protein ?? ''}${v.protein && v.hgvs ? ' · ' : ''}${v.hgvs ?? `${currentChrom}:${(v.start + 1).toLocaleString('en-US')}`}${v.conseq ? ` · ${v.conseq}` : ''}`;
     const tip = (vs: ClinvarVariant[], side: Side) => `${vs.length === 1 ? '' : `${vs.length} ClinVar variants\n`}${vs.slice(0, 8).map(line).join('\n')}${vs.length > 8 ? `\n… and ${vs.length - 8} more` : ''}${
-      vs.length === 1 ? `\n${vs[0].conditions || 'condition not given'}\n${vs[0].review}${vs[0].origin ? ` · ${vs[0].origin}` : ''}${side === 'lofesc' ? `\npredicted to escape NMD: ${predictNmd(vs[0], clinvarNmdTx).why}` : ''}` : ''}\nclick: ${vs.length === 1 ? 'its ClinVar page' : 'zoom in to them'}`;
+      vs.length === 1 ? `\n${vs[0].conditions || 'condition not given'}\n${vs[0].review}${vs[0].origin ? ` · ${vs[0].origin}` : ''}${side === 'lofesc' ? `\npredicted to escape NMD: ${predictNmd(vs[0], clinvarNmdTx).why}` : ''}` : ''}\nclick: ${vs.length === 1 ? 'its ClinVar page' : onProt ? 'zoom in to them, on the genome' : 'zoom in to them'}`;
     const act = (vs: ClinvarVariant[]) => (e: React.MouseEvent) => {
       e.stopPropagation();
       if (vs.length === 1) window.open(clinvarUrl(vs[0]), '_blank', 'noopener');
-      else void goToLocus({ chrom: currentChrom, start: Math.min(...vs.map(v => v.start)) + 1, end: Math.max(...vs.map(v => v.end)) }, 30);
+      else { if (onProt) setVcfProtein(false); void goToLocus({ chrom: currentChrom, start: Math.min(...vs.map(v => v.start)) + 1, end: Math.max(...vs.map(v => v.end)) }, 30); }
     };
     const marks: JSX.Element[] = [];
-    const sum = viewEnd - viewStart > CLINVAR_SUM_SPAN;
-    const placed = list.map(v => ({ v, x: scale.x((v.start + v.end) / 2), side: sideOf(v) })).filter(p => p.x >= PLOT_LEFT && p.x <= plotRight);
+    const sum = !onProt && viewEnd - viewStart > CLINVAR_SUM_SPAN;
+    const placed = list.map(v => ({ v, x: xOf(v), side: sideOf(v) })).filter(p => p.x >= PLOT_LEFT && p.x <= plotRight);
     if (sum) {
       // a mirrored histogram of 4-px bins: loss of function stacked above the line (NMD escape on top), missense below
-      const BIN = 4, bins = new Map<number, { vs: ClinvarVariant[]; lof: number; esc: number; mis: number; other: number }>();
+      const BIN = 4, bins = new Map<number, { vs: ClinvarVariant[]; lof: number; esc: number; mis: number; other: number; vusLof: number; vusMis: number }>();
       for (const p of placed) {
         const k = Math.floor((p.x - PLOT_LEFT) / BIN);
-        let b = bins.get(k); if (!b) bins.set(k, b = { vs: [], lof: 0, esc: 0, mis: 0, other: 0 });
+        let b = bins.get(k); if (!b) bins.set(k, b = { vs: [], lof: 0, esc: 0, mis: 0, other: 0, vusLof: 0, vusMis: 0 });
         b.vs.push(p.v);
-        if (p.side === 'lof') b.lof++; else if (p.side === 'lofesc') b.esc++; else if (p.side === 'missense') b.mis++; else b.other++;
+        if (p.v.code === 'VUS') { if (p.side === 'lof' || p.side === 'lofesc') b.vusLof++; else if (p.side === 'missense') b.vusMis++; else b.other++; }
+        else if (p.side === 'lof') b.lof++; else if (p.side === 'lofesc') b.esc++; else if (p.side === 'missense') b.mis++; else b.other++;
       }
-      let max = 1; for (const b of bins.values()) max = Math.max(max, b.lof + b.esc, b.mis);
+      let max = 1; for (const b of bins.values()) max = Math.max(max, b.lof + b.esc + b.vusLof, b.mis + b.vusMis);
       for (const [k, b] of bins) {
         const x = PLOT_LEFT + k * BIN, w = BIN - 0.8, u = half / max;
         marks.push(
           <g key={`b${k}`} style={{ cursor: 'zoom-in' }} onClick={act(b.vs.length === 1 ? [b.vs[0], b.vs[0]] : b.vs)} data-clinvar-bin>
-            <title>{`${b.vs.length} ClinVar variant${b.vs.length === 1 ? '' : 's'}: ${b.lof + b.esc} loss of function${b.esc ? ` (${b.esc} predicted to escape NMD)` : ''}, ${b.mis} missense, ${b.other} other\nclick: zoom in`}</title>
+            <title>{`${b.vs.length} ClinVar variant${b.vs.length === 1 ? '' : 's'}: ${b.lof + b.esc} loss of function${b.esc ? ` (${b.esc} predicted to escape NMD)` : ''}, ${b.mis} missense, ${b.other} other${b.vusLof + b.vusMis ? `; of uncertain significance: ${b.vusLof} loss of function, ${b.vusMis} missense` : ''}\nclick: zoom in`}</title>
             <rect x={x} y={top} width={BIN} height={H - 20} fill="transparent" />
             {b.lof > 0 && <rect x={x} y={mid - b.lof * u} width={w} height={b.lof * u} fill={CLIN_COLOR.lof} />}
             {b.esc > 0 && <rect x={x} y={mid - (b.lof + b.esc) * u} width={w} height={b.esc * u} fill={CLIN_COLOR.lofesc} />}
+            {b.vusLof > 0 && <rect x={x} y={mid - (b.lof + b.esc + b.vusLof) * u} width={w} height={b.vusLof * u} fill={CLIN_VUS} />}
             {b.mis > 0 && <rect x={x} y={mid} width={w} height={b.mis * u} fill={CLIN_COLOR.missense} />}
+            {b.vusMis > 0 && <rect x={x} y={mid + b.mis * u} width={w} height={b.vusMis * u} fill={CLIN_VUS} />}
             {b.other > 0 && <rect x={x} y={mid - 1.5} width={w} height={3} fill={CLIN_COLOR.inframe} fillOpacity={0.5} />}
           </g>,
         );
       }
     } else {
-      const bins = new Map<string, { x: number; side: Side; vs: ClinvarVariant[] }>();
+      const bins = new Map<string, { x: number; side: Side; vus: boolean; vs: ClinvarVariant[] }>();
       for (const p of placed) {
-        const i = Math.round((p.x - PLOT_LEFT) / 3), k = `${p.side}:${i}`;
-        let b = bins.get(k); if (!b) bins.set(k, b = { x: PLOT_LEFT + i * 3, side: p.side, vs: [] });
+        const vus = p.v.code === 'VUS', i = Math.round((p.x - PLOT_LEFT) / 3), k = `${p.side}:${vus ? 'u' : 'p'}:${i}`;
+        let b = bins.get(k); if (!b) bins.set(k, b = { x: PLOT_LEFT + i * 3, side: p.side, vus, vs: [] });
         b.vs.push(p.v);
       }
-      // likely pathogenic first, so that a pathogenic mark is drawn over its neighbour
-      const order = [...bins.values()].sort((p, q) => Number(p.vs.some(v => v.code === 'PG')) - Number(q.vs.some(v => v.code === 'PG')));
+      // uncertain first, then likely pathogenic, so that a pathogenic mark is drawn over its neighbours
+      const rank = (b: { vus: boolean; vs: ClinvarVariant[] }) => (b.vus ? 0 : b.vs.some(v => v.code === 'PG') ? 2 : 1);
+      const order = [...bins.values()].sort((p, q) => rank(p) - rank(q));
       // the count of a mark gathering several variants, where its neighbours leave room (largest first)
       const counted = new Set<object>(), taken: Record<string, number[]> = {};
       for (const b of [...order].filter(o => o.vs.length > 1).sort((p, q) => q.vs.length - p.vs.length)) {
-        const xs = taken[b.side] ??= [];
+        const xs = taken[`${b.side}${b.vus ? 'u' : ''}`] ??= [];
         if (xs.every(x => Math.abs(x - b.x) >= 11)) { xs.push(b.x); counted.add(b); }
       }
       for (const bin of order) {
-        const { x, side, vs } = bin;
+        const { x, side, vs, vus } = bin;
         const up = side === 'lof' || side === 'lofesc';
-        const col = side === 'mid' ? CLIN_COLOR[vs.some(v => v.effect === 'inframe') ? 'inframe' : 'other'] : CLIN_COLOR[side];
-        const filled = vs.some(v => v.code === 'PG'), fill = filled ? col : '#ffffff', sw = filled ? 0.9 : 1.4, stroke = filled ? '#ffffff' : col;
-        const stem = Math.min(half - 4, 12 + 2.4 * Math.log2(vs.length)), r = (vs.length > 1 ? 4.1 : 3.5) + (filled ? 0.3 : 0);
+        // of uncertain significance: grey, a shorter stem (under the pathogenic ones), the same shape and side
+        const col = vus ? CLIN_VUS : side === 'mid' ? CLIN_COLOR[vs.some(v => v.effect === 'inframe') ? 'inframe' : 'other'] : CLIN_COLOR[side];
+        const filled = !vus && vs.some(v => v.code === 'PG'), fill = vus ? '#e2e8f0' : filled ? col : '#ffffff', sw = filled ? 0.9 : vus ? 1 : 1.4, stroke = filled ? '#ffffff' : col;
+        const stem = vus ? Math.min(half - 12, 5 + 1.6 * Math.log2(vs.length)) : Math.min(half - 4, 12 + 2.4 * Math.log2(vs.length)), r = vus ? 2.8 : (vs.length > 1 ? 4.1 : 3.5) + (filled ? 0.3 : 0);
         marks.push(
-          <g key={`${side}:${vs[0].id}:${vs[0].start}`} style={{ cursor: 'pointer' }} onClick={act(vs)} data-clinvar-mark={side}>
+          <g key={`${side}:${vus ? 'u' : 'p'}:${vs[0].id}:${vs[0].start}`} style={{ cursor: 'pointer' }} onClick={act(vs)} data-clinvar-mark={vus ? 'vus' : side}>
             <title>{tip(vs, side)}</title>
             <rect x={x - 3} y={up ? top : side === 'missense' ? mid : mid - 5} width={6} height={side === 'mid' ? 10 : half + 4} fill="transparent" />
             {side !== 'mid' && <line x1={x} x2={x} y1={mid} y2={up ? mid - stem : mid + stem} stroke={col} strokeOpacity={0.55} strokeWidth={1.1} />}
             {up ? <circle cx={x} cy={mid - stem} r={r} fill={fill} stroke={stroke} strokeWidth={sw} />
               : side === 'missense' ? <path d={`M${x},${mid + stem + r * 1.25}L${x + r * 1.15},${mid + stem - r * 0.75}L${x - r * 1.15},${mid + stem - r * 0.75}Z`} fill={fill} stroke={stroke} strokeWidth={sw} strokeLinejoin="round" />
                 : <path d={`M${x},${mid - r}L${x + r},${mid}L${x},${mid + r}L${x - r},${mid}Z`} fill={fill} stroke={stroke} strokeWidth={sw} />}
-            {counted.has(bin) && <text x={x} y={up ? mid - stem - r - 1.5 : side === 'missense' ? mid + stem + r * 1.25 + 8 : mid - r - 2} fontSize={7.5} textAnchor="middle" fill={col} pointerEvents="none">{vs.length}</text>}
+            {counted.has(bin) && !vus && <text x={x} y={up ? mid - stem - r - 1.5 : side === 'missense' ? mid + stem + r * 1.25 + 8 : mid - r - 2} fontSize={7.5} textAnchor="middle" fill={col} pointerEvents="none">{vs.length}</text>}
           </g>,
         );
       }
     }
-    const n = (side: Side) => placed.filter(p => p.side === side).length;
+    const pl = placed.filter(p => p.v.code !== 'VUS'), nVus = placed.length - pl.length;
+    const n = (side: Side) => pl.filter(p => p.side === side).length;
     const status = clinvarStatus.error ? clinvarStatus.error : clinvarStatus.loading ? 'loading…' : !clinvar ? ''
-      : `${placed.length.toLocaleString('en-US')} pathogenic / likely pathogenic variant${placed.length === 1 ? '' : 's'} in view${placed.length ? ` · ${n('lof') + n('lofesc')} loss of function${n('lofesc') ? ` (${n('lofesc')} NMD escape)` : ''} · ${n('missense')} missense · ${n('mid')} other` : ''}${sum ? ` · histogram: zoom in below ${formatBp(CLINVAR_SUM_SPAN)} for each variant` : ''}`;
+      : onProt && !coding ? 'the transcript shown is not coding: no protein to place them on'
+      : `${pl.length.toLocaleString('en-US')} pathogenic / likely pathogenic variant${pl.length === 1 ? '' : 's'} ${onProt ? `on ${tx?.transcriptId}` : 'in view'}${clinvarVus ? ` · ${nVus.toLocaleString('en-US')} of uncertain significance` : ''}${pl.length ? ` · ${n('lof') + n('lofesc')} loss of function${n('lofesc') ? ` (${n('lofesc')} NMD escape)` : ''} · ${n('missense')} missense · ${n('mid')} other` : ''}${sum ? ` · histogram: zoom in below ${formatBp(CLINVAR_SUM_SPAN)} for each variant` : ''}`;
     return (
       <g fontFamily={FONT} data-clinvar-track>
         <defs><clipPath id={`${idPrefix}sashimi-clip-clinvar`}><rect x={PLOT_LEFT} y={yOff} width={plotWidth} height={H} /></clipPath></defs>
-        <rect x={PLOT_LEFT} y={yOff} width={plotWidth} height={H} fill="none" stroke={INK.grid} strokeWidth={1} rx={4} />
+        <rect x={PLOT_LEFT} y={yOff} width={plotWidth} height={H + (onProt ? 22 : 0)} fill="none" stroke={INK.grid} strokeWidth={1} rx={4} />
         <text x={PLOT_LEFT + 8} y={yOff + 13} fontSize={10}>
           <tspan fill={INK.text} fontWeight={700}>ClinVar</tspan>
-          <tspan fill={INK.muted}>{'  P / LP short variants (UCSC)  '}</tspan>
-          <tspan fill={CLIN_COLOR.lof}>● LoF</tspan><tspan fill={INK.muted}>{' · '}</tspan><tspan fill={CLIN_COLOR.lofesc}>● NMD escape</tspan><tspan fill={INK.muted}>{' · '}</tspan><tspan fill={CLIN_COLOR.missense}>▼ missense</tspan><tspan fill={INK.muted}>{' · '}</tspan><tspan fill={CLIN_COLOR.inframe}>◆ other</tspan>
+          <tspan fill={INK.muted}>{clinvarVus ? '  P / LP / VUS short variants (UCSC)  ' : '  P / LP short variants (UCSC)  '}</tspan>
+          <tspan fill={CLIN_COLOR.lof}>● LoF</tspan><tspan fill={INK.muted}>{' · '}</tspan><tspan fill={CLIN_COLOR.lofesc}>● NMD escape</tspan><tspan fill={INK.muted}>{' · '}</tspan><tspan fill={CLIN_COLOR.missense}>▼ missense</tspan><tspan fill={INK.muted}>{' · '}</tspan><tspan fill={CLIN_COLOR.inframe}>◆ other</tspan>{clinvarVus && <><tspan fill={INK.muted}>{' · '}</tspan><tspan fill={CLIN_VUS}>● VUS</tspan></>}
           <tspan fill={clinvarStatus.error ? UNIQUE_COLOR : INK.muted}>{'   '}{status}</tspan>
         </text>
         <line x1={PLOT_LEFT} y1={mid} x2={plotRight} y2={mid} stroke={INK.grid} strokeWidth={1} />
+        {onProt && coding && (() => {
+          // the protein under the marks, with its domains, as under the VCF tracks
+          const by = yOff + H + 2, doms = vcfDomains && vcfDomains.id === tx?.transcriptId ? vcfDomains.list : [];
+          const px = (aa: number) => PLOT_LEFT + ((aa - 1) / Math.max(1, protLen - 1)) * plotWidth;
+          return <g data-clinvar-protein>
+            <rect x={PLOT_LEFT} y={by + 2} width={plotWidth} height={7} rx={3.5} fill="#e2e8f0" />
+            {doms.map((dm, k) => { const xa = px(dm.start), xb = px(Math.min(protLen, dm.end)); return <g key={k}><title>{`${dm.description || dm.id} (${dm.type} ${dm.id}): residues ${dm.start}–${dm.end}`}</title><rect x={xa} y={by} width={Math.max(2, xb - xa)} height={11} rx={3} fill={['#5eead4', '#e879f9', '#facc15', '#a5b4fc', '#fdba74', '#86efac'][k % 6]} opacity={0.85} />
+              {xb - xa > 46 && <text x={(xa + xb) / 2} y={by + 8.5} fontSize={7.5} textAnchor="middle" fill="#1e293b">{(dm.description || dm.id).slice(0, Math.floor((xb - xa) / 4.6))}</text>}</g>; })}
+            <text x={PLOT_LEFT} y={by + 20} fontSize={8} fill={INK.muted}>1</text><text x={plotRight} y={by + 20} fontSize={8} fill={INK.muted} textAnchor="end">{protLen} aa</text>
+          </g>;
+        })()}
         <g clipPath={`url(#${idPrefix}sashimi-clip-clinvar)`}>{marks}</g>
       </g>
     );
@@ -7668,7 +7704,7 @@ export default function SashimiViewer({
   onStateChangeRef.current = onStateChange;
   useEffect(() => {
     onStateChangeRef.current?.({
-      equalIntrons, intronWidth, allTranscripts: showAllTx, commonSnps: showSnps, clinvar: showClinvar || undefined, snpMinAf, depthAxis, minMapq,
+      equalIntrons, intronWidth, allTranscripts: showAllTx, commonSnps: showSnps, clinvar: showClinvar || undefined, clinvarVus: clinvarVus || undefined, snpMinAf, depthAxis, minMapq,
       reads: showReads, readsAll, readsSample: readsSampleId, collapseReads, minVafPct,
       minJunctionReads: minJunctionCount, minJunctionReadsSet: minReadsSet, minUsagePct, arcLabels: arcLabel, intronRetention: includeRetention,
       viewMode, groups: groups.map(g => ({ name: g.name, sampleIds: [...g.sampleIds], color: g.color })), knownVariants: showKnown, hiddenJunctions: hiddenArcs, labelScales, hiddenTranscripts, hiddenAnnTracks: hiddenAnnTracks.length ? hiddenAnnTracks : undefined, expandedAnnTracks: expandedAnnTracks.length ? expandedAnnTracks : undefined, vcfProtein: vcfProtein || undefined, vcfOff: vcfOff.length ? vcfOff : undefined, vcfMinVaf: vcfMinVaf || undefined, vcfMaxAf: vcfMaxAf ?? undefined, vcfGnomadApi: vcfGnomadApi ? undefined : false, vcfShown: vcfSeenList.length ? vcfShownKeys : undefined, vcfFiles: vcfSeenList.length ? vcfSeenList : undefined, consensusMode, longReadMinVafPct, coverageVariants, rnaVariants, methylation: showMethyl, methylIslands, coverage: showCoverage, pairs: showPairs, haplotypes, phaseSource, readsGroup, clippedBases: showClipped, insertedBases: showInserted, clipMarks: showClipMarks, coverageHeight: (coverageAuto ? manualCoverageH.current : coverageH) === COVERAGE_H_DEFAULT ? undefined : coverageAuto ? manualCoverageH.current : coverageH, coverageAuto: coverageAuto || undefined, readsWindow, secondary: showSecondary, strands: showStrands, readsColor: readsColor === 'none' ? undefined : readsColor, minReadLength: minReadLength ?? undefined, panelOrder: panelOrder.length ? panelOrder : undefined,
@@ -7678,7 +7714,7 @@ export default function SashimiViewer({
       view: { chrom: currentChrom, start: viewStart + 1, end: viewEnd },
       mark: locusMark ? { start: locusMark.start + 1, end: locusMark.end } : null,
     });
-  }, [equalIntrons, intronWidth, showAllTx, showSnps, showClinvar, snpMinAf, depthAxis, minMapq, showReads, readsAll, readsSampleId, collapseReads, minVafPct, minJunctionCount, minReadsSet, minUsagePct, arcLabel, includeRetention, viewMode, groups, showKnown, hiddenArcs, labelScales, hiddenTranscripts, hiddenAnnTracks, expandedAnnTracks, vcfProtein, vcfOff, vcfMinVaf, vcfMaxAf, vcfGnomadApi, vcfShownKeys, vcfSeenList, consensusMode, minIndelBp, longReadMinVafPct, coverageVariants, rnaVariants, showMethyl, methylIslands, showCoverage, showPairs, haplotypes, phaseSource, readsGroup, showClipped, showInserted, showClipMarks, coverageH, coverageAuto, readsWindow, showSecondary, showStrands, readsColor, minReadLength, panelOrder, transcript, currentGeneName, currentGeneId, currentChrom, currentGeneStart, currentGeneEnd, viewStart, viewEnd, locusMark, shownKey, sampleId]);
+  }, [equalIntrons, intronWidth, showAllTx, showSnps, showClinvar, clinvarVus, snpMinAf, depthAxis, minMapq, showReads, readsAll, readsSampleId, collapseReads, minVafPct, minJunctionCount, minReadsSet, minUsagePct, arcLabel, includeRetention, viewMode, groups, showKnown, hiddenArcs, labelScales, hiddenTranscripts, hiddenAnnTracks, expandedAnnTracks, vcfProtein, vcfOff, vcfMinVaf, vcfMaxAf, vcfGnomadApi, vcfShownKeys, vcfSeenList, consensusMode, minIndelBp, longReadMinVafPct, coverageVariants, rnaVariants, showMethyl, methylIslands, showCoverage, showPairs, haplotypes, phaseSource, readsGroup, showClipped, showInserted, showClipMarks, coverageH, coverageAuto, readsWindow, showSecondary, showStrands, readsColor, minReadLength, panelOrder, transcript, currentGeneName, currentGeneId, currentChrom, currentGeneStart, currentGeneEnd, viewStart, viewEnd, locusMark, shownKey, sampleId]);
 
   const t = {
     bg: 'bg-white', text: 'text-gray-900', muted: 'text-gray-500', border: 'border-gray-200',
@@ -7964,6 +8000,8 @@ export default function SashimiViewer({
             )}
             {human && !!ds.getClinvar && <Pill on={showClinvar} onChange={setShowClinvar} label="ClinVar" icon="snp"
               title="Track of ClinVar's pathogenic and likely pathogenic short variants (under 50 bp; UCSC's ClinVar track, via its API), drawn as in the SV browser: loss of function (nonsense, frameshift, splice donor / acceptor, start lost) above the line, in orange when predicted to escape NMD on the transcript shown (50–55-nt rule), missense below it (triangles), the others on it; filled: pathogenic, hollow: likely pathogenic. A mark gathers the variants within 3 px (its tooltip lists them; a click opens the variant's ClinVar page, or zooms in to several). Past 1 Mb: a histogram. Off by default." />}
+            {showClinvar && <Pill size="sm" on={clinvarVus} onChange={setClinvarVus} label="VUS" icon="snp"
+              title="Show ClinVar's variants of uncertain significance too: grey, smaller, on a shorter stem, at the same place as the pathogenic ones of their kind (loss of function above the line, missense below). Conflicting, benign and likely benign classifications are not shown. Off by default." />}
             <Pill on={equalIntrons} onChange={toggleEqualIntrons} disabled={!tx || intronsOf(tx).length === 0} label="Equal introns" icon="equal"
               title="Draw every intron at the same width so exons and junctions dominate the plot. Intronic signal (retention, cryptic exons) is compressed; switch off to inspect it." />
             {equalIntrons && tx && intronsOf(tx).length > 0 && (
@@ -8016,11 +8054,12 @@ export default function SashimiViewer({
                 )}
               </Section>
           )}
-          {vcfFiles.length > 0 && (
-            <Section label="VCF" boxed title="The variant tracks of the VCF files (one per sample, under the transcript): where they are drawn and which consequences">
+          {(vcfFiles.length > 0 || showClinvar) && (
+            <Section label={vcfFiles.length > 0 ? 'VCF' : 'ClinVar'} boxed title="The variant tracks (the VCF files' samples, ClinVar): where they are drawn; the VCF tracks' consequences and filters">
               <Segmented value={vcfProtein ? 'protein' : 'genome'} onChange={v => setVcfProtein(v === 'protein')} size="sm" label="Variants drawn on"
-                title="Where the VCF variants are drawn: at their genomic position, or on the protein of the transcript shown with its domains (every allele of the transcript, a non-coding one at its exon join)"
+                title="Where the variants of every VCF track and of the ClinVar track are drawn: at their genomic position, or on the protein of the transcript shown with its domains (every allele of the transcript, a non-coding one at its exon join)"
                 options={[{ value: 'genome', label: 'Genome', hint: 'At their genomic position, in the window' }, { value: 'protein', label: 'Protein', hint: 'On the protein of the transcript shown, with its domains' }]} />
+              {vcfFiles.length > 0 && <>
               <Popover width={300} label="Consequences" title="Consequence classes drawn in the VCF tracks (on the transcript shown: from the file's VEP / SnpEff annotation when it has one, else computed)"
                 button={<span className="inline-flex items-center gap-1.5">Consequences <span className="text-[11px] text-slate-500">{CONS_CATS.length - vcfOff.length}/{CONS_CATS.length}</span></span>}>
                 <div className="flex flex-col gap-0.5" data-vcf-filters>
@@ -8064,6 +8103,7 @@ export default function SashimiViewer({
                   title={`Frequencies from the gnomAD API (${build === 'GRCh38' ? 'gnomAD v4.1: exomes and genomes joint' : 'gnomAD v2.1.1, the last release on GRCh37: exomes and genomes together'}) for the alleles in view whose file gives none: they are shown in the panel and used by the gnomAD AF filter. Only the coordinates of the stretches around the alleles are sent (at most 15 kb each, a few requests a minute: the API's limit), never the alleles or genotypes.${gnomadStatus?.error ? `\n\nLast attempt: ${gnomadStatus.error}` : ''}`} />
               )}
               {gnomadStatus?.error && vcfGnomadApi && <span className="text-[11px] text-red-700" title={gnomadStatus.error}>gnomAD: not reached</span>}
+              </>}
             </Section>
           )}
           <Section label="Depth" boxed title="Depth axis. Shared: one axis for all samples (heights comparable). Own: each sample scales to its own maximum, rounded to a round number. % max: each sample drawn as a percentage of its own maximum in view, axis 0–100 %, so profiles are comparable whatever their depth.">

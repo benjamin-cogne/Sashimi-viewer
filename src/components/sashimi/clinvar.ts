@@ -15,7 +15,7 @@ export interface ClinvarVariant {
   /** 0-based half-open */
   start: number; end: number;
   /** PG or LP, and ClinVar's wording ("Pathogenic", "Likely pathogenic", "Pathogenic/Likely pathogenic") */
-  code: 'PG' | 'LP'; sign: string;
+  code: 'PG' | 'LP' | 'VUS'; sign: string;
   kind: ClinvarKind; type: string;
   genes: string[];
   /** the conditions, as ClinVar names them */
@@ -54,9 +54,9 @@ const ORIGIN: Record<string, string> = { GERM: 'germline', SOM: 'somatic', GERMS
 const strip = (s: unknown) => String(s ?? '').replace(/<[^>]*>/g, '').replace(/&nbsp;/g, ' ').replace(/\s+/g, ' ').trim();
 
 /** One item of a UCSC ClinVar track, or null when it is not pathogenic / likely pathogenic (or unreadable). */
-export function parseClinvarItem(it: Record<string, unknown>): ClinvarVariant | null {
+export function parseClinvarItem(it: Record<string, unknown>, vus = false): ClinvarVariant | null {
   const code = String(it._clinSignCode ?? '').toUpperCase();
-  if (code !== 'PG' && code !== 'LP') return null;
+  if (code !== 'PG' && code !== 'LP' && !(vus && code === 'VUS')) return null;
   const start = Number(it.chromStart), end = Number(it.chromEnd);
   if (!Number.isFinite(start) || !Number.isFinite(end)) return null;
   const typeCode = String(it._allTypeCode ?? '').toUpperCase();
@@ -78,7 +78,7 @@ export function parseClinvarItem(it: Record<string, unknown>): ClinvarVariant | 
   const vid = Number(it._variantId);
   return {
     id: String(it.vcvId || it.name || `${start}-${end}`), variantId: Number.isFinite(vid) && vid > 0 ? vid : null,
-    start, end, code, sign: strip(it.clinSign) || (code === 'PG' ? 'Pathogenic' : 'Likely pathogenic'),
+    start, end, code, sign: strip(it.clinSign) || (code === 'PG' ? 'Pathogenic' : code === 'LP' ? 'Likely pathogenic' : 'Uncertain significance'),
     kind, type, genes, conditions: strip(it.phenotypeList), stars: Number(it._starCount ?? it.score) || 0, review,
     origin: ORIGIN[String(it._originCode ?? '').toUpperCase()] ?? strip(it.origin), hgvs, protein, len: Number(it._varLen) || end - start,
     conseq: strip(it.molConseq), effect: clinvarEffect(strip(it.molConseq), protein),

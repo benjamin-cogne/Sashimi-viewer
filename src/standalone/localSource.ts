@@ -1218,7 +1218,7 @@ export class LocalDataSource implements SashimiDataSource {
   async getPopulationSvs(chrom: string, start: number, end: number): Promise<PopulationSv[]> {
     return (await getDgvGold(this.human('DGV'), chrom, start, end)).map(parseDgvItem).filter((v): v is PopulationSv => !!v);
   }
-  async getClinvar(which: 'sv' | 'snv', chrom: string, start: number, end: number) { return getClinvar(this.human('ClinVar'), which, chrom, start, end); }
+  async getClinvar(which: 'sv' | 'snv', chrom: string, start: number, end: number, opts?: { vus?: boolean }) { return getClinvar(this.human('ClinVar'), which, chrom, start, end, opts); }
   async getProteinDomains(model: ProteinModelRef): Promise<ProteinDomain[]> { return getProteinDomains(this.human('Protein domains'), model); }
   async getCommonSnps(chrom: string, start: number, end: number) { return getCommonSnps(this.human('dbSNP'), chrom, start, end); }
   getGtexTissues(): Promise<GtexTissue[]> {
