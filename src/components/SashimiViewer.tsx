@@ -460,7 +460,7 @@ const ANN_HEAD_H = 18, ANN_ROW_H = 18, ANN_MAX_ROWS = 10, ANN_MAX_ROWS_EXPANDED 
 /** the stops of the VCF tracks' population-frequency cursor: all, then at most 5 %, 1 %, 0.1 %, 0.01 % */
 const VCF_AF_STOPS: (number | null)[] = [null, 0.05, 0.01, 0.001, 0.0001];
 /** a VCF's samples shown as tracks when it is added: all of them up to this many (a trio, a family), else the first only (a cohort: the others from the sample picker) */
-const VCF_TRACK_H = 104, VCF_PROTEIN_H = 78, VCF_MAX_WINDOW = 2_000_000, VCF_DEFAULT_SHOWN = 16;
+const VCF_TRACK_H = 104, VCF_PROTEIN_H = 78, VCF_MAX_WINDOW = 10_000_000, VCF_DEFAULT_SHOWN = 16;
 /** a VCF track's key in the panel order: its file and sample ('' for a file without samples) */
 const vcfKeyOf = (file: string, sample: string) => `vcf:${file}\t${sample}`;
 const vcfKeyParts = (k: string) => { const [file, sample = ''] = k.slice(4).split('\t'); return { file, sample }; };
@@ -489,7 +489,7 @@ const GTEX_MIN_TPM = 1;      // below this median TPM a GTEx tissue track only s
  */
 /** protein view: an intron's width in exon-base units; the protein panel's height */
 const PROT_INTRON_V = 40, PROT_PANEL_H = 54;
-const CLINVAR_PANEL_H = 84, CLINVAR_MAX_WINDOW = 4_000_000, CLINVAR_SUM_SPAN = 1_000_000;
+const CLINVAR_PANEL_H = 84, CLINVAR_MAX_WINDOW = 4_000_000, CLINVAR_SUM_SPAN = 1_000_000, CLINVAR_TILE = 100_000;
 const CLIN_VUS = '#94a3b8';
 const CLIN_COLOR = { lof: '#be123c', lofesc: '#ea580c', missense: '#6d28d9', inframe: '#64748b', other: '#94a3b8' } as const;
 const SNP_PANEL_H = 46;        // common-SNP track: header + lollipops
@@ -1442,9 +1442,15 @@ export default function SashimiViewer({
   const [showClinvarAsked, setShowClinvar] = useState(init.clinvar ?? false);
   const showClinvar = showClinvarAsked && human && !!ds.getClinvar;
   const [clinvarVus, setClinvarVus] = useState(init.clinvarVus ?? false);
-  const [clinvar, setClinvar] = useState<{ chrom: string; start: number; end: number; list: ClinvarVariant[] } | null>(null);
-  const [clinvarStatus, setClinvarStatus] = useState<{ loading: boolean; error?: string }>({ loading: false });
-  const clinvarSeq = useRef(0);
+  /**
+   * ClinVar is read by tiles of CLINVAR_TILE bp, kept for the view's life: a tile answers whatever the window has become
+   * meanwhile (a whole-window request used to be dropped when the view had moved before its answer, and a failed one
+   * was not asked again until the view changed), the track fills as the tiles come, and a window seen is not read again.
+   */
+  const clinvarTiles = useRef(new Map<string, ClinvarVariant[] | 'loading' | { error: string }>());
+  const clinvarTries = useRef(new Map<string, number>());
+  const [clinvarTick, setClinvarTick] = useState(0);
+  const [clinvarRetry, setClinvarRetry] = useState(0);
   const [altTx, setAltTx] = useState<{ geneName: string; data: AllTranscripts } | null>(null);
   const [altTxError, setAltTxError] = useState<string | undefined>();
 
@@ -1752,21 +1758,53 @@ export default function SashimiViewer({
   }, [showSnps, currentChrom, viewStart, viewEnd, snps]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
-    if (!showClinvar) return;
-    const [n0, n1] = [viewStart, viewEnd];
-    if (n1 - n0 > CLINVAR_MAX_WINDOW) { setClinvarStatus({ loading: false, error: `zoom in below ${formatBp(CLINVAR_MAX_WINDOW)} to load ClinVar` }); return; }
-    if (clinvar && clinvar.chrom === currentChrom && clinvar.start <= n0 && clinvar.end >= n1) { if (clinvarStatus.error) setClinvarStatus({ loading: false }); return; }
-    const seq = ++clinvarSeq.current;
-    const margin = Math.min(200_000, viewEnd - viewStart);
-    const s0 = Math.max(0, n0 - margin), e0 = n1 + margin;
+    if (!showClinvar || viewEnd - viewStart > CLINVAR_MAX_WINDOW) return;
+    const tiles = clinvarTiles.current, tries = clinvarTries.current, chrom = currentChrom;
+    const want: number[] = [];
+    for (let t = Math.floor(Math.max(0, viewStart) / CLINVAR_TILE); t <= Math.floor(Math.max(0, viewEnd - 1) / CLINVAR_TILE); t++) if (!tiles.has(`${chrom}:${t}`)) want.push(t);
+    if (!want.length) return;
     const timer = window.setTimeout(() => {
-      setClinvarStatus({ loading: true });
-      ds.getClinvar!('snv', currentChrom, s0, e0, { vus: true })
-        .then(list => { if (seq === clinvarSeq.current) { setClinvar({ chrom: currentChrom, start: s0, end: e0, list }); setClinvarStatus({ loading: false }); } })
-        .catch(e => { if (seq === clinvarSeq.current) setClinvarStatus({ loading: false, error: e?.message || String(e) }); });
-    }, 250);
+      const bump = () => setClinvarTick(n => n + 1);
+      const todo = want.filter(t => !tiles.has(`${chrom}:${t}`));
+      for (const t of todo) tiles.set(`${chrom}:${t}`, 'loading');
+      bump();
+      let next = 0;
+      const worker = async () => {
+        while (next < todo.length) {
+          const t = todo[next++], key = `${chrom}:${t}`;
+          try { tiles.set(key, await ds.getClinvar!('snv', chrom, t * CLINVAR_TILE, (t + 1) * CLINVAR_TILE, { vus: true })); }
+          catch (e: any) {
+            // asked once more by itself a moment later; then left to the track's "retry"
+            const n = (tries.get(key) ?? 0) + 1; tries.set(key, n);
+            if (n < 2) { tiles.delete(key); window.setTimeout(() => setClinvarRetry(x => x + 1), 2500); }
+            else tiles.set(key, { error: e?.message || String(e) });
+          }
+          bump();
+        }
+      };
+      for (let k = 0; k < Math.min(3, todo.length); k++) void worker();
+    }, 200);
     return () => window.clearTimeout(timer);
-  }, [showClinvar, currentChrom, viewStart, viewEnd, clinvar]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [showClinvar, currentChrom, viewStart, viewEnd, clinvarRetry]); // eslint-disable-line react-hooks/exhaustive-deps
+  /** the ClinVar variants of the tiles read over the window, each once; how many tiles are still being read, or failed */
+  const clinvarView = useMemo(() => {
+    const out: ClinvarVariant[] = [], seen = new Set<string>();
+    let loading = 0, total = 0, error: string | null = null;
+    if (showClinvar && viewEnd - viewStart <= CLINVAR_MAX_WINDOW) {
+      for (let t = Math.floor(Math.max(0, viewStart) / CLINVAR_TILE); t <= Math.floor(Math.max(0, viewEnd - 1) / CLINVAR_TILE); t++) {
+        const v = clinvarTiles.current.get(`${currentChrom}:${t}`);
+        total++;
+        if (v === undefined || v === 'loading') { loading++; continue; }
+        if (!Array.isArray(v)) { error = v.error; continue; }
+        for (const x of v) { const k = `${x.id}:${x.start}:${x.end}`; if (!seen.has(k)) { seen.add(k); out.push(x); } }
+      }
+    }
+    return { list: out, loading, total, error };
+  }, [showClinvar, currentChrom, viewStart, viewEnd, clinvarTick]);
+  const retryClinvar = useCallback(() => {
+    for (const [k, v] of clinvarTiles.current) if (v !== 'loading' && !Array.isArray(v)) { clinvarTiles.current.delete(k); clinvarTries.current.delete(k); }
+    setClinvarRetry(x => x + 1);
+  }, []);
 
   /** Common SNPs in the window above the frequency threshold, and a position index for the read variant sites. */
   const visibleSnps = useMemo(() => {
@@ -2036,29 +2074,44 @@ export default function SashimiViewer({
   const [vcfSel, setVcfSel] = useState<VcfSelection | null>(null);
   /** an NMD test played in the splicing cartoon */
   const [vcfCartoon, setVcfCartoon] = useState<{ story: SpliceStory; tx: TxModel; label: string } | null>(null);
-  const [vcfData, setVcfData] = useState<{ chrom: string; start: number; end: number; files: Record<string, { header: VcfHeader; records: VcfRecord[]; capped: boolean } | { error: string }> } | null>(null);
+  type VcfFileData = { header: VcfHeader; records: VcfRecord[]; capped: boolean } | { error: string };
+  const [vcfData, setVcfData] = useState<{ chrom: string; start: number; end: number; files: Record<string, VcfFileData> } | null>(null);
   const [vcfStatus, setVcfStatus] = useState<{ loading?: boolean; tooWide?: boolean }>({});
   const vcfReq = useRef(0);
   const vcfShown = vcfKeys.length > 0;
   // the window to read: the view and as much on each side
   const vcfWant = (() => {
-    const margin = Math.min(viewEnd - viewStart, VCF_MAX_WINDOW / 2);
-    let a = Math.max(0, viewStart - margin), b = viewEnd + margin;
-    return { a: Math.max(0, a), b };
+    const margin = Math.min(viewEnd - viewStart, 500_000);
+    return { a: Math.max(0, viewStart - margin), b: viewEnd + margin };
   })();
+  /** what is shown now, for an answer that comes back after the view has moved */
+  const vcfViewRef = useRef({ chrom: currentChrom, start: viewStart, end: viewEnd });
+  vcfViewRef.current = { chrom: currentChrom, start: viewStart, end: viewEnd };
   useEffect(() => {
     if (!vcfShown || !ds.getVcfRecords) return;
     if (viewEnd - viewStart > VCF_MAX_WINDOW) { setVcfStatus(st => (st.tooWide ? st : { tooWide: true })); return; }
     const need = { a: viewStart, b: viewEnd };
     if (vcfData && vcfData.chrom === currentChrom && vcfData.start <= need.a && vcfData.end >= need.b) { setVcfStatus(st => (st.loading || st.tooWide ? {} : st)); return; }
-    const seq = ++vcfReq.current, { a: s0, b: e0 } = vcfWant;
+    const seq = ++vcfReq.current, { a: s0, b: e0 } = vcfWant, chrom = currentChrom;
     const timer = window.setTimeout(() => {
       setVcfStatus({ loading: true });
-      Promise.all(vcfFiles.map(f => ds.getVcfRecords!(f.file, currentChrom, s0, e0).catch(e => ({ error: (e as Error)?.message || String(e) }))))
-        .then(res => { if (seq === vcfReq.current) { setVcfData({ chrom: currentChrom, start: s0, end: e0, files: Object.fromEntries(vcfFiles.map((f, i) => [f.file, res[i]])) }); setVcfStatus({}); } });
+      // a file whose read failed is read once more by itself; an answer is kept as long as it covers what is shown,
+      // whatever was asked meanwhile (it used to be dropped, and the track stayed empty until the view moved again)
+      const attempt = (n: number, have?: Record<string, VcfFileData>) => {
+        const todo = vcfFiles.filter(f => !have || 'error' in (have[f.file] ?? { error: '' }));
+        void Promise.all(todo.map(f => ds.getVcfRecords!(f.file, chrom, s0, e0).catch(e => ({ error: (e as Error)?.message || String(e) })))).then(res => {
+          const v = vcfViewRef.current, latest = seq === vcfReq.current;
+          if (!latest && !(v.chrom === chrom && s0 <= v.start && e0 >= v.end)) return;
+          const files = { ...(have ?? {}), ...Object.fromEntries(todo.map((f, i) => [f.file, res[i]])) };
+          setVcfData({ chrom, start: s0, end: e0, files });
+          if (latest) setVcfStatus({});
+          if (n < 1 && Object.values(files).some(x => 'error' in x)) window.setTimeout(() => attempt(n + 1, files), 2000);
+        });
+      };
+      attempt(0);
     }, 200);
     return () => window.clearTimeout(timer);
-  }, [vcfShown, currentChrom, viewStart, viewEnd, vcfData, vcfProtein, tx]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [vcfShown, currentChrom, viewStart, viewEnd, vcfData]); // eslint-disable-line react-hooks/exhaustive-deps
   /** the transcript shown, built from the reference: its consequences computed, its protein's length */
   const [vcfTs, setVcfTs] = useState<{ id: string; ts: TxSeq | null } | null>(null);
   useEffect(() => {
@@ -6654,8 +6707,10 @@ export default function SashimiViewer({
     // the track's title instead of standing on the track's floor
     const down = proteinShown;
     const base = down ? yOff + 20 : yOff + h - 9;
-    const d = vcfData?.chrom === currentChrom ? vcfData.files[file] : undefined;
-    const items = (vcfItems.get(file) ?? []).filter(it => (sIdx < 0 || zygosityOf(it.rec, sIdx, it.a) != null));
+    // a window too wide to read shows nothing (not what an earlier, narrower window left)
+    const tooWide = viewEnd - viewStart > VCF_MAX_WINDOW;
+    const d = !tooWide && vcfData?.chrom === currentChrom ? vcfData.files[file] : undefined;
+    const items = (tooWide ? [] : vcfItems.get(file) ?? []).filter(it => (sIdx < 0 || zygosityOf(it.rec, sIdx, it.a) != null));
     const shown = items.filter(it => !vcfOff.includes(it.cons.cat)
       && !(vcfMaxAf != null && (freqOfItem(it) ?? 0) > vcfMaxAf)
       && !(sIdx >= 0 && vcfMinVaf > 0 && (vafOf(it.rec, sIdx, it.a) ?? 1) * 100 < vcfMinVaf));
@@ -6755,10 +6810,10 @@ export default function SashimiViewer({
         </g>,
       );
     });
-    const status = !d && vcfStatus.tooWide ? `zoom in below ${formatBp(VCF_MAX_WINDOW)}, or show them on the protein`
+    const status = tooWide ? `zoom in below ${formatBp(VCF_MAX_WINDOW)} to read the variants`
       : d && 'error' in d ? d.error
       : !d ? 'loading…'
-      : `${placed.length.toLocaleString('en-US')} allele${placed.length === 1 ? '' : 's'}${' in view'}${dense ? ' · density by consequence (zoom in for each allele)' : ''}${items.length - shown.length ? ` · ${items.length - shown.length} filtered out` : ''}${d.capped ? ' · more not read: zoom in' : ''}`;
+      : `${placed.length.toLocaleString('en-US')} allele${placed.length === 1 ? '' : 's'}${' in view'}${d && 'capped' in d && d.capped ? ' · only the first 20,000 records of the window read: zoom in' : ''}${dense ? ' · density by consequence (zoom in for each allele)' : ''}${items.length - shown.length ? ` · ${items.length - shown.length} filtered out` : ''}${d.capped ? ' · more not read: zoom in' : ''}`;
     // the protein under the lollipops: its length and domains
     const prot: JSX.Element[] = [];
     prot.push(<line key="base" x1={PLOT_LEFT} y1={base} x2={plotRight} y2={base} stroke={INK.grid} />);
@@ -6961,7 +7016,7 @@ export default function SashimiViewer({
     ? { id: tx.transcriptId, gene: tx.geneName, strand: (tx.strand > 0 ? 1 : -1) as 1 | -1, start: tx.start, end: tx.end, exons: tx.exons, cdsStart: tx.cdsStart, cdsEnd: tx.cdsEnd, status: null } : null), [tx]);
   const renderClinvar = (yOff: number) => {
     const H = CLINVAR_PANEL_H, top = yOff + 18, mid = top + (H - 18) / 2 - 1, half = (H - 18) / 2 - 9;
-    const all = clinvar && clinvar.chrom === currentChrom ? clinvar.list.filter(v => clinvarVus || v.code !== 'VUS') : [];
+    const all = clinvarView.list.filter(v => clinvarVus || v.code !== 'VUS');
     const list = all.filter(v => v.end > viewStart && v.start < viewEnd);
     const xOf = (v: ClinvarVariant) => scale.x((v.start + v.end) / 2);
     type Side = 'lof' | 'lofesc' | 'missense' | 'mid';
@@ -7054,8 +7109,10 @@ export default function SashimiViewer({
     }
     const pl = placed.filter(p => p.v.code !== 'VUS'), nVus = placed.length - pl.length;
     const n = (side: Side) => pl.filter(p => p.side === side).length;
-    const status = clinvarStatus.error ? clinvarStatus.error : clinvarStatus.loading ? 'loading…' : !clinvar ? ''
-      : `${pl.length.toLocaleString('en-US')} pathogenic / likely pathogenic variant${pl.length === 1 ? '' : 's'} ${'in view'}${clinvarVus ? ` · ${nVus.toLocaleString('en-US')} of uncertain significance` : ''}${pl.length ? ` · ${n('lof') + n('lofesc')} loss of function${n('lofesc') ? ` (${n('lofesc')} NMD escape)` : ''} · ${n('missense')} missense · ${n('mid')} other` : ''}${sum ? ' · density (zoom in for each variant)' : ''}`;
+    const tooWide = viewEnd - viewStart > CLINVAR_MAX_WINDOW, { loading, total, error } = clinvarView;
+    const status = tooWide ? `zoom in below ${formatBp(CLINVAR_MAX_WINDOW)} to load ClinVar`
+      : `${loading ? `loading… ${total - loading}/${total} · ` : ''}`
+        + `${pl.length.toLocaleString('en-US')} pathogenic / likely pathogenic variant${pl.length === 1 ? '' : 's'} ${'in view'}${clinvarVus ? ` · ${nVus.toLocaleString('en-US')} of uncertain significance` : ''}${pl.length ? ` · ${n('lof') + n('lofesc')} loss of function${n('lofesc') ? ` (${n('lofesc')} NMD escape)` : ''} · ${n('missense')} missense · ${n('mid')} other` : ''}${sum ? ' · density (zoom in for each variant)' : ''}`;
     return (
       <g fontFamily={FONT} data-clinvar-track>
         <defs><clipPath id={`${idPrefix}sashimi-clip-clinvar`}><rect x={PLOT_LEFT} y={yOff} width={plotWidth} height={H} /></clipPath></defs>
@@ -7064,7 +7121,11 @@ export default function SashimiViewer({
           <tspan fill={INK.text} fontWeight={700}>ClinVar</tspan>
           <tspan fill={INK.muted}>{clinvarVus ? '  P / LP / VUS short variants (UCSC)  ' : '  P / LP short variants (UCSC)  '}</tspan>
           <tspan fill={CLIN_COLOR.lof}>● LoF</tspan><tspan fill={INK.muted}>{' · '}</tspan><tspan fill={CLIN_COLOR.lofesc}>● NMD escape</tspan><tspan fill={INK.muted}>{' · '}</tspan><tspan fill={CLIN_COLOR.missense}>▼ missense</tspan><tspan fill={INK.muted}>{' · '}</tspan><tspan fill={CLIN_COLOR.inframe}>◆ other</tspan>{clinvarVus && <><tspan fill={INK.muted}>{' · '}</tspan><tspan fill={CLIN_VUS}>● VUS</tspan></>}
-          <tspan fill={clinvarStatus.error ? UNIQUE_COLOR : INK.muted}>{'   '}{status}</tspan>
+          <tspan fill={tooWide ? UNIQUE_COLOR : INK.muted}>{'   '}{status}</tspan>
+          {error && !tooWide && <>
+            <tspan fill={UNIQUE_COLOR}>{'  ·  part of the window not read ('}{error.slice(0, 60)}{')  '}</tspan>
+            <tspan fill="#0c625b" fontWeight={600} textDecoration="underline" style={{ cursor: 'pointer' }} onClick={e => { e.stopPropagation(); retryClinvar(); }} data-clinvar-retry>retry</tspan>
+          </>}
         </text>
         <line x1={PLOT_LEFT} y1={mid} x2={plotRight} y2={mid} stroke={INK.grid} strokeWidth={1} />
         <g clipPath={`url(#${idPrefix}sashimi-clip-clinvar)`}>{marks}</g>
