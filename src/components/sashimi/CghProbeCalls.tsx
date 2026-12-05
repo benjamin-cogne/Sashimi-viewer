@@ -67,18 +67,18 @@ export function ProbeCallsBar({ listed, shown, onShow }: { listed: { x: CghSampl
   const many = withProbes.length > 1;
   // an array's probes, a read-depth scan's bins (both listed: "probes / bins")
   const U = unitWords(withProbes.map(e => e.f)), scan = U.one === 'bin', Calls = `${U.one[0].toUpperCase()}${U.one.slice(1)} calls`;
-  // WisecondorX patients: their calls are the tool's; the page's own segmentation of their bins is a second opinion run on request only
+  // WisecondorX patients: their calls are the tool's; the page's own segmentation of their bins runs as for an array's probes, and its events can be added to the calls
   const wx = withProbes.some(e => e.f.wcx);
-  const how = wx ? HOW.replace('of the probes', 'of the bins').replace('by their probes', 'by their bins').replace("A second opinion beside the file's calls.", "A second opinion beside WisecondorX's calls, run on request only (off by default); its settings were tuned on arrays, not on sequencing bins.")
+  const how = wx ? HOW.replace('of the probes', 'of the bins').replace('by their probes', 'by their bins').replace("A second opinion beside the file's calls.", "A second opinion beside WisecondorX's calls, computed for every WisecondorX patient (it can be switched off); its settings were tuned on arrays, not on sequencing bins. An event can be added to the patient's calls: it is then listed, annotated, classified and exported as the tool's, marked from CBS.")
     : scan ? HOW.replace('of the probes', 'of the bins').replace('by their probes', 'by their bins').replace("A second opinion beside the file's calls.", "A scan's bins and |log2| minimums are its own, set when scanning.") : HOW;
   return (
     <div className="px-5 pb-1.5 text-[11px] text-slate-600" data-cgh-probe-calls>
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
         <span className="font-semibold text-slate-800" title={how}>{Calls}</span>
         {withProbes.map(({ x, f }) => {
-          if (f.wcx && !s.binCalls[x.key]) return <button key={x.key} onClick={() => cgh.setBinCalls(x.key, true)} data-cgh-bin-calls-run={x.key}
+          if (f.wcx && s.binOff[x.key]) return <button key={x.key} onClick={() => cgh.setBinCalls(x.key, true)} data-cgh-bin-calls-run={x.key}
             className="h-[22px] px-1.5 rounded border border-slate-200 bg-white text-[11px] text-slate-700 hover:border-slate-300"
-            title={"Off by default: this patient's calls are WisecondorX's own. Run: the page's segmentation (CBS) of the bins as a second opinion, computed in the background; its events not in the aberrations file are listed here, never exported. Its settings were tuned on arrays, not on sequencing bins."}>
+            title={"Switched off for this patient. Run: the page's segmentation (CBS) of the bins again, computed in the background; its events not in the aberrations file are listed here, and each can be added to the calls (from CBS). Its settings were tuned on arrays, not on sequencing bins."}>
             {many ? `${x.name}: ` : ''}own segmentation off · run</button>;
           const err = cgh.probeErrorOf(x.key);
           if (err) return <Warn key={x.key} level="block" data-cgh-probe-error={x.key}
@@ -96,10 +96,10 @@ export function ProbeCallsBar({ listed, shown, onShow }: { listed: { x: CghSampl
           return <span key={x.key} className="contents">{part}<button disabled={n == null} onClick={() => cgh.setProbeOpen(x.key, !open)} data-cgh-probe-toggle={x.key}
             className={`h-[22px] px-1.5 rounded border text-[11px] ${open ? 'border-accent-300 bg-accent-50 text-accent-800' : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300'} disabled:text-slate-400`}
             title={r ? `${r.events.length} events found in ${x.name}'s ${f.wcx ? 'bins' : 'probes'} (${Math.round(r.ms)} ms; noise ${r.sigma.toFixed(2)}), ${n} not in the file\n${coverageText(r)}` : f.wcx ? 'Being computed from the bins…' : 'Being computed from the probes…'}>
-            {open ? '▾' : '▸'} {many ? `${x.name}: ` : ''}{n == null ? 'computing…' : !r!.events.length && r!.status === 'completed' ? NO_CNV : `${n} not in the file`}</button>{f.wcx && <button onClick={() => cgh.setBinCalls(x.key, false)} data-cgh-bin-calls-off={x.key} className="h-[22px] px-1.5 rounded border border-slate-200 bg-white text-[11px] text-slate-500 hover:border-slate-300" title="Drop the page's own segmentation of this patient's bins (WisecondorX's calls stay)">off</button>}</span>;
+            {open ? '▾' : '▸'} {many ? `${x.name}: ` : ''}{n == null ? 'computing…' : !r!.events.length && r!.status === 'completed' ? NO_CNV : `${n} not in the file`}</button>{f.wcx && <button onClick={() => cgh.setBinCalls(x.key, false)} data-cgh-bin-calls-off={x.key} className="h-[22px] px-1.5 rounded border border-slate-200 bg-white text-[11px] text-slate-500 hover:border-slate-300" title="Switch off the page's own segmentation of this patient's bins (WisecondorX's calls, and those added from CBS, stay)">off</button>}</span>;
         })}
         <ProbeSettings how={how} />
-        <Info label={Calls} section="probe-calls"><div>{how}</div>{(!scan || wx) && <div><b>n not in the file</b> lists the events the file does not call; a click draws one below. They are never exported.</div>}{(!scan || wx) && <div>{TUNED}</div>}</Info>
+        <Info label={Calls} section="probe-calls"><div>{how}</div>{(!scan || wx) && <div><b>n not in the file</b> lists the events the file does not call; a click draws one below. They are never exported{wx ? <>, except for a WisecondorX patient's event added to the calls with <b>+ calls</b> (marked <i>from CBS</i>)</> : ''}.</div>}{(!scan || wx) && <div>{TUNED}</div>}</Info>
       </div>
       {withProbes.filter(({ x, f }) => s.probeOpen[x.key] && !isProbeOnly(f)).map(({ x, f }) => {
         const r = cgh.probeCallsOf(x.key); if (!r) return null;
@@ -115,7 +115,7 @@ export function ProbeCallsBar({ listed, shown, onShow }: { listed: { x: CghSampl
             <tbody>
               {ev.map(e => {
                 const c = probeCnv(e, x.key, x.name), est = estCopies(c, s.sex[x.key], f.build), na = est ? null : estWhyNot(c, s.sex[x.key], f.build), on = shown === c.id;
-                return <tr key={c.id} data-cgh-probe-row onClick={() => { cgh.setShown(c.id); onShow(c, f); }} title="From the probes, not in the file. Click: draw it below. Not exported."
+                return <tr key={c.id} data-cgh-probe-row onClick={() => { cgh.setShown(c.id); onShow(c, f); }} title={f.wcx ? 'From the bins (CBS), not in the aberrations file. Click: draw it below. + calls: add it to the calls (from CBS), to classify and export it.' : 'From the probes, not in the file. Click: draw it below. Not exported.'}
                   className={`border-b border-slate-100 cursor-pointer ${on ? 'bg-accent-50 text-slate-700' : 'hover:bg-slate-50'}`}>
                   {many && <td className="px-1.5 py-0.5 whitespace-nowrap">{x.name}</td>}
                   <td className="px-1.5 py-0.5 font-mono text-[10.5px] whitespace-nowrap">{c.chrom}:{fmt(c.start)}-{fmt(c.end)}</td>
@@ -125,10 +125,11 @@ export function ProbeCallsBar({ listed, shown, onShow }: { listed: { x: CghSampl
                   <td className="px-1.5 py-0.5 text-right tabular-nums">{e.mean.toFixed(2)}</td>
                   <td className="px-1.5 py-0.5 whitespace-nowrap" title={est ? estTip(est, e.mean) : na ?? undefined}>{est?.text ?? (na ? 'N/A' : '')}</td>
                   {f.wcx?.segs && <td className="px-1.5 py-0.5 whitespace-nowrap not-italic tabular-nums" data-cgh-wcx-seg>{wcxSegText(wcxSegUnder(f.wcx.segs.get(c.chrom), c.start, c.end))}</td>}
-                  <td className="px-1.5 py-0.5 whitespace-nowrap">from {U.many}{e.noEst ? <span title="Not interpretable with the standard model (no Y expected for the declared sex): no copy number, no mosaic estimate"> · no estimate (chrY)</span> : ''}</td>
+                  <td className="px-1.5 py-0.5 whitespace-nowrap">{f.wcx && <button type="button" data-cgh-cbs-add onClick={ev => { ev.stopPropagation(); const n = cgh.addCbsCall(e, x.key); if (n) { cgh.setShown(n.id); onShow(n, cgh.get().files.find(g => g.samples.some(y => y.key === x.key)) ?? f); } }}
+                    className="mr-1.5 not-italic px-1 rounded border border-accent-300 bg-white text-accent-800 text-[10.5px] font-semibold hover:bg-accent-50" title="Add this event to the patient's calls, marked from CBS: listed in the calls table, annotated, classified and exported like WisecondorX's calls">+ calls</button>}from {U.many}{e.noEst ? <span title="Not interpretable with the standard model (no Y expected for the declared sex): no copy number, no mosaic estimate"> · no estimate (chrY)</span> : ''}</td>
                 </tr>;
               })}
-              {!ev.length && <tr><td colSpan={9} className="px-2 py-1">{r.status !== 'completed' ? 'No event not in the file in the chromosomes analysed.' : r.events.length ? 'Every event found in the probes is in the file.' : `${NO_CNV}.`}</td></tr>}
+              {!ev.length && <tr><td colSpan={9} className="px-2 py-1">{r.status !== 'completed' ? 'No event not in the file in the chromosomes analysed.' : r.events.length ? `Every event found in the ${U.many} is in the file.` : `${NO_CNV}.`}</td></tr>}
             </tbody>
           </table>
           <div className="px-2 py-0.5 not-italic text-[10.5px] text-slate-500 border-t border-slate-100" data-cgh-coverage>Coverage: {coverageText(r)}</div>

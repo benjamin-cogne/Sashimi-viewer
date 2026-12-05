@@ -147,8 +147,8 @@ const file = (name: string, b: Uint8Array | string) => new File([typeof b === 's
   const ls = out.trimEnd().split('\n');
   eq('export: source line', ls[0], '# Source: WisecondorX files (shallow whole-genome sequencing)');
   eq('export: bin size, build', [ls.find(l => l.startsWith('# Bin size')), ls.find(l => l.startsWith('# Build'))], ['# Bin size: 10 kb (10000 bp)', '# Build: GRCh38 (chosen at import: the WisecondorX files state none)']);
-  eq('export: columns', ls.find(l => l.startsWith('Chromosome')), 'Chromosome\tStart\tStop\tCytoband\tSize(kb)\tType\t#Bins\tRatio (log2)\tz-score\tCopies\tISCN\tClassification\tComment\tIn masked bands');
-  eq('export: a row', ls[ls.length - 2], 'chr1\t6000001\t6400000\tp36\t400.00\tGain\t40\t0.5771\t31.25\tx3\tarr\tLikely benign\tseen before\tno');
+  eq('export: columns', ls.find(l => l.startsWith('Chromosome')), 'Chromosome\tStart\tStop\tCytoband\tSize(kb)\tType\t#Bins\tRatio (log2)\tz-score\tCopies\tISCN\tClassification\tComment\tIn masked bands\tCall source');
+  eq('export: a row', ls[ls.length - 2], 'chr1\t6000001\t6400000\tp36\t400.00\tGain\t40\t0.5771\t31.25\tx3\tarr\tLikely benign\tseen before\tno\tWisecondorX');
   eq('export recognised', wcxKindOf(u8(out), 'DEMO.wisecondorx-calls.txt'), 'export');
   const back = parseWcxExport(out, s => 'k2:' + s, 'DEMO.wisecondorx-calls.txt');
   eq('read back: sample, build, bin, sex', [back.stem, back.build, back.bin, back.sex], ['DEMO', 'GRCh38', 10000, 'female']);
@@ -244,7 +244,28 @@ const file = (name: string, b: Uint8Array | string) => new File([typeof b === 's
   eq('marked call listed as any other; its masked bins are not held against the minimum; an unmarked call is', [cn().length, cn().map(c => passes(cgh.get(), c)), cn().map(c => passes({ ...cgh.get(), filter: { ...cgh.get().filter, minProbes: 15 } }, c)), isAnalysed({ ...cn()[0], probes: 2 }, 3, 0), isAnalysed({ ...cn()[1], probes: 0 }, 3, 0), isAnalysed({ ...cn()[1], probes: 0 }, 3, 500)], [2, [true, true], [true, true], false, true, false]);
   eq('bins of a window left out by the mask (the call window says so)', [cgh.maskedIn(km, 'chrX', 3000001, 3200000), cgh.maskedIn(km, 'chr1', 1, 30e6), cgh.maskedIn(km, 'chr1', 5200001, 6300000), cgh.maskedIn(km, 'chr2', 1, 30e6)], [10, 40, 0, 0]);
   // the page's own segmentation: on the bins used; computed again when the switch changes
+  await wait(400);
+  eq('own segmentation on by default for a WisecondorX patient, as for an array', [!!cgh.get().binOff[km], cgh.probeCallsOf(km)?.events.length], [false, 1]);
+  cgh.setBinCalls(km, false);
+  eq('switched off: no result, said by the state', [cgh.get().binOff[km], cgh.probeCallsOf(km)], [true, null]);
   cgh.setBinCalls(km, true); await wait(400);
+  {
+    // an event of the page's segmentation made a call (from CBS): listed, dirty, exported with its source and the settings, read back, taken off again
+    const ev = { chrom: 'chr2', start: 1000001, end: 1500000, kind: 'loss' as const, mean: -0.8, n: 50 };
+    const add = cgh.addCbsCall(ev, km)!, xs = () => cgh.get().files[0].samples[0].cnvs;
+    eq('added from CBS: a call of the patient, its type and mark, the patient to export', [xs().length, add.fromCbs, add.typeText, add.id.endsWith('|cbs'), add.logRatio, add.z ?? null, cgh.get().dirtyKeys[km]], [3, true, 'Loss (from CBS)', true, -0.8, null, true]);
+    eq('added twice: still one call', [cgh.addCbsCall(ev, km)!.id === add.id, xs().length], [true, 3]);
+    cgh.setClass(add, 'Uncertain significance');
+    const cellC = { band: () => '', copies: () => '', iscn: () => '', cls: (c: any) => cgh.get().classes[c.id] ?? '', note: () => '' };
+    const outC = exportWcx(cgh.get().files[0], new Date('2026-12-05T10:00:00Z'), { cbs: 'CBS, sensitivity normal (t = 8), bins >= 3, |mean log2| >= 0.25' }, cellC), lc = outC.trimEnd().split('\n');
+    eq('export: the header says the calls from CBS and the settings', lc.find(l => l.startsWith('# Calls from CBS')), '# Calls from CBS: 1, added by the reader from this page\'s segmentation of the bins (CBS, sensitivity normal (t = 8), bins >= 3, |mean log2| >= 0.25); not called by WisecondorX');
+    eq('export: its row, type, class and source', lc.find(l => l.startsWith('chr2\t1000001'))?.split('\t').filter((_, i) => [5, 6, 11, 14].includes(i)), ['Loss', '50', 'Uncertain significance', 'from CBS']);
+    const backC = parseWcxExport(outC, x => 'k9:' + x, 'DEMO.wisecondorx-calls.txt'), bc = backC.cnvs.find(c => c.chrom === 'chr2');
+    eq('read back: the call from CBS stays one, the others the tool\'s', [bc?.fromCbs, bc?.typeText, bc?.classification, backC.cnvs.filter(c => c.fromCbs).length], [true, 'Loss (from CBS)', 'Uncertain significance', 1]);
+    eq('an older export (no source column): every call is the tool\'s', parseWcxExport(outC.replace(/\t(WisecondorX|from CBS)$/gm, '').replace('\tCall source', ''), x => x, 'x.txt').cnvs.some(c => c.fromCbs), false);
+    cgh.removeCbsCall(add);
+    eq('taken off: the tool\'s calls left, its class dropped', [xs().length, xs().some(c => c.fromCbs), cgh.get().classes[add.id] ?? null], [2, false, null]);
+  }
   const evOn = cgh.probeCallsOf(km)?.events.map(e => [e.chrom, e.start, e.end, e.n]);
   eq('own segmentation under the mask: the gain ends before the masked bins', evOn, [['chr1', 6000001, 6300000, 30]]);
   // the export: every call, the mask's state, the column; read back

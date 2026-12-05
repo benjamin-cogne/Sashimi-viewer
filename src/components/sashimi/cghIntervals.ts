@@ -57,6 +57,8 @@ export interface CghCnv {
   pval?: number | null;
   /** detected from the probes (cghSegment.ts), not in the file: drawn, never exported */
   fromProbes?: boolean;
+  /** a WisecondorX patient's call added by the reader from this page's segmentation of the bins (CBS): in the table, classified, annotated and exported like the tool's, marked "from CBS" */
+  fromCbs?: boolean;
   /** typed by its copy number on chrX outside the PARs (x1 / x2, with or without a sex in the file): x1 kept as a loss, x2 as a gain; the one normal for the patient's current sex is not listed (`passes`) */
   cnSex?: boolean;
   /** a probe event read on request outside the standard model (chrY of a patient not declared male): listed, with no copy-number nor mosaic estimate */
