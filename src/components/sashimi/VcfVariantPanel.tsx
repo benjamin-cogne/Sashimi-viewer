@@ -2,21 +2,32 @@
  * The panel of a VCF variant clicked in a variant track, docked on the right of the viewer, beside the plot (which narrows to make room): the call (alleles, quality,
  * filter, the sample's genotype and FORMAT values), its consequence on every transcript of the gene (from the file's VEP
  * / SnpEff annotation when it has one for that transcript, else computed: vcfConsequence.ts), the scores and frequencies
- * the file carries, and the NMD test on the transcript chosen, which the splicing cartoon can play.
+ * the file carries, and the NMD test on the transcript chosen, which the splicing cartoon can play. A ClinVar variant
+ * (the ClinVar track) or a known variant (typed by the user) opens here too, its allele as a record without samples: its
+ * classification, or its names as typed and on the genome, instead of the call.
  */
+import { deltaClass, isShownTx, mergedTranscripts, type SpliceSite, type SpliceTx, type SplicePrediction } from './spliceLookup';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { SashimiDataSource } from './datasource';
-import type { TranscriptModel } from './types';
+import type { AllTranscripts, TranscriptModel } from './types';
 import type { TxModel } from './geometry';
 import type { SpliceStory } from './spliceModel';
+import { clinvarUrl, type ClinvarVariant } from './clinvar';
+import type { KnownVariant } from './types';
 import {
   CONS, ZYG_TEXT, alleleOf, alleleSpan, annotatedConsequences, clinvarOf, filterPassed, sameTranscript, sampleFields, scoresOf, termText, zygosityOf,
   type TxConsequence, type VcfHeader, type VcfRecord,
   alleleKey, type GnomadFreq,
 } from './vcfModel';
-import { computeConsequence, nmdTest, txSequence, txWindows, type NmdTest, type TxSeq } from './vcfConsequence';
+import { computeConsequence, nmdTest, seqFromWindows, txSequence, txWindows, type NmdTest, type TxSeq } from './vcfConsequence';
 
-export interface VcfSelection { file: string; header: VcfHeader; rec: VcfRecord; a: number; sampleIdx: number | null }
+export interface VcfSelection {
+  file: string; header: VcfHeader; rec: VcfRecord; a: number; sampleIdx: number | null;
+  /** a ClinVar variant (its record built from ClinVar's VCF allele): its classification shown instead of the call */
+  clinvar?: ClinvarVariant;
+  /** a known variant (the Known variants panel): its names instead of the call */
+  known?: KnownVariant;
+}
 
 /** a gene's transcript as the viewer models it (0-based half-open, exon ranks in transcription order) */
 export function txModelOf(t: TranscriptModel, chrom: string, geneName: string): TxModel {
@@ -37,8 +48,14 @@ const Disc = ({ color, z, size = 14, dashed = false }: { color: string; z: 'het'
 export const shortHgvs = (h: string | undefined) => (h ? h.replace(/^[^:]*:/, '') : undefined);
 const H = ({ children }: { children: React.ReactNode }) => <div className="text-[10.5px] font-bold tracking-[.08em] uppercase text-slate-500 mb-1.5">{children}</div>;
 
-export default function VcfVariantPanel({ sel, ds, tx, ts, chrom, build, apiFreq, onClose, onCartoon, onGo }: {
+export default function VcfVariantPanel({ sel, ds, tx, ts, chrom, build, apiFreq, splice, onSplice, onClose, onCartoon, onGo, geneTranscripts }: {
   sel: VcfSelection; ds: SashimiDataSource; tx: TxModel | null; ts: TxSeq | null; chrom: string; build: string;
+  /** the gene's transcripts as the viewer asks for them (its id and region: the same cached request), when it is the gene shown */
+  geneTranscripts?: (geneName: string) => Promise<AllTranscripts> | null;
+  /** the allele's splicing predictions (SpliceAI-lookup), when asked: loading, an error, or the result */
+  splice?: { status: 'loading' } | { status: 'error'; error: string } | { status: 'done'; result: SplicePrediction };
+  /** ask the splicing predictions (the viewer runs them and adds the variant to its Splicing predictions track) */
+  onSplice?: (opts: { distance: number; masked: boolean }) => void;
   /** the allele's frequency from the gnomAD API when its file gives none (null: not in gnomAD; undefined: not read) */
   apiFreq?: GnomadFreq | null;
   onClose: () => void;
@@ -46,7 +63,7 @@ export default function VcfVariantPanel({ sel, ds, tx, ts, chrom, build, apiFreq
   onCartoon: (story: SpliceStory, tx: TxModel, label: string) => void;
   onGo: (locus: { chrom: string; start: number; end: number }) => void;
 }) {
-  const { rec, header, a, sampleIdx } = sel;
+  const { rec, header, a, sampleIdx, clinvar: cv, known: kv } = sel;
   const al = useMemo(() => alleleOf(rec, a), [rec, a]);
   const span = useMemo(() => alleleSpan(al, rec), [al, rec]);
   const annotated = useMemo(() => annotatedConsequences(rec, header, a), [rec, header, a]);
@@ -57,7 +74,7 @@ export default function VcfVariantPanel({ sel, ds, tx, ts, chrom, build, apiFreq
   useEffect(() => {
     if (!tx) { setModels([]); return; }
     let off = false;
-    ds.getAllTranscripts(tx.geneName).then(d => {
+    (geneTranscripts?.(tx.geneName) ?? ds.getAllTranscripts(tx.geneName)).then(d => {
       if (off) return;
       const ms = d.transcripts.map(t => txModelOf(t, chrom, tx.geneName)).filter(m => span[0] < m.end + 5000 && span[1] > m.start - 5000);
       // the transcript shown first, MANE Select next
@@ -65,7 +82,7 @@ export default function VcfVariantPanel({ sel, ds, tx, ts, chrom, build, apiFreq
       setModels(ms.length ? ms : [tx]);
     }).catch(() => { if (!off) setModels([tx]); });
     return () => { off = true; };
-  }, [ds, tx, chrom, span]);
+  }, [ds, tx, chrom, span]); // eslint-disable-line react-hooks/exhaustive-deps -- geneTranscripts: a new function each render, the same request
   // one row per transcript: the file's consequence when it lists it, else the one computed here; then the file's other transcripts
   const rows = useMemo(() => {
     const out: { model: TxModel | null; c: TxConsequence; shown: boolean; mane: boolean }[] = [];
@@ -91,7 +108,7 @@ export default function VcfVariantPanel({ sel, ds, tx, ts, chrom, build, apiFreq
       const p = (async () => {
         const ws = txWindows(m), got = await Promise.all(ws.map(([x, y]) => ds.getReference(chrom, x, y)));
         if (got.some(g => g == null)) return null;
-        return txSequence(m, (x, y) => { for (let i = 0; i < ws.length; i++) if (x >= ws[i][0] && y <= ws[i][1]) return got[i]!.slice(x - ws[i][0], y - ws[i][0]); return 'N'.repeat(y - x); });
+        return txSequence(m, seqFromWindows(ws, got as string[]));
       })().catch(() => null);
       seqs.current.set(m.transcriptId, p);
       void p.then(v => setSeqOf(prev => ({ ...prev, [m.transcriptId]: v })));
@@ -104,7 +121,7 @@ export default function VcfVariantPanel({ sel, ds, tx, ts, chrom, build, apiFreq
   const refN = ad[0], altN = ad[a];
   const vaf = Number.isFinite(refN) && Number.isFinite(altN) && refN + altN > 0 ? altN / (refN + altN) : null;
   const { scores, freq } = useMemo(() => scoresOf(rec, al, main?.c.source === 'file' ? main.c : annotated[0] ?? null), [rec, al, main, annotated]);
-  const clin = clinvarOf(rec, annotated[0] ?? null);
+  const clin = cv ? cv.sign : clinvarOf(rec, annotated[0] ?? null);
   // the NMD test: on the transcript chosen (the one shown by default)
   const [nmdTx, setNmdTx] = useState<string | null>(null);
   const [nmd, setNmd] = useState<{ tx: TxModel; test: NmdTest } | { error: string } | null>(null);
@@ -135,8 +152,11 @@ export default function VcfVariantPanel({ sel, ds, tx, ts, chrom, build, apiFreq
       <div className="flex items-start gap-2 px-4 pt-3 pb-2 border-b border-slate-100">
         <Disc color={cat.color} z={z} size={18} dashed={!pass} />
         <div className="min-w-0 flex-1">
-          <div className="font-mono text-[15px] font-semibold text-slate-900 truncate" title={main?.c.hgvsp ?? main?.c.hgvsc}>{shortHgvs(main?.c.hgvsp) ?? shortHgvs(main?.c.hgvsc) ?? `${chrom}:${rec.pos}`}</div>
-          <div className="font-mono text-[11px] text-slate-500 truncate">{chrom}:{rec.pos.toLocaleString('en-US')} {rec.ref}&gt;{rec.alts[a - 1]}{rec.id && rec.id !== '.' ? ` · ${rec.id}` : ''}{main?.c.hgvsc ? ` · ${main.c.hgvsc}` : ''}</div>
+          <div className="font-mono text-[15px] font-semibold text-slate-900 break-all" title={[main?.c.hgvsc, main?.c.hgvsp].filter(Boolean).join(' ')} data-vcf-panel-hgvs>
+            {shortHgvs(main?.c.hgvsc) ?? shortHgvs(main?.c.hgvsp) ?? `${chrom}:${rec.pos}`}
+            {main?.c.hgvsc && main?.c.hgvsp && <span className="ml-2 text-[13px] font-medium text-slate-600">{shortHgvs(main.c.hgvsp)}</span>}
+          </div>
+          <div className="font-mono text-[11px] text-slate-500 truncate">{chrom}:{rec.pos.toLocaleString('en-US')} {rec.ref}&gt;{rec.alts[a - 1]}{rec.id && rec.id !== '.' ? ` · ${rec.id}` : ''}{main?.c.hgvsc ? ` · ${main.c.hgvsc.replace(/:.*$/, '')}` : ''}</div>
           <div className="flex flex-wrap gap-1.5 mt-1.5">
             <span className="px-1.5 py-0.5 rounded font-semibold text-[11px]" style={{ background: cat.bg, color: cat.fg }}>{main ? termText(main.c.terms[0] ?? '') : 'consequence…'}</span>
             {main?.c.where && <span className="px-1.5 py-0.5 rounded bg-slate-100 text-[11px]">{main.c.where}</span>}
@@ -147,6 +167,7 @@ export default function VcfVariantPanel({ sel, ds, tx, ts, chrom, build, apiFreq
         <button type="button" onClick={onClose} className="w-7 h-7 grid place-items-center rounded-md text-slate-400 hover:text-slate-700 hover:bg-slate-100 text-lg leading-none" title="Close the panel (Esc)" aria-label="Close the variant panel">×</button>
       </div>
       <div className="flex-1 overflow-y-auto px-4 py-3 space-y-4">
+        {cv ? <ClinvarSection v={cv} /> : kv ? <KnownSection v={kv} rec={rec} /> : (
         <section>
           <H>Call · {sel.file}</H>
           <div className="grid grid-cols-4 gap-1.5">
@@ -166,6 +187,7 @@ export default function VcfVariantPanel({ sel, ds, tx, ts, chrom, build, apiFreq
           )}
           {rec.alts.length > 1 && <div className="mt-1 text-[11px] text-slate-500">multi-allelic: ALT {a} of {rec.alts.length} ({rec.alts.join(', ')})</div>}
         </section>
+        )}
 
         <section>
           <H>Consequence per transcript{rows.length > ROWS_SHOWN ? ` · ${listed.length} of ${rows.length}` : ''}</H>
@@ -252,7 +274,14 @@ export default function VcfVariantPanel({ sel, ds, tx, ts, chrom, build, apiFreq
           </section>
         )}
 
-        <section>
+        {onSplice && (
+          <section data-splice-section>
+            <H>Splicing predictions · SpliceAI and Pangolin</H>
+            <SplicePanel splice={splice} onSplice={onSplice} shownTx={tx?.transcriptId ?? null} build={build} />
+          </section>
+        )}
+
+        {!cv && !kv && <section>
           <details>
             <summary className="cursor-pointer text-[10.5px] font-bold tracking-[.08em] uppercase text-slate-500">All INFO and FORMAT fields</summary>
             <div className="mt-2 space-y-0.5 font-mono text-[10.5px]">
@@ -264,15 +293,139 @@ export default function VcfVariantPanel({ sel, ds, tx, ts, chrom, build, apiFreq
               ))}
             </div>
           </details>
-        </section>
+        </section>}
       </div>
       <div className="flex flex-wrap gap-1.5 px-4 py-2.5 border-t border-slate-100">
         <button type="button" onClick={() => onGo({ chrom, start: Math.max(1, rec.pos - 40), end: rec.pos + rec.ref.length + 40 })} className="h-7 px-3 rounded-md text-[12px] font-semibold bg-accent-600 text-white hover:bg-accent-700">Zoom to it</button>
         <button type="button" onClick={() => void navigator.clipboard?.writeText(`${chrom}\t${rec.pos}\t${rec.id}\t${rec.ref}\t${rec.alts[a - 1]}`)} className="h-7 px-3 rounded-md text-[12px] border border-slate-200 hover:bg-slate-50" title="Copy CHROM POS ID REF ALT">Copy VCF line</button>
         {main?.c.hgvsc && <button type="button" onClick={() => void navigator.clipboard?.writeText(`${main.c.hgvsc}${main.c.hgvsp ? ` ${main.c.hgvsp}` : ''}`)} className="h-7 px-3 rounded-md text-[12px] border border-slate-200 hover:bg-slate-50">Copy HGVS</button>}
         {build !== 'custom' && <a className="h-7 px-3 rounded-md text-[12px] border border-slate-200 hover:bg-slate-50 inline-flex items-center" href={`https://gnomad.broadinstitute.org/variant/${gnomadId}?dataset=${dataset}`} target="_blank" rel="noreferrer">gnomAD</a>}
-        {rec.id && /^rs\d+$/.test(rec.id) && <a className="h-7 px-3 rounded-md text-[12px] border border-slate-200 hover:bg-slate-50 inline-flex items-center" href={`https://www.ncbi.nlm.nih.gov/clinvar/?term=${rec.id}`} target="_blank" rel="noreferrer">ClinVar</a>}
+        {cv && <a className="h-7 px-3 rounded-md text-[12px] border border-slate-200 hover:bg-slate-50 inline-flex items-center" href={clinvarUrl(cv)} target="_blank" rel="noreferrer" data-clinvar-link>ClinVar</a>}
+        {!cv && !kv && rec.id && /^rs\d+$/.test(rec.id) && <a className="h-7 px-3 rounded-md text-[12px] border border-slate-200 hover:bg-slate-50 inline-flex items-center" href={`https://www.ncbi.nlm.nih.gov/clinvar/?term=${rec.id}`} target="_blank" rel="noreferrer">ClinVar</a>}
       </div>
     </aside>
+  );
+}
+
+/** A known variant's names: as typed, on the genome (NC_…:g., 3′ rule), as VCF, and its label. */
+function KnownSection({ v, rec }: { v: KnownVariant; rec: VcfRecord }) {
+  const rows: [string, string | undefined][] = [
+    ['Typed', v.text], ['Label', v.label !== v.text ? v.label : undefined], ['Transcript', v.cdna], ['Genomic', v.hgvsg],
+    ['VCF', `${rec.chrom} ${rec.pos} ${rec.ref} ${rec.alts[0]}`], ['Build', v.build ?? undefined],
+  ];
+  return (
+    <section data-known-section>
+      <H>Known variant{v.gene ? ` · ${v.gene}` : ''}</H>
+      <div className="space-y-0.5">
+        {rows.filter(([, x]) => x).map(([k, x]) => (
+          <div key={k} className="grid grid-cols-[78px_minmax(0,1fr)] gap-2 items-baseline">
+            <span className="text-[11px] text-slate-500">{k}</span>
+            <span className="font-mono text-[11.5px] break-all select-all">{x}</span>
+          </div>
+        ))}
+      </div>
+      <div className="text-[10.5px] text-slate-500 mt-1">The genomic name follows the HGVS 3′ rule on the + strand; the c. and p. names below are computed in the page on each transcript from this allele.</div>
+    </section>
+  );
+}
+
+/** A ClinVar variant's classification: significance and review, conditions, origin, ClinVar's own names. */
+function ClinvarSection({ v }: { v: ClinvarVariant }) {
+  const cells: [string, string][] = [['Significance', v.sign], ['Review', `${'★'.repeat(v.stars)}${'☆'.repeat(Math.max(0, 4 - v.stars))}`], ['Origin', v.origin || '·'], ['Type', v.type || v.kind]];
+  return (
+    <section data-clinvar-section>
+      <H>ClinVar · {v.id}</H>
+      <div className="grid grid-cols-4 gap-1.5">
+        {cells.map(([k, x]) => (
+          <div key={k} className={`rounded-md bg-slate-50 px-2 py-1 min-w-0 ${k === 'Significance' || k === 'Type' ? 'col-span-2' : ''}`} title={k === 'Review' ? v.review : x}>
+            <div className="text-[10px] text-slate-500">{k}</div>
+            <div className={`font-semibold text-[12px] truncate ${k === 'Significance' ? (v.code === 'VUS' ? 'text-amber-800' : 'text-red-800') : ''}`}>{x}</div>
+          </div>
+        ))}
+      </div>
+      <div className="mt-2 space-y-1 text-[11.5px]">
+        <div><span className="text-slate-500">Review status:</span> {v.review || '·'}</div>
+        <div><span className="text-slate-500">Conditions:</span> {v.conditions || 'not given'}</div>
+        {(v.hgvs || v.protein) && <div className="font-mono text-[11px] break-all"><span className="font-sans text-slate-500">ClinVar's name:</span> {v.hgvs}{v.protein ? ` ${v.protein}` : ''}</div>}
+        {v.conseq && <div><span className="text-slate-500">Molecular consequence (ClinVar):</span> {v.conseq}</div>}
+        {v.genes.length > 0 && <div><span className="text-slate-500">Gene:</span> {v.genes.join(', ')}{v.rsid ? <span className="text-slate-500"> · {v.rsid}</span> : null}</div>}
+      </div>
+      <div className="text-[10.5px] text-slate-500 mt-1">From UCSC's ClinVar track; the consequences below are computed in the page from ClinVar's allele.</div>
+    </section>
+  );
+}
+
+const SITE_LABELS: [keyof SpliceTx, string, string][] = [
+  ['ag', 'Acceptor gain', 'SpliceAI'], ['al', 'Acceptor loss', 'SpliceAI'], ['dg', 'Donor gain', 'SpliceAI'], ['dl', 'Donor loss', 'SpliceAI'],
+  ['sg', 'Splice gain', 'Pangolin'], ['sl', 'Splice loss', 'Pangolin'],
+];
+const DELTA_BG: Record<string, string> = { high: 'bg-red-100 text-red-900', mid: 'bg-orange-100 text-orange-900', low: 'bg-amber-50 text-amber-900', none: 'text-slate-500' };
+
+/** The splicing predictions of the allele: the button and options, then a table per transcript. */
+function SplicePanel({ splice, onSplice, shownTx, build }: { splice: Parameters<typeof VcfVariantPanel>[0]['splice']; onSplice: (o: { distance: number; masked: boolean }) => void; shownTx: string | null; build: string }) {
+  const [distance, setDistance] = useState(splice?.status === 'done' ? splice.result.distance : 500);
+  const [masked, setMasked] = useState(splice?.status === 'done' ? splice.result.masked : true);
+  const [all, setAll] = useState(false);
+  const human = build === 'GRCh38' || build === 'GRCh37';
+  if (!human) return <div className="text-slate-500">SpliceAI-lookup serves GRCh38 and GRCh37 only.</div>;
+  const result = splice?.status === 'done' ? splice.result : null;
+  const txs = result ? mergedTranscripts(result, shownTx) : [];
+  const listed = all ? txs : txs.slice(0, 3);
+  const fmt = (x: number | null) => (x == null ? '·' : x.toFixed(2));
+  return (
+    <div className="space-y-2">
+      <div className="flex flex-wrap items-center gap-2 text-[11.5px]">
+        <button type="button" data-splice-run onClick={() => onSplice({ distance, masked })} disabled={splice?.status === 'loading'}
+          className="h-7 px-3 rounded-md text-[12px] font-medium bg-violet-600 text-white hover:bg-violet-700 disabled:opacity-50"
+          title="Ask SpliceAI-lookup (Broad Institute) for this variant's SpliceAI and Pangolin scores; the variant is added to the Splicing predictions track. Interactive use only: a few variants a minute.">
+          {splice?.status === 'loading' ? 'Predicting…' : result ? 'Predict again' : 'Predict splicing'}
+        </button>
+        <label className="inline-flex items-center gap-1" title="Masked scores (for variant interpretation, the SpliceAI authors' advice): a gain of an annotated site, or a loss of an unannotated one, set to 0. Raw: every change (for alternative splicing).">
+          <select value={masked ? 'masked' : 'raw'} onChange={e => setMasked(e.target.value === 'masked')} className="border border-slate-200 rounded px-1 py-0.5 bg-white">
+            <option value="masked">masked</option><option value="raw">raw</option>
+          </select>
+        </label>
+        <label className="inline-flex items-center gap-1" title="How far from the variant a gained or lost site is looked for, in bases (SpliceAI-lookup's default 500, at most 10,000)">
+          ± <select value={distance} onChange={e => setDistance(Number(e.target.value))} className="border border-slate-200 rounded px-1 py-0.5 bg-white">
+            {[50, 500, 1000, 5000, 10000].map(d => <option key={d} value={d}>{d.toLocaleString('en-US')} bp</option>)}
+          </select>
+        </label>
+      </div>
+      {splice?.status === 'error' && <div className="text-red-700 text-[11.5px]">{splice.error}</div>}
+      {result && (
+        <>
+          {(result.spliceai.error || result.pangolin.error) && (
+            <div className="text-[11px] text-amber-800">{result.spliceai.error ? `SpliceAI: ${result.spliceai.error}` : ''}{result.spliceai.error && result.pangolin.error ? ' · ' : ''}{result.pangolin.error ? `Pangolin: ${result.pangolin.error}` : ''}</div>
+          )}
+          {!txs.length && !result.spliceai.error && <div className="text-slate-500">No transcript scored (the variant overlaps no GENCODE exon or intron).</div>}
+          {listed.map(t => (
+            <div key={t.transcriptId} className={`rounded-md border px-2 py-1.5 ${isShownTx(t, shownTx) ? 'border-violet-300 bg-violet-50/40' : 'border-slate-200'}`} data-splice-tx={t.transcriptId}>
+              <div className="text-[11px] mb-1"><b>{t.gene}</b> <span className="font-mono">{t.transcriptId}</span>{t.refseq[0] ? <span className="font-mono text-slate-500"> / {t.refseq[0]}</span> : null}
+                <span className="text-slate-500">{t.priority === 'MS' ? ' · MANE Select' : t.priority === 'MP' ? ' · MANE Plus Clinical' : t.priority === 'C' ? ' · canonical' : ''}{isShownTx(t, shownTx) ? ' · the transcript shown' : ''}{t.type && t.type !== 'protein_coding' ? ` · ${t.type.replace(/_/g, ' ')}` : ''}</span></div>
+              <table className="w-full text-[11px] tabular-nums">
+                <tbody>
+                  {SITE_LABELS.map(([k, label, model]) => {
+                    const st = t[k] as SpliceSite | undefined;
+                    if (!st) return null;
+                    const cls = deltaClass(st.ds);
+                    return (
+                      <tr key={k} title={`${model} ${label.toLowerCase()}: Δ ${st.ds.toFixed(2)} at ${st.rel > 0 ? '+' : ''}${st.rel} bp (position ${st.pos.toLocaleString('en-US')}); probability ${fmt(st.ref)} with REF → ${fmt(st.alt)} with ALT`}>
+                        <td className="pr-2 text-slate-500 w-[58px]">{model}</td>
+                        <td className="pr-2">{label}</td>
+                        <td className={`px-1.5 rounded text-right font-mono font-semibold ${DELTA_BG[cls]}`}>{st.ds.toFixed(2)}</td>
+                        <td className="pl-2 text-right font-mono text-slate-600">{st.rel > 0 ? '+' : ''}{st.rel} bp</td>
+                        <td className="pl-2 text-right font-mono text-slate-500">{fmt(st.ref)}→{fmt(st.alt)}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          ))}
+          {txs.length > 3 && <button type="button" className="text-[11.5px] underline text-accent-700" onClick={() => setAll(v => !v)}>{all ? 'the first ones only' : `all ${txs.length} transcripts`}</button>}
+          <div className="text-[10.5px] text-slate-500">Δ score: 0.2 high recall, 0.5 recommended, 0.8 high precision (Jaganathan 2019). {result.masked ? 'Masked' : 'Raw'} scores, ±{result.distance.toLocaleString('en-US')} bp, GENCODE transcripts; position: of the site gained or lost, from the variant. Source: SpliceAI-lookup (Broad Institute).</div>
+        </>
+      )}
+    </div>
   );
 }

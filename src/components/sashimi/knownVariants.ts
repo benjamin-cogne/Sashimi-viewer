@@ -64,6 +64,14 @@ export function buildOfNc(acc: string): 'GRCh38' | 'GRCh37' | null {
 
 const LARGE = 50;   // bp: deletions / duplications at least this long are drawn as bands, below as marks
 
+/** The kind of a VCF allele (REF, ALT as written, anchored): an SNV, an indel, or a deletion / duplication of LARGE bp or more. */
+export function kindOfVcfAllele(ref: string, alt: string): KnownVariantKind {
+  if (ref.length === 1 && alt.length === 1) return 'snv';
+  if (ref.length - alt.length >= LARGE) return 'del';
+  if (alt.length - ref.length >= LARGE) return 'dup';
+  return 'indel';
+}
+
 /** `41,500,000`, `41.5 Mb`, `41500 kb` → bp. */
 function toBp(raw: string, unit?: string): number | null {
   const v = Number(raw.replace(/[,_'\s]/g, ''));

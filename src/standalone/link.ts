@@ -30,7 +30,7 @@
  * server are opened once the user agrees (a link could otherwise show another server's data as theirs).
  */
 import type { KnownVariant } from '../components/sashimi/types';
-import { parseHgvsGenomic, normalizeChrom } from '../components/sashimi/knownVariants';
+import { kindOfVcfAllele, parseHgvsGenomic, normalizeChrom } from '../components/sashimi/knownVariants';
 import { parseLocus } from '../components/sashimi/geometry';
 import type { GenomeBuild } from './ensembl';
 
@@ -92,7 +92,10 @@ function variantOf(text: string, index: number, label: string | undefined, fallb
   if (!t) return null;
   const hgvs = parseHgvsGenomic(t, fallbackChrom);
   if (hgvs && hgvs.chrom) {
-    return { id: `link${index}`, kind: hgvs.kind, chrom: hgvs.chrom, start: hgvs.start, end: hgvs.end, label: label || hgvs.label, text: t, source: 'indication', build: hgvs.build };
+    // a substitution names both bases: its VCF allele without the reference (indels need it: variantResolve.ts)
+    const sub = /g\.(\d+)([ACGT])>([ACGT])(?![ACGT])/i.exec(t);
+    const vcf = sub && hgvs.kind === 'snv' ? { pos: Number(sub[1]), ref: sub[2].toUpperCase(), alt: sub[3].toUpperCase() } : undefined;
+    return { id: `link${index}`, kind: hgvs.kind, chrom: hgvs.chrom, start: hgvs.start, end: hgvs.end, label: label || hgvs.label, text: t, source: 'indication', build: hgvs.build, ...(vcf ? { vcf } : {}) };
   }
   const vcf = parsePseudoVcf(t);
   if (vcf) {
@@ -100,8 +103,8 @@ function variantOf(text: string, index: number, label: string | undefined, fallb
     const isSnv = vcf.ref.length === 1 && vcf.alt.length === 1;
     const start = isSnv ? vcf.pos - 1 : vcf.pos;
     const end = Math.max(start + 1, vcf.pos - 1 + vcf.ref.length);
-    const kind: KnownVariant['kind'] = isSnv ? 'snv' : vcf.ref.length > vcf.alt.length && end - start >= 50 ? 'del' : vcf.alt.length > vcf.ref.length && vcf.alt.length - vcf.ref.length >= 50 ? 'dup' : 'indel';
-    return { id: `link${index}`, kind, chrom: vcf.chrom, start, end, label: label || `${vcf.chrom}:${vcf.pos} ${vcf.ref}>${vcf.alt}`, text: t, source: 'indication', build: null };
+    const kind = kindOfVcfAllele(vcf.ref, vcf.alt);
+    return { id: `link${index}`, kind, chrom: vcf.chrom, start, end, label: label || `${vcf.chrom}:${vcf.pos} ${vcf.ref}>${vcf.alt}`, text: t, source: 'indication', build: null, vcf: { pos: vcf.pos, ref: vcf.ref, alt: vcf.alt } };
   }
   const locus = parseLocus(t);
   if (locus) {

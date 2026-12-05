@@ -112,11 +112,15 @@ export function defaultIntronV(tx: TxModel): number {
   return Math.min(300, Math.max(80, Math.round(median(tx.exons.map(e => e.end - e.start)))));
 }
 
-export function equalIntronAxis(tx: TxModel, intronWidth?: number | null): VirtualAxis {
+/**
+ * `flankWidth`: the width the flanks are compressed by (as if introns had it), when it is not the introns' own: an
+ * axis whose introns are all but removed (1 unit each, the protein view) keeps flanks one can still pan into.
+ */
+export function equalIntronAxis(tx: TxModel, intronWidth?: number | null, flankWidth?: number | null): VirtualAxis {
   const introns = intronsOf(tx);
   if (introns.length === 0) return LINEAR_AXIS;
   const intronV = intronWidth && intronWidth > 0 ? Math.round(intronWidth) : defaultIntronV(tx);
-  const flankFactor = Math.min(1, intronV / median(introns.map(i => i.end - i.start)));
+  const flankFactor = Math.min(1, (flankWidth && flankWidth > 0 ? flankWidth : intronV) / median(introns.map(i => i.end - i.start)));
 
   // Segments in genomic order; each maps [gStart, next.gStart) linearly with `factor`.
   const segs: Segment[] = [];

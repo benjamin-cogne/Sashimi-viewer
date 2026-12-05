@@ -125,6 +125,11 @@ export interface SashimiDataSource {
   /** The user's VCF files: each one's name, samples (a track each; none: one track of its sites) and annotation found. */
   vcfTrackFiles?(): { file: string; samples: string[]; annotation: string | null }[];
   /** A VCF file's header and its records overlapping a 0-based half-open window (`capped`: more were left unread). */
+  /**
+   * SpliceAI and Pangolin predictions of a variant from SpliceAI-lookup (1-based position; masked: scores for
+   * interpretation, raw otherwise). A human build only.
+   */
+  getSplicePredictions?(chrom: string, pos: number, ref: string, alt: string, opts?: { distance?: number; masked?: boolean }): Promise<import('./spliceLookup').SplicePrediction>;
   getVcfRecords?(file: string, chrom: string, start: number, end: number): Promise<{ header: import('./vcfModel').VcfHeader; records: import('./vcfModel').VcfRecord[]; capped: boolean }>;
   /**
    * gnomAD frequencies of alleles (1-based VCF positions) from the gnomAD API, keyed by alleleKey(); null for an allele
@@ -184,7 +189,7 @@ export interface SashimiDataSource {
   /** CNV regions of the general population (DGV Gold Standard) overlapping a 0-based half-open window. */
   getPopulationSvs?(chrom: string, start: number, end: number): Promise<PopulationSv[]>;
   /** ClinVar variants classified pathogenic / likely pathogenic overlapping a 0-based half-open window (SVs ≥ 50 bp, or the shorter ones). */
-  getClinvar?(which: 'sv' | 'snv', chrom: string, start: number, end: number): Promise<ClinvarVariant[]>;
+  getClinvar?(which: 'sv' | 'snv', chrom: string, start: number, end: number, opts?: { /** variants of uncertain significance too */ vus?: boolean }): Promise<ClinvarVariant[]>;
   /** Common variants (dbSNP 155 common via UCSC, Ensembl fallback) overlapping a 0-based half-open window. */
   getCommonSnps(chrom: string, start: number, end: number): Promise<CommonSnp[]>;
   /** GTEx tissues available for tissue tracks (rejects when GTEx cannot be used, e.g. GRCh37). */

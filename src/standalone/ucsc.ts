@@ -217,7 +217,11 @@ function geneModels(build: GenomeBuild, geneName: string, geneId?: string, hint?
       const [select, mane] = await Promise.all([selectAccessions(build, locus.chrom, start, end), maneStatus(build, locus.chrom, start, end)]);
       return { symbol: mine[0].symbol || geneName, chrom: locus.chrom, strand, start, end, models: mine, select, mane, build38: build === 'GRCh38' };
     };
-    geneCache.set(key, run().catch(e => { geneCache.delete(key); throw e; }));
+    const p = run();
+    geneCache.set(key, p.catch(e => { geneCache.delete(key); throw e; }));
+    // once found, the gene is also kept under its bare name and symbol: a later ask by name alone (the variant panel,
+    // the HGVS resolver) is answered without a second search
+    void p.then(g => { for (const n of [geneName, g.symbol]) { const k = `${build}|${(n || '').toUpperCase()}|`; if (n && !geneCache.has(k)) geneCache.set(k, p); } }).catch(() => {});
   }
   return geneCache.get(key)!;
 }
@@ -574,10 +578,34 @@ export async function getDgvGold(build: GenomeBuild, chrom: string, start: numbe
 
 /**
  * ClinVar variants classified pathogenic or likely pathogenic over a window: `sv` from the track of variants of 50 bp
- * or more (clinvarCnv), `snv` from that of the shorter ones (clinvarMain).
+ * or more (clinvarCnv), `snv` from that of the shorter ones (clinvarMain); with `vus`, those of uncertain significance too.
  */
-export async function getClinvar(build: GenomeBuild, which: 'sv' | 'snv', chrom: string, start: number, end: number): Promise<ClinvarVariant[]> {
-  return (await trackWindow(build, which === 'sv' ? 'clinvarCnv' : 'clinvarMain', chrom, start, end)).map(parseClinvarItem).filter((v): v is ClinvarVariant => !!v);
+export async function getClinvar(build: GenomeBuild, which: 'sv' | 'snv', chrom: string, start: number, end: number, opts?: { vus?: boolean }): Promise<ClinvarVariant[]> {
+  return (await trackWindow(build, which === 'sv' ? 'clinvarCnv' : 'clinvarMain', chrom, start, end)).map(it => parseClinvarItem(it, !!opts?.vus)).filter((v): v is ClinvarVariant => !!v);
+}
+
+/**
+ * A RefSeq transcript by its accession (NM_024298.5): UCSC's search places it, the RefSeq models of that window give
+ * it, with the very version asked (c. numbering changes between versions); without a version, the one UCSC has.
+ * null when UCSC does not know it (another version, a retired accession).
+ */
+export async function getRefseqTranscript(build: GenomeBuild, accession: string): Promise<TranscriptData | null> {
+  const acc = accession.trim(), stem = acc.replace(/\.\d+$/, '');
+  const d = await getJson(`${UCSC_API}/search?genome=${GENOME[build]};search=${encodeURIComponent(acc)}`);
+  const hits = searchHits(d).filter(h => h.end > h.start && h.name.toUpperCase().startsWith(stem.toUpperCase()));
+  for (const h of hits) {
+    const chrom = viewerChrom(h.chrom);
+    const models = await genePreds(build, 'ncbiRefSeq', chrom, h.start - 1, h.end).catch(() => [] as GenePred[]);
+    const m = models.find(g => (acc.includes('.') ? g.name === acc : g.name.replace(/\.\d+$/, '') === stem));
+    if (!m) continue;
+    const exons = m.exons.map((e, i) => ({ start: e.start + 1, end: e.end, rank: m.strand > 0 ? i + 1 : m.exons.length - i }));
+    return {
+      gene_name: m.symbol || stem, transcript_id: m.name, translation_id: null, model_kind: 'chosen', biotype: biotypeOf(m),
+      source: 'refseq', chrom, strand: m.strand, start: m.txStart + 1, end: m.txEnd, exons,
+      cds_start: isCoding(m) ? m.cdsStart + 1 : null, cds_end: isCoding(m) ? m.cdsEnd : null,
+    };
+  }
+  return null;
 }
 
 export const _internal = { parseGenePred, codingOffset, searchHits, trackItems };

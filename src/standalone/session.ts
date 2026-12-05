@@ -47,7 +47,7 @@ export interface SessionFile {
   views?: SessionView[];
   activeView?: number;
   /** variants of interest entered in the header (notation as typed, label shown), drawn on every view */
-  knownVariants?: { text: string; label: string }[];
+  knownVariants?: { text: string; label: string; hgvsg?: string; vcf?: { pos: number; ref: string; alt: string } }[];
 }
 /** An annotation file, by name (and path in the run folder) and size. */
 export interface SessionAnnotation { file: string; size: number; path?: string; /** its tabix index (.tbi / .csi) */ index?: string; indexPath?: string }
@@ -77,13 +77,13 @@ export function buildSession(args: {
   /** every registered view with its own state (the active one included) */
   views?: { label: string; state: ViewerState }[];
   activeView?: number;
-  knownVariants?: { text: string; label: string }[];
+  knownVariants?: { text: string; label: string; hgvsg?: string; vcf?: { pos: number; ref: string; alt: string } }[];
 }): SessionFile {
   const { build, samples, fasta, state } = args;
   const folder = args.folder ?? null;
   const nameOf = (id: number | null | undefined) => samples.find(s => s.id === id)?.name ?? null;
   const viewerOf = (state: ViewerState): SessionViewer => ({
-    equalIntrons: state.equalIntrons, intronWidth: state.intronWidth ?? null, allTranscripts: state.allTranscripts, commonSnps: state.commonSnps, snpMinAf: state.snpMinAf,
+    equalIntrons: state.equalIntrons, intronWidth: state.intronWidth ?? null, allTranscripts: state.allTranscripts, commonSnps: state.commonSnps, clinvar: state.clinvar || undefined, clinvarVus: state.clinvarVus || undefined, snpMinAf: state.snpMinAf,
     depthAxis: state.depthAxis, minMapq: state.minMapq,
     reads: state.reads, readsAll: state.readsAll, readsSample: nameOf(state.readsSample), collapseReads: state.collapseReads, minVafPct: state.minVafPct,
     minJunctionReads: state.minJunctionReads, minJunctionReadsSet: state.minJunctionReadsSet, minUsagePct: state.minUsagePct, arcLabels: state.arcLabels, intronRetention: state.intronRetention,
@@ -92,7 +92,7 @@ export function buildSession(args: {
     samples: state.shownSamples ? state.shownSamples.map(nameOf).filter((n): n is string => !!n) : undefined,
     knownVariants: state.knownVariants, hiddenJunctions: state.hiddenJunctions ?? [], labelScales: state.labelScales && Object.keys(state.labelScales).length ? state.labelScales : undefined, hiddenTranscripts: state.hiddenTranscripts?.length ? state.hiddenTranscripts : undefined, transcriptId: state.transcriptId,
     hiddenAnnTracks: state.hiddenAnnTracks?.length ? state.hiddenAnnTracks : undefined, expandedAnnTracks: state.expandedAnnTracks?.length ? state.expandedAnnTracks : undefined,
-    vcfProtein: state.vcfProtein || undefined, vcfOff: state.vcfOff?.length ? state.vcfOff : undefined, vcfMinVaf: state.vcfMinVaf || undefined, vcfMaxAf: state.vcfMaxAf ?? undefined, vcfGnomadApi: state.vcfGnomadApi === false ? false : undefined, vcfShown: state.vcfShown, vcfFiles: state.vcfFiles,
+    vcfProtein: state.vcfProtein || undefined, proteinNoIntrons: state.proteinNoIntrons || undefined, spliceStudies: state.spliceStudies?.length ? state.spliceStudies : undefined, vcfOff: state.vcfOff?.length ? state.vcfOff : undefined, vcfMinVaf: state.vcfMinVaf || undefined, vcfMaxAf: state.vcfMaxAf ?? undefined, vcfGnomadApi: state.vcfGnomadApi === false ? false : undefined, vcfShown: state.vcfShown, vcfFiles: state.vcfFiles,
     consensusMode: state.consensusMode, longReadMinVafPct: state.longReadMinVafPct, coverageVariants: state.coverageVariants, rnaVariants: state.rnaVariants, methylation: state.methylation, methylIslands: state.methylIslands, pairs: state.pairs, haplotypes: state.haplotypes, phaseSource: state.phaseSource, readsGroup: state.readsGroup, clippedBases: state.clippedBases, insertedBases: state.insertedBases, readsWindow: state.readsWindow, secondary: state.secondary, strands: state.strands, readsColor: state.readsColor, minReadLength: state.minReadLength,
     // the panel order names its samples by name (ids are the page's own, renumbered at each load)
     panelOrder: state.panelOrder?.length ? state.panelOrder.map(k => (k.startsWith('s:') ? `s:${nameOf(Number(k.slice(2))) ?? k.slice(2)}` : k)) : undefined,
@@ -109,7 +109,7 @@ export function buildSession(args: {
     viewer: state ? viewerOf(state) : null,
     views: views && views.length ? views : undefined,
     activeView: views && views.length ? Math.min(Math.max(0, args.activeView ?? 0), views.length - 1) : undefined,
-    knownVariants: args.knownVariants?.length ? args.knownVariants.map(k => ({ text: k.text, label: k.label })) : undefined,
+    knownVariants: args.knownVariants?.length ? args.knownVariants.map(k => ({ text: k.text, label: k.label, ...(k.hgvsg && k.hgvsg !== k.text ? { hgvsg: k.hgvsg } : {}), ...(k.vcf ? { vcf: { pos: k.vcf.pos, ref: k.vcf.ref, alt: k.vcf.alt } } : {}) })) : undefined,
   };
 }
 
@@ -151,7 +151,11 @@ export function parseSession(text: string): SessionFile {
     hiddenTranscripts: Array.isArray(v.hiddenTranscripts) ? v.hiddenTranscripts.filter((x: any) => typeof x === 'string') : undefined,
     hiddenAnnTracks: Array.isArray(v.hiddenAnnTracks) ? v.hiddenAnnTracks.filter((x: any) => typeof x === 'string') : undefined,
     expandedAnnTracks: Array.isArray(v.expandedAnnTracks) ? v.expandedAnnTracks.filter((x: any) => typeof x === 'string') : undefined,
+    clinvar: v.clinvar === true ? true : undefined,
+    clinvarVus: v.clinvarVus === true ? true : undefined,
     vcfProtein: v.vcfProtein === true ? true : undefined,
+    proteinNoIntrons: v.proteinNoIntrons === true ? true : undefined,
+    spliceStudies: Array.isArray(v.spliceStudies) ? v.spliceStudies.filter((x: any) => x && typeof x.chrom === 'string' && Number.isFinite(x.pos) && typeof x.ref === 'string' && typeof x.alt === 'string' && x.status === 'done' && x.result) : undefined,
     vcfOff: Array.isArray(v.vcfOff) ? v.vcfOff.filter((x: any) => typeof x === 'string') : undefined,
     vcfMinVaf: typeof v.vcfMinVaf === 'number' && v.vcfMinVaf > 0 && v.vcfMinVaf <= 100 ? v.vcfMinVaf : undefined,
     vcfMaxAf: typeof v.vcfMaxAf === 'number' && v.vcfMaxAf >= 0 && v.vcfMaxAf <= 1 ? v.vcfMaxAf : undefined,
@@ -166,7 +170,7 @@ export function parseSession(text: string): SessionFile {
     : undefined;
   const activeView = views?.length ? Math.min(Math.max(0, Number(raw.activeView) || 0), views.length - 1) : undefined;
   const knownVariants = Array.isArray(raw.knownVariants)
-    ? raw.knownVariants.filter((k: any) => k && typeof k.text === 'string' && k.text.trim()).map((k: any) => ({ text: String(k.text), label: typeof k.label === 'string' ? k.label : '' }))
+    ? raw.knownVariants.filter((k: any) => k && typeof k.text === 'string' && k.text.trim()).map((k: any) => ({ text: String(k.text), label: typeof k.label === 'string' ? k.label : '', ...(typeof k.hgvsg === 'string' && k.hgvsg ? { hgvsg: k.hgvsg } : {}), ...(k.vcf && Number.isFinite(Number(k.vcf.pos)) && /^[ACGTN]+$/i.test(String(k.vcf.ref)) && /^[ACGTN]+$/i.test(String(k.vcf.alt)) ? { vcf: { pos: Number(k.vcf.pos), ref: String(k.vcf.ref).toUpperCase(), alt: String(k.vcf.alt).toUpperCase() } } : {}) }))
     : undefined;
   return { app: SESSION_APP, version: raw.version, saved: String(raw.saved || ''), build, folder: typeof raw.folder === 'string' ? raw.folder : null, samples, fasta: raw.fasta && typeof raw.fasta.file === 'string' ? raw.fasta : null,
     annotations: Array.isArray(raw.annotations) ? raw.annotations.filter((a: any) => a && typeof a.file === 'string').map((a: any) => ({ file: String(a.file), size: Number(a.size) || 0, path: typeof a.path === 'string' ? a.path : undefined, index: typeof a.index === 'string' ? a.index : undefined, indexPath: typeof a.indexPath === 'string' ? a.indexPath : undefined })) : undefined,

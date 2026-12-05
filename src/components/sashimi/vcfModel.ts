@@ -14,7 +14,12 @@ export interface VcfHeader {
   csq: { key: string; tool: 'VEP' | 'SnpEff' | 'other'; fields: string[] } | null;
   /** the sequence names the header declares (##contig) */
   contigs: string[];
-  /** the header lines a reader needs again (fileformat, INFO, FORMAT, FILTER, #CHROM: not the contigs), for an exported page */
+  /** their lengths and assembly attribute, when given (the build they are of: assembly.ts) */
+  contigLengths: { name: string; length: number; assembly?: string }[];
+  /**
+   * the header lines a reader needs again, for an exported page: every ## line but the contigs (fileformat, INFO,
+   * FORMAT, FILTER, and the provenance: source, reference, the tools' command lines and versions), then #CHROM
+   */
   raw: string[];
 }
 
@@ -27,7 +32,10 @@ export interface VcfRecord {
   alts: string[];
   qual: number | null;
   filter: string;
-  info: Record<string, string>;
+  /** the INFO column as written */
+  infoRaw: string;
+  /** its key → value map (a flag: ''), parsed when first read: a gnomAD record has hundreds of keys, a track needs one or two (infoGet) */
+  readonly info: Record<string, string>;
   /** FORMAT keys, then each sample's raw column (parsed by genotypeOf) */
   formatKeys: string[];
   sampleCols: string[];
@@ -42,12 +50,19 @@ function defOf(body: string): VcfFieldDef | null {
 
 /** The header lines (## and the #CHROM line). */
 export function parseVcfHeader(lines: string[]): VcfHeader {
-  const info = new Map<string, VcfFieldDef>(), format = new Map<string, VcfFieldDef>(), contigs: string[] = [];
+  const info = new Map<string, VcfFieldDef>(), format = new Map<string, VcfFieldDef>(), contigs: string[] = [], contigLengths: VcfHeader['contigLengths'] = [];
   let samples: string[] = [];
   for (const l of lines) {
     if (l.startsWith('##INFO=<')) { const d = defOf(l.slice(8, -1)); if (d) info.set(d.id, d); }
     else if (l.startsWith('##FORMAT=<')) { const d = defOf(l.slice(10, -1)); if (d) format.set(d.id, d); }
-    else if (l.startsWith('##contig=<')) { const id = /ID=([^,>]+)/.exec(l)?.[1]; if (id) contigs.push(id); }
+    else if (l.startsWith('##contig=<')) {
+      const id = /ID=([^,>]+)/.exec(l)?.[1];
+      if (id) {
+        contigs.push(id);
+        const len = Number(/length=(\d+)/.exec(l)?.[1]), asm = /assembly=([^,>]+)/.exec(l)?.[1];
+        if (len) contigLengths.push({ name: id, length: len, ...(asm ? { assembly: asm.replace(/^"|"$/g, '') } : {}) });
+      }
+    }
     else if (l.startsWith('#CHROM')) samples = l.split('\t').slice(9).map(s => s.trim()).filter(Boolean);
   }
   let csq: VcfHeader['csq'] = null;
@@ -60,8 +75,8 @@ export function parseVcfHeader(lines: string[]): VcfHeader {
     csq = { key, tool: key === 'ANN' ? 'SnpEff' : key === 'CSQ' || key === 'vep' ? 'VEP' : 'other', fields: m[1].split('|').map(f => f.trim()) };
     break;
   }
-  const raw = lines.filter(l => /^##(fileformat|INFO|FORMAT|FILTER)=/.test(l) || l.startsWith('#CHROM'));
-  return { samples, info, format, csq, contigs, raw };
+  const raw = lines.filter(l => (l.startsWith('##') && !l.startsWith('##contig=')) || l.startsWith('#CHROM'));
+  return { samples, info, format, csq, contigs, contigLengths, raw };
 }
 
 /** One data line; null for a malformed one. */
@@ -70,17 +85,38 @@ export function parseVcfRecord(line: string): VcfRecord | null {
   if (c.length < 8) return null;
   const pos = Number(c[1]);
   if (!Number.isFinite(pos)) return null;
-  const info: Record<string, string> = {};
-  if (c[7] && c[7] !== '.') for (const kv of c[7].split(';')) { const i = kv.indexOf('='); if (i < 0) info[kv] = ''; else info[kv.slice(0, i)] = kv.slice(i + 1); }
   const q = Number(c[5]);
-  return { chrom: c[0], pos, id: c[2], ref: c[3].toUpperCase(), alts: c[4] === '.' ? [] : c[4].split(',').map(a => a.toUpperCase()), qual: c[5] === '.' || !Number.isFinite(q) ? null : q,
-    filter: c[6] === '.' ? '.' : c[6], info, formatKeys: c[8] ? c[8].split(':') : [], sampleCols: c.slice(9) };
+  return {
+    chrom: c[0], pos, id: c[2], ref: c[3].toUpperCase(), alts: c[4] === '.' ? [] : c[4].split(',').map(a => a.toUpperCase()), qual: c[5] === '.' || !Number.isFinite(q) ? null : q,
+    filter: c[6] === '.' ? '.' : c[6], infoRaw: c[7] ?? '.', formatKeys: c[8] ? c[8].split(':') : [], sampleCols: c.slice(9),
+    get info(): Record<string, string> {
+      const info: Record<string, string> = {};
+      if (this.infoRaw && this.infoRaw !== '.') for (const kv of this.infoRaw.split(';')) { const i = kv.indexOf('='); if (i < 0) info[kv] = ''; else info[kv.slice(0, i)] = kv.slice(i + 1); }
+      Object.defineProperty(this, 'info', { value: info });
+      return info;
+    },
+  };
+}
+/** One INFO value without parsing the whole column (undefined: not there; '': a flag). */
+export function infoGet(r: VcfRecord, key: string): string | undefined {
+  const raw = r.infoRaw;
+  if (!raw || raw === '.') return undefined;
+  for (let from = 0; ;) {
+    const i = raw.indexOf(key, from);
+    if (i < 0) return undefined;
+    const after = raw.charCodeAt(i + key.length);
+    if ((i === 0 || raw.charCodeAt(i - 1) === 59) && (after === 61 || after === 59 || Number.isNaN(after))) {
+      if (after !== 61) return '';
+      const e = raw.indexOf(';', i);
+      return raw.slice(i + key.length + 1, e < 0 ? undefined : e);
+    }
+    from = i + key.length;
+  }
 }
 
 /** A record written back as a VCF data line (an exported page carries its window's records so). */
 export function formatVcfRecord(r: VcfRecord): string {
-  const info = Object.entries(r.info).map(([k, v]) => (v === '' ? k : `${k}=${v}`)).join(';') || '.';
-  return [r.chrom, r.pos, r.id || '.', r.ref, r.alts.join(',') || '.', r.qual ?? '.', r.filter || '.', info, ...(r.formatKeys.length ? [r.formatKeys.join(':'), ...r.sampleCols] : [])].join('\t');
+  return [r.chrom, r.pos, r.id || '.', r.ref, r.alts.join(',') || '.', r.qual ?? '.', r.filter || '.', r.infoRaw || '.', ...(r.formatKeys.length ? [r.formatKeys.join(':'), ...r.sampleCols] : [])].join('\t');
 }
 
 export const filterPassed = (r: VcfRecord) => r.filter === 'PASS' || r.filter === '.';
@@ -119,7 +155,7 @@ export interface Allele {
 export function alleleOf(r: VcfRecord, a: number): Allele {
   const raw = r.alts[a - 1] ?? '';
   if (/^<|[[\]]|^\*$/.test(raw) || !/^[ACGTN]+$/.test(raw)) {
-    const end = Number(r.info.END);
+    const end = Number(infoGet(r, 'END'));
     return { pos0: r.pos - 1, ref: r.ref, alt: raw, kind: /^</.test(raw) || Number.isFinite(end) ? 'sv' : 'other', raw };
   }
   let ref = r.ref, alt = raw, pos0 = r.pos - 1;
@@ -131,7 +167,7 @@ export function alleleOf(r: VcfRecord, a: number): Allele {
 }
 /** The reference span an allele covers [start, end) (an insertion: the point, start = end). */
 export const alleleSpan = (al: Allele, r: VcfRecord): [number, number] => {
-  if (al.kind === 'sv') { const end = Number(r.info.END); return [r.pos - 1, Number.isFinite(end) ? end : r.pos - 1 + r.ref.length]; }
+  if (al.kind === 'sv') { const end = Number(infoGet(r, 'END')); return [r.pos - 1, Number.isFinite(end) ? end : r.pos - 1 + r.ref.length]; }
   return [al.pos0, al.pos0 + al.ref.length];
 };
 
@@ -196,12 +232,17 @@ export interface TxConsequence {
   source: 'file' | 'computed';
 }
 
-const dec = (s: string) => { try { return decodeURIComponent(s); } catch { return s; } };
-/** The file's consequences of ALT allele `a` (VEP CSQ / SnpEff ANN), one per transcript. */
-export function annotatedConsequences(r: VcfRecord, h: VcfHeader, a: number): TxConsequence[] {
+const dec = (s: string) => { if (!s.includes('%')) return s; try { return decodeURIComponent(s); } catch { return s; } };
+/**
+ * The file's consequences of ALT allele `a` (VEP CSQ / SnpEff ANN), one per transcript. With `want` (a transcript id),
+ * only that transcript's entry is read (its own, or the Ensembl one VEP says is its MANE match), else the allele's
+ * first: a track needs no more, and a gnomAD record carries a hundred.
+ */
+export function annotatedConsequences(r: VcfRecord, h: VcfHeader, a: number, want?: string): TxConsequence[] {
   if (!h.csq) return [];
-  const raw = r.info[h.csq.key];
+  const raw = infoGet(r, h.csq.key);
   if (!raw) return [];
+  const stem = want?.replace(/\.\d+$/, '');
   const F = h.csq.fields, at = (names: string[]) => F.findIndex(f => names.includes(f.toLowerCase()));
   const iAllele = at(['allele']), iCons = at(['consequence', 'annotation']), iImpact = at(['impact', 'annotation_impact']), iGene = at(['symbol', 'gene_name', 'gene']);
   const iFeat = at(['feature', 'feature_id']), iC = at(['hgvsc', 'hgvs.c']), iP = at(['hgvsp', 'hgvs.p']), iExon = at(['exon', 'rank']), iIntron = at(['intron']), iAlleleNum = at(['allele_num']);
@@ -211,15 +252,22 @@ export function annotatedConsequences(r: VcfRecord, h: VcfHeader, a: number): Tx
   const out: TxConsequence[] = [];
   // an entry per transcript, ','-separated; a field holding commas itself (gnomAD's LOFTEE LoF_info) splits an entry
   // into pieces without their '|' fields: those go back onto the entry before
-  const entries: string[] = [];
+  const entries: string[] = [], need = F.length - 1;
   for (const piece of raw.split(',')) {
-    if (entries.length && piece.split('|').length < F.length) entries[entries.length - 1] += ',' + piece;
+    let pipes = 0;
+    for (let i = piece.indexOf('|'); i >= 0 && pipes < need; i = piece.indexOf('|', i + 1)) pipes++;
+    if (entries.length && pipes < need) entries[entries.length - 1] += ',' + piece;
     else entries.push(piece);
   }
+  let first: string | null = null, any = false;
+  const ofAllele = (v: string[]) => (iAlleleNum >= 0 && v[iAlleleNum] ? Number(v[iAlleleNum]) === a
+    : !(iAllele >= 0 && v[iAllele] && v[iAllele] !== altRaw && v[iAllele] !== vepAllele && r.alts.length > 1));
   for (const entry of entries) {
+    if (stem && !entry.includes(stem)) { if (first == null && ofAllele(entry.split('|'))) first = entry; continue; }
     const v = entry.split('|');
-    if (iAlleleNum >= 0 && v[iAlleleNum]) { if (Number(v[iAlleleNum]) !== a) continue; }
-    else if (iAllele >= 0 && v[iAllele] && v[iAllele] !== altRaw && v[iAllele] !== vepAllele && r.alts.length > 1) continue;
+    if (!ofAllele(v)) continue;
+    if (stem && !(iFeat >= 0 && sameTranscript(v[iFeat], stem)) && !v.some(x => sameTranscript(x, stem))) { first ??= entry; continue; }
+    any = true;
     const terms = (v[iCons] ?? '').split('&').filter(Boolean);
     const fields: Record<string, string> = {};
     F.forEach((f, j) => { if (v[j]) fields[f] = dec(v[j]); });
@@ -230,6 +278,8 @@ export function annotatedConsequences(r: VcfRecord, h: VcfHeader, a: number): Tx
       where: exon ? `exon ${exon}` : intron ? `intron ${intron}` : undefined, impact: iImpact >= 0 ? v[iImpact] : undefined, fields, source: 'file',
     });
   }
+  // the transcript wanted is not annotated: the allele's first entry (its scores and frequencies are the allele's)
+  if (stem && !any && first != null) { const one = annotatedConsequences({ pos: r.pos, ref: r.ref, alts: r.alts, infoRaw: `${h.csq.key}=${first}` } as VcfRecord, h, a); return one.slice(0, 1); }
   return out;
 }
 /** transcript ids without their version (NM_000059.4 = NM_000059) */
@@ -239,7 +289,7 @@ export const sameTranscript = (a: string, b: string) => !!a && !!b && a.replace(
 
 export interface Score { name: string; value: number; text: string; max: number; cut: number | null; higherWorse: boolean; source: string }
 /** known scores: name patterns, scale, and the usual cut-off (REVEL 0.5, AlphaMissense 0.564 likely pathogenic, CADD 20, SpliceAI 0.5) */
-const SCORES: { name: string; re: RegExp; max: number; cut: number | null; higherWorse?: boolean }[] = [
+export const SCORES: { name: string; re: RegExp; max: number; cut: number | null; higherWorse?: boolean }[] = [
   { name: 'REVEL', re: /^revel(_score)?$/i, max: 1, cut: 0.5 },
   { name: 'AlphaMissense', re: /^(alphamissense(_score|_am_pathogenicity)?|am_pathogenicity)$/i, max: 1, cut: 0.564 },
   { name: 'CADD', re: /^cadd(_phred)?$/i, max: 40, cut: 20 },
@@ -254,7 +304,7 @@ const num = (s: string | undefined) => { if (s == null || s === '' || s === '.')
 
 /** SpliceAI's INFO (ALLELE|SYMBOL|DS_AG|DS_AL|DS_DG|DS_DL|DP_AG|DP_AL|DP_DG|DP_DL): the largest delta score and where */
 export function spliceAiOf(r: VcfRecord, al: Allele): { max: number; text: string } | null {
-  const raw = r.info.SpliceAI;
+  const raw = infoGet(r, 'SpliceAI');
   if (!raw) return null;
   let best: { max: number; text: string } | null = null;
   for (const e of raw.split(',')) {
@@ -293,13 +343,14 @@ export function scoresOf(r: VcfRecord, al: Allele, c: TxConsequence | null): { s
   return { scores, freq };
 }
 /** keys of population frequencies: gnomAD's (VEP gnomADe_AF / gnomADg_AF, gnomAD_AF, gnomad_exomes_AF, AF_popmax…), VEP's MAX_AF */
-const POP_FREQ = /gnomad.*af|af.*gnomad|^max_af$|^af_(popmax|grpmax)$/i;
+export const POP_FREQ = /gnomad.*af|af.*gnomad|^max_af$|^af_(popmax|grpmax)$/i;
 /**
  * The highest population frequency the file gives the allele (gnomAD exomes / genomes / popmax, VEP's MAX_AF), from its
  * annotation for the transcript or its INFO; a list (Number=A) read at the allele. null when it gives none: absent from
  * gnomAD, or not annotated.
  */
-export function popFreqOf(r: VcfRecord, a: number, c: { fields?: Record<string, string> } | null): number | null {
+const freqKeys = new WeakMap<VcfHeader, string[]>();
+export function popFreqOf(r: VcfRecord, a: number, c: { fields?: Record<string, string> } | null, h?: VcfHeader): number | null {
   let best: number | null = null;
   const take = (k: string, v: string, perAllele: boolean) => {
     if (!POP_FREQ.test(k) || /_(ac|an|nhomalt)$/i.test(k)) return;
@@ -308,7 +359,12 @@ export function popFreqOf(r: VcfRecord, a: number, c: { fields?: Record<string, 
     if (Number.isFinite(x) && x >= 0 && x <= 1 && (best == null || x > best)) best = x;
   };
   for (const [k, v] of Object.entries(c?.fields ?? {})) take(k, v.split('&')[0], false);
-  for (const [k, v] of Object.entries(r.info)) take(k, v, true);
+  if (h) {
+    // the header's frequency keys only, each read on its own: no parse of the whole INFO
+    let keys = freqKeys.get(h);
+    if (!keys) freqKeys.set(h, keys = [...h.info.keys()].filter(k => POP_FREQ.test(k) && !/_(ac|an|nhomalt)$/i.test(k)));
+    for (const k of keys) { const v = infoGet(r, k); if (v) take(k, v, true); }
+  } else for (const [k, v] of Object.entries(r.info)) take(k, v, true);
   return best;
 }
 /** A sample's fraction of reads carrying the allele: from AD (its count over the sum), else its AF / VAF field; null without them. */

@@ -15,7 +15,7 @@ export interface ClinvarVariant {
   /** 0-based half-open */
   start: number; end: number;
   /** PG or LP, and ClinVar's wording ("Pathogenic", "Likely pathogenic", "Pathogenic/Likely pathogenic") */
-  code: 'PG' | 'LP'; sign: string;
+  code: 'PG' | 'LP' | 'VUS'; sign: string;
   kind: ClinvarKind; type: string;
   genes: string[];
   /** the conditions, as ClinVar names them */
@@ -29,6 +29,10 @@ export interface ClinvarVariant {
   len: number;
   /** ClinVar's molecular consequence (the first one, as UCSC keeps it), and its class */
   conseq: string; effect: ClinvarEffect;
+  /** the allele as ClinVar's VCF writes it (UCSC's vcfDesc: chr17:43124016:CCAGATGGGACA>C), when given */
+  vcf: { pos: number; ref: string; alt: string } | null;
+  /** its dbSNP id, when it has one */
+  rsid: string | null;
 }
 
 /**
@@ -54,9 +58,9 @@ const ORIGIN: Record<string, string> = { GERM: 'germline', SOM: 'somatic', GERMS
 const strip = (s: unknown) => String(s ?? '').replace(/<[^>]*>/g, '').replace(/&nbsp;/g, ' ').replace(/\s+/g, ' ').trim();
 
 /** One item of a UCSC ClinVar track, or null when it is not pathogenic / likely pathogenic (or unreadable). */
-export function parseClinvarItem(it: Record<string, unknown>): ClinvarVariant | null {
+export function parseClinvarItem(it: Record<string, unknown>, vus = false): ClinvarVariant | null {
   const code = String(it._clinSignCode ?? '').toUpperCase();
-  if (code !== 'PG' && code !== 'LP') return null;
+  if (code !== 'PG' && code !== 'LP' && !(vus && code === 'VUS')) return null;
   const start = Number(it.chromStart), end = Number(it.chromEnd);
   if (!Number.isFinite(start) || !Number.isFinite(end)) return null;
   const typeCode = String(it._allTypeCode ?? '').toUpperCase();
@@ -68,15 +72,28 @@ export function parseClinvarItem(it: Record<string, unknown>): ClinvarVariant | 
   const genes = String(it.geneId ?? '').split(/[,;]\s*/).map(g => g.split('|').pop()!.trim()).filter(g => g && !/^\d+$/.test(g));
   let hgvs: string | null = null, protein: string | null = null;
   try { const t = JSON.parse(String(it._jsonHgvsTable || '[]')); if (Array.isArray(t) && Array.isArray(t[0])) { hgvs = t[0][0] ? String(t[0][0]) : null; protein = t[0][1] ? String(t[0][1]) : null; } } catch { /* none */ }
+  // UCSC's table often starts with an empty row ("-", "-"): the variant's ClinVar title then names it
+  // ("NM_007294.4(BRCA1):c.2130del (p.Lys711fs)", the first line of the track's mouse-over)
+  const title = strip(String(it._mouseOver ?? '').split(/<br\s*\/?>/i)[0]);
+  const tc = /^([A-Z]{2}_\d+(?:\.\d+)?)(?:\([^)]*\))?:([cngmr]\.\S+)/.exec(title), tp = /\((p\.[^)]+)\)\s*$/.exec(title);
+  if (!hgvs || hgvs === '-') hgvs = tc ? `${tc[1]}:${tc[2]}` : null;
+  if (!protein || protein === '-') protein = tp ? tp[1] : null;
   const review = strip(it.reviewStatus).replace(/^.*?based on:\s*/i, '');
   const vid = Number(it._variantId);
   return {
     id: String(it.vcvId || it.name || `${start}-${end}`), variantId: Number.isFinite(vid) && vid > 0 ? vid : null,
-    start, end, code, sign: strip(it.clinSign) || (code === 'PG' ? 'Pathogenic' : 'Likely pathogenic'),
+    start, end, code, sign: strip(it.clinSign) || (code === 'PG' ? 'Pathogenic' : code === 'LP' ? 'Likely pathogenic' : 'Uncertain significance'),
     kind, type, genes, conditions: strip(it.phenotypeList), stars: Number(it._starCount ?? it.score) || 0, review,
     origin: ORIGIN[String(it._originCode ?? '').toUpperCase()] ?? strip(it.origin), hgvs, protein, len: Number(it._varLen) || end - start,
     conseq: strip(it.molConseq), effect: clinvarEffect(strip(it.molConseq), protein),
+    vcf: vcfOfDesc(it.vcfDesc), rsid: /^rs\d+$/.test(strip(it.snpId)) ? strip(it.snpId) : null,
   };
+}
+
+/** UCSC's `vcfDesc` (`chr17:43124016:CCAGATGGGACA>C`, ClinVar's VCF allele, 1-based) as {pos, ref, alt}. */
+function vcfOfDesc(d: unknown): ClinvarVariant['vcf'] {
+  const m = /^[^:]*:(\d+):([ACGTN]+)>([ACGTN]+)$/i.exec(strip(d));
+  return m ? { pos: Number(m[1]), ref: m[2].toUpperCase(), alt: m[3].toUpperCase() } : null;
 }
 
 /** ClinVar's page of a variant. */

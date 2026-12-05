@@ -63,7 +63,10 @@ spliced: RNA; < 0.2 %: DNA). RNA chips add the strandedness, **REV** (dUTP), **F
 Files of one name in different folders take the folders that tell them apart (`p1/Aligned.sortedByCoord.out`).
 
 **Moving.** Drag to pan · Ctrl+drag zooms into a region · Ctrl+scroll zooms at the cursor · double-click resets ·
-Shift+drag inspects a repeat · right-click a highlight removes it. The search box **inside the plot** (next to the
+Shift+drag selects a stretch: its length shows as you drag and in the box it leaves, green with its codon count
+when it is a multiple of 3, amber with the remainder when not (a loss or gain of it would shift the frame); when it
+crosses an intron of the CDS shown, its coding bases (exonic, within the CDS) are counted too, as they decide a
+deletion's frame; the box also inspects a repeat there · right-click a highlight removes it. The search box **inside the plot** (next to the
 gene name) also takes positions on the transcript drawn: `c.234`, `c.-12`, `c.*30`, `c.288+1`, `c.234_267`, whole
 descriptions (`c.2033dup`: the change is ignored), `n.412`, `12`, `exon 12`, `exons 3-5`. A position the transcript
 does not have is refused with the reason (often a sign it was written against another transcript).
@@ -103,7 +106,10 @@ index also opens a file at once. Its chip says how it is read, its samples and i
 - **Lollipops**: a disc per allele the sample carries, half filled when heterozygous, full when homozygous or
   hemizygous, dashed when its FILTER is not PASS; its colour is its consequence on the transcript shown (stop / start
   lost, frameshift, splice, missense, in-frame, synonymous, UTR, intron, other). The *VCF* section of the toolbar
-  filters the consequences (with their counts in view; *protein-changing and splice* in one click).
+  filters the consequences (with their counts in view; *protein-changing and splice* in one click). On the genome,
+  each disc carries its **HGVS c.** name on the transcript shown, slanted, on one row above the discs (one of two
+  neighbours closer than 13 px left unnamed, past 16 characters shortened: the tooltip and the panel give it whole);
+  in the protein view, the p. names of the protein-changing ones. The panel's title gives the c. name first, then the p.
 - **More filters** in the *VCF* section: *min VAF* (sample tracks: the allele's AD count over the sum of AD, else its
   AF / VAF field; a call without them is kept) and the *gnomAD AF* cursor (all, ≤ 5 %, ≤ 1 %, ≤ 0.1 %, ≤ 0.01 %): the
   highest population frequency the file gives the allele (VEP `gnomADe_AF` / `gnomADg_AF` / `MAX_AF`, INFO keys such
@@ -119,19 +125,40 @@ index also opens a file at once. Its chip says how it is read, its samples and i
   or the genotypes. What was read is kept for the page's life, and an HTML export carries it (the exported page needs
   no network for it). Alleles are matched in their minimal representation (shared end bases trimmed), as gnomAD names
   them; a symbolic allele (`<DEL>`) is not looked up.
-- **Many alleles** (more than a disc each can hold, as on a whole gene of gnomAD): the track turns into a histogram of
-  4-px bins stacked by consequence class (log height, so that a dense exon does not flatten the rest), with the
-  high-impact alleles (stop, frameshift, splice donor / acceptor) marked by a triangle above their bin. A bin's tooltip
-  counts its alleles by class (and the sample's heterozygous / homozygous ones), a click zooms in to it; a triangle
-  of one allele opens its panel. Zoomed in far enough, the discs come back.
-- **On the protein** (*VCF › Protein*, or *on the protein* in a track): the alleles of the whole transcript shown are
-  drawn on its protein, at their residue, with its domains (InterPro / Pfam, as in the splicing cartoon) and the
-  changes written; a non-coding allele stands at its exon join, a UTR one at the protein's ends.
+- **Many alleles** (more than a disc each can hold, as on a whole gene of gnomAD): the track is a histogram alone, of
+  4-px bins stacked by consequence class (log height, so that a dense exon does not flatten the rest): no disc and no
+  name. A bin's tooltip counts its alleles by class (and the sample's heterozygous / homozygous ones) and names its
+  high-impact ones (stop, frameshift, splice donor / acceptor); a click zooms in to it. Zoomed in far enough, the discs
+  come back.
+- **Protein view** (*VCF › Protein*, or *protein view* in a track's title): the same view on the transcript's own
+  axis, not another picture. Exons keep their width, introns are drawn short (40 exon-base units each) or, with
+  *No introns*, removed (each keeps one base's width, so that every position still has a place and the axis can be
+  zoomed and panned); the flanks are compressed as *Equal introns* compresses them. A **Protein** panel shows the
+  protein of the transcript, each residue at its codon (so it is cut at the introns), its domains (InterPro / Pfam; a
+  domain over several exons in pieces; a click zooms in to it) and the first residue of each exon. The ClinVar track
+  stands above it, the samples' tracks right below it (their lollipops hang down, with their p. names), and every
+  other track (gene model, coverage, junctions, reads) is drawn on the same axis: a ClinVar hot spot, a domain, a
+  sample's variant and the reads over that exon line up, and zoom, pan and clicks work as on the genome. A variant in
+  an intron or a UTR stays at its own place (with *No introns*, intronic ones gather at the exon joins).
 - **Consequences**: from the file's own annotation when it has one for the transcript (VEP `CSQ`, SnpEff `ANN`, their
   sub-fields read from the header), else computed in the page on MANE Select and every other transcript of the gene:
   the transcript is built from the reference with the allele and translated (the splicing cartoon's model), HGVS c.
-  and p. written from it (indels where the VCF puts them, not shifted 3′). Splice donor / acceptor: the two intronic
-  bases at each exon end; splice region: exon 1–3, intron 3–8 bp (Ensembl's).
+  and p. written from it. A file annotated on the Ensembl transcript that is the MANE match of the RefSeq one shown
+  (VEP's `MANE_SELECT`) is read for it.
+  - **HGVS**: a deletion or an insertion in a repeat is named at its most 3′ position on the transcript (the 3′ rule:
+    a VCF holds it left-aligned on the genome, the 5′ end on a plus-strand gene), an insertion copying the bases before
+    it is a `dup`; its consequence is read at that position too, so that the c. name, the p. name and the term agree
+    (`c.1del` is a start loss). A stop brought by an in-frame indel is written `p.(Lys2_Cys3insTer)` /
+    `p.(Ser4_Gln5delinsTer)`; a deletion across an exon's edge `p.?`. The 3′ rule needs the bases around the allele:
+    the whole transcript is read up to 300 kb; beyond, its exons ± 150 bp (a deep intronic indel of a longer gene is
+    named where the VCF puts it).
+  - **Splice terms** (Ensembl's): donor / acceptor, the two intronic bases; donor region +3 to +6, its 5th base apart;
+    polypyrimidine tract −3 to −17; splice region, the exon's 3 bases and the intron's 3 to 8.
+  - **Checked** against VEP's own HGVS on every gnomAD v4.1 exome allele of BRCA1 (minus strand, 14,701) and BRCA2
+    (plus strand, 18,175) on their MANE transcripts: c. identical for all, p. for all but one (an insertion at an
+    exon's first base); the terms differ only for indels in a repeat at an exon's edge, which VEP reads where the VCF
+    puts them. `scripts/vcf-hgvs-check.ts` checks that an allele and its mirror image on the other strand get the same
+    names and terms.
 - **The panel** (a click on a disc), docked on the right of the viewer (the plot narrows beside it, and it stays in
   view while the page scrolls), closed by × or Esc: the call (QUAL, FILTER, GT, DP,
   GQ, VAF, AD as a bar, PS), the consequence on each transcript (the shown one, MANE Select and those the file
@@ -139,6 +166,25 @@ index also opens a file at once. Its chip says how it is read, its samples and i
   file carries (REVEL, AlphaMissense, CADD, SpliceAI's largest delta and where, PrimateAI, BayesDel, SIFT, PolyPhen,
   gnomAD AF, ClinVar's significance), every INFO and FORMAT field with the header's description, and links (gnomAD,
   ClinVar for an rs id).
+- **Splicing predictions** (the panel's *Predict splicing*, GRCh38 / GRCh37): the variant's SpliceAI (Jaganathan
+  K et al., Cell 2019) and Pangolin (Zeng T & Li YI, Genome Biol 2022) scores from SpliceAI-lookup (Broad Institute,
+  github.com/broadinstitute/SpliceAI-lookup), for each GENCODE transcript it overlaps: SpliceAI's acceptor gain /
+  loss and donor gain / loss, Pangolin's splice gain / loss, each with its Δ score (coloured from 0.2, 0.5 and 0.8,
+  the usual cut-offs), its position from the variant and the site's probability with REF → ALT; the transcript shown
+  first (by its RefSeq id), then MANE Select, MANE Plus Clinical, canonical. *masked* (default, for interpretation as
+  the SpliceAI authors advise: a gain of an annotated site or a loss of an unannotated one counts 0) or *raw*;
+  ±50 to 10,000 bp (default 500). Each variant studied gets a row in the **Splicing predictions** track: a title
+  line (the variant, each model's largest Δ, the transcript), then one lane per model, each with its own scale (Δ from
+  −1 to +1, dashed at ±0.5) and its name plate listing its Δ scores coloured by the cut-offs (0.2, 0.5, 0.8):
+  **SpliceAI** (AG acceptor gain, AL acceptor loss, DG donor gain, DL donor loss), its acceptor (teal) and donor (blue)
+  probability changes as bars; **Pangolin** (splice gain, splice loss: one splice-site probability), its changes as
+  orange bars. Gains above a lane's line, losses below, the strongest changes named at their site, the variant as a
+  dashed violet line through both lanes; on the view's axis, so they line up with the sequence, the exons and an RNA-seq
+  sample's junctions; *zoom* frames the variant and its sites, *remove* / *clear* drop rows. The answers are kept:
+  a variant is never asked twice: the browser keeps the last 200 answers across visits (its local storage; not in a
+  private window), sessions and HTML exports carry them (an exported page shows them offline). The
+  servers are for interactive use only (blocked past about 150 variants in 7 minutes from an address): nothing is
+  asked but what is clicked, one variant at a time, and their refusal is shown as it comes.
 - **NMD test** on the transcript chosen (the one shown, or any row clicked): the transcript built with the allele and
   translated, its premature stop judged by the 50–55-nt rule (in the last exon, within 55 nt of the last junction, or
   within 150 nt of the start: escapes; else degraded), the protein change and the domains kept, lost or cut. A splice
@@ -155,6 +201,20 @@ index also opens a file at once. Its chip says how it is read, its samples and i
 **Load session** · **Export** (*Export HTML*, *SVG · N views*) · ⌃ folds it to one line. Second line: the **Views**
 tabs, the **Known variants** menu, the reporting reminder.
 
+**A file's details**: a click on its chip opens what its header says (a double-click still renames a sample).
+- *BAM / CRAM*: the file and its index, the library type; the reference it was aligned on (the build from the
+  chromosome lengths, the names' spelling: UCSC `chr1`, Ensembl `1`, RefSeq `NC_000001.11`; alternate, unplaced, decoy,
+  HLA sequences; a CRAM's reference MD5s); the sort order; every program of the header (@PG) with its version, role
+  (basecalling, alignment, duplicate marking, recalibration…) and command line, with the options worth saying in words
+  (minimap2's preset, BWA -M / -Y, STAR two-pass, Dorado's model and modified bases); the read groups (@RG, Dorado's
+  basecall model); the header as written. *Make primary*, *Rename*, *Remove*.
+- *VCF*: how it is read, its samples, its reference (build from the ##contig lengths, names, ##reference); the tools
+  that made and annotated it (##source, the command and version lines: GATK, DeepVariant, DRAGEN, Clair3, VEP,
+  SnpEff, bcftools…, all lines readable as written) and VEP's resources with their versions; the consequence annotation
+  (CSQ / ANN and its sub-fields); the **population frequencies** it carries (gnomAD ones marked; none: the *gnomAD API*
+  switch fills them in; a file of gnomAD itself recognised); the predictors (REVEL, CADD, SpliceAI, AlphaMissense…)
+  and ClinVar; the FORMAT fields (where the allele fraction comes from, phasing); the FILTER values.
+
 **Views.** Each gene or locus opened is a tab with its own window, tracks and options. Searching one that has a view
 switches to it; **Shift+Enter** (or Shift+click on *Open*) opens a second view on purpose. × forgets a view.
 
@@ -166,7 +226,7 @@ A track's *reads* chip shows its reads; *★ make primary* promotes it. **⋯** 
 |---|---|
 | **Arcs** (RNA) | *Reads \| Usage* labels · *min* reads (3) or *min* % (1 %) · *Retention* · *n hidden · show* |
 | **Structure** (all DNA) | *min* reads for a structural hint: 3, or 20 on tracks deeper than 200× (*auto*) |
-| **Show** | *Reads* (RNA) · *Strands* · *Variants* + *min VAF* (RNA) · *All transcripts* · *SNPs* + *AF ≥* · *Equal introns* · *Known variants* + *go to…* |
+| **Show** | *Reads* (RNA) · *Strands* · *Variants* + *min VAF* (RNA) · *All transcripts* · *SNPs* + *AF ≥* · *ClinVar* + *VUS* · *Equal introns* · *Known variants* + *go to…* |
 | **Layers** (DNA) | **C** Coverage · **V** Variants · **M** Methylation · **R** Reads, for all DNA samples; *CpG islands only*; *min VAF* |
 | **Depth** | *shared* (heights comparable) · *own* · *% max* (default: shapes comparable) |
 | **Filters** | *Minimum MAPQ*, *Secondary alignments* (a badge counts those on) |
@@ -293,6 +353,28 @@ both carry it at ≥ 70 %. **Dashed red circle**: *to check* (mosaic, artefact, 
 **?**: on neither haplotype of its set; **grey dot**: not phased (< 3 reads per haplotype, or a red cell). Each phase
 set is a band in its own hue; a red **⫽** means no read linked two sets. **HP 1 / HP 2 are the tool's labels, not a
 parental origin**, arbitrary within each set, and need not match the `0|1` order of the pipeline's VCF.
+
+**ClinVar track** (*Show › ClinVar*, off by default, human builds). ClinVar's pathogenic and likely pathogenic
+short variants (under 50 bp; UCSC's ClinVar track through its API), drawn as the SV browser draws them: loss of
+function (nonsense, frameshift, splice donor / acceptor, start lost) above the line, in orange when predicted to
+escape NMD on the transcript shown (50–55-nt rule; red otherwise), missense below it (triangles), the others on it
+(diamonds); filled: pathogenic, hollow: likely pathogenic. A mark gathers the variants within 3 px and says how many;
+its tooltip lists them (classification, review stars, gene, p. and c. names, consequence; for one variant its
+conditions, review status, origin and why it escapes NMD). A click on one variant (or on several at one place once
+the view is 150 bp or less) opens it in the variant panel on the right, as a VCF variant: its ClinVar classification
+(significance, review stars and status, conditions, origin, type, ClinVar's name and consequence, a link to its page)
+instead of the call, then its consequence on each transcript computed from ClinVar's allele, the NMD test and the
+**splicing predictions** (SpliceAI and Pangolin; the row goes to the Splicing predictions track); the mark picked is
+ringed. A variant whose allele ClinVar does not give opens its ClinVar page; a mark gathering several zooms in to them. Zoomed in to the bases (more than a pixel a base), the marks, their
+stems and the track grow, up to nearly twice their size at 8 pixels a base. With too many variants for a mark each (the VCF tracks' threshold), or past 1 Mb, the track is a histogram
+alone, without marks or counts: loss of function above the line, missense below, log heights; a bin's tooltip counts
+it, a click zooms in. It loads up to 4 Mb.
+*VUS* (beside the switch, off by default) adds the variants of uncertain significance: grey, smaller, on a shorter
+stem, at the place of their kind (conflicting, benign and likely benign classifications are never shown).
+The *Genome | Protein* switch (the *VCF* section; it shows with the ClinVar track alone too) puts the ClinVar track
+in the protein view with the VCF tracks (above the protein panel; see *Protein view* under the VCF tracks). The panel
+moves among the others by its grip; sessions keep the switch. An exported page reads ClinVar online, as it does the
+common SNPs.
 
 **Common SNP balance.** With *SNPs* and **V** on, the track label gives the heterozygous common SNPs (0.2–0.8) and
 flags *allele imbalance?* (median deviation from 0.5 > 0.15 over ≥ 5 SNPs) or *no heterozygous SNP (LOH / UPD?)*
@@ -986,9 +1068,23 @@ confidence** filtered, the threshold estimated per **100 kb block** (a CpG's val
 
 ## Variants of interest and deep links
 
-**Known variants** (app bar): a locus, interval, HGVS g. (`chr17:g.43094464A>G`, `NC_000017.11:g.43094464A>G`) or
-VCF-like line, with a label (`BRCA1 p.Glu23Asp`). Each is drawn on every view; *go to…* (Show) centres on one.
-Saved with sessions and exports.
+**Known variants** (app bar): a locus, interval, HGVS g. (`chr19:g.54189435G>A`, `NC_000019.10:g.54189435G>A`),
+an HGVS name on a RefSeq transcript (`NM_024298.5:c.-101C>T`, `NM_007294.4(BRCA1):c.68_69del`, `n.` for a
+non-coding one) or VCF-like line (`19-54189435-G-A`), with a label (`BRCA1 p.Glu23Asp`; for a transcript name, its
+gene and c. by default). A transcript name is mapped to the genome on the page's build (GRCh38 / GRCh37) by the RefSeq
+model of that very accession and version (UCSC's NCBI RefSeq track), the reference base it names checked against the
+genome; when UCSC lacks that version, for an Ensembl transcript (`ENST…:c.`) or a notation it does not read, by
+Ensembl's Variant Recoder (rest.ensembl.org, slower). Its genomic name follows HGVS: the indel at its most 3′ position
+on the + strand, a duplication named `dup` (`NM_007294.4:c.68_69del` → `NC_000017.11:g.43124030_43124031del`, as
+Ensembl), and the variant is drawn there, whichever way it was typed (a left-aligned VCF line, a c. name on a minus
+strand gene). Each is drawn on every view; *go to…* (Show) centres on one. A click on a variant naming its bases
+opens it in the variant panel on the right, as a VCF or ClinVar variant: its names (as typed, its label, on the
+transcript, on the genome, as VCF) instead of the call, then its c. and p. names and consequence on each transcript,
+the NMD test and the splicing predictions (the marker picked is ringed; one off-screen is brought into view); a
+locus or interval alone centres the view on it. A variant naming its bases (a substitution, an
+indel, a transcript name, a VCF-like line) has *predict splicing* next to its label: SpliceAI and Pangolin as for a
+VCF variant (±500 bp, masked), its row in the **Splicing predictions** track. Saved with sessions (with its genomic name
+and allele) and exports.
 
 **Deep links** open the viewer on a variant from another tool (MobiDetails, a report). Parameters go in the fragment
 (`#…`, never sent to a server) or the query string. The page opens on the variant with its marker; BAM/CRAM files
