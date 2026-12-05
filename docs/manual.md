@@ -66,7 +66,10 @@ Files of one name in different folders take the folders that tell them apart (`p
 Shift+drag selects a stretch: its length shows as you drag and in the box it leaves, green with its codon count
 when it is a multiple of 3, amber with the remainder when not (a loss or gain of it would shift the frame); when it
 crosses an intron of the CDS shown, its coding bases (exonic, within the CDS) are counted too, as they decide a
-deletion's frame; the box also inspects a repeat there · right-click a highlight removes it. The search box **inside the plot** (next to the
+deletion's frame. On a coding transcript the box also translates it: the residues its coding bases encode
+(`Val11_Gln12 VQ`, *partial codons* when its ends cut a codon) and the protein change if it were deleted
+(`p.(Val11Glufs*11)`, `p.(Ile15del)`; its c. name in the tooltip), computed as for a VCF deletion (HGVS 3′ rule);
+the drag's label shows them as it goes. The box also inspects a repeat there · right-click a highlight removes it. The search box **inside the plot** (next to the
 gene name) also takes positions on the transcript drawn: `c.234`, `c.-12`, `c.*30`, `c.288+1`, `c.234_267`, whole
 descriptions (`c.2033dup`: the change is ignored), `n.412`, `12`, `exon 12`, `exons 3-5`. A position the transcript
 does not have is refused with the reason (often a sign it was written against another transcript).
