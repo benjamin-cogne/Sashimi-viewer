@@ -1,8 +1,7 @@
 /**
  * The Apps launcher of the app bar: a 9-dot button opening a grid of the page's applications (the SV browser, the CNVs
- * page, the CNV screen, the repeat inspector, and those to come). Each tile has its icon, name and one line of what it
- * does, a badge when it needs something first, and actions that use what is open (the view, the samples, the repeat
- * loci in view). A click on the tile runs its first action; the app opened last is remembered in this browser.
+ * page, the CNV screen, and those to come). Each tile has its icon, name and one line of what it
+ * does, a badge when it needs something first, and actions that use what is open (the view, the samples). A click on the tile runs its first action; the app opened last is remembered in this browser.
  */
 import { Popover } from '../components/sashimi/controls';
 
@@ -42,7 +41,7 @@ function Dots() {
 
 export function AppsMenu({ apps }: { apps: () => AppEntry[] }) {
   return (
-    <Popover width={560} title="Apps: the SV browser, the CNVs page, the CNV screen, the repeat inspector…" label="Apps"
+    <Popover width={560} title="Apps: the SV browser, the CNVs page, the CNV screen…" label="Apps"
       buttonClass="inline-flex items-center justify-center w-8 h-8 rounded-lg border border-bar-line bg-bar-ctrl hover:bg-bar-line"
       button={<Dots />}>
       {close => {

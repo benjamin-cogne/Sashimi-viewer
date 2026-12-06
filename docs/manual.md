@@ -205,15 +205,13 @@ switch · **Save session** / **Load session** · **Export** (*Export HTML*, *SVG
 Second line: the **Views** tabs, the **Known variants** menu, the reporting reminder.
 
 **Apps** opens a grid of the page's applications, each a tile with what it does, a badge when it needs something first
-(*needs BAM*, *open a gene*, *at a locus*, *human only*) and actions on what is open; a click on the tile runs its
+(*needs BAM*, *open a gene*, *human only*) and actions on what is open; a click on the tile runs its
 first action, and the footer names the app opened last:
 - **SV browser**: *Open*; *View as deletion* / *as duplication*: the SV browser on the view's span
   (`chrX:g.147907998_147955046del`), its genes lost or gained, the CNV's nomenclature and tracks.
 - **CNVs** (array-CGH, shallow WGS, read-depth scans): *Open*; *Last scan* (the patient of the last CNV screen); the
   patients loaded.
 - **CNV screen**: *Scan* each alignment loaded (up to three): the scan's panel opens on that sample.
-- **Repeat inspector**: the catalogue's repeat loci in view (*FMR1 CGG*), each opening the inspector on it; elsewhere,
-  Shift+drag a stretch.
 - New apps take the next tile.
 
 **A file's details**: a click on its chip opens what its header says (a double-click still renames a sample).

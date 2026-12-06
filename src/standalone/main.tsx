@@ -1453,9 +1453,8 @@ function App() {
     } });
   };
   /** the scan's shortcut, after the views: opens the CNVs page on its patient; × removes the shortcut (the patient stays on the page) */
-  /** the Apps menu: the CNV screen opened from it (on a sample), and the repeat loci the viewer has in view */
+  /** the Apps menu: the CNV screen opened from it (on a sample) */
   const [scanAsk, setScanAsk] = useState<{ key: number; sampleId?: number } | null>(null);
-  const [repeatLoci, setRepeatLoci] = useState<{ id: string; label: string; title: string; open: () => void }[]>([]);
   /** the apps and their actions, on what is open now (read when the menu opens) */
   const appsNow = (): AppEntry[] => {
     const human = isHumanBuild(build), v = viewerStateRef.current?.view ?? null;
@@ -1481,10 +1480,6 @@ function App() {
       { id: 'scan', name: 'CNV screen', glyph: '≋', colors: ['#f97316', '#c2410c'], description: "A read-depth scan of an alignment for deletions and duplications",
         badge: !scannable.length ? { text: 'needs BAM', tone: 'need' } : !scanReady ? { text: shown ? 'human only' : 'open a gene', tone: 'need' } : undefined,
         actions: scannable.slice(0, 3).map((x, i) => ({ label: `Scan ${x.name}`, primary: i === 0, disabled: !scanReady, title: `Open the CNV screen on ${x.name} (this chromosome or the genome)`, run: () => setScanAsk({ key: Date.now(), sampleId: x.id }) })) },
-      { id: 'repeat', name: 'Repeat inspector', glyph: '⟲', colors: ['#0d9488', '#0f766e'], description: "Size a tandem repeat in every sample's reads",
-        badge: repeatLoci.length ? undefined : { text: 'at a locus', tone: 'need' },
-        status: repeatLoci.length ? `${repeatLoci.length} known locus${repeatLoci.length === 1 ? '' : 'i'} in view · or Shift+drag a stretch` : 'Shift+drag a stretch in the viewer, or go to a known locus (FMR1, HTT…)',
-        actions: repeatLoci.slice(0, 4).map((l, i) => ({ label: l.label, primary: i === 0, title: `${l.title}\nSize it in the reads`, run: l.open })) },
     ];
   };
   const cnvTab = cnvScan && build !== 'custom' ? <CnvScanShortcut key="cnv" scan={cnvScan} from={views.find(v => v.id === cnvScan.fromTab)?.label ?? null} onOpen={() => cnvOpenPage(cnvScan)} onClose={() => setCnvScan(null)} /> : null;
@@ -1812,7 +1807,7 @@ function App() {
               registerScan(r, ds);
               setCnvScan({ ...r, fromTab }); cnvOpenPage({ cghKey: r.cghKey, fromTab });
             }} /> : undefined}
-            onNavigator={onNavigator} onRepeatLoci={setRepeatLoci} allowPrimarySwitch onPrimaryChange={makePrimary} initialView={shown!.view} initialMark={shown!.mark} initialReads={shown!.reads} sampleNames={sampleNames} knownVariantsVersion={knownSeq.current} sampleTypes={sampleTypes} onLibraryEvidence={onLibraryEvidence} sampleStrands={sampleStrands} onStrandEvidence={onStrandEvidence} liftover={liftover} build={build}
+            onNavigator={onNavigator} allowPrimarySwitch onPrimaryChange={makePrimary} initialView={shown!.view} initialMark={shown!.mark} initialReads={shown!.reads} sampleNames={sampleNames} knownVariantsVersion={knownSeq.current} sampleTypes={sampleTypes} onLibraryEvidence={onLibraryEvidence} sampleStrands={sampleStrands} onStrandEvidence={onStrandEvidence} liftover={liftover} build={build}
             initialSettings={viewerInit} onStateChange={s => { viewerStateRef.current = s; pendingSettingsRef.current = undefined; }} />
           </div>
         </div>
