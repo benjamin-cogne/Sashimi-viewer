@@ -425,3 +425,36 @@ Sizes, BRCA1 (chr17, 81 kb), the records as the export writes them:
 |---|---|---|---|---|
 | gnomAD v4.1 exomes, sites (VEP per transcript) | 14,701 | 189.4 MB | 9.3 MB | 13.2 MB |
 | 1000 Genomes phase 3 (GRCh37), 2,504 samples | 2,052 | 26.1 MB | 0.23 MB | 0.36 MB |
+
+## 8. The apps' data (`apps` of the payload)
+
+`apps.sv`: the SV browser's last search, `{ text, build }` (the text as typed); the exported page's Apps menu marks the
+SV browser and *Reopen* runs it again.
+
+`apps.cnvs`: the CNVs page (array-CGH, shallow WGS and the CNV screen's read-depth scans), packed by
+`src/components/sashimi/cghSnapshot.ts` and put back by `cgh.restore`; base64 of a gzip stream:
+
+```
+"SVCGH1"            6 bytes
+uint32 LE           length of the JSON
+JSON                { state, probes }   (a Map written {"__map": entries}, a Set {"__set": values})
+columns             at the offsets the JSON gives
+```
+
+`state` is the store's: the patients' files (their lines, samples and calls), classes, notes, sexes, CNV groups
+(manual, ungrouped, folded), the WisecondorX patients segmented here, the detection settings (the page's and each
+patient's own), the patients still to export, and the annotations read (genes, dosage, regions, DGV, PanelApp modes);
+not kept: imports waiting in the question, the probe calls (computed again on first use). `probes` lists each patient's
+probes or bins: `{ key, name?, head, chroms }`, `head` the probe set's fields besides its columns (sample, build, count,
+DLRS, design, signal…), and per chromosome `{ chrom, n, z, names, at }`: from offset `at`, 4-byte values with their bytes
+split in 4 planes (byte 0 of every value, then byte 1…: Parquet's BYTE_STREAM_SPLIT),
+
+```
+n × int32    start delta     start minus the previous probe's (the first: minus 0)
+n × uint32   end − start
+n × float32  log ratio
+n × float32  z-score         when z: true (WisecondorX bins)
+names bytes  probe names     UTF-8, one a line
+```
+
+For 31,500 probes (positions, log ratios, names): 280 KB, against 662 KB for the same table as gzipped text.

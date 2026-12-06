@@ -60,7 +60,7 @@ type ShownVariant = { kind: 'variant'; chrom: string; start: number; end: number
 type Shown = { kind: 'sv'; parsed: ParsedSv; text: string } | { kind: 'region'; chrom: string; start: number; end: number } | ShownVariant;
 type Loaders = Omit<SvGeneLoaders, 'fallback'>;
 
-export default function SvBrowserDialog({ build: sessionBuild, loaders: sessionLoaders, loadersFor, onClose, initial, initialPage }: {
+export default function SvBrowserDialog({ build: sessionBuild, loaders: sessionLoaders, loadersFor, onClose, initial, initialPage, onSearch }: {
   build: string; loaders: Loaders;
   /** loaders for another build (the SV browser's own switch); without it, the session's build only */
   loadersFor?: (build: GenomeBuild) => Loaders;
@@ -69,6 +69,8 @@ export default function SvBrowserDialog({ build: sessionBuild, loaders: sessionL
   initial?: { text: string; build?: GenomeBuild };
   /** a link to the array-CGH page (#cgh): it opens at once */
   initialPage?: 'cgh';
+  /** each search shown (its text as typed and its build): the page keeps the last, for its Apps menu and an exported page */
+  onSearch?: (text: string, build: GenomeBuild) => void;
 }) {
   // each opening starts from the default settings (the gene panel aside), before the view below reads them
   useState(() => { resetSvBrowserSettings(); save(BUILD_KEY, ''); return 0; });
@@ -81,7 +83,7 @@ export default function SvBrowserDialog({ build: sessionBuild, loaders: sessionL
   /** the address bar follows the search, so the page's address is a link to it */
   /** the search in the address (its last), to put back when the array-CGH page closes */
   const linkText = useRef<string | null>(null);
-  const setLink = (t: string | null, b: GenomeBuild) => { linkText.current = t; try { history.replaceState(history.state, '', svLinkHref(t, b, cgh.get().open ? 'cgh' : t !== null || !closing.current ? 'sv' : null)); } catch { /* a sandboxed frame */ } setLinkCopied(false); };
+  const setLink = (t: string | null, b: GenomeBuild) => { linkText.current = t; if (t !== null) onSearch?.(t, b); try { history.replaceState(history.state, '', svLinkHref(t, b, cgh.get().open ? 'cgh' : t !== null || !closing.current ? 'sv' : null)); } catch { /* a sandboxed frame */ } setLinkCopied(false); };
   const closing = useRef(false);
   const close = () => { closing.current = true; setLink(null, build); onClose(); };
   // the address follows the page shown: #sv (with its search) for this page, #cgh for the array-CGH page, so that it can

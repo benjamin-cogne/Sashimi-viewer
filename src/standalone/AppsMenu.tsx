@@ -1,7 +1,9 @@
 /**
  * The Apps launcher of the app bar: a 9-dot button opening a grid of the page's applications (the SV browser, the CNVs
- * page, the CNV screen). Each tile has its icon, name and one line of what it
- * does, a badge when it needs something first, and actions that use what is open (the view, the samples). A click on the tile runs its first action; the app opened last is remembered in this browser.
+ * page, the CNV screen). Each tile has its icon, name and one line of what it does, a badge when it needs something
+ * first, and actions that use what is open (the view, the samples). A click on the tile runs its first action; the app
+ * opened last is remembered in this browser. An app holding data (a search, patients, scans) has a dot on its tile, and
+ * the Apps button one too.
  */
 import { Popover } from '../components/sashimi/controls';
 
@@ -24,6 +26,8 @@ export interface AppEntry {
   badge?: { text: string; tone: 'need' | 'new' };
   /** a line of state under the actions (patients loaded, a scan done) */
   status?: string;
+  /** what the app holds (its last search, its patients…): a dot on its tile and on the Apps button, this in their tooltips */
+  data?: string;
   actions: AppAction[];
 }
 
@@ -39,13 +43,14 @@ function Dots() {
   );
 }
 
-export function AppsMenu({ apps }: { apps: () => AppEntry[] }) {
+export function AppsMenu({ apps }: { apps: AppEntry[] }) {
+  const held = apps.filter(a => a.data);
   return (
-    <Popover width={560} title="Apps: the SV browser, the CNVs page, the CNV screen…" label="Apps"
+    <Popover width={560} title={`Apps: the SV browser, the CNVs page, the CNV screen${held.length ? `\nWith data: ${held.map(a => `${a.name} (${a.data})`).join('; ')}` : ''}`} label="Apps"
       buttonClass="inline-flex items-center justify-center w-8 h-8 rounded-lg border border-bar-line bg-bar-ctrl hover:bg-bar-line"
-      button={<Dots />}>
+      button={<span className="relative"><Dots />{held.length > 0 && <span className="absolute -top-2 -right-2 w-2.5 h-2.5 rounded-full bg-orange-500 ring-2 ring-bar" data-apps-held aria-label="apps with data" />}</span>}>
       {close => {
-        const list = apps(), last = list.find(a => a.id === readLast());
+        const list = apps, last = list.find(a => a.id === readLast());
         const run = (a: AppEntry, act: AppAction) => { if (act.disabled) return; writeLast(a.id); close(); act.run(); };
         return (
           <div className="p-1.5" data-apps-menu>
@@ -56,7 +61,8 @@ export function AppsMenu({ apps }: { apps: () => AppEntry[] }) {
                 return (
                   <div key={a.id} data-app={a.id}
                     className={`relative flex flex-col items-center text-center rounded-[10px] border border-transparent px-2 pt-3 pb-2.5 ${main ? 'hover:bg-slate-50 hover:border-slate-200 cursor-pointer' : ''}`}
-                    onClick={() => main && run(a, main)} title={main ? `${a.name}: ${main.title ?? main.label}` : a.name}>
+                    onClick={() => main && run(a, main)} title={`${main ? `${a.name}: ${main.title ?? main.label}` : a.name}${a.data ? `\n● ${a.data}` : ''}`}>
+                    {a.data && <span className="absolute top-2 left-2 w-2.5 h-2.5 rounded-full bg-orange-500" data-app-held title={a.data} aria-label="holds data" />}
                     {a.badge && <span className={`absolute top-1.5 right-1.5 text-[9.5px] font-bold rounded px-1.5 py-px ${a.badge.tone === 'need' ? 'bg-amber-50 text-amber-700' : 'bg-accent-50 text-accent-700'}`}>{a.badge.text}</span>}
                     <span className="w-11 h-11 rounded-xl grid place-items-center text-[21px] text-white mb-2 shadow-sm" style={{ background: `linear-gradient(135deg, ${a.colors[0]}, ${a.colors[1]})` }} aria-hidden="true">{a.glyph}</span>
                     <b className="text-[13px] text-slate-900">{a.name}</b>
