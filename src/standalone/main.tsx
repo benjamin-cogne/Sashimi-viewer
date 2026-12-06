@@ -16,6 +16,7 @@ import { buildSession, defaultSessionName, matchSession, parseSession, viewerSet
 import { unreadableNote, FOLDER_MAX_FILES, fileInFolder, filesFromDrop, filesFromFolderInput, filesInFolder, hasFileSystemAccess, permitted, pickFiles, pickFolder, recallFile, recallFolder, rememberFiles, rememberFolder, type FSDirHandle, type FSHandle, type PathedFile } from './handles';
 import { LocalDataSource, METHYL_MAX_BP, type LocalSample } from './localSource';
 import { DepthScanButton, type CnvScan } from './DepthScan';
+import { AppsMenu, type AppEntry } from './AppsMenu';
 import { formatVcfRecord } from '../components/sashimi/vcfModel';
 import { txWindows } from '../components/sashimi/vcfConsequence';
 import { encodeVcf } from './vcfColumnar';
@@ -1452,6 +1453,40 @@ function App() {
     } });
   };
   /** the scan's shortcut, after the views: opens the CNVs page on its patient; × removes the shortcut (the patient stays on the page) */
+  /** the Apps menu: the CNV screen opened from it (on a sample), and the repeat loci the viewer has in view */
+  const [scanAsk, setScanAsk] = useState<{ key: number; sampleId?: number } | null>(null);
+  const [repeatLoci, setRepeatLoci] = useState<{ id: string; label: string; title: string; open: () => void }[]>([]);
+  /** the apps and their actions, on what is open now (read when the menu opens) */
+  const appsNow = (): AppEntry[] => {
+    const human = isHumanBuild(build), v = viewerStateRef.current?.view ?? null;
+    const svAt = (op: 'del' | 'dup') => () => { if (!v) return; setSvInit({ text: `${v.chrom}:g.${v.start}_${v.end}${op}`, build: build as GenomeBuild, key: Date.now() }); setSvBrowser(true); };
+    const scannable = samples.filter(x => (x.kind === 'bam' || x.kind === 'cram') && !x.embedded && !x.pending);
+    const scanReady = human && !!shown;
+    const patients = cgh.get().files.length;
+    return [
+      { id: 'sv', name: 'SV browser', glyph: '🧬', colors: ['#7c3aed', '#4f46e5'], description: 'A rearrangement as HGVS or ISCN, drawn on its chromosome with its genes',
+        badge: human ? undefined : { text: 'human only', tone: 'need' },
+        actions: [
+          { label: 'Open', primary: true, disabled: !human, title: 'Type a structural variant as HGVS (NC_000020.11:g.[…del;…inv;…del]) or ISCN', run: () => setSvBrowser(true) },
+          { label: 'View as deletion', disabled: !human || !v, title: v ? `The genes of the view deleted: ${v.chrom}:g.${v.start}_${v.end}del` : 'Open a gene or locus first', run: svAt('del') },
+          { label: 'as duplication', disabled: !human || !v, title: v ? `The view duplicated in tandem: ${v.chrom}:g.${v.start}_${v.end}dup` : 'Open a gene or locus first', run: svAt('dup') },
+        ] },
+      { id: 'cnvs', name: 'CNVs', glyph: '▤', colors: ['#e11d48', '#be123c'], description: 'Array-CGH and shallow WGS calls, each classified and drawn',
+        badge: human ? undefined : { text: 'human only', tone: 'need' },
+        status: patients ? `${patients} patient${patients === 1 ? '' : 's'} loaded` : undefined,
+        actions: [
+          { label: 'Open', primary: true, disabled: !human, title: 'The CNVs page: load array-CGH tables, WisecondorX files, BED or VCF', run: () => { setSvBrowser(true); cgh.setOpen(true); } },
+          ...(cnvScan ? [{ label: 'Last scan', title: 'The patient of the last CNV screen', run: () => cnvOpenPage(cnvScan) }] : []),
+        ] },
+      { id: 'scan', name: 'CNV screen', glyph: '≋', colors: ['#f97316', '#c2410c'], description: "A read-depth scan of an alignment for deletions and duplications",
+        badge: !scannable.length ? { text: 'needs BAM', tone: 'need' } : !scanReady ? { text: shown ? 'human only' : 'open a gene', tone: 'need' } : undefined,
+        actions: scannable.slice(0, 3).map((x, i) => ({ label: `Scan ${x.name}`, primary: i === 0, disabled: !scanReady, title: `Open the CNV screen on ${x.name} (this chromosome or the genome)`, run: () => setScanAsk({ key: Date.now(), sampleId: x.id }) })) },
+      { id: 'repeat', name: 'Repeat inspector', glyph: '⟲', colors: ['#0d9488', '#0f766e'], description: "Size a tandem repeat in every sample's reads",
+        badge: repeatLoci.length ? undefined : { text: 'at a locus', tone: 'need' },
+        status: repeatLoci.length ? `${repeatLoci.length} known locus${repeatLoci.length === 1 ? '' : 'i'} in view · or Shift+drag a stretch` : 'Shift+drag a stretch in the viewer, or go to a known locus (FMR1, HTT…)',
+        actions: repeatLoci.slice(0, 4).map((l, i) => ({ label: l.label, primary: i === 0, title: `${l.title}\nSize it in the reads`, run: l.open })) },
+    ];
+  };
   const cnvTab = cnvScan && build !== 'custom' ? <CnvScanShortcut key="cnv" scan={cnvScan} from={views.find(v => v.id === cnvScan.fromTab)?.label ?? null} onOpen={() => cnvOpenPage(cnvScan)} onClose={() => setCnvScan(null)} /> : null;
   const viewTabs = [...views.map(v => (
     <span key={v.id} onClick={() => activateTab(v.id)}
@@ -1489,6 +1524,7 @@ function App() {
             <Logo size={30} />
             <h1 className="text-base font-bold tracking-tight leading-tight text-bar-text">Sashimi viewer</h1>
             {versionPill}
+            <AppsMenu apps={appsNow} />
           </div>
           {!panelHidden ? (
             <div className="flex flex-wrap items-center gap-1.5 min-w-0" aria-label="Samples">
@@ -1657,10 +1693,6 @@ function App() {
               </div>
             )}
             <div className="flex flex-wrap items-center gap-1.5" title="Variants of interest: each is drawn on every view (a panel under the transcript with its label, guide lines through the tracks) and can be jumped to from the viewer's Known variants menu. Saved with the session and the exported page.">
-              <button onClick={() => setSvBrowser(true)} className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg text-xs font-medium border border-bar-line bg-bar-ctrl text-bar-text hover:bg-bar-line whitespace-nowrap"
-                title="SV browser: type a structural variant as HGVS (NC_000020.11:g.[…del;…inv;…del]) or as the ISCN sequence form, and see the genes of the rearranged chromosome">
-                🧬 SV browser
-              </button>
               <Popover width={420} title="Add a variant of interest, drawn on every view"
                 buttonClass="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg text-xs font-medium border border-bar-line bg-bar-ctrl text-bar-text hover:bg-bar-line whitespace-nowrap"
                 button={<><Icon name="marker" size={14} />Known variants{knownVars.length ? ` · ${knownVars.length}` : ''}<Icon name="plus" size={12} className="text-bar-muted" /></>}>
@@ -1770,7 +1802,7 @@ function App() {
           <div className="bg-white border border-slate-200 rounded-[11px] overflow-hidden shadow-[0_1px_2px_rgba(15,23,42,.06)]">
           <SashimiViewer key={viewerKey} geneName={shown!.geneName} geneId={shown!.geneId} chrom={shown!.chrom} geneStart={shown!.start} geneEnd={shown!.end}
             sampleId={samples[0]?.id ?? 0} sampleName={samples[0]?.name ?? ''} runId={0} darkMode={false} onClose={() => { if (activeId != null) closeTab(activeId); }} embedded dataSource={ds}
-            toolbarExtra={build !== 'custom' ? <DepthScanButton ds={ds} samples={samples} build={build} chromOfView={() => viewerStateRef.current?.view.chrom ?? shown?.chrom ?? null} onResult={r => {
+            toolbarExtra={build !== 'custom' ? <DepthScanButton ask={scanAsk} ds={ds} samples={samples} build={build} chromOfView={() => viewerStateRef.current?.view.chrom ?? shown?.chrom ?? null} onResult={r => {
               const fromTab = activeIdRef.current;
               registerScanReads(r, ds, {
                 viewer: (l, pad) => { cgh.setOpen(false); setSvBrowser(false); setSvInit(null); viewerAddress(); cnvOpenRef.current(l, pad, fromTab); },
@@ -1780,7 +1812,7 @@ function App() {
               registerScan(r, ds);
               setCnvScan({ ...r, fromTab }); cnvOpenPage({ cghKey: r.cghKey, fromTab });
             }} /> : undefined}
-            onNavigator={onNavigator} allowPrimarySwitch onPrimaryChange={makePrimary} initialView={shown!.view} initialMark={shown!.mark} initialReads={shown!.reads} sampleNames={sampleNames} knownVariantsVersion={knownSeq.current} sampleTypes={sampleTypes} onLibraryEvidence={onLibraryEvidence} sampleStrands={sampleStrands} onStrandEvidence={onStrandEvidence} liftover={liftover} build={build}
+            onNavigator={onNavigator} onRepeatLoci={setRepeatLoci} allowPrimarySwitch onPrimaryChange={makePrimary} initialView={shown!.view} initialMark={shown!.mark} initialReads={shown!.reads} sampleNames={sampleNames} knownVariantsVersion={knownSeq.current} sampleTypes={sampleTypes} onLibraryEvidence={onLibraryEvidence} sampleStrands={sampleStrands} onStrandEvidence={onStrandEvidence} liftover={liftover} build={build}
             initialSettings={viewerInit} onStateChange={s => { viewerStateRef.current = s; pendingSettingsRef.current = undefined; }} />
           </div>
         </div>

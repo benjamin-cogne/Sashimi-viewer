@@ -58,16 +58,19 @@ export interface CnvScan {
 }
 
 
-export function DepthScanButton({ ds, samples, build, chromOfView, onResult }: {
+export function DepthScanButton({ ds, samples, build, chromOfView, onResult, ask }: {
   ds: LocalDataSource; samples: LocalSample[]; build: GenomeBuild;
   /** the chromosome of the view shown (read when the panel opens) */
   chromOfView: () => string | null;
   /** a scan done: its patient is on the CNVs store */
   onResult: (s: CnvScan) => void;
+  /** asked from elsewhere (the Apps menu): the panel opens, on that sample when given; a new key each time */
+  ask?: { key: number; sampleId?: number } | null;
 }) {
   const usable = samples.filter(s => (s.kind === 'bam' || s.kind === 'cram') && !s.embedded && !s.pending);
   const [open, setOpen] = useState(false);
   const [id, setId] = useState<number | null>(null);
+  useEffect(() => { if (!ask) return; if (ask.sampleId != null) setId(ask.sampleId); setOpen(true); }, [ask?.key]); // eslint-disable-line react-hooks/exhaustive-deps
   const [scope, setScope] = useState<'chrom' | 'genome'>('chrom');
   /** 'own': the sample's autosomal median; 'others': the median of every other sample; else one sample's id */
   const [norm, setNorm] = useState<string>('own');

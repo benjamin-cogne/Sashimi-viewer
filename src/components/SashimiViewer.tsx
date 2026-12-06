@@ -62,6 +62,8 @@ interface SashimiViewerProps {
   toolbarExtra?: React.ReactNode;
   /** given, and given again when it changes, the way for the page to move the viewer to a locus (1-based, `pad` bp on each side): "Open in the viewer" of a CNV call */
   onNavigator?: (goTo: (locus: { chrom: string; start: number; end: number }, pad?: number) => void) => void;
+  /** the catalogue's repeat loci in view, each with what opens it in the repeat inspector (the Apps menu) */
+  onRepeatLoci?: (loci: { id: string; label: string; title: string; open: () => void }[]) => void;
   geneName: string;
   geneId?: string;
   chrom: string;
@@ -1297,7 +1299,7 @@ function renderFrameGlyph(cx: number, cy: number, f: FrameInfo, key: string): JS
 
 export default function SashimiViewer({
   geneName, geneId, chrom, geneStart, geneEnd, sampleId, sampleName, runId, onClose, embedded, onSnapshot,
-  dataSource, toolbarExtra, onNavigator, hideSamplePicker, allowPrimarySwitch, onPrimaryChange, initialView, initialMark, initialReads, sampleNames, knownVariantsVersion, sampleTypes, sampleStrands, onStrandEvidence, onLibraryEvidence, initialSettings, onStateChange, svHints = true, liftover = null, build = 'GRCh38', bare = false, idPrefix = '',
+  dataSource, toolbarExtra, onNavigator, onRepeatLoci, hideSamplePicker, allowPrimarySwitch, onPrimaryChange, initialView, initialMark, initialReads, sampleNames, knownVariantsVersion, sampleTypes, sampleStrands, onStrandEvidence, onLibraryEvidence, initialSettings, onStateChange, svHints = true, liftover = null, build = 'GRCh38', bare = false, idPrefix = '',
 }: SashimiViewerProps) {
   const init = initialSettings ?? {};
   // the ruler grows by a line when the other build's coordinates are shown
@@ -2504,6 +2506,7 @@ export default function SashimiViewer({
    * Opens the repeat inspector on a known locus (its motifs) or on a stretch picked by hand (the motif of its reference).
    * The reference around it comes from the source (a FASTA, the network), else from the reads' answer (an exported page).
    */
+  const openRepeatRef = useRef<(where: { start: number; end: number }, entry?: StrLocus) => Promise<void>>(async () => {});
   const openRepeat = useCallback(async (where: { start: number; end: number }, entry?: StrLocus) => {
     const pad = 2000, a = Math.max(0, where.start - pad), b = where.end + pad;
     if (!entry) setRepeatSel(p => p && { ...p, busy: true, error: undefined });
@@ -2532,6 +2535,15 @@ export default function SashimiViewer({
       else setRepeatSel(p => p && { ...p, busy: false, error: e?.message ?? String(e) });
     }
   }, [ds, currentChrom]);
+  openRepeatRef.current = openRepeat;
+  // the repeat loci in view, told to the page (its Apps menu offers them)
+  useEffect(() => {
+    onRepeatLoci?.(strHere.map(({ entry, start, end }) => {
+      const motif = entry.path[0] ?? entry.ref[0] ?? '';
+      return { id: entry.id, label: `${entry.gene} ${entry.strand === '-' ? revCompSeq(motif) : motif}`, title: `${entry.disease} (${entry.inh}) · ${currentChrom}:${(start + 1).toLocaleString('en-US')}-${end.toLocaleString('en-US')}`,
+        open: () => { void openRepeatRef.current({ start, end }, entry); } };
+    }));
+  }, [strHere, onRepeatLoci]); // eslint-disable-line react-hooks/exhaustive-deps
   /** a 0-based position in the other build, as text (its chromosome when it lands on another one), or null */
   const liftedText = useCallback((pos0: number, withChrom = false) => {
     if (!liftHere) return null;
