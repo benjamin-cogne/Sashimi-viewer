@@ -212,7 +212,6 @@ first action, and the footer names the app opened last:
 - **CNVs** (array-CGH, shallow WGS, read-depth scans): *Open*; *Last scan* (the patient of the last CNV screen); the
   patients loaded.
 - **CNV screen**: *Scan* each alignment loaded (up to three): the scan's panel opens on that sample.
-- New apps take the next tile.
 
 **A file's details**: a click on its chip opens what its header says (a double-click still renames a sample).
 - *BAM / CRAM*: the file and its index, the library type; the reference it was aligned on (the build from the

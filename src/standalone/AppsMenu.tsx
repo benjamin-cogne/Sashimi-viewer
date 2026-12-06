@@ -1,6 +1,6 @@
 /**
  * The Apps launcher of the app bar: a 9-dot button opening a grid of the page's applications (the SV browser, the CNVs
- * page, the CNV screen, and those to come). Each tile has its icon, name and one line of what it
+ * page, the CNV screen). Each tile has its icon, name and one line of what it
  * does, a badge when it needs something first, and actions that use what is open (the view, the samples). A click on the tile runs its first action; the app opened last is remembered in this browser.
  */
 import { Popover } from '../components/sashimi/controls';
@@ -76,11 +76,6 @@ export function AppsMenu({ apps }: { apps: () => AppEntry[] }) {
                   </div>
                 );
               })}
-              <div className="flex flex-col items-center text-center px-2 pt-3 pb-2.5 opacity-50" data-app="more">
-                <span className="w-11 h-11 rounded-xl grid place-items-center text-[21px] text-slate-500 bg-slate-200 mb-2" aria-hidden="true">＋</span>
-                <b className="text-[13px] text-slate-700">More soon</b>
-                <span className="text-[11px] text-slate-500 mt-0.5">New apps appear here</span>
-              </div>
             </div>
             <div className="mt-2 pt-2 px-1 border-t border-slate-100 flex justify-between text-[11px] text-slate-500">
               <span>A click on a tile opens it · Esc closes</span>
