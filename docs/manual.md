@@ -384,7 +384,11 @@ the view is 150 bp or less) opens it in the variant panel on the right, as a VCF
 instead of the call, then its consequence on each transcript computed from ClinVar's allele, the NMD test and the
 **splicing predictions** (SpliceAI and Pangolin; the row goes to the Splicing predictions track); the mark picked is
 ringed. A variant whose allele ClinVar does not give opens its ClinVar page; a mark gathering several zooms in to them. Zoomed in to the bases (more than a pixel a base), the marks, their
-stems and the track grow, up to nearly twice their size at 8 pixels a base. With too many variants for a mark each (the VCF tracks' threshold), or past 1 Mb, the track is a histogram
+stems and the track grow, up to nearly twice their size at 8 pixels a base. Each single-variant mark is **named**
+(its p. change, `Arg1443Ter`, else its c. name), joined by a dotted line, in a band above the marks (loss of function,
+other) or below them (missense), laid out as the VCF tracks' names: horizontal in rows when they all fit, else slanted
+20 px apart (pathogenic named before likely pathogenic, before uncertain; the selected one always); the track grows
+with its bands, no name cut. A mark gathering several variants keeps its count. With too many variants for a mark each (the VCF tracks' threshold), or past 1 Mb, the track is a histogram
 alone, without marks or counts: loss of function above the line, missense below, log heights; a bin's tooltip counts
 it, a click zooms in. It loads up to 4 Mb.
 *VUS* (beside the switch, off by default) adds the variants of uncertain significance: grey, smaller, on a shorter

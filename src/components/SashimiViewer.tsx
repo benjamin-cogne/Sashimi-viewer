@@ -476,6 +476,36 @@ const VCF_AF_STOPS: (number | null)[] = [null, 0.05, 0.01, 0.001, 0.0001];
 const VCF_TRACK_H = 104, VCF_PROTEIN_H = 78, VCF_MAX_WINDOW = 10_000_000, VCF_DEFAULT_SHOWN = 16;
 /** a VCF track's key in the panel order: its file and sample ('' for a file without samples) */
 const vcfKeyOf = (file: string, sample: string) => `vcf:${file}\t${sample}`;
+/** a name placed by packNames: horizontal in `row` from `lx`, or slanted from `x` ('fwd' away from the marks rightwards, 'back' leftwards near the right edge) */
+interface PackedName { i: number; x: number; text: string; w: number; row: number; lx: number; slant: 'fwd' | 'back' | null }
+/**
+ * Names of marks along a track, in a band beside them (the VCF and ClinVar tracks): horizontal, in rows, each centred on
+ * its mark where the edges let it, when every name fits without touching in no more height than slanted names take
+ * (three rows at least, six at most); else slanted at 35°, 20 px apart (parallel names never cross; of two closer, the
+ * higher `prio` named), past 22 characters shortened. `band`: the band's height, so that no name is cut.
+ */
+function packNames(cands: { x: number; text: string; prio: number }[], left: number, right: number): { labels: PackedName[]; band: number } {
+  const CW = 6.1, list = cands.map((c, i) => ({ ...c, i })).filter(c => c.text).sort((a, b) => a.x - b.x);
+  if (!list.length) return { labels: [], band: 0 };
+  const slantW = Math.max(...list.map(c => Math.min(22, c.text.length) * CW)), rows = Math.max(3, Math.min(6, Math.floor((slantW * 0.574 + 10) / 13)));
+  const ends = Array<number>(rows).fill(-Infinity), hor: PackedName[] = [];
+  for (const c of list) {
+    const w = c.text.length * CW + 4, lx = Math.min(right - 2 - w, Math.max(left + 2, c.x - w / 2));
+    const row = ends.findIndex(e => lx >= e + 6);
+    if (row < 0) break;
+    ends[row] = lx + w; hor.push({ i: c.i, x: c.x, text: c.text, w, row, lx, slant: null });
+  }
+  if (hor.length === list.length) return { labels: hor, band: (Math.max(...hor.map(l => l.row)) + 1) * 13 + 4 };
+  const kept: typeof list = [];
+  for (const c of list) {
+    const prev = kept[kept.length - 1];
+    if (!prev || c.x - prev.x >= 20) kept.push(c);
+    else if (c.prio > prev.prio) kept[kept.length - 1] = c;
+  }
+  const labels = kept.map(c => { const text = c.text.length > 22 ? `${c.text.slice(0, 21)}…` : c.text, w = text.length * CW; return { i: c.i, x: c.x, text, w, row: 0, lx: c.x, slant: c.x + w * 0.82 > right ? 'back' as const : 'fwd' as const }; });
+  return { labels, band: Math.max(...labels.map(l => l.w * 0.574)) + 14 };
+}
+
 const vcfKeyParts = (k: string) => { const [file, sample = ''] = k.slice(4).split('\t'); return { file, sample }; };
 /** colours of entities that are not genes and carry none of their own, by type */
 const ANN_PALETTE = ['#0f766e', '#b45309', '#be185d', '#1d4ed8', '#4d7c0f', '#9333ea'];
@@ -4672,8 +4702,49 @@ export default function SashimiViewer({
    */
   const proteinShown = onProtein && (showClinvar || vcfKeys.length > 0);
   /** ClinVar's marks at base resolution: ×1 at one base a pixel or less, up to ×1.9 at 8 pixels a base, the track taller with them */
+  /** the NMD prediction of ClinVar's loss-of-function variants of the gene shown, on its transcript (nmd.ts, as the SV browser) */
+  const clinvarNmdTx = useMemo(() => (tx && tx.cdsStart != null && tx.cdsEnd != null
+    ? { id: tx.transcriptId, gene: tx.geneName, strand: (tx.strand > 0 ? 1 : -1) as 1 | -1, start: tx.start, end: tx.end, exons: tx.exons, cdsStart: tx.cdsStart, cdsEnd: tx.cdsEnd, status: null } : null), [tx]);
   const clinvarZf = 1 + 0.9 * Math.min(1, Math.max(0, Math.log2(plotWidth / Math.max(1, viewEnd - viewStart)) / 3));
-  const clinvarH = Math.round(CLINVAR_PANEL_H + 40 * (clinvarZf - 1) / 0.9);
+  /**
+   * The ClinVar track's layout: its variants in view and their marks (variants within 3 px gathered), or a histogram when
+   * too many; each single variant's name (its p. change, else its c. name) in a band beside the marks, above for those
+   * drawn above the line, below for the missense ones, laid out by packNames (horizontal when they fit, else slanted;
+   * pathogenic over likely pathogenic over uncertain, the selected one always named), the track as tall as its bands.
+   */
+  const clinvarLayout = (() => {
+    type Side = 'lof' | 'lofesc' | 'missense' | 'mid';
+    const all = clinvarView.list.filter(v => clinvarVus || v.code !== 'VUS');
+    const list = all.filter(v => v.end > viewStart && v.start < viewEnd);
+    const plotRight = PLOT_LEFT + plotWidth;
+    const sideOf = (v: ClinvarVariant): Side => {
+      if (v.effect === 'missense') return 'missense';
+      if (v.effect !== 'lof') return 'mid';
+      const own = clinvarNmdTx && v.end > clinvarNmdTx.start && v.start < clinvarNmdTx.end && (!v.genes.length || v.genes.some(g => g.toUpperCase() === clinvarNmdTx.gene.toUpperCase()));
+      return own && predictNmd(v, clinvarNmdTx).call === 'escape' ? 'lofesc' : 'lof';
+    };
+    const placed = list.map(v => ({ v, x: scale.x((v.start + v.end) / 2), side: sideOf(v) })).filter(p => p.x >= PLOT_LEFT && p.x <= plotRight);
+    // too many variants for a mark each (as the VCF tracks decide it), or a window past 1 Mb: the histogram alone
+    const sum = placed.length > Math.max(80, plotWidth / 6) || viewEnd - viewStart > CLINVAR_SUM_SPAN;
+    const bins = new Map<string, { x: number; side: Side; vus: boolean; vs: ClinvarVariant[] }>();
+    if (!sum) for (const p of placed) {
+      const vus = p.v.code === 'VUS', i = Math.round((p.x - PLOT_LEFT) / 3), k = `${p.side}:${vus ? 'u' : 'p'}:${i}`;
+      let b = bins.get(k); if (!b) bins.set(k, b = { x: PLOT_LEFT + i * 3, side: p.side, vus, vs: [] });
+      b.vs.push(p.v);
+    }
+    const marks = [...bins.values()];
+    const nameOf = (v: ClinvarVariant) => (v.protein ? v.protein.replace(/^p\.\(?|\)$/g, '') : v.hgvs?.replace(/^[^:]*:/, '') ?? '');
+    const prio = (v: ClinvarVariant) => (vcfSel?.clinvar?.id === v.id ? 3 : v.code === 'PG' ? 2 : v.code === 'LP' ? 1 : 0);
+    const pack = (below: boolean) => {
+      const ms = marks.filter(m => m.vs.length === 1 && (m.side === 'missense') === below);
+      const pk = packNames(ms.map(m => ({ x: m.x, text: nameOf(m.vs[0]), prio: prio(m.vs[0]) })), PLOT_LEFT, plotRight);
+      return { band: pk.band, byMark: new Map(pk.labels.map(l => [ms[l.i], l])) };
+    };
+    const up = pack(false), down = pack(true);
+    const base = Math.round(CLINVAR_PANEL_H + 40 * (clinvarZf - 1) / 0.9), half = (base - 18) / 2 - 9;
+    return { list, placed, sum, marks, sideOf, half, bandUp: up.band, bandDown: down.band, names: new Map([...up.byMark, ...down.byMark]), h: base + up.band + down.band };
+  })();
+  const clinvarH = clinvarLayout.h;
   const clinvarPanelH = showClinvar ? clinvarH : 0;
   /** the annotation panels' heights, by their key in the panel order (0: not shown, no room taken) */
   /**
@@ -4714,38 +4785,15 @@ export default function SashimiViewer({
     });
     const maxLevel = levels.length ? Math.max(...levels) : 0;
     const isSel = (it: VcfItem) => !!vcfSel && vcfSel.rec === it.rec && vcfSel.a === it.a && vcfSel.file === file && (vcfSel.sampleIdx ?? -1) === sIdx;
-    type Lab = { j: number; x: number; text: string; w: number; row: number; lx: number; slant: 'up' | 'left' | null };
-    let labels: Lab[] = [], band = 0, mode: 'h' | 'slant' | null = null;
+    let labels: (PackedName & { j: number })[] = [], band = 0;
     if (genome && !dense && !onProtein) {
-      const cands = placed.map(({ it, x }, j) => ({ j, x, text: it.cons.hgvsc?.replace(/^[^:]*:/, '') ?? '', sel: isSel(it) })).filter(c => c.text);
-      const CW = 6.1;
-      // as many rows as the slanted names would take in height (up to six): horizontal whenever it is no taller
-      const slantW = Math.max(0, ...cands.map(c => Math.min(22, c.text.length) * CW)), ROWS = Math.max(3, Math.min(6, Math.floor((slantW * 0.574 + 14 - 4) / 13)));
-      // horizontal: each name centred on its allele, in the first of three rows where it touches no other
-      const ends = Array<number>(ROWS).fill(-Infinity), hor: Lab[] = [];
-      for (const c of cands) {
-        const w = c.text.length * CW + 4, lx = Math.min(plotRight - 2 - w, Math.max(PLOT_LEFT + 2, c.x - w / 2));
-        const row = ends.findIndex(e => lx >= e + 6);
-        if (row < 0) break;
-        ends[row] = lx + w; hor.push({ j: c.j, x: c.x, text: c.text, w, row, lx, slant: null });
-      }
-      if (hor.length === cands.length) { labels = hor; mode = labels.length ? 'h' : null; band = labels.length ? (Math.max(...labels.map(l => l.row)) + 1) * 13 + 4 : 0; }
-      else {
-        // slanted: 20 px between names; the selected one kept (its neighbour unnamed instead)
-        const kept: typeof cands = [];
-        for (const c of cands) {
-          const prev = kept[kept.length - 1];
-          if (!prev || c.x - prev.x >= 20) kept.push(c);
-          else if (c.sel && !prev.sel) kept[kept.length - 1] = c;
-        }
-        labels = kept.map(c => { const text = c.text.length > 22 ? `${c.text.slice(0, 21)}…` : c.text, w = text.length * CW; return { j: c.j, x: c.x, text, w, row: 0, lx: c.x, slant: c.x + w * 0.82 > plotRight ? 'left' as const : 'up' as const }; });
-        mode = labels.length ? 'slant' : null;
-        band = labels.length ? Math.max(...labels.map(l => l.w * 0.574)) + 14 : 0;
-      }
+      const cands = placed.map(({ it, x }) => ({ x, text: it.cons.hgvsc?.replace(/^[^:]*:/, '') ?? '', prio: isSel(it) ? 1 : 0 }));
+      const pk = packNames(cands, PLOT_LEFT, plotRight);
+      labels = pk.labels.map(l => ({ ...l, j: l.i })); band = pk.band;
     }
     const discBand = gap + maxLevel * step + r0 + 6;
     const h = !genome ? VCF_PROTEIN_H + 20 : dense || !placed.length ? VCF_TRACK_H : Math.max(VCF_TRACK_H - 40, Math.round(18 + band + discBand + 9));
-    return { file, sample, f, sIdx, d, tooWide, items, shown, placed, dense, zf, r0, step, gap, levels, labels, mode, band, h, isSel };
+    return { file, sample, f, sIdx, d, tooWide, items, shown, placed, dense, zf, r0, step, gap, levels, labels, band, h, isSel };
   };
   const vcfLayout = (key: string) => { let l = vcfLayoutMemo.get(key); if (!l) vcfLayoutMemo.set(key, l = vcfLayoutOf(key)); return l; };
   const annotH: Record<string, number> = { tx: transcriptPanelH, seq: seqPanelH, known: knownPanelH, snps: snpPanelH, clinvar: clinvarPanelH, prot: proteinShown ? PROT_PANEL_H : 0, splice: spliceStudies.length ? SPLICE_HEAD_H + spliceStudies.length * SPLICE_ROW_H + 4 : 0, alt: altPanelH, ...Object.fromEntries(annFiles.map(f => [`ann:${f}`, annPanelH(f)])),
@@ -6935,7 +6983,7 @@ export default function SashimiViewer({
             const ly = bandBottom - 2;
             return <>
               <line x1={x} y1={cy - r} x2={x} y2={ly + 1} stroke="#cbd5e1" strokeWidth={0.8} strokeDasharray="1.5 1.5" />
-              <text x={x} y={ly} fontSize={10.5} fontWeight={weight} fill={fill} textAnchor={l.slant === 'left' ? 'end' : 'start'} transform={`rotate(${l.slant === 'left' ? 35 : -35} ${x} ${ly})`} data-vcf-hgvsc="slant">{l.text}</text>
+              <text x={x} y={ly} fontSize={10.5} fontWeight={weight} fill={fill} textAnchor={l.slant === 'back' ? 'end' : 'start'} transform={`rotate(${l.slant === 'back' ? 35 : -35} ${x} ${ly})`} data-vcf-hgvsc="slant">{l.text}</text>
             </>;
           })()}
           {labelled && (sel || it.cons.cat === 'stop' || it.cons.cat === 'frameshift' || (placed.length <= 15 && (it.cons.cat === 'missense' || it.cons.cat === 'inframe'))) && it.cons.hgvsp &&
@@ -7316,9 +7364,6 @@ export default function SashimiViewer({
     );
   };
 
-  /** the NMD prediction of ClinVar's loss-of-function variants of the gene shown, on its transcript (nmd.ts, as the SV browser) */
-  const clinvarNmdTx = useMemo(() => (tx && tx.cdsStart != null && tx.cdsEnd != null
-    ? { id: tx.transcriptId, gene: tx.geneName, strand: (tx.strand > 0 ? 1 : -1) as 1 | -1, start: tx.start, end: tx.end, exons: tx.exons, cdsStart: tx.cdsStart, cdsEnd: tx.cdsEnd, status: null } : null), [tx]);
   /** A ClinVar variant in the variant panel: ClinVar's allele as a record without samples (VcfVariantPanel). */
   const openClinvar = (v: ClinvarVariant) => {
     if (!v.vcf) return;
@@ -7332,17 +7377,10 @@ export default function SashimiViewer({
     if (rec) setVcfSel({ file: 'Known variants', header: CLINVAR_HEADER, rec, a: 1, sampleIdx: null, known: v });
   };
   const renderClinvar = (yOff: number) => {
-    const H = clinvarH, top = yOff + 18, mid = top + (H - 18) / 2 - 1, half = (H - 18) / 2 - 9;
-    const all = clinvarView.list.filter(v => clinvarVus || v.code !== 'VUS');
-    const list = all.filter(v => v.end > viewStart && v.start < viewEnd);
-    const xOf = (v: ClinvarVariant) => scale.x((v.start + v.end) / 2);
-    type Side = 'lof' | 'lofesc' | 'missense' | 'mid';
-    const sideOf = (v: ClinvarVariant): Side => {
-      if (v.effect === 'missense') return 'missense';
-      if (v.effect !== 'lof') return 'mid';
-      const own = clinvarNmdTx && v.end > clinvarNmdTx.start && v.start < clinvarNmdTx.end && (!v.genes.length || v.genes.some(g => g.toUpperCase() === clinvarNmdTx.gene.toUpperCase()));
-      return own && predictNmd(v, clinvarNmdTx).call === 'escape' ? 'lofesc' : 'lof';
-    };
+    const CL = clinvarLayout, H = clinvarH, half = CL.half;
+    // the marks' area between the two bands of names: the line at its middle
+    const top = yOff + 18 + CL.bandUp, mid = top + half + 8;
+    type Side = ReturnType<typeof CL.sideOf>;
     const stars = (n: number) => '★'.repeat(n) + '☆'.repeat(Math.max(0, 4 - n));
     const line = (v: ClinvarVariant) => `${v.sign} ${stars(v.stars)} · ${v.genes.join(', ') || '?'} · ${v.protein ?? ''}${v.protein && v.hgvs ? ' · ' : ''}${v.hgvs ?? `${currentChrom}:${(v.start + 1).toLocaleString('en-US')}`}${v.conseq ? ` · ${v.conseq}` : ''}`;
     const tip = (vs: ClinvarVariant[], side: Side) => `${vs.length === 1 ? '' : `${vs.length} ClinVar variants\n`}${vs.slice(0, 8).map(line).join('\n')}${vs.length > 8 ? `\n… and ${vs.length - 8} more` : ''}${
@@ -7356,10 +7394,8 @@ export default function SashimiViewer({
       else { void goToLocus({ chrom: currentChrom, start: Math.min(...vs.map(v => v.start)) + 1, end: Math.max(...vs.map(v => v.end)) }, 30); }
     };
     const marks: JSX.Element[] = [];
-    const placed = list.map(v => ({ v, x: xOf(v), side: sideOf(v) })).filter(p => p.x >= PLOT_LEFT && p.x <= plotRight);
-    // too many variants for a mark each (as the VCF tracks decide it), or a window past 1 Mb: the histogram alone, no
-    // mark and no count of single variants
-    const sum = placed.length > Math.max(80, plotWidth / 6) || viewEnd - viewStart > CLINVAR_SUM_SPAN;
+    const { placed, sum } = CL;
+    // too many variants for a mark each, or a window past 1 Mb (clinvarLayout): the histogram alone, no mark and no count
     if (sum) {
       // a mirrored histogram of 4-px bins: loss of function stacked above the line (NMD escape on top), missense below
       const BIN = 4, bins = new Map<number, { vs: ClinvarVariant[]; lof: number; esc: number; mis: number; other: number; vusLof: number; vusMis: number }>();
@@ -7392,17 +7428,12 @@ export default function SashimiViewer({
         );
       }
     } else {
-      const bins = new Map<string, { x: number; side: Side; vus: boolean; vs: ClinvarVariant[] }>();
-      for (const p of placed) {
-        const vus = p.v.code === 'VUS', i = Math.round((p.x - PLOT_LEFT) / 3), k = `${p.side}:${vus ? 'u' : 'p'}:${i}`;
-        let b = bins.get(k); if (!b) bins.set(k, b = { x: PLOT_LEFT + i * 3, side: p.side, vus, vs: [] });
-        b.vs.push(p.v);
-      }
+      const bins = CL.marks;
       // zoomed in to the bases, larger marks: ×1 at one base a pixel or less, up to ×1.9 at 8 pixels a base and more
       const zf = clinvarZf;
       // uncertain first, then likely pathogenic, so that a pathogenic mark is drawn over its neighbours
       const rank = (b: { vus: boolean; vs: ClinvarVariant[] }) => (b.vus ? 0 : b.vs.some(v => v.code === 'PG') ? 2 : 1);
-      const order = [...bins.values()].sort((p, q) => rank(p) - rank(q));
+      const order = [...bins].sort((p, q) => rank(p) - rank(q));
       // the count of a mark gathering several variants, where its neighbours leave room (largest first)
       const counted = new Set<object>(), taken: Record<string, number[]> = {};
       for (const b of [...order].filter(o => o.vs.length > 1).sort((p, q) => q.vs.length - p.vs.length)) {
@@ -7426,6 +7457,26 @@ export default function SashimiViewer({
                 : <path d={`M${x},${mid - r}L${x + r},${mid}L${x},${mid + r}L${x - r},${mid}Z`} fill={fill} stroke={stroke} strokeWidth={sw} />}
             {vcfSel?.clinvar && vs.some(v => v.id === vcfSel.clinvar!.id) && <circle cx={x} cy={up ? mid - stem : side === 'missense' ? mid + stem : mid} r={r + 3.2} fill="none" stroke="#7c3aed" strokeWidth={1.6} data-clinvar-picked />}
             {counted.has(bin) && !vus && <text x={x} y={up ? mid - stem - r - 1.5 : side === 'missense' ? mid + stem + r * 1.25 + 8 : mid - r - 2} fontSize={7.5 * Math.min(zf, 1.4)} textAnchor="middle" fill={col} pointerEvents="none">{vs.length}</text>}
+            {(() => {
+              // its name in the band above (below for a missense), joined by a dotted line (clinvarLayout)
+              const l = CL.names.get(bin);
+              if (!l) return null;
+              const below = side === 'missense', markEdge = up ? mid - stem - r : below ? mid + stem + r * 1.25 : mid - r;
+              const fill = vus ? '#64748b' : col, weight = vcfSel?.clinvar?.id === vs[0].id ? 700 : 600;
+              if (!l.slant) {
+                const ly = below ? mid + half + 10 + 10 + l.row * 13 : top - 4 - l.row * 13;
+                return <>
+                  <line x1={x} y1={markEdge} x2={x} y2={below ? ly - 9 : ly + 2} stroke="#cbd5e1" strokeWidth={0.8} strokeDasharray="1.5 1.5" />
+                  <text x={l.lx + l.w / 2} y={ly} textAnchor="middle" fontSize={10.5} fontWeight={weight} fill={fill} data-clinvar-name="h">{l.text}</text>
+                </>;
+              }
+              // slanted away from the marks: up (above) or down (below), backwards near the right edge
+              const ly = below ? mid + half + 10 + 9 : top - 2, ang = (below ? 35 : -35) * (l.slant === 'back' ? -1 : 1);
+              return <>
+                <line x1={x} y1={markEdge} x2={x} y2={below ? ly - 9 : ly + 1} stroke="#cbd5e1" strokeWidth={0.8} strokeDasharray="1.5 1.5" />
+                <text x={x} y={ly} fontSize={10.5} fontWeight={weight} fill={fill} textAnchor={l.slant === 'back' ? 'end' : 'start'} transform={`rotate(${ang} ${x} ${ly})`} data-clinvar-name="slant">{l.text}</text>
+              </>;
+            })()}
           </g>,
         );
       }
