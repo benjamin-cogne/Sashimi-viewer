@@ -57,6 +57,10 @@ export interface CghCnv {
   pval?: number | null;
   /** detected from the probes (cghSegment.ts), not in the file: drawn, never exported */
   fromProbes?: boolean;
+  /** a WisecondorX patient's call added by the reader from this page's segmentation of the bins (CBS): in the table, classified, annotated and exported like the tool's, marked "from CBS" */
+  fromCbs?: boolean;
+  /** a WisecondorX call's values of the calls file's other columns (`wcx.extraCols`, e.g. HPO): not used, written back at export */
+  extra?: string[];
   /** typed by its copy number on chrX outside the PARs (x1 / x2, with or without a sex in the file): x1 kept as a loss, x2 as a gain; the one normal for the patient's current sex is not listed (`passes`) */
   cnSex?: boolean;
   /** a probe event read on request outside the standard model (chrY of a patient not declared male): listed, with no copy-number nor mosaic estimate */
@@ -100,7 +104,7 @@ export interface CghFile {
   /** a patient made by a read-depth scan (cgh.addComputed), not from a probe file: its bin size (bp) and its own detection settings */
   scan?: { bin: number | null; minProbes?: number; minLr?: number; /** the depth from the index (its chromosome view opens at ±0.2), or from counted reads (shallow sequencing) */ source?: 'index' | 'reads' };
   /** a patient read from WisecondorX's files (cghWisecondor.ts): the stem its files share, its bin size (bp, null without a bins file), the names of its aberrations and bins files, the tool's segments when given */
-  wcx?: { stem: string; bin: number | null; calls: string | null; bins: string | null; segs?: Map<string, { chrom: string; i0: number; i1: number; start: number; end: number; n: number; mean: number; /** the tool's z-score of the segment (against its reference samples), null when not given */ z?: number | null }[]> };
+  wcx?: { stem: string; bin: number | null; calls: string | null; bins: string | null; /** the calls file's columns after the tool's, kept for the export */ extraCols?: string[]; segs?: Map<string, { chrom: string; i0: number; i1: number; start: number; end: number; n: number; mean: number; /** the tool's z-score of the segment (against its reference samples), null when not given */ z?: number | null }[]> };
 }
 
 /** chr1, 1, CHR1, Chr1, chrX, X, 23, 24 → chr1, chrX, chrY; chrM for M / MT (skipped by the readers); null for anything else */

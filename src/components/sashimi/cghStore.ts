@@ -20,7 +20,7 @@ import { labHits, loadStoredLab, storeLab, type LabBenign } from './cghLabBenign
 import type { CnvAnn } from './cghAnnotate';
 import { cnvGroups, type CnvGroup } from './cghGroups';
 import type { GeneModes } from '../../standalone/panelapp';
-import { wcxKindOf, wcxStem, wcxBinSize, wcxBinsSpec, wcxFile, wcxMeta, parseWcxAberrations, parseWcxSegments, parseWcxExport, countBins, wcxStats, poolBins, maskBins, maskedShare, MASK_CALL_SHARE, type MaskBands, type MaskState, type WcxKind, type WcxCalls, type WcxExportRead, type WcxStats, type PooledChrom } from './cghWisecondor';
+import { wcxCbsCall, wcxKindOf, wcxStem, wcxBinSize, wcxBinsSpec, wcxFile, wcxMeta, parseWcxAberrations, parseWcxSegments, parseWcxExport, countBins, wcxStats, poolBins, maskBins, maskedShare, MASK_CALL_SHARE, type MaskBands, type MaskState, type WcxKind, type WcxCalls, type WcxExportRead, type WcxStats, type PooledChrom } from './cghWisecondor';
 import { noiseOf } from './cghSegment';
 
 export interface CghFilter {
@@ -101,15 +101,15 @@ export interface CghState {
   manual: Record<string, string>;
   /** the CNV groups folded to their summary row (this tab only), by group id; unfolded by default */
   collapsed: Record<string, true>;
-  /** the WisecondorX patients (sample keys) whose bins are also segmented by this page (off by default: their calls are the tool's) */
-  binCalls: Record<string, true>;
+  /** the WisecondorX patients (sample keys) whose bins are not segmented by this page: switched off by the reader (on by default, as for an array's probes) */
+  binOff: Record<string, true>;
   /** the cytobands of each build as read for the WisecondorX patients' mask (absent: not asked yet) */
   cenBands: Partial<Record<GenomeBuild, 'reading' | 'ok' | 'failed'>>;
 }
 /** `iscnClasses`: the classes whose calls make the patient's ISCN */
 /** a probe log-ratio file not given with a table read by itself (alone, or in a zip whose table waits for its columns) */
 export type LooseProbes = { name: string; sample: string; bytes: Uint8Array; /** a layout other than CGH_Log_Ratio.txt: its columns */ spec?: ProbeSpec; /** why it was not attached to the table of its name (builds differ): said on its probes-only patient */ clash?: string };
-export interface CghView { layout: 'horizontal' | 'vertical'; scale: number; /** the chromosome view's own range for a read-depth scan made from the index (±0.2 by default; an array's and a counted-reads scan's chromosome view follow `scale`) */ scanChromScale: number; iscnClasses: string[]; /** the probes drawn as dots (off: the median line, segments and calls only) */ /** the range of a WisecondorX patient's whole genome and chromosome views, whose points are pools of bins (±0.5 by default) */ wgsScale: number; /** WisecondorX patients: the bins and calls in centromeres and heterochromatin (the read-depth scan's masked cytobands) left out (on by default) */ cenMask: boolean; dots: boolean; /** probes in the moving median of the probe plots (3 by default), shared by every probe panel */ median: number; /** the call's folded parts, opened or not (all folded at first): the priority's other rules, the reconstruction's details, the browser's legend and notes */ rulesOpen: boolean; reconOpen: boolean; legendOpen: boolean }
+export interface CghView { layout: 'horizontal' | 'vertical'; scale: number; /** the chromosome view's own range for a read-depth scan made from the index (±0.2 by default; an array's and a counted-reads scan's chromosome view follow `scale`) */ scanChromScale: number; iscnClasses: string[]; /** the probes drawn as dots (off: the median line, segments and calls only) */ /** the range of a WisecondorX patient's whole genome and chromosome views, whose points are pools of bins (±0.5 by default) */ wgsScale: number; /** WisecondorX patients: the bins and calls in centromeres and heterochromatin (the read-depth scan's masked cytobands) left out (on by default) */ cenMask: boolean; /** WisecondorX bins drawn one by one (raw) instead of pooled in fixed blocks; off by default */ wgsRaw: boolean; dots: boolean; /** probes in the moving median of the probe plots (3 by default), shared by every probe panel */ median: number; /** the call's folded parts, opened or not (all folded at first): the priority's other rules, the reconstruction's details, the browser's legend and notes */ rulesOpen: boolean; reconOpen: boolean; legendOpen: boolean }
 /** the log-ratio ranges (±): presets ±0.5, ±1 (default), ±2; ⊖ goes further out */
 export const LR_SCALES = [0.5, 1, 2, 3, 4, 6, 8];
 export const LR_PRESETS = [0.5, 1, 2];
@@ -117,8 +117,8 @@ export const LR_PRESETS = [0.5, 1, 2];
 export const SCAN_CHROM_SCALES = [0.2, ...LR_SCALES], SCAN_CHROM_PRESETS = [0.2, ...LR_PRESETS];
 const VIEW_KEY = 'sashimi.cghView';
 const loadView = (): CghView => {
-  const d: CghView = { layout: 'horizontal', scale: 1, scanChromScale: 0.2, wgsScale: 0.5, cenMask: true, iscnClasses: ['Pathogenic', 'Likely pathogenic', 'Uncertain significance'], dots: true, median: 3, rulesOpen: false, reconOpen: false, legendOpen: false };
-  try { const v = { ...d, ...(JSON.parse(localStorage.getItem(VIEW_KEY) ?? 'null') as Partial<CghView> | null) }; return { layout: v.layout === 'vertical' ? 'vertical' : 'horizontal', scale: LR_SCALES.includes(v.scale) ? v.scale : 1, scanChromScale: SCAN_CHROM_SCALES.includes(v.scanChromScale) ? v.scanChromScale : 0.2, wgsScale: LR_SCALES.includes(v.wgsScale) ? v.wgsScale : 0.5, cenMask: v.cenMask !== false, iscnClasses: Array.isArray(v.iscnClasses) ? v.iscnClasses.filter(x => typeof x === 'string') : d.iscnClasses, dots: v.dots !== false, median: [3, 7, 15].includes(v.median) ? v.median : 3, rulesOpen: v.rulesOpen === true, reconOpen: v.reconOpen === true, legendOpen: v.legendOpen === true }; } catch { return d; }
+  const d: CghView = { layout: 'horizontal', scale: 1, scanChromScale: 0.2, wgsScale: 0.5, cenMask: true, wgsRaw: false, iscnClasses: ['Pathogenic', 'Likely pathogenic', 'Uncertain significance'], dots: true, median: 3, rulesOpen: false, reconOpen: false, legendOpen: false };
+  try { const v = { ...d, ...(JSON.parse(localStorage.getItem(VIEW_KEY) ?? 'null') as Partial<CghView> | null) }; return { layout: v.layout === 'vertical' ? 'vertical' : 'horizontal', scale: LR_SCALES.includes(v.scale) ? v.scale : 1, scanChromScale: SCAN_CHROM_SCALES.includes(v.scanChromScale) ? v.scanChromScale : 0.2, wgsScale: LR_SCALES.includes(v.wgsScale) ? v.wgsScale : 0.5, cenMask: v.cenMask !== false, wgsRaw: v.wgsRaw === true, iscnClasses: Array.isArray(v.iscnClasses) ? v.iscnClasses.filter(x => typeof x === 'string') : d.iscnClasses, dots: v.dots !== false, median: [3, 7, 15].includes(v.median) ? v.median : 3, rulesOpen: v.rulesOpen === true, reconOpen: v.reconOpen === true, legendOpen: v.legendOpen === true }; } catch { return d; }
 };
 
 const FILTER_KEY = 'sashimi.cghFilter';
@@ -136,7 +136,7 @@ const loadFilter = (): CghFilter => {
   try { const v = JSON.parse(localStorage.getItem(FILTER_KEY) ?? 'null') as Partial<CghFilter> | null; return v ? { ...d, ...v, query: '', series: 'any', lab: 'any' } : d; } catch { return d; }
 };
 
-let state: CghState = { files: [], classes: {}, sample: null, filter: loadFilter(), shown: null, pending: null, toMap: [], dirty: false, dirtyKeys: {}, open: false, ann: {}, modes: {}, sex: {}, notes: {}, lab: loadStoredLab(), labStored: true, revealed: {}, help: false, leaving: false, back: null, viewReset: 0, probeOpts: loadProbeOpts(), probeCalls: {}, probeErrors: {}, probeOpen: {}, view: loadView(), ungrouped: {}, manual: {}, collapsed: {}, binCalls: {}, cenBands: {} };
+let state: CghState = { files: [], classes: {}, sample: null, filter: loadFilter(), shown: null, pending: null, toMap: [], dirty: false, dirtyKeys: {}, open: false, ann: {}, modes: {}, sex: {}, notes: {}, lab: loadStoredLab(), labStored: true, revealed: {}, help: false, leaving: false, back: null, viewReset: 0, probeOpts: loadProbeOpts(), probeCalls: {}, probeErrors: {}, probeOpen: {}, view: loadView(), ungrouped: {}, manual: {}, collapsed: {}, binOff: {}, cenBands: {} };
 const subs = new Set<() => void>();
 const set = (patch: Partial<CghState>) => { state = { ...state, ...patch }; wcxSync(); subs.forEach(f => f()); };
 const subscribe = (f: () => void) => { subs.add(f); return () => { subs.delete(f); }; };
@@ -202,6 +202,8 @@ function zipEntries(data: Uint8Array, depth = 0): { entries: { path: string; byt
 }
 
 /** a patient's classes or notes changed / exported: the patients still to export, and whether any is */
+/** the WisecondorX patients' keys */
+const wcxKeys = () => state.files.filter(f => f.wcx).flatMap(f => f.samples.map(x => x.key));
 const touched = (key: string) => { const dirtyKeys = { ...state.dirtyKeys, [key]: true as const }; return { dirtyKeys, dirty: true }; };
 /**
  * The probes' log ratios of each patient (CGH_Log_Ratio.txt), by sample key: the file's bytes until first asked, then
@@ -358,8 +360,8 @@ async function nextCalls() {
       // a probe file stating no build: the one chosen for its patient in the import question (the PARs), else GRCh37 as before
       const r = await detectOff(pr.build ? pr : { ...pr, build: fileBuildOf(k) }, probeOptsOf(k), state.sex[k] === 'male');
       // kept only when the settings, sex and probes are still those it was computed for (else asked again)
-      if (callsKey(k) === key && probeGen.get(k) === gen && cgh.hasProbes(k) && (!fileOfKey(k)?.wcx || state.binCalls[k])) { const probeErrors = { ...state.probeErrors }; delete probeErrors[k]; set({ probeCalls: { ...state.probeCalls, [k]: { ...r, key } }, probeErrors }); applyProbeOnly(k); }
-      else if (cgh.hasProbes(k) && !callsQueue.includes(k) && (!fileOfKey(k)?.wcx || state.binCalls[k])) callsQueue.push(k);
+      if (callsKey(k) === key && probeGen.get(k) === gen && cgh.hasProbes(k) && !state.binOff[k]) { const probeErrors = { ...state.probeErrors }; delete probeErrors[k]; set({ probeCalls: { ...state.probeCalls, [k]: { ...r, key } }, probeErrors }); applyProbeOnly(k); }
+      else if (cgh.hasProbes(k) && !callsQueue.includes(k) && !state.binOff[k]) callsQueue.push(k);
     }
   } catch (x) {
     // said on the patient's *Probe calls* line; not asked again until the settings, sex or probes change
@@ -420,7 +422,7 @@ let viewBusy: () => boolean = () => false;
 let focusChrom: string | null = null;
 
 /** what an exported page keeps of the store (cghSnapshot.ts): the patients and everything done on them */
-type SavedState = Pick<CghState, 'files' | 'classes' | 'sample' | 'shown' | 'notes' | 'sex' | 'ungrouped' | 'manual' | 'collapsed' | 'binCalls' | 'dirtyKeys' | 'dirty' | 'probeOpts' | 'ann' | 'modes'> & { optsOver: [string, Partial<SegOpts>][] };
+type SavedState = Pick<CghState, 'files' | 'classes' | 'sample' | 'shown' | 'notes' | 'sex' | 'ungrouped' | 'manual' | 'collapsed' | 'binOff' | 'dirtyKeys' | 'dirty' | 'probeOpts' | 'ann' | 'modes'> & { optsOver: [string, Partial<SegOpts>][] };
 
 export const cgh = {
   get: () => state,
@@ -436,7 +438,7 @@ export const cgh = {
     const ann = Object.fromEntries(Object.entries(state.ann).filter(([, a]) => a.state === 'done').map(([id, a]) => [id, { ...a, asking: [] }]));
     const modes = Object.fromEntries(Object.entries(state.modes).filter(([, m]) => m !== 'loading'));
     const saved: SavedState = { files: state.files, classes: state.classes, sample: state.sample, shown: state.shown, notes: state.notes, sex: state.sex, ungrouped: state.ungrouped, manual: state.manual,
-      collapsed: state.collapsed, binCalls: state.binCalls, dirtyKeys: state.dirtyKeys, dirty: state.dirty, probeOpts: state.probeOpts, ann, modes, optsOver: [...optsOver] };
+      collapsed: state.collapsed, binOff: state.binOff, dirtyKeys: state.dirtyKeys, dirty: state.dirty, probeOpts: state.probeOpts, ann, modes, optsOver: [...optsOver] };
     return packCgh({ state: saved, probes });
   },
   /** An exported page's patients put back (cgh.snapshot): the page as it was, closed; their probe calls computed again on first use. */
@@ -444,8 +446,9 @@ export const cgh = {
     const { state: s, probes } = unpackCgh<SavedState>(packed);
     for (const p of probes) { dropProbes([p.key]); probeRead.set(p.key, p.probes); probeBuild.set(p.key, p.probes.build); if (p.name) probeName.set(p.key, p.name); bump(p.key); }
     for (const [k, o] of s.optsOver ?? []) optsOver.set(k, o);
-    const { optsOver: _o, ...rest } = s;
-    set({ ...rest, probeCalls: {}, probeErrors: {}, pending: null, toMap: [], open: false });
+    // a page saved before the segmentation of WisecondorX bins was on by default has `binCalls` and no `binOff`: every patient segmented
+    const { optsOver: _o, binCalls: _b, ...rest } = s as SavedState & { binCalls?: unknown };
+    set({ ...rest, binOff: rest.binOff ?? {}, probeCalls: {}, probeErrors: {}, pending: null, toMap: [], open: false });
   },
   /** told at each change of the state (who is not a component: the scan's own check of its calls) */
   subscribe,
@@ -486,7 +489,7 @@ export const cgh = {
   /** the probe calls of these patients, computed in the background when missing or out of date */
   runProbeCalls(keys: string[]) {
     // a WisecondorX patient's calls are the tool's: its bins are segmented here only on request
-    const todo = keys.filter(k => cgh.hasProbes(k) && (state.binCalls[k] || !fileOfKey(k)?.wcx) && state.probeCalls[k]?.key !== callsKey(k) && !callsQueue.includes(k) && !cgh.probeErrorOf(k));
+    const todo = keys.filter(k => cgh.hasProbes(k) && !state.binOff[k] && state.probeCalls[k]?.key !== callsKey(k) && !callsQueue.includes(k) && !cgh.probeErrorOf(k));
     if (!todo.length) return;
     callsQueue.push(...todo); if (!callsBusy) setTimeout(nextCalls, 0);
   },
@@ -504,12 +507,26 @@ export const cgh = {
     try { localStorage.setItem(VIEW_KEY, JSON.stringify(view)); } catch { /* storage blocked */ }
     set({ view });
   },
-  /** a WisecondorX patient's bins segmented by this page too (a second opinion, off by default), or not any more */
+  /** a WisecondorX patient's bins segmented by this page (on by default), or not any more (its calls added from it stay) */
   setBinCalls(key: string, on: boolean) {
-    const binCalls = { ...state.binCalls }, probeCalls = { ...state.probeCalls }, probeOpen = { ...state.probeOpen };
-    if (on) binCalls[key] = true; else { delete binCalls[key]; delete probeCalls[key]; delete probeOpen[key]; callsQueue = callsQueue.filter(k => k !== key); }
-    set({ binCalls, probeCalls, probeOpen });
+    const binOff = { ...state.binOff }, probeCalls = { ...state.probeCalls }, probeOpen = { ...state.probeOpen };
+    if (on) delete binOff[key]; else { binOff[key] = true; delete probeCalls[key]; delete probeOpen[key]; callsQueue = callsQueue.filter(k => k !== key); }
+    set({ binOff, probeCalls, probeOpen });
     if (on) cgh.runProbeCalls([key]);
+  },
+  /** an event of the page's segmentation of a WisecondorX patient's bins made one of its calls (`fromCbs`): listed, annotated, classified, exported; returned to be drawn */
+  addCbsCall(e: { chrom: string; start: number; end: number; kind: 'gain' | 'loss'; mean: number; n: number; noEst?: boolean }, key: string): CghCnv | null {
+    const f = fileOfKey(key); if (!f?.wcx) return null;
+    const x = f.samples.find(y => y.key === key)!, c = wcxCbsCall(key, x.name, x.cnvs.length, e);
+    if (x.cnvs.some(y => y.id === c.id)) return x.cnvs.find(y => y.id === c.id)!;
+    set({ files: state.files.map(g => (g !== f ? g : { ...g, samples: g.samples.map(y => (y.key !== key ? y : { ...y, cnvs: [...y.cnvs, c] })) })), ...touched(key) });
+    return fileOfKey(key)!.samples.find(y => y.key === key)!.cnvs.find(y => y.id === c.id) ?? c;
+  },
+  /** a call added from the page's segmentation taken off the calls again (its event is listed with the segmentation's own again) */
+  removeCbsCall(c: CghCnv) {
+    if (!c.fromCbs) return;
+    const classes = { ...state.classes }; delete classes[c.id];
+    set({ files: state.files.map(g => (!g.samples.some(y => y.key === c.sampleKey) ? g : { ...g, samples: g.samples.map(y => (y.key !== c.sampleKey ? y : { ...y, cnvs: y.cnvs.filter(z => z.id !== c.id) })) })), classes, shown: state.shown === c.id ? null : state.shown, ...touched(c.sampleKey) });
   },
   /** a WisecondorX patient's bins pooled in fixed blocks of `width` bp, per chromosome, for the drawings (null: no bins read yet, or no bin size) */
   pooled(key: string, width: number): Map<string, PooledChrom> | null {
@@ -531,12 +548,12 @@ export const cgh = {
   setMaskBands(build: GenomeBuild, bands: MaskBands | null | 'reading') {
     if (bands && bands !== 'reading') { bandsBy.set(build, bands); bandsSeq.set(bands, bandsSeq.size + 1); } else bandsBy.delete(build);
     set({ cenBands: { ...state.cenBands, [build]: bands === 'reading' ? 'reading' : bands ? 'ok' : 'failed' } });
-    cgh.runProbeCalls(Object.keys(state.binCalls));
+    cgh.runProbeCalls(wcxKeys());
   },
   /** the cytobands of a build asked again (after a failure) */
   retryMaskBands(build: GenomeBuild) { const cenBands = { ...state.cenBands }; delete cenBands[build]; bandsBy.delete(build); set({ cenBands }); },
   /** the mask on or off (a setting, kept): the bin noise, the calls' bins, the page's own segmentation and the drawings follow */
-  setCenMask(on: boolean) { cgh.setView({ cenMask: on }); cgh.runProbeCalls(Object.keys(state.binCalls)); },
+  setCenMask(on: boolean) { cgh.setView({ cenMask: on }); cgh.runProbeCalls(wcxKeys()); },
   /** a WisecondorX patient's mask as it stands (null: not such a patient) */
   maskOf(key: string): MaskState | null {
     const f = fileOfKey(key); if (!f?.wcx) return null;
@@ -712,7 +729,7 @@ export const cgh = {
         if (!made && f0.wcx!.calls && x0.cnvs.length === r.cnvs.length && x0.cnvs.every((c, i) => c.id === r.cnvs[i].id)) { notes.push(`${leaf}: already added`); continue; }
         const pr = probeRead.get(x0.key), cnvs = pr ? r.cnvs.map(c => ({ ...c, probes: countBins(pr.byChrom.get(c.chrom), c.start, c.end) ?? c.probes })) : r.cnvs;
         const replaced = !made && !!f0.wcx!.calls;
-        swap(f0, { ...f0, build: f0.build ?? exp?.build ?? null, wcx: { ...f0.wcx!, calls: leaf, bin: f0.wcx!.bin ?? exp?.bin ?? null }, samples: [{ ...x0, cnvs, sex: x0.sex ?? exp?.sex ?? null }], skipped: r.skipped, firstSkip: r.firstSkip,
+        swap(f0, { ...f0, build: f0.build ?? exp?.build ?? null, wcx: { ...f0.wcx!, calls: leaf, bin: f0.wcx!.bin ?? exp?.bin ?? null, extraCols: r.extraCols }, samples: [{ ...x0, cnvs, sex: x0.sex ?? exp?.sex ?? null }], skipped: r.skipped, firstSkip: r.firstSkip,
           warnings: [...f0.warnings.filter(t => !/not read \(/.test(t)), ...(r.skipped ? [`${r.skipped} row${r.skipped > 1 ? 's' : ''} of the calls not read (${r.firstSkip})`] : [])] });
         notes.push(`${leaf}: ${exp ? 'a table of WisecondorX calls exported by this page' : 'WisecondorX aberrations'}, ${r.cnvs.length} call${r.cnvs.length === 1 ? '' : 's'}${made ? '' : replaced ? ` (replace the calls of ${x0.name}; classes and notes stay on the calls whose position is unchanged)` : ` for ${x0.name}`}`);
       } catch (x) { errors.push(`${leaf}: ${(x as Error).message}`); }

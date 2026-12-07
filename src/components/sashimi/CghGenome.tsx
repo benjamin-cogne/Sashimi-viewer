@@ -125,7 +125,7 @@ export function CghGenomePanel({ open, onToggle, onOpen, loadersFor }: { open: b
   useEffect(() => { const on = (e: Event) => setChrom((e as CustomEvent<string>).detail); window.addEventListener('cgh-chrom', on); return () => window.removeEventListener('cgh-chrom', on); }, []);
   const box = useRef<HTMLDivElement>(null), base = useRef<HTMLCanvasElement>(null), top = useRef<HTMLCanvasElement>(null), bars = useRef<Bar[]>([]);
   // a WisecondorX patient: its bins pooled per 1 Mb for this view (the mean of each block's bins), on its own range (±0.5 by default)
-  const wx = cur?.f.wcx ?? null, gw = wx ? poolWidth(POOL_GENOME, wx.bin) : 0;
+  const wx = cur?.f.wcx ?? null, gw = wx && !s.view.wgsRaw ? poolWidth(POOL_GENOME, wx.bin) : 0;
   const S = wx ? s.view.wgsScale : s.view.scale, dots = s.view.dots, vert = s.view.layout === 'vertical' && !chrom && probesOk;
   const chromPanel = !!chrom && open;
   useEffect(() => {
