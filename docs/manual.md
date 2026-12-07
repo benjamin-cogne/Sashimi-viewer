@@ -110,8 +110,12 @@ index also opens a file at once. Its chip says how it is read, its samples and i
   hemizygous, dashed when its FILTER is not PASS; its colour is its consequence on the transcript shown (stop / start
   lost, frameshift, splice, missense, in-frame, synonymous, UTR, intron, other). The *VCF* section of the toolbar
   filters the consequences (with their counts in view; *protein-changing and splice* in one click). On the genome,
-  each disc carries its **HGVS c.** name on the transcript shown, slanted, on one row above the discs (one of two
-  neighbours closer than 13 px left unnamed, past 16 characters shortened: the tooltip and the panel give it whole);
+  each disc carries its **HGVS c.** name on the transcript shown in a band above the discs, joined to its disc by a
+  dotted line: **horizontal**, in rows, when every name fits without touching in no more height than slanted names
+  take; else **slanted**, 20 px apart (a closer neighbour left unnamed, the selected allele always named; past 22
+  characters shortened: the tooltip and the panel give it whole). Zoomed in to the bases, the discs grow (up to ×1.9 at
+  8 px a base); close discs stack, each on the lowest free level (up to twelve), never overlapping; the track grows to
+  hold the stack and the names, none cut at its top;
   in the protein view, the p. names of the protein-changing ones. The panel's title gives the c. name first, then the p.
 - **More filters** in the *VCF* section: *min VAF* (sample tracks: the allele's AD count over the sum of AD, else its
   AF / VAF field; a call without them is kept) and the *gnomAD AF* cursor (all, ≤ 5 %, ≤ 1 %, ≤ 0.1 %, ≤ 0.01 %): the

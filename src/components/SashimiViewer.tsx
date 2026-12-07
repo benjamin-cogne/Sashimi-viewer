@@ -4676,8 +4676,80 @@ export default function SashimiViewer({
   const clinvarH = Math.round(CLINVAR_PANEL_H + 40 * (clinvarZf - 1) / 0.9);
   const clinvarPanelH = showClinvar ? clinvarH : 0;
   /** the annotation panels' heights, by their key in the panel order (0: not shown, no room taken) */
+  /**
+   * A VCF track's layout: its alleles in view (filtered), whether they are too many for a disc each, and on the genome
+   * the discs' size (larger zoomed in to the bases, up to ×1.9 at 8 px a base, as ClinVar's marks), their stacking, and
+   * their c. names in a band above them (stacked discs never overlapping, up to twelve levels): horizontal, in rows, when they all fit
+   * without touching in no more height than slanted names take (three rows at least, six at most);
+   * else slanted, kept 20 px apart (parallel names never cross), one of close neighbours unnamed (the selected one
+   * always named). The track is as tall as its band and its stacked discs: no name is cut by its top.
+   */
+  const vcfLayoutMemo = new Map<string, ReturnType<typeof vcfLayoutOf>>();
+  const vcfLayoutOf = (key: string) => {
+    const { file, sample } = vcfKeyParts(key);
+    const f = vcfFiles.find(x => x.file === file);
+    const sIdx = f && sample ? f.samples.indexOf(sample) : -1;
+    const plotRight = PLOT_LEFT + plotWidth;
+    const tooWide = viewEnd - viewStart > VCF_MAX_WINDOW;
+    const d = !tooWide && vcfData?.chrom === currentChrom ? vcfData.files[file] : undefined;
+    const items = (tooWide ? [] : vcfItems.get(file) ?? []).filter(it => (sIdx < 0 || zygosityOf(it.rec, sIdx, it.a) != null));
+    const shown = items.filter(it => !vcfOff.includes(it.cons.cat)
+      && !(vcfMaxAf != null && (freqOfItem(it) ?? 0) > vcfMaxAf)
+      && !(sIdx >= 0 && vcfMinVaf > 0 && (vafOf(it.rec, sIdx, it.a) ?? 1) * 100 < vcfMinVaf));
+    const xOf = (it: VcfItem): number | null => {
+      if (it.span[1] < viewStart || it.span[0] > viewEnd) return null;
+      return scale.x((it.span[0] + Math.max(it.span[0] + 1, it.span[1])) / 2);
+    };
+    const placed = shown.map(it => ({ it, x: xOf(it) })).filter((p): p is { it: VcfItem; x: number } => p.x != null && p.x >= PLOT_LEFT - 2 && p.x <= plotRight + 2).sort((p, q) => p.x - q.x);
+    const dense = placed.length > Math.max(80, plotWidth / 6);
+    const genome = !proteinShown;
+    const zf = genome ? clinvarZf : 1, r0 = 5 * zf, step = 9 * zf, gap = 13 * zf;
+    // close neighbours stacked: each disc on the lowest level free where it stands (up to twelve; the track grows with
+    // them), its neighbours a disc's width and a pixel away
+    const levelEnd: number[] = [];
+    const levels = placed.map(({ x }) => {
+      let k = levelEnd.findIndex(e => x - e >= 2 * r0 + 1);
+      if (k < 0) k = levelEnd.length < 12 ? levelEnd.length : levelEnd.indexOf(Math.min(...levelEnd));
+      levelEnd[k] = x; return k;
+    });
+    const maxLevel = levels.length ? Math.max(...levels) : 0;
+    const isSel = (it: VcfItem) => !!vcfSel && vcfSel.rec === it.rec && vcfSel.a === it.a && vcfSel.file === file && (vcfSel.sampleIdx ?? -1) === sIdx;
+    type Lab = { j: number; x: number; text: string; w: number; row: number; lx: number; slant: 'up' | 'left' | null };
+    let labels: Lab[] = [], band = 0, mode: 'h' | 'slant' | null = null;
+    if (genome && !dense && !onProtein) {
+      const cands = placed.map(({ it, x }, j) => ({ j, x, text: it.cons.hgvsc?.replace(/^[^:]*:/, '') ?? '', sel: isSel(it) })).filter(c => c.text);
+      const CW = 6.1;
+      // as many rows as the slanted names would take in height (up to six): horizontal whenever it is no taller
+      const slantW = Math.max(0, ...cands.map(c => Math.min(22, c.text.length) * CW)), ROWS = Math.max(3, Math.min(6, Math.floor((slantW * 0.574 + 14 - 4) / 13)));
+      // horizontal: each name centred on its allele, in the first of three rows where it touches no other
+      const ends = Array<number>(ROWS).fill(-Infinity), hor: Lab[] = [];
+      for (const c of cands) {
+        const w = c.text.length * CW + 4, lx = Math.min(plotRight - 2 - w, Math.max(PLOT_LEFT + 2, c.x - w / 2));
+        const row = ends.findIndex(e => lx >= e + 6);
+        if (row < 0) break;
+        ends[row] = lx + w; hor.push({ j: c.j, x: c.x, text: c.text, w, row, lx, slant: null });
+      }
+      if (hor.length === cands.length) { labels = hor; mode = labels.length ? 'h' : null; band = labels.length ? (Math.max(...labels.map(l => l.row)) + 1) * 13 + 4 : 0; }
+      else {
+        // slanted: 20 px between names; the selected one kept (its neighbour unnamed instead)
+        const kept: typeof cands = [];
+        for (const c of cands) {
+          const prev = kept[kept.length - 1];
+          if (!prev || c.x - prev.x >= 20) kept.push(c);
+          else if (c.sel && !prev.sel) kept[kept.length - 1] = c;
+        }
+        labels = kept.map(c => { const text = c.text.length > 22 ? `${c.text.slice(0, 21)}…` : c.text, w = text.length * CW; return { j: c.j, x: c.x, text, w, row: 0, lx: c.x, slant: c.x + w * 0.82 > plotRight ? 'left' as const : 'up' as const }; });
+        mode = labels.length ? 'slant' : null;
+        band = labels.length ? Math.max(...labels.map(l => l.w * 0.574)) + 14 : 0;
+      }
+    }
+    const discBand = gap + maxLevel * step + r0 + 6;
+    const h = !genome ? VCF_PROTEIN_H + 20 : dense || !placed.length ? VCF_TRACK_H : Math.max(VCF_TRACK_H - 40, Math.round(18 + band + discBand + 9));
+    return { file, sample, f, sIdx, d, tooWide, items, shown, placed, dense, zf, r0, step, gap, levels, labels, mode, band, h, isSel };
+  };
+  const vcfLayout = (key: string) => { let l = vcfLayoutMemo.get(key); if (!l) vcfLayoutMemo.set(key, l = vcfLayoutOf(key)); return l; };
   const annotH: Record<string, number> = { tx: transcriptPanelH, seq: seqPanelH, known: knownPanelH, snps: snpPanelH, clinvar: clinvarPanelH, prot: proteinShown ? PROT_PANEL_H : 0, splice: spliceStudies.length ? SPLICE_HEAD_H + spliceStudies.length * SPLICE_ROW_H + 4 : 0, alt: altPanelH, ...Object.fromEntries(annFiles.map(f => [`ann:${f}`, annPanelH(f)])),
-    ...Object.fromEntries(vcfKeys.map(k => [k, proteinShown ? VCF_PROTEIN_H + 20 : VCF_TRACK_H])) };
+    ...Object.fromEntries(vcfKeys.map(k => [k, vcfLayout(k).h])) };
   /**
    * The panels under the ruler in the order drawn: the stored order (panels dragged by their grips) of those shown, each
    * one it does not name at its default place, after the panel that comes before it by default.
@@ -6772,34 +6844,19 @@ export default function SashimiViewer({
    * consequence on the transcript shown. A click opens its panel on the right.
    */
   const renderVcfTrack = (key: string, yOff: number, ti: number) => {
-    const { file, sample } = vcfKeyParts(key);
-    const f = vcfFiles.find(x => x.file === file);
-    const sIdx = f && sample ? f.samples.indexOf(sample) : -1;
+    const L = vcfLayout(key);
+    const { file, sample, sIdx, d, tooWide, items, shown, placed, dense } = L;
     const h = annotH[key];
     const plotRight = PLOT_LEFT + plotWidth;
     // the protein view: the protein is drawn above the samples' tracks, whose lollipops hang down from a line under
     // the track's title instead of standing on the track's floor
     const down = proteinShown;
     const base = down ? yOff + 20 : yOff + h - 9;
-    // a window too wide to read shows nothing (not what an earlier, narrower window left)
-    const tooWide = viewEnd - viewStart > VCF_MAX_WINDOW;
-    const d = !tooWide && vcfData?.chrom === currentChrom ? vcfData.files[file] : undefined;
-    const items = (tooWide ? [] : vcfItems.get(file) ?? []).filter(it => (sIdx < 0 || zygosityOf(it.rec, sIdx, it.a) != null));
-    const shown = items.filter(it => !vcfOff.includes(it.cons.cat)
-      && !(vcfMaxAf != null && (freqOfItem(it) ?? 0) > vcfMaxAf)
-      && !(sIdx >= 0 && vcfMinVaf > 0 && (vafOf(it.rec, sIdx, it.a) ?? 1) * 100 < vcfMinVaf));
-    const xOf = (it: VcfItem): number | null => {
-      if (it.span[1] < viewStart || it.span[0] > viewEnd) return null;
-      return scale.x((it.span[0] + Math.max(it.span[0] + 1, it.span[1])) / 2);
-    };
-    const placed = shown.map(it => ({ it, x: xOf(it) })).filter((p): p is { it: VcfItem; x: number } => p.x != null && p.x >= PLOT_LEFT - 2 && p.x <= plotRight + 2).sort((p, q) => p.x - q.x);
-    let lastX = -99, level = 0;
+    let level = 0;
     const els: JSX.Element[] = [];
     const labelled = onProtein && placed.length <= 40;
-    // too many alleles for a disc each (they would pile up past four levels): a histogram of 4-px bins stacked by
-    // consequence class, on a log scale, and nothing else (no disc, no name); a bin's tooltip counts it and names its
-    // high-impact alleles, a click zooms in to it
-    const dense = placed.length > Math.max(80, plotWidth / 6);
+    // too many alleles for a disc each (`dense`, vcfLayout): a histogram of 4-px bins stacked by consequence class, on a
+    // log scale, and nothing else (no disc, no name); a bin's tooltip counts it and names its high-impact alleles, a click zooms in to it
     if (dense) {
       const BIN = 4, top = down ? base : yOff + 18, H = Math.max(8, (down ? yOff + h - 4 - base : base - top) - 9);
       const isHigh = (it: VcfItem) => it.cons.cat === 'stop' || it.cons.cat === 'frameshift' || it.cons.terms.some(t => t === 'splice_donor_variant' || t === 'splice_acceptor_variant');
@@ -6845,18 +6902,13 @@ export default function SashimiViewer({
         );
       }
     }
-    // on the genome: each allele's HGVS c. name above its disc (the transcript shown's), slanted; one of two close
-    // neighbours unnamed (its name in the tooltip), the selected one always
-    let lastLabel = -99;
-    // each disc's level (close neighbours stacked, up to four), then the top of the stack around it: its name starts
-    // just above that, not above the highest level a track can hold
-    const levels = placed.map(({ x }) => { level = x - lastX < 9 ? (level + 1) % 4 : 0; lastX = x; return level; });
-    const stackTop = (j: number) => { let m = levels[j]; for (let k = j - 1; k >= 0 && placed[j].x - placed[k].x < 18; k--) m = Math.max(m, levels[k]); for (let k = j + 1; k < placed.length && placed[k].x - placed[j].x < 18; k++) m = Math.max(m, levels[k]); return m; };
+    // on the genome: each allele's HGVS c. name (the transcript shown's) in the band above the discs (vcfLayout)
+    const levels = L.levels, labelAt = new Map(L.labels.map(l => [l.j, l])), bandBottom = yOff + 18 + L.band;
     if (!dense) placed.forEach(({ it, x }, j) => {
       level = levels[j];
       const c = CONS[it.cons.cat], z = sIdx >= 0 ? zygosityOf(it.rec, sIdx, it.a) : 'hom';
-      const sel = !!vcfSel && vcfSel.rec === it.rec && vcfSel.a === it.a && vcfSel.file === file && (vcfSel.sampleIdx ?? -1) === sIdx;
-      const r = sel ? 7 : 5, cy = down ? base + 13 + level * 9 : base - 13 - level * 9, pass = filterPassed(it.rec);
+      const sel = L.isSel(it);
+      const r = sel ? L.r0 * 1.4 : L.r0, cy = down ? base + 13 + level * 9 : base - L.gap - level * L.step, pass = filterPassed(it.rec);
       const title = `${it.cons.hgvsp?.replace(/^[^:]*:/, '') ?? ''}${it.cons.hgvsp ? '  ' : ''}${it.cons.hgvsc ?? `${it.rec.chrom}:${it.rec.pos} ${it.rec.ref}>${it.rec.alts[it.a - 1]}`}\n${it.cons.terms.map(termText).join(', ')}${it.cons.where ? ` · ${it.cons.where}` : ''} (${it.cons.source === 'file' ? 'from the file' : 'computed'} on ${it.cons.transcript || 'no transcript'})\n` +
         `${sIdx >= 0 ? `${sample}: ${z === 'het' ? 'heterozygous' : z === 'hom' ? 'homozygous' : 'hemizygous'} · ` : ''}QUAL ${it.rec.qual ?? '.'} · ${it.rec.filter}${it.rec.id && it.rec.id !== '.' ? ` · ${it.rec.id}` : ''}${(() => { const f = freqOfItem(it), api = apiFreqOf(it); return f != null ? ` · gnomAD AF ${f < 0.001 && f > 0 ? f.toExponential(1) : f.toFixed(4)}${api ? ` (API ${api.version})` : ''}` : api === null ? ' · not in gnomAD' : ''; })()}\nclick for its details and the NMD test`;
       els.push(
@@ -6867,20 +6919,28 @@ export default function SashimiViewer({
           {sel && <circle cx={x} cy={cy} r={r + 4} fill={c.color} opacity={0.18} />}
           <circle cx={x} cy={cy} r={r} fill={!pass ? '#fff' : z === 'het' ? '#fff' : c.color} stroke={c.color} strokeWidth={1.6} strokeDasharray={pass ? undefined : '2 1.5'} />
           {pass && z === 'het' && <path d={`M${x},${cy - r} A${r},${r} 0 0 0 ${x},${cy + r} Z`} fill={c.color} />}
-          {!onProtein && (() => {
-            const c0 = it.cons.hgvsc?.replace(/^[^:]*:/, '');
-            if (!c0 || (!sel && x - lastLabel < 16)) return null;
-            lastLabel = x;
-            // just above the discs stacked around it, so that a name never crosses a disc stacked above its own
-            const text = c0.length > 16 ? `${c0.slice(0, 15)}…` : c0, ly = base - 13 - stackTop(j) * 9 - 5 - 4;
+          {(() => {
+            const l = labelAt.get(j);
+            if (!l) return null;
+            const fill = sel ? INK.text : c.fg, weight = sel ? 700 : 600;
+            if (!l.slant) {
+              // horizontal, in its row (0 nearest the discs), centred on the allele where the edges let it
+              const ly = bandBottom - 4 - l.row * 13;
+              return <>
+                <line x1={x} y1={cy - r} x2={x} y2={ly + 2} stroke="#cbd5e1" strokeWidth={0.8} strokeDasharray="1.5 1.5" />
+                <text x={l.lx + l.w / 2} y={ly} textAnchor="middle" fontSize={10.5} fontWeight={weight} fill={fill} data-vcf-hgvsc="h">{l.text}</text>
+              </>;
+            }
+            // slanted from the band's foot: up and right, or up and left near the right edge
+            const ly = bandBottom - 2;
             return <>
-              {cy - r > ly + 2 && <line x1={x} y1={cy - r} x2={x} y2={ly + 1} stroke="#cbd5e1" strokeWidth={0.8} strokeDasharray="1.5 1.5" />}
-              <text x={x} y={ly} fontSize={10.5} fontWeight={sel ? 700 : 600} fill={sel ? INK.text : c.fg} transform={`rotate(-35 ${x} ${ly})`} data-vcf-hgvsc>{text}</text>
+              <line x1={x} y1={cy - r} x2={x} y2={ly + 1} stroke="#cbd5e1" strokeWidth={0.8} strokeDasharray="1.5 1.5" />
+              <text x={x} y={ly} fontSize={10.5} fontWeight={weight} fill={fill} textAnchor={l.slant === 'left' ? 'end' : 'start'} transform={`rotate(${l.slant === 'left' ? 35 : -35} ${x} ${ly})`} data-vcf-hgvsc="slant">{l.text}</text>
             </>;
           })()}
           {labelled && (sel || it.cons.cat === 'stop' || it.cons.cat === 'frameshift' || (placed.length <= 15 && (it.cons.cat === 'missense' || it.cons.cat === 'inframe'))) && it.cons.hgvsp &&
             <text x={x + r + 1} y={down ? cy + 5 : cy - r + 1} fontSize={10.5} fontWeight={600} fill={sel ? INK.text : c.fg} transform={`rotate(${down ? 28 : -28} ${x + r + 1} ${down ? cy + 5 : cy - r + 1})`}>{it.cons.hgvsp.replace(/^[^:]*:/, '').replace(/^p\.\(|\)$/g, '')}</text>}
-          <rect x={x - 7} y={down ? base : cy - 9} width={14} height={Math.abs(base - cy) + 9} fill="transparent" />
+          <rect x={x - Math.max(7, r + 2)} y={down ? base : cy - r - 4} width={2 * Math.max(7, r + 2)} height={Math.abs(base - cy) + r + 4} fill="transparent" />
         </g>,
       );
     });
