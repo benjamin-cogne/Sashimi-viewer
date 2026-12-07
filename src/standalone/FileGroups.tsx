@@ -146,7 +146,9 @@ export function FileGroups(p: FileGroupsProps) {
             title={`${label}: ${plural(list.length, 'sample')} (${list.map(s => s.name).slice(0, 12).join(', ')}${list.length > 12 ? '…' : ''})${list.some(s => s.asm) ? ` · ${list.filter(s => s.asm).length} with a build warning (⚠ in the list)` : ''} · click to list, rename, make primary, remove`}
             summary={<>
               <span className="font-semibold">{plural(list.length, 'sample')}</span>
-              {(lc.dna > 0 || lc.rna > 0) && <span className="text-[11px] text-slate-500">{[lc.dna && `${lc.dna} DNA`, lc.rna && `${lc.rna} RNA`].filter(Boolean).join(' · ')}</span>}
+              {/* the DNA / RNA counts as large as the sample count, in the colours of the list's badges */}
+              {lc.dna > 0 && <span className="px-1.5 rounded-md bg-slate-200/80 text-slate-800 text-[12.5px] font-bold leading-5" data-file-lib-count="dna">{lc.dna} DNA</span>}
+              {lc.rna > 0 && <span className="px-1.5 rounded-md bg-emerald-100 text-emerald-800 text-[12.5px] font-bold leading-5" data-file-lib-count="rna">{lc.rna} RNA</span>}
             </>}>
             {() => (
               <div data-file-list={kind}>
