@@ -7,7 +7,9 @@
  *    relative to the variant (DP_*), and the REF and ALT probabilities there (DS_*_REF / _ALT); per position, the REF
  *    and ALT acceptor and donor probabilities (RA, AA, RD, AD) wherever one reaches 0.01 (allNonZeroScores);
  *  - Pangolin: splice gain / loss (DS_SG ≥ 0, DS_SL ≤ 0) with their positions and REF / ALT probabilities; per
- *    position, SG_REF / SG_ALT / SL_REF / SL_ALT.
+ *    position, SG_REF / SG_ALT / SL_REF / SL_ALT: the site's probability with REF and ALT in the tissue where the gain is
+ *    largest (SG_*) and in the one where the loss is (SL_*): the gain is SG_ALT − SG_REF when positive, the loss
+ *    SL_ALT − SL_REF when negative (the same site seen twice, never two changes).
  * Each transcript carries its id (t_id), priority (t_priority: MS MANE Select, MP MANE Plus Clinical, C canonical, N
  * other), RefSeq ids (t_refseq_ids), gene (g_name) and type (t_type). Errors come as {error}. This module parses the
  * responses into the viewer's terms; the requests are made by the data source.

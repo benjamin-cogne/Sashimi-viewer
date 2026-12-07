@@ -62,17 +62,19 @@ export function DepthScanButton({ ds, samples, build, chromOfView, onResult, ask
   ds: LocalDataSource; samples: LocalSample[]; build: GenomeBuild;
   /** the chromosome of the view shown (read when the panel opens) */
   chromOfView: () => string | null;
-  /** a scan done: its patient is on the CNVs store */
-  onResult: (s: CnvScan) => void;
-  /** asked from elsewhere (the Apps menu): the panel opens, on that sample when given; a new key each time */
-  ask?: { key: number; sampleId?: number } | null;
+  /** a scan done: its patient is on the CNVs store; `last`: the last of the scans asked (the CNVs page opens on it) */
+  onResult: (s: CnvScan, last: boolean) => void;
+  /** asked from elsewhere (the Apps menu): the panel opens (on that sample, or on all, when given); a new key each time */
+  ask?: { key: number; sampleId?: number; all?: boolean } | null;
   /** no button of its own: the panel only, opened by `ask` (the Apps menu), under the place it is put */
   bare?: boolean;
 }) {
   const usable = samples.filter(s => (s.kind === 'bam' || s.kind === 'cram') && !s.embedded && !s.pending);
   const [open, setOpen] = useState(false);
   const [id, setId] = useState<number | null>(null);
-  useEffect(() => { if (!ask) return; if (ask.sampleId != null) setId(ask.sampleId); setOpen(true); }, [ask?.key]); // eslint-disable-line react-hooks/exhaustive-deps
+  /** every DNA sample scanned in turn, each a patient of its own (the CNVs page opens on the last) */
+  const [all, setAll] = useState(false);
+  useEffect(() => { if (!ask) return; if (ask.all) setAll(true); else if (ask.sampleId != null) { setAll(false); setId(ask.sampleId); } setOpen(true); }, [ask?.key]); // eslint-disable-line react-hooks/exhaustive-deps
   const [scope, setScope] = useState<'chrom' | 'genome'>('chrom');
   /** 'own': the sample's autosomal median; 'others': the median of every other sample; else one sample's id */
   const [norm, setNorm] = useState<string>('own');
@@ -103,6 +105,9 @@ export function DepthScanButton({ ds, samples, build, chromOfView, onResult, ask
   const chrom = (() => { const c = chromOfView(); return c && MAIN.test(canon(c)) ? canon(c) : null; })();
   const sample = usable.find(s => s.id === id) ?? usable.find(s => s.lib?.type === 'dna') ?? usable[0];
   const others = usable.filter(s => s.id !== sample?.id);
+  const dnaSamples = usable.some(s => s.lib?.type === 'dna') ? usable.filter(s => s.lib?.type === 'dna') : usable.filter(s => s.lib?.type !== 'rna');
+  /** a sample's reference samples, as the normalisation chosen says: none, every other sample, or the one picked (none for itself) */
+  const refsFor = (x: LocalSample) => (norm === 'own' ? [] : norm === 'others' ? usable.filter(s => s.id !== x.id) : usable.filter(s => String(s.id) === norm && s.id !== x.id));
   const sc = scope === 'chrom' && !chrom ? 'genome' : scope;
   const refsOf = norm === 'own' ? [] : norm === 'others' ? others : others.filter(s => String(s.id) === norm);
   const estKey = sample ? [sample, ...refsOf].map(s => s.id).join(',') : '';
@@ -119,11 +124,10 @@ export function DepthScanButton({ ds, samples, build, chromOfView, onResult, ask
   }, [open, source, estKey]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!usable.length || !sample) return null;
 
-  const run = async () => {
-    abort.current?.abort();
-    const ac = new AbortController(); abort.current = ac;
-    setError(null); setBusy('reading the index…');
-    try {
+  /** one sample scanned against its references: its patient put on the CNVs page and told (false: stopped) */
+  const scanOne = async (sample: LocalSample, refsOf: LocalSample[], ac: AbortController, setBusy: (t: string | null) => void, last: boolean): Promise<boolean> => {
+    setBusy('reading the index…');
+    {
       const want = sc === 'chrom' ? BIN_CHROM : BIN_GENOME;
       const read = async (s: LocalSample, bin: number): Promise<IndexDepth> => {
         const d = await ds.indexDepth(s.id, bin, ac.signal);
@@ -159,7 +163,7 @@ export function DepthScanButton({ ds, samples, build, chromOfView, onResult, ask
         try { bands.set(c.chrom, (await ds.getCytobands(c.chrom)) ?? []); } catch { /* offline: nothing masked but the PARs */ }
         if (maskHard) try { const h = await ds.getDifficultRegions(c.chrom); difficult.set(c.chrom, [...h.segdup, ...h.blacklist]); } catch { hardFailed = true; }
       }));
-      if (ac.signal.aborted) return;
+      if (ac.signal.aborted) return false;
       // the sex from the depth of chrX over the autosomes (the reads' counts for a reads scan)
       const guess = bins.map(d => sexOfDepth(d, build));
       const sex = sexPick === 'auto' ? guess[0].sex : sexPick;
@@ -173,7 +177,7 @@ export function DepthScanButton({ ds, samples, build, chromOfView, onResult, ask
         try { why = gcAssemblyMismatch(build, await ds.sampleContigs(s.id)); } catch (e) { if (gcOn) throw e; }
         if (why) { gcSkip = refsOf.length ? `${s.name}: ${why}` : why; break; }
       }
-      if (ac.signal.aborted) return;
+      if (ac.signal.aborted) return false;
       const normText = !refsOf.length ? 'the sample\'s own autosomal median' : refsOf.length === 1 ? `${refsOf[0].name} (same bins)` : `the median of ${refsOf.map(s => s.name).join(', ')}`;
       const src = source === 'reads' ? `reads of MAPQ ≥ ${minMapq}, counted (shallow sequencing)` : sample.kind === 'cram' ? 'CRAI slices' : 'BAI linear index';
       const sexText = `${sex}${sexPick === 'auto' ? ` (from the depth: X ${guess[0].x.toFixed(2)}, Y ${guess[0].y.toFixed(2)} of the autosomes)` : ' (chosen)'}`;
@@ -217,12 +221,27 @@ export function DepthScanButton({ ds, samples, build, chromOfView, onResult, ask
       onResult({ cghKey, sample, refs: refsOf, build, sex, chrom: sc === 'chrom' ? chrom : null, bin: B, bands, difficult, lengths: v.lengths, about: v.about, variant, ...(gcSkip ? { gcBlocked: gcSkip } : {}),
         // the reads scan counted the reads already (MAPQ filtered); its windows of a shallow genome hold a read or two
         autoCheck: autoCheck && refsOf.length > 0 && source === 'index', source, minMapq,
-        cost: [sample, ...refsOf].map((x, i) => ({ name: x.name, remote: isRemote(x.file), windowBytes: all[i].windowBytes, bytes: all[i].bytes })) });
-      setBusy(null); setOpen(false);
-    } catch (e) {
-      if (ac.signal.aborted) return;
-      setBusy(null); setError((e as Error).message);
+        cost: [sample, ...refsOf].map((x, i) => ({ name: x.name, remote: isRemote(x.file), windowBytes: all[i].windowBytes, bytes: all[i].bytes })) }, last);
+      return true;
     }
+  };
+  /** the scan asked: the sample chosen, or every DNA sample in turn (one failing does not stop the others) */
+  const run = async () => {
+    abort.current?.abort();
+    const ac = new AbortController(); abort.current = ac;
+    setError(null);
+    const list = all ? dnaSamples : [sample];
+    const failed: string[] = [];
+    let done = 0;
+    for (const [i, x] of list.entries()) {
+      const say = (t: string | null) => setBusy(t && list.length > 1 ? `${x.name} (${i + 1}/${list.length}): ${t}` : t);
+      try { if (await scanOne(x, refsFor(x), ac, say, i === list.length - 1)) done++; }
+      catch (e) { if (ac.signal.aborted) return; failed.push(list.length > 1 ? `${x.name}: ${(e as Error).message}` : (e as Error).message); }
+      if (ac.signal.aborted) return;
+    }
+    setBusy(null);
+    if (failed.length) setError(failed.join(' · '));
+    if (done && !failed.length) setOpen(false);
   };
 
   const radio = (on: boolean) => `w-3.5 h-3.5 rounded-full border grid place-items-center ${on ? 'border-accent-600' : 'border-slate-300'}`;
@@ -241,12 +260,14 @@ export function DepthScanButton({ ds, samples, build, chromOfView, onResult, ask
         <div className="font-semibold text-slate-900">Read depth along the genome</div>
         <label className="flex items-center gap-2">
           <span className="w-16 text-slate-500">Sample</span>
-          <select value={sample.id} onChange={e => { setId(Number(e.target.value)); setNorm('own'); }} aria-label="Sample to scan"
+          <select value={all ? 'all' : sample.id} onChange={e => { if (e.target.value === 'all') setAll(true); else { setAll(false); setId(Number(e.target.value)); } setNorm('own'); }} aria-label="Sample to scan"
             className="flex-1 min-w-0 border border-slate-200 rounded-md px-1.5 py-1 bg-white text-[12px]">
             {usable.map(s => <option key={s.id} value={s.id}>{s.name}{s.lib?.type === 'rna' ? ' (RNA)' : ''}</option>)}
+            {dnaSamples.length > 1 && <option value="all">All DNA samples ({dnaSamples.length})</option>}
           </select>
         </label>
-        {sample.lib?.type === 'rna' && <div className="text-[11px] text-amber-700">An RNA-seq sample: its depth is expression, not copy number.</div>}
+        {all && <div className="text-[11px] text-slate-500" data-depth-scan-all>{dnaSamples.map(s => s.name).join(', ')}: scanned in turn, each a patient of its own on the CNVs page{norm === 'others' ? ', each against the others' : norm !== 'own' ? ', each against the sample chosen (itself: its own median)' : ''}.</div>}
+        {!all && sample.lib?.type === 'rna' && <div className="text-[11px] text-amber-700">An RNA-seq sample: its depth is expression, not copy number.</div>}
         <div>
           <div className="text-slate-500 mb-0.5">Region</div>
           {choice(sc === 'chrom', <>This chromosome{chrom ? <> · <b>{chrom}</b></> : ' (no view open)'} <span className="text-slate-400">{source === 'reads' ? `bins of ${binKb} kb` : 'bins of 16 kb'}</span></>, 'The chromosome of the view, in bins of 16 kb (BAM; a CRAM\'s follow its slices); the depth is normalised over the whole genome all the same', () => setScope('chrom'), !chrom)}
@@ -293,9 +314,14 @@ export function DepthScanButton({ ds, samples, build, chromOfView, onResult, ask
           <select value={norm} onChange={e => setNorm(e.target.value)} aria-label="Normalise by"
             title="The expected depth of each bin. The sample's own median leaves the waves of mappability and of the protocol (those of GC content are taken out by the GC correction below); other samples of the same protocol (same capture, same sequencer) take them out, as a CNV caller's reference does"
             className="flex-1 min-w-0 border border-slate-200 rounded-md px-1.5 py-1 bg-white text-[12px]">
-            <option value="own">the sample's own genome median</option>
-            {others.length > 1 && <option value="others">the median of the {others.length} other samples</option>}
-            {others.map(s => <option key={s.id} value={String(s.id)}>{s.name}</option>)}
+            <option value="own">{all ? 'each sample\'s own genome median' : 'the sample\'s own genome median'}</option>
+            {all ? <>
+              <option value="others">each against the median of the others</option>
+              {usable.map(s => <option key={s.id} value={String(s.id)}>each against {s.name}</option>)}
+            </> : <>
+              {others.length > 1 && <option value="others">the median of the {others.length} other samples</option>}
+              {others.map(s => <option key={s.id} value={String(s.id)}>{s.name}</option>)}
+            </>}
           </select>
         </label>
         <label className="flex items-center gap-2">
@@ -328,7 +354,7 @@ export function DepthScanButton({ ds, samples, build, chromOfView, onResult, ask
         <div className="flex items-center justify-end gap-2">
           {busy && <span className="text-[11px] text-slate-500">{busy}</span>}
           <button type="button" onClick={() => void run()} disabled={!!busy || (source === 'reads' && estimate?.key === estKey && estimate.bytes > READS_MAX_BYTES)}
-            className="h-7 px-3 rounded-lg text-xs font-semibold bg-accent-600 text-white hover:bg-accent-700 disabled:opacity-40" data-depth-scan-run>Scan</button>
+            className="h-7 px-3 rounded-lg text-xs font-semibold bg-accent-600 text-white hover:bg-accent-700 disabled:opacity-40" data-depth-scan-run>{all ? `Scan ${dnaSamples.length}` : 'Scan'}</button>
         </div>
         </div>
       </div>
