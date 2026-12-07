@@ -1,7 +1,7 @@
 /**
  * The files loaded, summed up in the app bar: one pill per kind (each alignment format, the VCFs, the gene models, the
- * reference), e.g. "BAM · 6 samples", "VCF · 2 files · 5 samples", whatever their number, instead of a chip per file.
- * A pill says at a glance what it holds (DNA / RNA counts, the primary sample, files still opening, warnings) and opens
+ * reference), e.g. "BAM · 6 samples · 4 DNA", "VCF · 2 files · 5 samples", whatever their number, instead of a chip per
+ * file: counts, no names. A pill says at a glance what it holds (DNA / RNA counts, files still opening, warnings) and opens
  * the list of its files: each sample renamed in place (a click on its name), made primary, switched DNA / RNA or strand, its details opened,
  * removed; each VCF or gene file opened or removed. A long list has a filter.
  */
@@ -139,17 +139,14 @@ export function FileGroups(p: FileGroupsProps) {
   return (
     <>
       {kinds.map(kind => {
-        const list = p.samples.filter(s => s.kind === kind), lc = libCount(list), hasPrimary = list.some(s => s.id === primaryId);
-        const primary = p.samples.find(s => s.id === primaryId);
+        const list = p.samples.filter(s => s.kind === kind), lc = libCount(list);
         const label = kindLabel(kind);
         return (
           <Group key={kind} testId={`kind:${kind}`} tag={label} tone="accent" busy={list.some(s => s.pending)} warn={list.some(s => s.asm)}
             title={`${label}: ${plural(list.length, 'sample')} (${list.map(s => s.name).slice(0, 12).join(', ')}${list.length > 12 ? '…' : ''})${list.some(s => s.asm) ? ` · ${list.filter(s => s.asm).length} with a build warning (⚠ in the list)` : ''} · click to list, rename, make primary, remove`}
             summary={<>
-              <span className="font-semibold">{list.length === 1 ? list[0].name : plural(list.length, 'sample')}</span>
-              {list.length > 1 && (lc.dna > 0 || lc.rna > 0) && <span className="text-[11px] text-slate-500">{[lc.dna && `${lc.dna} DNA`, lc.rna && `${lc.rna} RNA`].filter(Boolean).join(' · ')}</span>}
-              {hasPrimary && list.length > 1 && primary && <span className="inline-flex items-center gap-0.5 text-[11px] text-accent-700"><Icon name="star" size={11} />{primary.name}</span>}
-              {hasPrimary && list.length === 1 && <span className="text-accent-600"><Icon name="star" size={11} /></span>}
+              <span className="font-semibold">{plural(list.length, 'sample')}</span>
+              {(lc.dna > 0 || lc.rna > 0) && <span className="text-[11px] text-slate-500">{[lc.dna && `${lc.dna} DNA`, lc.rna && `${lc.rna} RNA`].filter(Boolean).join(' · ')}</span>}
             </>}>
             {() => (
               <div data-file-list={kind}>
@@ -168,7 +165,7 @@ export function FileGroups(p: FileGroupsProps) {
         return (
           <Group testId="vcf" tag="VCF" tone="violet" busy={p.vcfLoading}
             title={`Variants: ${plural(p.vcfs.length, 'file')}${n ? `, ${plural(n, 'sample')}` : ''} · click to list them`}
-            summary={<span className="font-semibold">{p.vcfs.length === 1 ? p.vcfs[0].name : plural(p.vcfs.length, 'file')}{n ? <span className="font-normal text-[11px] text-violet-700"> · {plural(n, 'sample')}</span> : null}</span>}>
+            summary={<span className="font-semibold">{plural(p.vcfs.length, 'file')}{n ? <span className="font-normal text-[11px] text-violet-700"> · {plural(n, 'sample')}</span> : null}</span>}>
             {() => (
               <div data-file-list="vcf">
                 <Head note="Each file's samples are a track each under the transcript; click a file for its header, samples and annotation">Variants · {plural(p.vcfs.length, 'file')}{n ? ` · ${plural(n, 'sample')}` : ''}</Head>
@@ -196,7 +193,7 @@ export function FileGroups(p: FileGroupsProps) {
       {(p.annots.length > 0 || p.annotLoading) && (
         <Group testId="genes" tag="GENES" tone="sky" busy={p.annotLoading || p.annots.some(a => a.indexed && !a.indexed.namesReady && !a.indexed.error)} warn={p.annots.some(a => a.unmatched.length > 0)}
           title={`Gene models: ${plural(p.annots.length, 'file')} · click to list them`}
-          summary={<span className="font-semibold">{p.annots.length === 1 ? p.annots[0].file : plural(p.annots.length, 'file')}<span className="font-normal text-[11px] opacity-75"> · {p.annots.reduce((t, a) => t + a.genes, 0).toLocaleString('en-US')} genes</span></span>}>
+          summary={<span className="font-semibold">{plural(p.annots.length, 'file')}<span className="font-normal text-[11px] opacity-75"> · {p.annots.reduce((t, a) => t + a.genes, 0).toLocaleString('en-US')} genes</span></span>}>
           {() => (
             <div data-file-list="genes">
               <Head note="On a human build their genes come before RefSeq's">Gene models · {plural(p.annots.length, 'file')}</Head>

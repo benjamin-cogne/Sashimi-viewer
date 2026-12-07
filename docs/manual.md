@@ -223,7 +223,7 @@ tooltips say what (the SV browser's last search, the patients loaded, the scans 
   under the Apps button on that sample, or on all. It is reached from here only.
 
 **The files** are summed up in one pill per kind, however many are loaded: each alignment format (*BAM · 6 samples ·
-4 DNA · 2 RNA · ★ PATIENT1*), *VCF · 2 files · 5 samples*, *GENES* (gene models), *REF* (a FASTA); a spinner while
+4 DNA · 2 RNA*), *VCF · 2 files · 5 samples*, *GENES · 1 file · 3 genes*, *REF* (a FASTA): counts, the names in its list; a spinner while
 files open, amber when one has a warning (another build, sequence names not in the reference). A click opens the list
 of its files: for a sample, ★ makes it primary (drawn first), a click on its name renames it, *DNA / RNA* and the
 strand switch with a click, ⓘ opens its details, × removes it; for a VCF, its samples, index and annotation, ⓘ, ×;
