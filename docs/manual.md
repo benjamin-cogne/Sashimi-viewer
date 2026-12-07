@@ -335,7 +335,8 @@ opposite strand in violet below. An opposite-strand arc's panel names the gene i
 reads on the wrong strand* under 5 % of an intron with ≥ 20 reads (stranded kits leave about 0.5–3 % there).
 
 **GTEx** tissue tracks (v10, v8 fallback; hg38 only): the tissue's median junction reads as arcs and the usage (0–1)
-of each exon its junctions use, other transcripts' exons included.
+of each exon of **GTEx's own gene model** (its collapsed exons) and of the exons its junctions imply outside it, from
+the junction medians at each exon's two boundaries: the same profile whichever transcript is shown.
 
 **Variant sites** (*Variants*, on by default): a background scan of every read (views ≤ 3 Mb); ≥ 3 alternate reads
 and *min VAF*. A star and an allele bar mark each site; click for reads by strand, the **allelic balance** (binomial
@@ -1108,8 +1109,8 @@ Ensembl's Variant Recoder (rest.ensembl.org, slower). Its genomic name follows H
 on the + strand, a duplication named `dup` (`NM_007294.4:c.68_69del` → `NC_000017.11:g.43124030_43124031del`, as
 Ensembl), and the variant is drawn there, whichever way it was typed (a left-aligned VCF line, a c. name on a minus
 strand gene). Each is drawn on every view; *go to…* (Show) centres on one. In the **Known variants** panel the variants are drawn as the VCF
-tracks' alleles: **lollipops** on a line (larger zoomed in, stacked without overlap), coloured by their consequence on
-the transcript shown (a variant without bases, by its kind), intervals as bands under the line; each variant naming its
+tracks' alleles: **lollipops** on a line (larger zoomed in, stacked without overlap), red as their guide lines through
+the tracks (the consequence in the tooltip and the panel), intervals as bands under the line; each variant naming its
 bases is named as a VCF allele is, by its **c. name on the transcript shown** (the 3′ rule, dup: `c.68_69del` whether
 typed as `17-43124027-ACT-A` or `NM_007294.4:c.68_69del`), its label, text and genomic name in the tooltip; the others
 by their label. The names (with *predict splicing*) sit in a band above the marks, laid out as the VCF tracks' names (horizontal when they fit,

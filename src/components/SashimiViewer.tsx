@@ -368,7 +368,9 @@ interface TrackData {
    */
   anti?: { coverage: CoverageRun[]; junctions: JunctionArc[] };
   /** GTEx tissue track (median junction reads, exon usage from them); sampleId is negative */
-  gtex?: { tissue: GtexTissue; dataset: string; unit: string; warning?: string; tpm: number | null; lowCoverage: boolean };
+  gtex?: { tissue: GtexTissue; dataset: string; unit: string; warning?: string; tpm: number | null; lowCoverage: boolean;
+    /** GTEx's collapsed gene model (0-based half-open exons): the exons the usage is computed on, whatever the transcript shown */
+    exons?: { start: number; end: number }[] };
   /** Pooled track of a sample group (aggregate view); sampleId is negative */
   group?: { id: number; n: number; loaded: number; agg: AggResult; samplesWith: Map<string, number>; /** the group's colour (chosen or from the palette) */ color: string; /** every member is a DNA sample */ dna: boolean };
 }
@@ -519,6 +521,8 @@ function packNames(cands: { x: number; text: string; prio: number; /** px drawn 
   return { labels, band: Math.max(...labels.map(l => l.w * 0.574)) + 14 };
 }
 
+/** the known variants' red: their discs and their guide lines */
+const KNOWN_RED = KNOWN_VARIANT_COLORS.snv;
 const vcfKeyParts = (k: string) => { const [file, sample = ''] = k.slice(4).split('\t'); return { file, sample }; };
 /** colours of entities that are not genes and carry none of their own, by type */
 const ANN_PALETTE = ['#0f766e', '#b45309', '#be185d', '#1d4ed8', '#4d7c0f', '#9333ea'];
@@ -2195,17 +2199,11 @@ export default function SashimiViewer({
    * on rows under it (stacked only where intervals overlap); then the off-screen ones as edge arrows, a left and a right
    * one a row. The panel is as tall as all that: no name cut.
    */
-  /**
-   * An allele (VCF-style, 1-based) on the transcript shown, as the VCF tracks name and colour theirs: its c. name (hgvsC:
-   * the 3′ rule, dup) and its consequence class (computeConsequence); null off the transcript's chromosome or without one.
-   */
-  const alleleOnTx = (chrom: string, a: { pos: number; ref: string; alt: string }, withCons = true) => {
+  /** An allele's c. name on the transcript shown, as the VCF tracks name theirs (hgvsC: the 3′ rule, dup); null off it. */
+  const alleleName = (chrom: string, a: { pos: number; ref: string; alt: string }): string | null => {
     if (!tx || !chrom || chromKey(chrom) !== chromKey(tx.chrom || currentChrom)) return null;
     const rec = parseVcfRecord(`${chrom}\t${a.pos}\t.\t${a.ref}\t${a.alt}\t.\t.\t.`);
-    if (!rec) return null;
-    const al = alleleOf(rec, 1);
-    // the consequence (the mutated transcript built and translated) only when asked: the name alone is cheap
-    return { name: hgvsC(al, tx, vcfTxSeq?.seqAt)?.replace(/^[^:]*:/, '') ?? null, cat: withCons ? computeConsequence(al, alleleSpan(al, rec), tx, vcfTxSeq).cat : null };
+    return rec ? hgvsC(alleleOf(rec, 1), tx, vcfTxSeq?.seqAt)?.replace(/^[^:]*:/, '') ?? null : null;
   };
   const knownLayout = useMemo(() => {
     if (!showKnown || !primaryKnown.length) return null;
@@ -2215,15 +2213,16 @@ export default function SashimiViewer({
     const inView: KnownVariant[] = [], leftOff: KnownVariant[] = [], rightOff: KnownVariant[] = [];
     for (const v of sorted) { const { l, r } = ext(v), cx = (l + r) / 2; if (r >= PLOT_LEFT && l <= right && (cx >= PLOT_LEFT && cx <= right || !isPointVariant(v))) inView.push(v); else (cx < PLOT_LEFT ? leftOff : rightOff).push(v); }
     const xOf = (v: KnownVariant) => { const { l, r } = ext(v); return Math.min(right, Math.max(PLOT_LEFT, (l + r) / 2)); };
-    // point variants as the VCF tracks' lollipops (stacked, larger zoomed in), coloured and named as VCF alleles when they
-    // name their bases (their consequence and c. name on the transcript shown), else by their kind and label
+    // point variants as the VCF tracks' lollipops (stacked, larger zoomed in), red, named as VCF alleles when they name
+    // their bases (their c. name on the transcript shown), else by their label
     const points = inView.filter(isPointVariant), spans = inView.filter(v => !isPointVariant(v));
     const zf = markZoom, r0 = 5 * zf, step = 9 * zf, gap = 13 * zf;
     const levels = stackLevels(points.map(xOf), r0), level = new Map(points.map((v, i) => [v, levels[i]]));
-    const onTx = new Map(inView.map(v => [v, v.vcf ? alleleOnTx(v.chrom, v.vcf) : null]));
-    const color = (v: KnownVariant) => { const c = onTx.get(v)?.cat; return c ? CONS[c].color : KNOWN_VARIANT_COLORS[v.kind]; };
-    const ink = (v: KnownVariant) => { const c = onTx.get(v)?.cat; return c ? CONS[c].fg : KNOWN_VARIANT_COLORS[v.kind]; };
-    const nameOf = (v: KnownVariant) => onTx.get(v)?.name || v.label;
+    const cName = new Map(inView.map(v => [v, v.vcf ? alleleName(v.chrom, v.vcf) : null]));
+    // red discs, as the known variants' guide lines through the tracks (their consequence in the tooltip and the panel)
+    const color = (_v: KnownVariant) => KNOWN_RED;
+    const ink = (_v: KnownVariant) => '#b91c1c';
+    const nameOf = (v: KnownVariant) => cName.get(v) || v.label;
     // intervals (CNVs, SVs) as bands under the lollipops' line, each on the first row where it touches no other
     const rowEnds: number[] = [], spanRow = new Map<KnownVariant, number>();
     for (const v of spans) { const { l, r } = ext(v), a = Math.max(PLOT_LEFT, l) - 6; let k = rowEnds.findIndex(e => a > e); if (k < 0) k = rowEnds.length; rowEnds[k] = Math.min(right, r) + 6; spanRow.set(v, k); }
@@ -3423,7 +3422,7 @@ export default function SashimiViewer({
     ds.getGtexProfile(geneName, geneId, tissue)
       .then(p => setGtexTracks(prev => prev.map(t => (t.sampleId === sid ? {
         ...t, loading: false, coverage: [], junctions: p.junctions,
-        gtex: { tissue, dataset: p.dataset, unit: p.unit, warning: p.warning, tpm: p.tpm, lowCoverage: p.tpm != null && p.tpm < GTEX_MIN_TPM },
+        gtex: { tissue, dataset: p.dataset, unit: p.unit, warning: p.warning, tpm: p.tpm, lowCoverage: p.tpm != null && p.tpm < GTEX_MIN_TPM, exons: p.exons.map(e => ({ start: e.start, end: e.end })) },
       } : t))))
       .catch(e => setGtexTracks(prev => prev.map(t => (t.sampleId === sid ? { ...t, loading: false, coverage: [], junctions: [], error: e?.message || String(e) } : t))));
   }, [ds]);
@@ -3449,8 +3448,8 @@ export default function SashimiViewer({
   }, [currentGeneName, currentGeneId, gtexTracks, loadGtex]);
   /**
    * Sample tracks followed by the GTEx tissue tracks, as drawn. A tissue track's profile is the usage of
-   * each exon (0–1) computed from the tissue's junction medians at both exon boundaries: the MANE exons, and those
-   * of other transcripts its junctions use; tissues
+   * each exon (0–1) computed from the tissue's junction medians at both exon boundaries: GTEx's own collapsed gene
+   * model, whatever the transcript shown, and the exons its junctions imply outside it; tissues
    * where the gene's median TPM is below GTEX_MIN_TPM show nothing but "low coverage".
    */
   /** One pooled track per sample group: summed coverage, summed junction reads, per-intron shares of every splicing event. */
@@ -3478,12 +3477,14 @@ export default function SashimiViewer({
   const displayTracks = useMemo(() => {
     const withProfile = gtexTracks.map(t => {
       if (!t.gtex || t.gtex.lowCoverage) return { ...t, coverage: [], junctions: t.gtex?.lowCoverage ? [] : t.junctions };
-      if (!tx) return t;
-      // the transcript's exons, and the exons the tissue's own junctions imply outside them (an acceptor followed by a
-      // donor within GTEX_ALT_EXON_MAX_BP: an exon of another transcript, a cryptic exon), each at its usage from the
-      // junction medians at its two boundaries; overlapping ones split at every boundary, the higher usage drawn
-      const segs = tx.exons.map(e => ({ start: e.start, end: e.end }));
-      const inModel = (a: number, b: number) => tx.exons.some(e => e.start < b && e.end > a);
+      // GTEx's own gene model (its collapsed exons: the tissue's profile does not change with the transcript shown; the
+      // transcript's exons only when GTEx's could not be placed), and the exons the tissue's junctions imply outside it (an
+      // acceptor followed by a donor within GTEX_ALT_EXON_MAX_BP: a cryptic exon), each at its usage from the junction
+      // medians at its two boundaries; overlapping ones split at every boundary, the higher usage drawn
+      const model = t.gtex.exons?.length ? t.gtex.exons : tx?.exons;
+      if (!model) return t;
+      const segs = model.map(e => ({ start: e.start, end: e.end }));
+      const inModel = (a: number, b: number) => model.some(e => e.start < b && e.end > a);
       const donors = [...new Set(t.junctions.map(j => j.start))].sort((x, y) => x - y);
       for (const a of new Set(t.junctions.map(j => j.end))) {
         const b = donors.find(d => d > a);
@@ -4787,7 +4788,7 @@ export default function SashimiViewer({
     }
     const marks = [...bins.values()];
     // as a VCF allele: its c. name on the transcript shown from ClinVar's allele, else ClinVar's own c. name, else its p.
-    const nameOf = (v: ClinvarVariant) => (v.vcf ? alleleOnTx(currentChrom, v.vcf, false)?.name : null) || v.hgvs?.replace(/^[^:]*:/, '') || (v.protein ? v.protein.replace(/^p\.\(?|\)$/g, '') : '');
+    const nameOf = (v: ClinvarVariant) => (v.vcf ? alleleName(currentChrom, v.vcf) : null) || v.hgvs?.replace(/^[^:]*:/, '') || (v.protein ? v.protein.replace(/^p\.\(?|\)$/g, '') : '');
     const prio = (v: ClinvarVariant) => (vcfSel?.clinvar?.id === v.id ? 3 : v.code === 'PG' ? 2 : v.code === 'LP' ? 1 : 0);
     const pack = (below: boolean) => {
       const ms = marks.filter(m => m.vs.length === 1 && (m.side === 'missense') === below);
