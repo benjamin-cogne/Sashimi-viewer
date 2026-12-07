@@ -207,7 +207,7 @@ index also opens a file at once. Its chip says how it is read, its samples and i
 
 ## The screen
 
-**App bar**: logo · **Apps** (the 9-dot button) · sample chips · **+ Add** · search box with the *GRCh 38 | 37* build
+**App bar**: logo · **Apps** (the 9-dot button) · the **files**, one pill per kind · **+ Add** · search box with the *GRCh 38 | 37* build
 switch · **Save session** / **Load session** · **Export** (*Export HTML*, *SVG · N views*) · ⌃ folds it to one line.
 Second line: the **Views** tabs, the **Known variants** menu, the reporting reminder.
 
@@ -222,6 +222,12 @@ tooltips say what (the SV browser's last search, the patients loaded, the scans 
 - **CNV screen**: *Scan* each alignment loaded (up to three), *Scan all (n)* the DNA samples: the scan's panel opens
   under the Apps button on that sample, or on all. It is reached from here only.
 
+**The files** are summed up in one pill per kind, however many are loaded: each alignment format (*BAM · 6 samples ·
+4 DNA · 2 RNA · ★ PATIENT1*), *VCF · 2 files · 5 samples*, *GENES* (gene models), *REF* (a FASTA); a spinner while
+files open, amber when one has a warning (another build, sequence names not in the reference). A click opens the list
+of its files: for a sample, ★ makes it primary (drawn first), a click on its name renames it, *DNA / RNA* and the
+strand switch with a click, ⓘ opens its details, × removes it; for a VCF, its samples, index and annotation, ⓘ, ×;
+for gene models, their counts and warnings, ×. A list of more than eight has a filter.
 **A file's details**: a click on its chip opens what its header says (a double-click still renames a sample).
 - *BAM / CRAM*: the file and its index, the library type; the reference it was aligned on (the build from the
   chromosome lengths, the names' spelling: UCSC `chr1`, Ensembl `1`, RefSeq `NC_000001.11`; alternate, unplaced, decoy,

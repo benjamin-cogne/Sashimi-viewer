@@ -17,6 +17,7 @@ import { unreadableNote, FOLDER_MAX_FILES, fileInFolder, filesFromDrop, filesFro
 import { LocalDataSource, METHYL_MAX_BP, type LocalSample } from './localSource';
 import { DepthScanButton, type CnvScan } from './DepthScan';
 import { AppsMenu, type AppEntry } from './AppsMenu';
+import { FileGroups } from './FileGroups';
 import { formatVcfRecord } from '../components/sashimi/vcfModel';
 import { txWindows } from '../components/sashimi/vcfConsequence';
 import { encodeVcf } from './vcfColumnar';
@@ -29,7 +30,7 @@ import { CnvScanShortcut, registerScan } from './CnvScanStrip';
 import { registerScanReads } from './cnvReads';
 import { READS_PHASE_CAP } from './readsWindow';
 import { exportedCall, thresholdAt, type MethylWindow } from './methylation';
-import { fileKindOf, kindExtensions, kindLabel, type SampleKind } from './fileKinds';
+import { fileKindOf, kindExtensions, type SampleKind } from './fileKinds';
 import { EMBEDDED_APP, EMBEDDED_VERSION, EmbeddedDataSource, buildExportHtml, embeddedSamples, encodeCoverageV2, encodeMethyl, encodeReadsV2, pageIsUnbuilt, readEmbedded, type EmbeddedExport, type EmbeddedView, type EncodedCoverage, type EncodedCoverageV2, type EncodedReadsV2, type EmbeddedPhase, type EncodedMethyl } from './embedded';
 import { isHumanBuild, humanBuild, type GenomeBuild, type Assembly } from './ensembl';
 import { ANNOTATION_EXT, ANNOTATION_INDEX_EXT, loadAnnotation, type AnnotationFileInfo } from './annotation';
@@ -946,9 +947,7 @@ function App() {
     const tabs = snapshot(views).map(v => ({ ...v, state: stateOfTab(v) }));
     return { tabs, activeIndex: Math.max(0, tabs.findIndex(v => v.id === activeIdRef.current)) };
   }, [views, snapshot]);
-  /** the file whose details are open (a click on its chip) */
-  /** a click on a sample chip opens its details a moment later, so that a double-click (rename) does not */
-  const chipClick = useRef<number | undefined>(undefined);
+  /** the file whose details are open (a click on its name in the file lists) */
   const [details, setDetails] = useState<{ kind: 'sample'; id: number } | { kind: 'vcf'; name: string } | null>(null);
   const makePrimary = useCallback((id: number) => setSamples(prev => [...prev.filter(s => s.id === id), ...prev.filter(s => s.id !== id)]), []);
 
@@ -1563,60 +1562,14 @@ function App() {
           </div>
           {!panelHidden ? (
             <div className="flex flex-wrap items-center gap-1.5 min-w-0" aria-label="Samples">
-              {samples.map((s, i) => (
-                <span key={s.id} className={`group inline-flex items-center gap-1.5 h-7 pl-2 pr-1.5 rounded-full text-[12.5px] border whitespace-nowrap ${i === 0 ? 'bg-accent-50 border-accent-200 text-slate-900' : 'bg-bar-ctrl border-bar-line text-bar-text hover:border-accent-300 cursor-pointer'}`}
-                  title={`${s.file.name} · ${s.embedded ? 'data embedded in this exported page' : `${sizeLabel(s.file.size)}${isRemote(s.file) ? ` at ${s.file.url.replace(/[?#].*$/, '')}` : ''}`} · ${kindLabel(s.kind)}${s.asm ? ` · ${s.asm.note}` : ''}${i === 0 ? ' · primary sample' : ''} · click for its details (reference, tools, parameters; make primary, rename, remove) · double-click to rename`}
-                  onClick={() => { if (renaming?.id === s.id) return; window.clearTimeout(chipClick.current); chipClick.current = window.setTimeout(() => setDetails({ kind: 'sample', id: s.id }), 250); }}
-                  onDoubleClick={e => { e.stopPropagation(); window.clearTimeout(chipClick.current); setRenaming({ id: s.id, value: s.name }); }}>
-                  {i === 0 && <span className="text-accent-600" title="primary sample"><Icon name="star" size={13} /></span>}
-                  {s.pending && <span className="inline-block w-2.5 h-2.5 rounded-full border-2 border-accent-500 border-t-transparent animate-spin" title="Opening the file: reading its header and index…" />}
-                  {renaming?.id === s.id ? (
-                    <input autoFocus value={renaming.value} onChange={e => setRenaming({ id: s.id, value: e.target.value })}
-                      onBlur={() => renameSample(s.id, renaming.value)}
-                      onKeyDown={e => { if (e.key === 'Enter') renameSample(s.id, renaming.value); else if (e.key === 'Escape') setRenaming(null); }}
-                      onClick={e => e.stopPropagation()} className="w-32 px-1 py-0 text-xs rounded border border-accent-300 bg-white text-gray-900" title="Enter to confirm, Esc to cancel" />
-                  ) : <span className="font-medium">{s.name}</span>}
-                  <button onClick={e => { e.stopPropagation(); cycleLibrary(s.id); }}
-                    className={`px-1 rounded-[5px] text-[9.5px] font-bold tracking-wide leading-4 ${s.pending ? 'bg-accent-100 text-accent-700 animate-pulse' : s.lib?.type === 'dna' ? 'bg-slate-100 text-slate-700' : s.lib?.type === 'rna' ? 'bg-emerald-50 text-emerald-700' : 'bg-gray-100 text-gray-500'}`}
-                    title={`${s.lib?.type === 'dna' ? 'Genomic DNA' : s.lib?.type === 'rna' ? 'RNA-seq' : 'Library type not determined yet (treated as RNA)'} · ${s.lib?.note ?? 'decided from the header and the first gene opened'} · click to switch (RNA-seq shows junction arcs and usage; DNA shows depth and reads only)`}>
-                    {s.pending ? '…' : libBadge(s.lib)}
-                  </button>
-                  {s.lib?.type !== 'dna' && !s.pending && (
-                    <button onClick={e => { e.stopPropagation(); cycleStrand(s.id); }}
-                      className={`px-1 rounded-[5px] text-[9.5px] font-bold tracking-wide leading-4 ${s.lib?.strand ? (s.lib.strand.call === 'unstranded' ? 'bg-gray-100 text-gray-500' : 'bg-violet-50 text-violet-700') : 'bg-gray-50 text-gray-400'}`}
-                      title={strandTitle(s.lib?.strand)}>
-                      {strandBadge(s.lib?.strand)}
-                    </button>
-                  )}
-                  <span className="hidden group-hover:inline-flex items-center">
-                    <button onClick={e => { e.stopPropagation(); setRenaming({ id: s.id, value: s.name }); }} className="text-slate-400 hover:text-accent-600 px-0.5" title="Rename">✎</button>
-                    <button onClick={e => { e.stopPropagation(); removeSample(s.id); }} className="text-slate-400 hover:text-red-500" title="Remove" aria-label="Remove"><Icon name="x" size={13} /></button>
-                  </span>
-                </span>
-              ))}
-              {fasta && <span className="inline-flex items-center gap-1 h-7 px-2.5 rounded-full text-[12px] border bg-emerald-50 border-emerald-200 text-emerald-800 whitespace-nowrap" title={`Reference FASTA: ${fasta.fa.name}`}>ref · {fasta.fa.name}</span>}
-              {!fasta && (() => { const e = annotInfo.find(i => i.embedded?.length); return e && <span className="inline-flex items-center gap-1 h-7 px-2.5 rounded-full text-[12px] border bg-emerald-50 border-emerald-200 text-emerald-800 whitespace-nowrap" title={`Reference bases from the ##FASTA section of ${e.file}: ${e.embedded!.map(x => `${x.name} (${x.length.toLocaleString('en-US')} bp)`).join(', ')}`}>ref · ##FASTA of {e.file}</span>; })()}
-              {annotInfo.map(i => {
-                const off = i.unmatched.length > 0, none = off && i.unmatched.length === i.contigs.length;
-                return (
-                  <span key={i.file} className={`group inline-flex items-center gap-1 h-7 pl-2.5 pr-1.5 rounded-full text-[12px] border whitespace-nowrap ${off ? 'bg-amber-50 border-amber-300 text-amber-900' : 'bg-sky-50 border-sky-200 text-sky-800'}`}
-                    title={`Gene models from ${i.file} (${i.format.toUpperCase()}${i.indexed ? `, read by region through ${i.indexed.index}` : ''}): ${i.genes.toLocaleString('en-US')} genes, ${i.transcripts.toLocaleString('en-US')} transcripts on ${i.contigs.length.toLocaleString('en-US')} sequence${i.contigs.length === 1 ? '' : 's'}${i.skipped ? `; ${i.skipped.toLocaleString('en-US')} lines not read` : ''}.${off ? ` ${none ? 'None' : `${i.unmatched.length} (${i.unmatched.slice(0, 5).join(', ')}${i.unmatched.length > 5 ? '…' : ''})`} of its sequence names ${none ? 'is' : 'are'} in the reference: their genes cannot be placed.` : ''}${i.notes?.length ? ` ${i.notes.join('; ')}.` : ''}${i.embedded?.length ? ` Its ##FASTA section gives the reference bases of ${i.embedded.map(e => e.name).slice(0, 5).join(', ')}${fasta ? ' (a FASTA is loaded: it is used instead)' : ''}.` : ''}${build !== 'custom' ? ' On a human build its genes come before RefSeq\'s.' : ''}`}>
-                    genes · {i.file} · {i.indexed && !i.indexed.namesReady
-                      ? <span className={i.indexed.error ? 'text-red-600' : 'animate-pulse'} title={i.indexed.error ? `The names could not be read: ${i.indexed.error}. Windows still show the genes.` : 'Indexed: windows show their genes now; the names to search by are being read'}>{i.indexed.error ? 'names failed' : `indexed · names ${Math.round(100 * i.indexed.namesRead)} %`}</span>
-                      : <>{i.genes.toLocaleString('en-US')}{i.indexed ? ' · indexed' : ''}</>}
-                    <button onClick={() => removeAnnotation(i.file)} className="text-slate-400 hover:text-red-500" title="Remove these gene models" aria-label="Remove"><Icon name="x" size={13} /></button>
-                  </span>
-                );
-              })}
-              {annotLoading && <span className="inline-flex items-center h-7 px-2.5 rounded-full text-[12px] border border-sky-200 bg-sky-50 text-sky-800 animate-pulse whitespace-nowrap">reading gene models…</span>}
-              {vcfInfo.map(v => (
-                <span key={v.name} data-vcf-chip onClick={() => setDetails({ kind: 'vcf', name: v.name })} className="group inline-flex items-center gap-1 h-7 pl-2.5 pr-1.5 rounded-full text-[12px] border whitespace-nowrap bg-violet-50 border-violet-200 text-violet-900 cursor-pointer hover:border-violet-400"
-                  title={`Variants from ${v.name} (${v.mode === 'whole' ? 'read whole' : `bgzipped, read by region through its ${v.mode === 'csi' ? 'CSI' : 'tabix'} index`}): ${v.samples.length ? `${v.samples.length} sample${v.samples.length === 1 ? '' : 's'} (${v.samples.slice(0, 8).join(', ')}${v.samples.length > 8 ? '…' : ''}), a track each under the transcript` : 'no sample column: one track of its sites'}; consequences ${v.annotation ? `from its ${v.annotation} annotation` : 'computed on MANE Select and the other transcripts'}.`}>
-                  variants · {v.name} · {v.samples.length || 'sites'}{v.samples.length ? ` sample${v.samples.length === 1 ? '' : 's'}` : ''}{v.mode !== 'whole' ? ' · indexed' : ''}
-                  <button onClick={e => { e.stopPropagation(); removeVcf(v.name); }} className="text-slate-400 hover:text-red-500" title="Remove these variants" aria-label="Remove"><Icon name="x" size={13} /></button>
-                </span>
-              ))}
-              {vcfLoading && <span className="inline-flex items-center h-7 px-2.5 rounded-full text-[12px] border border-violet-200 bg-violet-50 text-violet-900 animate-pulse whitespace-nowrap">reading variants…</span>}
+              {/* the files, one pill per kind (FileGroups): each opens the list of its files */}
+              <FileGroups samples={samples} renaming={renaming} setRenaming={setRenaming} renameSample={renameSample} removeSample={removeSample}
+                makePrimary={makePrimary} cycleLibrary={cycleLibrary} cycleStrand={cycleStrand} sampleDetails={id => setDetails({ kind: 'sample', id })}
+                libBadge={libBadge} strandBadge={strandBadge} strandTitle={strandTitle} sizeLabel={sizeLabel}
+                vcfs={vcfInfo} vcfLoading={vcfLoading} vcfDetails={name => setDetails({ kind: 'vcf', name })} removeVcf={removeVcf}
+                annots={annotInfo} annotLoading={annotLoading} removeAnnotation={removeAnnotation}
+                reference={fasta ? { label: fasta.fa.name, title: `Reference FASTA: ${fasta.fa.name}${fasta.fai ? ` with ${fasta.fai.name}` : ''}` }
+                  : (() => { const e = annotInfo.find(i => i.embedded?.length); return e ? { label: `##FASTA of ${e.file}`, title: `Reference bases from the ##FASTA section of ${e.file}: ${e.embedded!.map(x => `${x.name} (${x.length.toLocaleString('en-US')} bp)`).join(', ')}` } : null; })()} />
               <Popover width={300} title="Add alignment files, a run folder or a reference FASTA (or drop them anywhere on the page)"
                 buttonClass="inline-flex items-center gap-1 h-7 px-2.5 rounded-full text-[12.5px] border border-dashed border-bar-line text-bar-muted hover:text-bar-text hover:border-accent-300 whitespace-nowrap"
                 button={<><Icon name="plus" size={13} />{samples.length ? 'Add' : 'Add files'}</>}>
