@@ -135,6 +135,8 @@ export interface SashimiDataSource {
    * gnomAD frequencies of alleles (1-based VCF positions) from the gnomAD API, keyed by alleleKey(); null for an allele
    * gnomAD does not have. A human build only; onPartial reports the stretches read so far.
    */
+  /** CADD PHRED scores (v1.7) of alleles, by alleleKey (null: CADD has none for it), for those a VCF does not score */
+  getCaddScores?(chrom: string, alleles: { pos: number; ref: string; alt: string }[], opts?: { signal?: AbortSignal }): Promise<Map<string, number | null>>;
   getGnomadFrequencies?(chrom: string, alleles: { pos: number; ref: string; alt: string }[], opts?: { signal?: AbortSignal; onPartial?: (done: number, total: number, found: Map<string, import('./vcfModel').GnomadFreq | null>) => void }): Promise<Map<string, import('./vcfModel').GnomadFreq | null>>;
   /** Every entity of each annotation file overlapping a 0-based half-open window, file by file. */
   getAnnotationTracks?(chrom: string, start: number, end: number): Promise<TrackData[]>;

@@ -48,7 +48,7 @@ const Disc = ({ color, z, size = 14, dashed = false }: { color: string; z: 'het'
 export const shortHgvs = (h: string | undefined) => (h ? h.replace(/^[^:]*:/, '') : undefined);
 const H = ({ children }: { children: React.ReactNode }) => <div className="text-[10.5px] font-bold tracking-[.08em] uppercase text-slate-500 mb-1.5">{children}</div>;
 
-export default function VcfVariantPanel({ sel, ds, tx, ts, chrom, build, apiFreq, splice, onSplice, onClose, onCartoon, onGo, geneTranscripts }: {
+export default function VcfVariantPanel({ sel, ds, tx, ts, chrom, build, apiFreq, apiCadd, splice, onSplice, onClose, onCartoon, onGo, geneTranscripts }: {
   sel: VcfSelection; ds: SashimiDataSource; tx: TxModel | null; ts: TxSeq | null; chrom: string; build: string;
   /** the gene's transcripts as the viewer asks for them (its id and region: the same cached request), when it is the gene shown */
   geneTranscripts?: (geneName: string) => Promise<AllTranscripts> | null;
@@ -58,6 +58,8 @@ export default function VcfVariantPanel({ sel, ds, tx, ts, chrom, build, apiFreq
   onSplice?: (opts: { distance: number; masked: boolean }) => void;
   /** the allele's frequency from the gnomAD API when its file gives none (null: not in gnomAD; undefined: not read) */
   apiFreq?: GnomadFreq | null;
+  /** the allele's CADD PHRED from CADD 1.7 (UCSC's tracks) when its file gives none (null: CADD has none; undefined: not read) */
+  apiCadd?: number | null;
   onClose: () => void;
   /** play an NMD test in the splicing cartoon */
   onCartoon: (story: SpliceStory, tx: TxModel, label: string) => void;
@@ -120,7 +122,10 @@ export default function VcfVariantPanel({ sel, ds, tx, ts, chrom, build, apiFreq
   const ad = (fmt.AD ?? '').split(',').map(Number);
   const refN = ad[0], altN = ad[a];
   const vaf = Number.isFinite(refN) && Number.isFinite(altN) && refN + altN > 0 ? altN / (refN + altN) : null;
-  const { scores, freq } = useMemo(() => scoresOf(rec, al, main?.c.source === 'file' ? main.c : annotated[0] ?? null), [rec, al, main, annotated]);
+  const { scores: fileScores, freq } = useMemo(() => scoresOf(rec, al, main?.c.source === 'file' ? main.c : annotated[0] ?? null), [rec, al, main, annotated]);
+  // CADD from CADD 1.7 (UCSC's tracks) when the file has none, as one of the scores
+  const scores = apiCadd != null && !fileScores.some(s => s.name === 'CADD')
+    ? [...fileScores, { name: 'CADD', value: apiCadd, text: apiCadd.toFixed(1), max: 40, cut: 20, higherWorse: true, source: 'CADD 1.7 (UCSC)' }] : fileScores;
   const clin = cv ? cv.sign : clinvarOf(rec, annotated[0] ?? null);
   // the NMD test: on the transcript chosen (the one shown by default)
   const [nmdTx, setNmdTx] = useState<string | null>(null);

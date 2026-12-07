@@ -117,6 +117,17 @@ index also opens a file at once. Its chip says how it is read, its samples and i
   8 px a base); close discs stack, each on the lowest free level (up to twelve), never overlapping; the track grows to
   hold the stack and the names, none cut at its top;
   in the protein view, the p. names of the protein-changing ones. The panel's title gives the c. name first, then the p.
+- **CADD** (Kircher 2014; v1.7, Schubach 2024): each allele's PHRED, the file's when it has one (VEP's `CADD_PHRED`,
+  an INFO key `CADD`), else CADD 1.7's, read from the UCSC Genome Browser's CADD 1.7 tracks (hg38, hg19): SNVs from its
+  four bigWigs (the PHRED of each position for each alternate base), indels from its pre-scored deletions and
+  insertions, matched by their exact change at any of their equivalent positions in a repeat; an indel CADD did not
+  pre-score, or a symbolic allele, has none. In the alleles' tooltips, the variant panel's *Predictions* (its source
+  said) and the known variants' tooltips. CADD's own API cannot serve this page: it sends no CORS header (a browser
+  refuses its answers to another site), scores SNVs only and ranges of 100 bases at most, and is not meant for
+  thousands of variants; UCSC's tracks hold the same scores (identical on the 300 SNVs checked). Only the coordinates of
+  windows of at most 10 kb around the alleles are sent, one request at a time, the answers kept for the page's life.
+  The **CADD ≥** filter (*VCF* section: all, 10, 15, 20, 25, 30) hides the alleles scored below it; those without a
+  score are kept. Usual cut-offs: 10 (top 10 % of possible substitutions), 20 (top 1 %), 30 (top 0.1 %).
 - **More filters** in the *VCF* section: *min VAF* (sample tracks: the allele's AD count over the sum of AD, else its
   AF / VAF field; a call without them is kept) and the *gnomAD AF* cursor (all, ≤ 5 %, ≤ 1 %, ≤ 0.1 %, ≤ 0.01 %): the
   highest population frequency the file gives the allele (VEP `gnomADe_AF` / `gnomADg_AF` / `MAX_AF`, INFO keys such
