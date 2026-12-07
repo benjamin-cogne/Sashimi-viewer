@@ -122,7 +122,8 @@ index also opens a file at once. Its chip says how it is read, its samples and i
   four bigWigs (the PHRED of each position for each alternate base), indels from its pre-scored deletions and
   insertions, matched by their exact change at any of their equivalent positions in a repeat; an indel CADD did not
   pre-score, or a symbolic allele, has none. In the alleles' tooltips, the variant panel's *Predictions* (its source
-  said) and the known variants' tooltips. CADD's own API cannot serve this page: it sends no CORS header (a browser
+  said) and its **CADD** column of the consequence table (each transcript's score in the file's annotation, else the
+  allele's; amber from 20, red from 30) and the known variants' tooltips. CADD's own API cannot serve this page: it sends no CORS header (a browser
   refuses its answers to another site), scores SNVs only and ranges of 100 bases at most, and is not meant for
   thousands of variants; UCSC's tracks hold the same scores (identical on the 300 SNVs checked). Only the coordinates of
   windows of at most 10 kb around the alleles are sent, every track a window needs in one request, three requests at a

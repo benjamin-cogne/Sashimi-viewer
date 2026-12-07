@@ -17,9 +17,12 @@ import type { KnownVariant } from './types';
 import {
   CONS, ZYG_TEXT, alleleOf, alleleSpan, annotatedConsequences, clinvarOf, filterPassed, sameTranscript, sampleFields, scoresOf, termText, zygosityOf,
   type TxConsequence, type VcfHeader, type VcfRecord,
-  alleleKey, type GnomadFreq,
+  alleleKey, SCORES, type GnomadFreq,
 } from './vcfModel';
 import { computeConsequence, nmdTest, seqFromWindows, txSequence, txWindows, type NmdTest, type TxSeq } from './vcfConsequence';
+
+/** the annotation keys of a CADD score (VEP's CADD_PHRED, CADD): vcfModel's */
+const CADD_KEY = SCORES.find(x => x.name === 'CADD')!.re;
 
 export interface VcfSelection {
   file: string; header: VcfHeader; rec: VcfRecord; a: number; sampleIdx: number | null;
@@ -126,6 +129,8 @@ export default function VcfVariantPanel({ sel, ds, tx, ts, chrom, build, apiFreq
   // CADD from CADD 1.7 (UCSC's tracks) when the file has none, as one of the scores
   const scores = apiCadd != null && !fileScores.some(s => s.name === 'CADD')
     ? [...fileScores, { name: 'CADD', value: apiCadd, text: apiCadd.toFixed(1), max: 40, cut: 20, higherWorse: true, source: 'CADD 1.7 (UCSC)' }] : fileScores;
+  // the allele's CADD (the file's, else CADD 1.7's), for the table's column
+  const alleleCadd = (() => { const sc = scores.find(x => x.name === 'CADD'); return sc ? { v: sc.value, src: sc.source === 'CADD 1.7 (UCSC)' ? 'the allele\'s, CADD 1.7 (UCSC)' : `the allele's, the file's ${sc.source}` } : null; })();
   const clin = cv ? cv.sign : clinvarOf(rec, annotated[0] ?? null);
   // the NMD test: on the transcript chosen (the one shown by default)
   const [nmdTx, setNmdTx] = useState<string | null>(null);
@@ -197,16 +202,25 @@ export default function VcfVariantPanel({ sel, ds, tx, ts, chrom, build, apiFreq
         <section>
           <H>Consequence per transcript{rows.length > ROWS_SHOWN ? ` · ${listed.length} of ${rows.length}` : ''}</H>
           {!models && <div className="text-slate-500">reading the gene's transcripts…</div>}
+          <div className="grid grid-cols-[118px_110px_minmax(0,1fr)_48px] gap-2 px-2 pb-0.5 text-[10px] font-semibold uppercase tracking-wide text-slate-400" aria-hidden="true">
+            <span>transcript</span><span>consequence</span><span>change</span><span className="text-right" title="CADD PHRED: the transcript's in the file's annotation, else the allele's (the file's, or CADD 1.7's from UCSC)">CADD</span>
+          </div>
           <div className="space-y-1">
             {listed.map(r => {
               const c = CONS[r.c.cat], picked = (nmdModel && r.model && r.model.transcriptId === nmdModel.transcriptId);
+              // CADD: this transcript's line of the file's annotation (VEP's CADD_PHRED), else the allele's score
+              const own = Object.entries(r.c.fields ?? {}).find(([k]) => CADD_KEY.test(k))?.[1];
+              const ownV = own != null && own !== '' && own !== '.' ? Number(own) : NaN;
+              const cadd = Number.isFinite(ownV) ? { v: ownV, src: `the file's ${header.csq?.key ?? 'annotation'} for this transcript` } : alleleCadd;
               return (
                 <button type="button" key={`${r.c.transcript}-${r.c.source}`} onClick={() => r.model && setNmdTx(r.model.transcriptId)} disabled={!r.model}
-                  className={`w-full grid grid-cols-[118px_110px_minmax(0,1fr)] gap-2 items-center text-left px-2 py-1 rounded-md border ${picked ? 'border-violet-300 bg-violet-50' : 'border-transparent hover:bg-slate-50'}`}
+                  className={`w-full grid grid-cols-[118px_110px_minmax(0,1fr)_48px] gap-2 items-center text-left px-2 py-1 rounded-md border ${picked ? 'border-violet-300 bg-violet-50' : 'border-transparent hover:bg-slate-50'}`}
                   title={`${r.c.transcript}${r.mane ? ' · MANE Select' : ''}${r.shown ? ' · the transcript shown' : ''}\n${r.c.terms.map(termText).join(', ')}${r.c.hgvsc ? `\n${r.c.hgvsc}` : ''}${r.c.hgvsp ? ` ${r.c.hgvsp}` : ''}\n${r.c.source === 'file' ? `from the file's ${header.csq?.key} annotation` : 'computed in the page'}${r.model ? '\nclick: the transcript of the NMD test' : ''}`}>
                   <span className="font-mono text-[10.5px] truncate">{r.c.transcript}{r.mane ? ' ★' : ''}{r.shown ? ' ◂' : ''}</span>
                   <span className="flex items-center gap-1.5 min-w-0"><span className="w-2 h-2 rounded-full shrink-0" style={{ background: c.color }} /><span className="truncate">{termText(r.c.terms[0] ?? '')}</span></span>
                   <span className="font-mono text-[10.5px] text-slate-600 truncate">{shortHgvs(r.c.hgvsp) ?? shortHgvs(r.c.hgvsc) ?? r.c.where ?? ''}<span className="ml-1 text-[9.5px] text-slate-400">{r.c.source === 'file' ? 'VCF' : 'calc.'}</span></span>
+                  <span className={`text-right font-mono text-[11px] font-semibold rounded px-1 ${!cadd ? 'text-slate-300' : cadd.v >= 30 ? 'bg-red-50 text-red-800' : cadd.v >= 20 ? 'bg-amber-50 text-amber-800' : 'text-slate-600'}`}
+                    data-vcf-cadd-cell title={cadd ? `CADD ${cadd.v.toFixed(1)} · ${cadd.src}` : 'no CADD score (an indel CADD did not pre-score, or not read yet)'}>{cadd ? cadd.v.toFixed(1) : '·'}</span>
                 </button>
               );
             })}
