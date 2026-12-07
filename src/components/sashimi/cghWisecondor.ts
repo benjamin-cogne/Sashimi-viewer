@@ -33,7 +33,9 @@ export function wcxKindOf(bytes: Uint8Array, fileName: string): WcxKind | null {
   if (bytes[0] === 0x50 && bytes[1] === 0x4b) return null;
   const lines = firstLines(bytes), head = lines.find(l => l.trim() !== '') ?? '';
   if (EXPORT_MARK.test(head)) return 'export';
-  return HEADS[head.trim().toLowerCase().split('\t').map(x => x.trim()).join('\t')] ?? null;
+  const h = head.trim().toLowerCase().split('\t').map(x => x.trim()), at = (n: number) => HEADS[h.slice(0, n).join('\t')];
+  // the tool's columns first, other columns after them kept (an HPO column added by a pipeline): the longest known start wins
+  return at(h.length) ?? (h.length > 6 ? at(6) : undefined) ?? (h.length > 5 ? at(5) : undefined) ?? null;
 }
 /** the patient a file is of: its name without folders, `.gz`, extension, the suffix of the four files, and an upload prefix (8 hexadecimal characters, one a letter at least, and a dash) */
 export function wcxStem(fileName: string): string {
@@ -68,13 +70,13 @@ export const CBS_WORDS = 'from CBS';
 /** an event of the page's segmentation of a WisecondorX patient's bins, made one of its calls by the reader (`fromCbs`) */
 export const wcxCbsCall = (key: string, sample: string, line: number, e: { chrom: string; start: number; end: number; kind: 'gain' | 'loss'; mean: number; n: number; noEst?: boolean }): CghCnv =>
   ({ ...wcxCall(key, sample, line, { chrom: e.chrom, start: e.start, end: e.end, kind: e.kind, ratio: Math.round(e.mean * 1e4) / 1e4, z: null, probes: e.n, cbs: true }), ...(e.noEst ? { noEst: true } : {}) });
-export interface WcxCalls { cnvs: CghCnv[]; skipped: number; firstSkip: string | null }
+export interface WcxCalls { cnvs: CghCnv[]; skipped: number; firstSkip: string | null; /** the file's columns after the tool's (or after the export's own), kept as they are: each call's values in `CghCnv.extra` */ extraCols: string[] }
 /** the aberrations file's rows as calls: the tool's ratio (log2) and z-score, the type from its `type` column (gain / loss) */
 export function parseWcxAberrations(text: string, key: string, sample: string): WcxCalls {
   const lines = text.replace(/^﻿/, '').split(/\r\n|\n|\r/), cnvs: CghCnv[] = [];
   let skipped = 0, firstSkip: string | null = null;
   const skip = (i: number, why: string) => { skipped++; firstSkip ??= `line ${i + 1}: ${why}`; };
-  const hi = lines.findIndex(l => l.trim() !== '');
+  const hi = lines.findIndex(l => l.trim() !== ''), extraCols = (lines[hi] ?? '').split('\t').slice(6).map(x => x.trim());
   for (let i = hi + 1; i < lines.length; i++) {
     if (!lines[i].trim()) continue;
     const f = lines[i].split('\t'), chrom = cghChrom(f[0] ?? ''), start = pos(f[1]), end = pos(f[2]), t = (f[5] ?? '').trim().toLowerCase();
@@ -82,9 +84,9 @@ export function parseWcxAberrations(text: string, key: string, sample: string): 
     if (!(start >= 1 && end >= start)) { skip(i, 'invalid coordinates'); continue; }
     const ratio = num(f[3]), kind = t === 'gain' ? 'gain' as const : t === 'loss' ? 'loss' as const : null;
     if (!kind) { skip(i, `type "${t}" is neither gain nor loss`); continue; }
-    cnvs.push(wcxCall(key, sample, cnvs.length, { chrom, start, end, kind, ratio, z: num(f[4]) }));
+    cnvs.push({ ...wcxCall(key, sample, cnvs.length, { chrom, start, end, kind, ratio, z: num(f[4]) }), ...(extraCols.length ? { extra: extraCols.map((_, j) => (f[6 + j] ?? '').trim()) } : {}) });
   }
-  return { cnvs, skipped, firstSkip };
+  return { cnvs, skipped, firstSkip, extraCols };
 }
 function wcxCall(key: string, sample: string, line: number, r: { chrom: string; start: number; end: number; kind: 'gain' | 'loss'; ratio: number | null; z: number | null; probes?: number | null; classification?: string; note?: string; cbs?: boolean }): CghCnv {
   if (r.cbs) return { ...wcxCall(key, sample, line, { ...r, cbs: false }), id: `${callId(key, r.chrom, r.start, r.end)}|cbs`, typeText: `${r.kind === 'loss' ? 'Loss' : 'Gain'} (${CBS_WORDS})`, fromCbs: true };
@@ -255,7 +257,7 @@ const flat = (t: string) => t.replace(/[\t\r\n]+/g, ' ').trim();
 const COLS = ['Chromosome', 'Start', 'Stop', 'Cytoband', 'Size(kb)', 'Type', '#Bins', 'Ratio (log2)', 'z-score', 'Copies', 'ISCN', 'Classification', 'Comment'];
 /** a WisecondorX patient's calls as a tab-separated table: header lines (#: source, files, bin size, build as chosen, date), then one row per call */
 /** the column saying which calls lie in masked bands */
-export const SRC_COL = 'Call source', MASK_COL = 'In masked bands', MASK_HEAD = 'Centromere / heterochromatin mask';
+export const SRC_COL = 'Call source', GROUP_COL = 'CNV group', MASK_COL = 'In masked bands', MASK_HEAD = 'Centromere / heterochromatin mask';
 export function exportWcx(file: CghFile, at: Date, o: { stats?: WcxStats | null; sex?: string | null; mask?: MaskState | null; /** the settings of the page's segmentation, said when calls come from it */ cbs?: string }, cell: { band: (c: CghCnv) => string; copies: (c: CghCnv) => string; iscn: (c: CghCnv) => string; cls: (c: CghCnv) => string; note: (c: CghCnv) => string; group?: (c: CghCnv) => string }): string {
   const w = file.wcx!, st = o.stats;
   const cs = file.samples.flatMap(x => x.cnvs), grp = cell.group && cs.some(c => cell.group!(c)) ? cell.group : undefined;
@@ -277,9 +279,10 @@ export function exportWcx(file: CghFile, at: Date, o: { stats?: WcxStats | null;
   if (nCbs) out.push(`# Calls ${CBS_WORDS}: ${nCbs}, added by the reader from this page's segmentation of the bins (${o.cbs ?? 'settings not recorded'}); not called by ${WCX}`);
   const noBand = cs.filter(c => !cell.band(c)).length;
   if (noBand) out.push(`# Rows without a cytoband (UCSC cytobands not read): ${noBand}`);
-  out.push([...COLS, MASK_COL, SRC_COL, ...(grp ? ['CNV group'] : [])].join('\t'));
+  const xc = w.extraCols ?? [];
+  out.push([...COLS, MASK_COL, SRC_COL, ...(grp ? [GROUP_COL] : []), ...xc].join('\t'));
   for (const c of cs) out.push([c.chrom, c.start, c.end, cell.band(c), c.sizeKb.toFixed(2), c.kind === 'loss' ? 'Loss' : 'Gain', c.probes ?? '', c.logRatio ?? '', c.z ?? '',
-    cell.copies(c), cell.iscn(c), flat(cell.cls(c)), flat(cell.note(c)), c.maskShare != null ? 'yes' : 'no', c.fromCbs ? CBS_WORDS : WCX, ...(grp ? [flat(grp(c))] : [])].join('\t'));
+    cell.copies(c), cell.iscn(c), flat(cell.cls(c)), flat(cell.note(c)), c.maskShare != null ? 'yes' : 'no', c.fromCbs ? CBS_WORDS : WCX, ...(grp ? [flat(grp(c))] : []), ...xc.map((_, j) => flat(c.extra?.[j] ?? ''))].join('\t'));
   return out.join('\n') + '\n';
 }
 export interface WcxExportRead extends WcxCalls { stem: string; build: GenomeBuild | null; bin: number | null; calls: string | null; sex: 'male' | 'female' | null;
@@ -294,6 +297,7 @@ export function parseWcxExport(text: string, key: (stem: string) => string, file
   if (hi < 0) throw new Error('no table under the header lines');
   const h = lines[hi].split('\t').map(x => x.trim()), col = (n: string) => h.indexOf(n);
   const cC = col('Chromosome'), cS = col('Start'), cE = col('Stop'), cT = col('Type'), cN = col('#Bins'), cR = col('Ratio (log2)'), cZ = col('z-score'), cK = col('Classification'), cM = col('Comment'), cX = col(MASK_COL), cF = col(SRC_COL);
+  const own = new Set<string>([...COLS, MASK_COL, SRC_COL, GROUP_COL]), xi = h.map((n, i) => (own.has(n) ? -1 : i)).filter(i => i >= 0), extraCols = xi.map(i => h[i]);
   if (cC < 0 || cS < 0 || cE < 0 || cT < 0) throw new Error('columns Chromosome, Start, Stop, Type not found');
   const stem = meta.get('Sample')?.trim() || wcxStem(fileName), k = key(stem), cnvs: CghCnv[] = [];
   let skipped = 0, firstSkip: string | null = null, marked = 0;
@@ -306,8 +310,9 @@ export function parseWcxExport(text: string, key: (stem: string) => string, file
     const n = cN >= 0 ? num(f[cN]) : null;
     cnvs.push(wcxCall(k, stem, cnvs.length, { chrom, start, end, kind, ratio: cR >= 0 ? num(f[cR]) : null, z: cZ >= 0 ? num(f[cZ]) : null, probes: n != null && Number.isInteger(n) && !inMask ? n : null, // a row in masked bands: its count left the masked bins out, so it is not a count of the call's bins (counted again with the bins file)
       classification: cK >= 0 ? (f[cK] ?? '').trim() : '', note: cM >= 0 ? (f[cM] ?? '').trim() : '', cbs: cF >= 0 && /\bcbs\b/i.test(f[cF] ?? '') }));
+    if (xi.length) cnvs[cnvs.length - 1] = { ...cnvs[cnvs.length - 1], extra: xi.map(i => (f[i] ?? '').trim()) };
   }
   const calls = meta.get('Calls file') ?? null, sx = meta.get('Sex')?.toLowerCase(), mk = meta.get(MASK_HEAD) ?? '';
-  return { cnvs, skipped, firstSkip, stem, build: cghBuild(meta.get('Build')), bin: binOfText(meta.get('Bin size') ?? ''), calls: calls && !/^none\b/.test(calls) ? calls : null, sex: sx === 'male' || sx === 'female' ? sx : null,
+  return { cnvs, skipped, firstSkip, extraCols, stem, build: cghBuild(meta.get('Build')), bin: binOfText(meta.get('Bin size') ?? ''), calls: calls && !/^none\b/.test(calls) ? calls : null, sex: sx === 'male' || sx === 'female' ? sx : null,
     mask: /^on\b/.test(mk) ? true : /^off\b/.test(mk) ? false : null, inMask: marked };
 }

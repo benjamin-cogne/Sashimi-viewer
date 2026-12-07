@@ -61,6 +61,18 @@ const file = (name: string, b: Uint8Array | string) => new File([typeof b === 's
   eq('stem: segments, statistics', [wcxStem('D_segments.bed'), wcxStem('D_statistics.txt')], ['D', 'D']);
   eq('stem: upload prefix cut', wcxStem('0a1b2c3d-DEMO_bins.bed'), 'DEMO');
   eq('stem: export', wcxStem('DEMO.wisecondorx-calls.txt'), 'DEMO');
+  {
+    // a calls file with columns after the tool's (an HPO column added by a pipeline): recognised, the columns kept to the export and back
+    const ab = 'chr\tstart\tend\tratio\tzscore\ttype\tHPO\tpanel\n7\t72700001\t74100000\t-0.95\t-30\tloss\tHP:0001249;HP:0000256\tID\n1\t1000001\t2000000\t0.5\t9\tgain\t\n';
+    eq('recognised with extra columns: aberrations, segments; a bins file as before', [wcxKindOf(strToU8(ab), 'P_aberrations.bed'), wcxKindOf(strToU8('chr\tstart\tend\tratio\tzscore\tnote\n'), 'P_segments.bed'), wcxKindOf(strToU8('chr\tstart\tend\tid\tratio\tzscore\n'), 'P_bins.bed')], ['aberrations', 'segments', 'bins']);
+    const r = parseWcxAberrations(ab, 'kx', 'P');
+    eq('the extra columns read, a missing value empty', [r.extraCols, r.cnvs.map(c => c.extra)], [['HPO', 'panel'], [['HP:0001249;HP:0000256', 'ID'], ['', '']]]);
+    const fx = { samples: [{ key: 'kx', name: 'P', cnvs: r.cnvs }], wcx: { stem: 'P', bin: 10000, calls: 'P_aberrations.bed', bins: null, extraCols: r.extraCols }, build: 'GRCh38' } as any;
+    const out = exportWcx(fx, new Date('2026-12-07T10:00:00Z'), {}, { band: () => '', copies: () => '', iscn: () => '', cls: () => '', note: () => '' }), lo = out.trimEnd().split('\n');
+    eq('export: the file\'s columns after the page\'s, with their values', [lo.find(l => l.startsWith('Chromosome'))!.split('\t').slice(-3), lo[lo.length - 2].split('\t').slice(-2)], [['Call source', 'HPO', 'panel'], ['HP:0001249;HP:0000256', 'ID']]);
+    const back = parseWcxExport(out, x => x, 'P.wisecondorx-calls.txt');
+    eq('read back: the same columns and values, written again the same', [back.extraCols, back.cnvs.map(c => c.extra), exportWcx({ ...fx, samples: [{ ...fx.samples[0], cnvs: back.cnvs }], wcx: { ...fx.wcx, extraCols: back.extraCols } }, new Date('2026-12-07T10:00:00Z'), {}, { band: () => '', copies: () => '', iscn: () => '', cls: () => '', note: () => '' }) === out], [['HPO', 'panel'], [['HP:0001249;HP:0000256', 'ID'], ['', '']], true]);
+  }
   eq('stem: a date in front is the patient\'s (two runs of one name stay two patients)', [wcxStem('20240115-S1_bins.bed'), wcxStem('20240222-S1_aberrations.bed')], ['20240115-S1', '20240222-S1']);
   {
     const t = (bin: string, name: string, row: string) => `# Bin size: ${bin}\n# Sample: ${name}\nChromosome\tStart\tStop\tType\t#Bins\tIn masked bands\n${row}\n`;

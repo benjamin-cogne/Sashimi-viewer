@@ -53,7 +53,7 @@ function MaskSwitch({ mask, build, first }: { mask: MaskState | null; build: Cgh
 }
 /** one line per WisecondorX patient: the import question (`question`), and under the filters of its tab */
 export function WcxLines({ listed, question }: { listed: { x: CghSample; f: CghFile }[]; question?: boolean }) {
-  useCgh();
+  const raw = useCgh().view.wgsRaw;
   const ws = listed.filter(e => e.f.wcx);
   if (!ws.length) return null;
   return <div className={question ? 'space-y-1' : 'mx-5 mb-1.5 space-y-1'} data-cgh-wcx-banner>
@@ -67,9 +67,14 @@ export function WcxLines({ listed, question }: { listed: { x: CghSample; f: CghF
         {f.build && f.buildPicked && !question && <span className="text-slate-500" title="The files state no build: this one was chosen at import">· {f.build} (chosen at import)</span>}
         {fit && (fit.bad ? <Warn title={fit.text} data-cgh-wcx-fit="bad">{fit.text}</Warn> : <span className="text-amber-800" data-cgh-wcx-fit="hint">· {fit.text}</span>)}
         <MaskSwitch mask={mask} build={f.build} first={i === 0} />
+        {i === 0 && !question && <span className="inline-flex items-center gap-1 whitespace-nowrap" data-cgh-wgs-raw={raw ? 'raw' : 'pooled'} title={`Pooled: the mean of fixed blocks (${binSizeText(POOL_GENOME)} whole genome, ${binSizeText(POOL_CHROM)} chromosome, ${binSizeText(POOL_CALL)} call window, raw bins in grey there). Raw: every bin of the file drawn as it is, in every view, as an array's probes (denser, noisier; the median line follows the page's setting).`}>
+          <span>· Bins drawn:</span>
+          <span className="inline-flex rounded border border-slate-300 overflow-hidden divide-x divide-slate-300">{([[false, 'pooled'], [true, 'raw']] as const).map(([v, word]) => <button key={word} type="button" aria-pressed={raw === v} data-cgh-wgs-raw-set={word} onClick={() => cgh.setView({ wgsRaw: v })}
+            className={`px-1.5 h-[18px] text-[10.5px] font-semibold leading-none ${raw === v ? 'bg-accent-600 text-white' : 'bg-white text-slate-600 hover:bg-slate-50'}`}>{word}</button>)}</span>
+        </span>}
         {i === 0 && <Info label={`${WCX} files`} section="wgs">
           <div>{WCX_WARNING}</div>
-          <div>Bins are pooled for the drawings only (fixed blocks: {binSizeText(POOL_GENOME)} on the whole genome, {binSizeText(POOL_CHROM)} on a chromosome, {binSizeText(POOL_CALL)} in the call window, with the raw bins in grey there).</div>
+          <div>Bins are pooled for the drawings only, unless <i>Bins drawn</i> is set to <i>raw</i> (fixed blocks: {binSizeText(POOL_GENOME)} on the whole genome, {binSizeText(POOL_CHROM)} on a chromosome, {binSizeText(POOL_CALL)} in the call window, with the raw bins in grey there).</div>
           <div>{BIN_NOISE_TIP}</div>
           <div>Copies and mosaic fractions are estimated from the ratio as for an array: indicative only.</div>
         </Info>}
