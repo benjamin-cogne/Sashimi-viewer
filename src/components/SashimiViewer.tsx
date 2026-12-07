@@ -476,6 +476,19 @@ const VCF_AF_STOPS: (number | null)[] = [null, 0.05, 0.01, 0.001, 0.0001];
 const VCF_TRACK_H = 104, VCF_PROTEIN_H = 78, VCF_MAX_WINDOW = 10_000_000, VCF_DEFAULT_SHOWN = 16;
 /** a VCF track's key in the panel order: its file and sample ('' for a file without samples) */
 const vcfKeyOf = (file: string, sample: string) => `vcf:${file}\t${sample}`;
+/**
+ * Lollipop discs along a track stacked so that none overlaps: each (in x order) on the lowest level where its neighbour
+ * is a disc's width and a pixel away, up to twelve levels (the VCF, ClinVar-like and known-variant tracks).
+ */
+function stackLevels(xs: number[], r0: number): number[] {
+  const levelEnd: number[] = [];
+  return xs.map(x => {
+    let k = levelEnd.findIndex(e => x - e >= 2 * r0 + 1);
+    if (k < 0) k = levelEnd.length < 12 ? levelEnd.length : levelEnd.indexOf(Math.min(...levelEnd));
+    levelEnd[k] = x; return k;
+  });
+}
+
 /** a name placed by packNames: horizontal in `row` from `lx`, or slanted from `x` ('fwd' away from the marks rightwards, 'back' leftwards near the right edge) */
 interface PackedName { i: number; x: number; text: string; w: number; row: number; lx: number; slant: 'fwd' | 'back' | null }
 /**
@@ -1682,6 +1695,8 @@ export default function SashimiViewer({
     () => makeScale(axis, viewStart, viewEnd, PLOT_LEFT, plotWidth, reverse),
     [axis, viewStart, viewEnd, plotWidth, reverse],
   );
+  /** the marks of the variant tracks zoomed in to the bases: ×1 at a base a pixel or less, up to ×1.9 at 8 px a base */
+  const markZoom = 1 + 0.9 * Math.min(1, Math.max(0, Math.log2(plotWidth / Math.max(1, viewEnd - viewStart)) / 3));
 
   /** Default window for a gene in a given axis mode. */
   const defaultView = useCallback((gs: number, ge: number, ax: VirtualAxis): [number, number] => {
@@ -2158,8 +2173,8 @@ export default function SashimiViewer({
     return () => window.clearTimeout(timer);
   }, [vcfShown, currentChrom, viewStart, viewEnd, vcfData]); // eslint-disable-line react-hooks/exhaustive-deps
   /** the transcript shown, built from the reference: its consequences computed, its protein's length */
-  /** known variants naming their bases on this chromosome: named as VCF alleles, on the transcript's sequence */
-  const knownAlleles = showKnown && primaryKnownHere.some(v => !!v.vcf);
+  /** known variants naming their bases on this chromosome, or the ClinVar track: named as VCF alleles, on the transcript's sequence */
+  const knownAlleles = (showKnown && primaryKnownHere.some(v => !!v.vcf)) || showClinvar;
   const [vcfTs, setVcfTs] = useState<{ id: string; ts: TxSeq | null } | null>(null);
   useEffect(() => {
     if ((!vcfFiles.length && !repeatSel && !knownAlleles) || !tx || tx.cdsStart == null || vcfTs?.id === tx.transcriptId) return;
@@ -2180,6 +2195,18 @@ export default function SashimiViewer({
    * on rows under it (stacked only where intervals overlap); then the off-screen ones as edge arrows, a left and a right
    * one a row. The panel is as tall as all that: no name cut.
    */
+  /**
+   * An allele (VCF-style, 1-based) on the transcript shown, as the VCF tracks name and colour theirs: its c. name (hgvsC:
+   * the 3′ rule, dup) and its consequence class (computeConsequence); null off the transcript's chromosome or without one.
+   */
+  const alleleOnTx = (chrom: string, a: { pos: number; ref: string; alt: string }, withCons = true) => {
+    if (!tx || !chrom || chromKey(chrom) !== chromKey(tx.chrom || currentChrom)) return null;
+    const rec = parseVcfRecord(`${chrom}\t${a.pos}\t.\t${a.ref}\t${a.alt}\t.\t.\t.`);
+    if (!rec) return null;
+    const al = alleleOf(rec, 1);
+    // the consequence (the mutated transcript built and translated) only when asked: the name alone is cheap
+    return { name: hgvsC(al, tx, vcfTxSeq?.seqAt)?.replace(/^[^:]*:/, '') ?? null, cat: withCons ? computeConsequence(al, alleleSpan(al, rec), tx, vcfTxSeq).cat : null };
+  };
   const knownLayout = useMemo(() => {
     if (!showKnown || !primaryKnown.length) return null;
     const right = PLOT_LEFT + plotWidth;
@@ -2187,24 +2214,33 @@ export default function SashimiViewer({
     const sorted = [...primaryKnownHere].sort((a, b) => a.start - b.start);
     const inView: KnownVariant[] = [], leftOff: KnownVariant[] = [], rightOff: KnownVariant[] = [];
     for (const v of sorted) { const { l, r } = ext(v), cx = (l + r) / 2; if (r >= PLOT_LEFT && l <= right && (cx >= PLOT_LEFT && cx <= right || !isPointVariant(v))) inView.push(v); else (cx < PLOT_LEFT ? leftOff : rightOff).push(v); }
-    // marks: each on the first row where it touches no other (6 px apart)
-    const rowEnds: number[] = [], markRow = new Map<KnownVariant, number>();
-    for (const v of inView) { const { l, r } = ext(v), a = Math.max(PLOT_LEFT, l) - 6; let k = rowEnds.findIndex(e => a > e); if (k < 0) k = rowEnds.length; rowEnds[k] = Math.min(right, r) + 6; markRow.set(v, k); }
+    const xOf = (v: KnownVariant) => { const { l, r } = ext(v); return Math.min(right, Math.max(PLOT_LEFT, (l + r) / 2)); };
+    // point variants as the VCF tracks' lollipops (stacked, larger zoomed in), coloured and named as VCF alleles when they
+    // name their bases (their consequence and c. name on the transcript shown), else by their kind and label
+    const points = inView.filter(isPointVariant), spans = inView.filter(v => !isPointVariant(v));
+    const zf = markZoom, r0 = 5 * zf, step = 9 * zf, gap = 13 * zf;
+    const levels = stackLevels(points.map(xOf), r0), level = new Map(points.map((v, i) => [v, levels[i]]));
+    const onTx = new Map(inView.map(v => [v, v.vcf ? alleleOnTx(v.chrom, v.vcf) : null]));
+    const color = (v: KnownVariant) => { const c = onTx.get(v)?.cat; return c ? CONS[c].color : KNOWN_VARIANT_COLORS[v.kind]; };
+    const ink = (v: KnownVariant) => { const c = onTx.get(v)?.cat; return c ? CONS[c].fg : KNOWN_VARIANT_COLORS[v.kind]; };
+    const nameOf = (v: KnownVariant) => onTx.get(v)?.name || v.label;
+    // intervals (CNVs, SVs) as bands under the lollipops' line, each on the first row where it touches no other
+    const rowEnds: number[] = [], spanRow = new Map<KnownVariant, number>();
+    for (const v of spans) { const { l, r } = ext(v), a = Math.max(PLOT_LEFT, l) - 6; let k = rowEnds.findIndex(e => a > e); if (k < 0) k = rowEnds.length; rowEnds[k] = Math.min(right, r) + 6; spanRow.set(v, k); }
     const linked = (v: KnownVariant) => !!(v.vcf && ds.getSplicePredictions);
-    const nameOf = (v: KnownVariant) => {
-      if (!v.vcf || !tx || !v.chrom || chromKey(v.chrom) !== chromKey(tx.chrom || currentChrom)) return v.label;
-      const rec = parseVcfRecord(`${v.chrom}\t${v.vcf.pos}\t.\t${v.vcf.ref}\t${v.vcf.alt}\t.\t.\t.`);
-      return (rec && hgvsC(alleleOf(rec, 1), tx, vcfTxSeq?.seqAt)?.replace(/^[^:]*:/, '')) || v.label;
-    };
-    const pk = packNames(inView.map(v => { const { l, r } = ext(v); return { x: Math.min(right, Math.max(PLOT_LEFT, (l + r) / 2)), text: nameOf(v), prio: vcfSel?.known?.id === v.id ? 1 : 0, extra: linked(v) ? 96 : 0 }; }), PLOT_LEFT, right);
+    const pk = packNames(inView.map(v => ({ x: xOf(v), text: nameOf(v), prio: vcfSel?.known?.id === v.id ? 1 : 0, extra: linked(v) ? 96 : 0 })), PLOT_LEFT, right);
     const names = new Map(pk.labels.map(l => [inView[l.i], l]));
     const edgeRows = Array.from({ length: Math.max(leftOff.length, rightOff.length) }, (_, i) => [leftOff[i], rightOff[i]].filter((v): v is KnownVariant => !!v));
-    const markRows = Math.max(1, rowEnds.length);
-    const h = KNOWN_PAD * 2 + KNOWN_ROW_H + pk.band + (inView.length ? markRows : 0) * KNOWN_ROW_H + edgeRows.length * KNOWN_ROW_H;
-    const markMid = (k: number) => KNOWN_PAD + KNOWN_ROW_H + pk.band + k * KNOWN_ROW_H + KNOWN_ROW_H / 2;
-    const edgeMid = (k: number) => KNOWN_PAD + KNOWN_ROW_H + pk.band + (inView.length ? markRows : 0) * KNOWN_ROW_H + k * KNOWN_ROW_H + KNOWN_ROW_H / 2;
-    return { inView, markRow, names, band: pk.band, edgeRows, h, markMid, edgeMid, titleMid: KNOWN_PAD + KNOWN_ROW_H / 2, bandBottom: KNOWN_PAD + KNOWN_ROW_H + pk.band };
-  }, [showKnown, primaryKnown.length, primaryKnownHere, scale, plotWidth, vcfSel, ds, tx, vcfTxSeq, currentChrom]); // eslint-disable-line react-hooks/exhaustive-deps
+    // from the top: the title, the names, the discs (as high as their stack), their line, the bands, the edge arrows
+    const bandBottom = KNOWN_PAD + KNOWN_ROW_H + pk.band;
+    const discs = points.length ? gap + Math.max(0, ...levels) * step + r0 + 6 : 0;
+    const base = bandBottom + discs;
+    const spanMid = (k: number) => base + 4 + k * KNOWN_ROW_H + KNOWN_ROW_H / 2;
+    const edgeTop = base + 4 + rowEnds.length * KNOWN_ROW_H;
+    const edgeMid = (k: number) => edgeTop + k * KNOWN_ROW_H + KNOWN_ROW_H / 2;
+    const h = edgeTop + edgeRows.length * KNOWN_ROW_H + KNOWN_PAD;
+    return { inView, points, spans, level, spanRow, names, color, ink, nameOf, xOf, r0, step, gap, base, edgeRows, h, spanMid, edgeMid, titleMid: KNOWN_PAD + KNOWN_ROW_H / 2, bandBottom };
+  }, [showKnown, primaryKnown.length, primaryKnownHere, scale, plotWidth, vcfSel, ds, tx, vcfTxSeq, currentChrom, markZoom]); // eslint-disable-line react-hooks/exhaustive-deps
   const knownPanelH = knownLayout?.h ?? 0;
   /** the protein's domains, for the protein view */
   const [vcfDomains, setVcfDomains] = useState<{ id: string; list: import('./sashimi/types').ProteinDomain[] } | null>(null);
@@ -4722,10 +4758,10 @@ export default function SashimiViewer({
   /** the NMD prediction of ClinVar's loss-of-function variants of the gene shown, on its transcript (nmd.ts, as the SV browser) */
   const clinvarNmdTx = useMemo(() => (tx && tx.cdsStart != null && tx.cdsEnd != null
     ? { id: tx.transcriptId, gene: tx.geneName, strand: (tx.strand > 0 ? 1 : -1) as 1 | -1, start: tx.start, end: tx.end, exons: tx.exons, cdsStart: tx.cdsStart, cdsEnd: tx.cdsEnd, status: null } : null), [tx]);
-  const clinvarZf = 1 + 0.9 * Math.min(1, Math.max(0, Math.log2(plotWidth / Math.max(1, viewEnd - viewStart)) / 3));
+  const clinvarZf = markZoom;
   /**
    * The ClinVar track's layout: its variants in view and their marks (variants within 3 px gathered), or a histogram when
-   * too many; each single variant's name (its p. change, else its c. name) in a band beside the marks, above for those
+   * too many; each single variant's name (its c. name on the transcript shown, as a VCF allele's, from ClinVar's allele) in a band beside the marks, above for those
    * drawn above the line, below for the missense ones, laid out by packNames (horizontal when they fit, else slanted;
    * pathogenic over likely pathogenic over uncertain, the selected one always named), the track as tall as its bands.
    */
@@ -4750,7 +4786,8 @@ export default function SashimiViewer({
       b.vs.push(p.v);
     }
     const marks = [...bins.values()];
-    const nameOf = (v: ClinvarVariant) => (v.protein ? v.protein.replace(/^p\.\(?|\)$/g, '') : v.hgvs?.replace(/^[^:]*:/, '') ?? '');
+    // as a VCF allele: its c. name on the transcript shown from ClinVar's allele, else ClinVar's own c. name, else its p.
+    const nameOf = (v: ClinvarVariant) => (v.vcf ? alleleOnTx(currentChrom, v.vcf, false)?.name : null) || v.hgvs?.replace(/^[^:]*:/, '') || (v.protein ? v.protein.replace(/^p\.\(?|\)$/g, '') : '');
     const prio = (v: ClinvarVariant) => (vcfSel?.clinvar?.id === v.id ? 3 : v.code === 'PG' ? 2 : v.code === 'LP' ? 1 : 0);
     const pack = (below: boolean) => {
       const ms = marks.filter(m => m.vs.length === 1 && (m.side === 'missense') === below);
@@ -4794,12 +4831,7 @@ export default function SashimiViewer({
     const zf = genome ? clinvarZf : 1, r0 = 5 * zf, step = 9 * zf, gap = 13 * zf;
     // close neighbours stacked: each disc on the lowest level free where it stands (up to twelve; the track grows with
     // them), its neighbours a disc's width and a pixel away
-    const levelEnd: number[] = [];
-    const levels = placed.map(({ x }) => {
-      let k = levelEnd.findIndex(e => x - e >= 2 * r0 + 1);
-      if (k < 0) k = levelEnd.length < 12 ? levelEnd.length : levelEnd.indexOf(Math.min(...levelEnd));
-      levelEnd[k] = x; return k;
-    });
+    const levels = stackLevels(placed.map(p => p.x), r0);
     const maxLevel = levels.length ? Math.max(...levels) : 0;
     const isSel = (it: VcfItem) => !!vcfSel && vcfSel.rec === it.rec && vcfSel.a === it.a && vcfSel.file === file && (vcfSel.sampleIdx ?? -1) === sIdx;
     let labels: (PackedName & { j: number })[] = [], band = 0;
@@ -7618,17 +7650,29 @@ export default function SashimiViewer({
           <tspan fill={INK.text} fontWeight={700}>Known variants</tspan>
           <tspan fill={INK.muted}>{'  '}{knownStatus}</tspan>
         </text>
+        {/* the lollipops' line, as the VCF tracks' floor */}
+        {K.points.length > 0 && <line x1={PLOT_LEFT} y1={yOff + K.base} x2={plotRight} y2={yOff + K.base} stroke={INK.grid} />}
         {K.inView.map(v => {
-          const mid = yOff + K.markMid(K.markRow.get(v) ?? 0), l = K.names.get(v);
-          const xa = scale.x(v.start), xb = scale.x(v.end), x = Math.min(plotRight, Math.max(PLOT_LEFT, (xa + xb) / 2));
-          const color = KNOWN_VARIANT_COLORS[v.kind], weight = vcfSel?.known?.id === v.id ? 700 : 600, ly = yOff + K.bandBottom - (l && !l.slant ? 4 + l.row * 13 : 2);
+          const l = K.names.get(v), x = K.xOf(v), color = K.color(v), sel = vcfSel?.known?.id === v.id, weight = sel ? 700 : 600;
+          const point = isPointVariant(v), r = sel ? K.r0 * 1.4 : K.r0;
+          const cy = point ? yOff + K.base - K.gap - (K.level.get(v) ?? 0) * K.step : yOff + K.spanMid(K.spanRow.get(v) ?? 0);
+          const top = point ? cy - r : cy - 5, ly = yOff + K.bandBottom - (l && !l.slant ? 4 + l.row * 13 : 2);
+          const click = (e: React.MouseEvent) => { e.stopPropagation(); if (v.vcf) openKnown(v); else jumpToVariant(v); };
           return (
-            <g key={v.id}>
-              {l && <line x1={x} y1={mid - 5} x2={x} y2={ly + 2} stroke="#cbd5e1" strokeWidth={0.8} strokeDasharray="1.5 1.5" />}
-              {knownMark(v, mid, false, false)}
+            <g key={v.id} data-known-mark={v.id}>
+              {l && <line x1={x} y1={top} x2={x} y2={ly + 2} stroke="#cbd5e1" strokeWidth={0.8} strokeDasharray="1.5 1.5" />}
+              {point ? (
+                <g style={{ cursor: 'pointer' }} onMouseDown={e => e.stopPropagation()} onClick={click}>
+                  <title>{`${K.nameOf(v)}${K.nameOf(v) !== v.label ? `\n${v.label}` : ''}\n${knownTip(v)}\nclick: ${v.vcf ? 'its details (consequences, NMD test, splicing predictions)' : 'centre the view on it'}`}</title>
+                  <line x1={x} y1={yOff + K.base} x2={x} y2={cy + r} stroke="#94a3b8" strokeWidth={1.2} />
+                  {sel && <circle cx={x} cy={cy} r={r + 4} fill={color} opacity={0.18} data-known-picked />}
+                  <circle cx={x} cy={cy} r={r} fill={color} stroke={color} strokeWidth={1.6} />
+                  <rect x={x - Math.max(7, r + 2)} y={cy - r - 4} width={2 * Math.max(7, r + 2)} height={yOff + K.base - cy + r + 4} fill="transparent" />
+                </g>
+              ) : knownMark(v, cy, false, false)}
               {l && (!l.slant
-                ? <text x={l.lx + l.w / 2} y={ly} textAnchor="middle" fontSize={10.5} fontWeight={weight} fill={color} data-known-name="h">{l.text}<title>{knownTip(v)}</title>{knownSpliceLink(v)}</text>
-                : <text x={x} y={ly} fontSize={10.5} fontWeight={weight} fill={color} textAnchor={l.slant === 'back' ? 'end' : 'start'} transform={`rotate(${l.slant === 'back' ? 35 : -35} ${x} ${ly})`} data-known-name="slant">{l.text}<title>{knownTip(v)}</title>{knownSpliceLink(v)}</text>)}
+                ? <text x={l.lx + l.w / 2} y={ly} textAnchor="middle" fontSize={10.5} fontWeight={weight} fill={sel ? INK.text : K.ink(v)} data-known-name="h">{l.text}<title>{knownTip(v)}</title>{knownSpliceLink(v)}</text>
+                : <text x={x} y={ly} fontSize={10.5} fontWeight={weight} fill={sel ? INK.text : K.ink(v)} textAnchor={l.slant === 'back' ? 'end' : 'start'} transform={`rotate(${l.slant === 'back' ? 35 : -35} ${x} ${ly})`} data-known-name="slant">{l.text}<title>{knownTip(v)}</title>{knownSpliceLink(v)}</text>)}
             </g>
           );
         })}

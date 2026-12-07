@@ -388,7 +388,8 @@ instead of the call, then its consequence on each transcript computed from ClinV
 **splicing predictions** (SpliceAI and Pangolin; the row goes to the Splicing predictions track); the mark picked is
 ringed. A variant whose allele ClinVar does not give opens its ClinVar page; a mark gathering several zooms in to them. Zoomed in to the bases (more than a pixel a base), the marks, their
 stems and the track grow, up to nearly twice their size at 8 pixels a base. Each single-variant mark is **named**
-(its p. change, `Arg1443Ter`, else its c. name), joined by a dotted line, in a band above the marks (loss of function,
+as a VCF allele is, by its c. name on the transcript shown computed from ClinVar's allele (the 3′ rule, dup), else
+ClinVar's own c. name, else its p. change, joined by a dotted line, in a band above the marks (loss of function,
 other) or below them (missense), laid out as the VCF tracks' names: horizontal in rows when they all fit, else slanted
 20 px apart (pathogenic named before likely pathogenic, before uncertain; the selected one always); the track grows
 with its bands, no name cut. A mark gathering several variants keeps its count. With too many variants for a mark each (the VCF tracks' threshold), or past 1 Mb, the track is a histogram
@@ -1106,7 +1107,9 @@ genome; when UCSC lacks that version, for an Ensembl transcript (`ENST…:c.`) o
 Ensembl's Variant Recoder (rest.ensembl.org, slower). Its genomic name follows HGVS: the indel at its most 3′ position
 on the + strand, a duplication named `dup` (`NM_007294.4:c.68_69del` → `NC_000017.11:g.43124030_43124031del`, as
 Ensembl), and the variant is drawn there, whichever way it was typed (a left-aligned VCF line, a c. name on a minus
-strand gene). Each is drawn on every view; *go to…* (Show) centres on one. In the **Known variants** panel each variant naming its
+strand gene). Each is drawn on every view; *go to…* (Show) centres on one. In the **Known variants** panel the variants are drawn as the VCF
+tracks' alleles: **lollipops** on a line (larger zoomed in, stacked without overlap), coloured by their consequence on
+the transcript shown (a variant without bases, by its kind), intervals as bands under the line; each variant naming its
 bases is named as a VCF allele is, by its **c. name on the transcript shown** (the 3′ rule, dup: `c.68_69del` whether
 typed as `17-43124027-ACT-A` or `NM_007294.4:c.68_69del`), its label, text and genomic name in the tooltip; the others
 by their label. The names (with *predict splicing*) sit in a band above the marks, laid out as the VCF tracks' names (horizontal when they fit,
