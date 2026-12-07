@@ -25,7 +25,7 @@ import { deltaClass, mergedTranscripts, type SplicePrediction, type SpliceSite, 
 import { predictNmd } from './sashimi/nmd';
 import VcfVariantPanel, { type VcfSelection } from './sashimi/VcfVariantPanel';
 import { CONS, CONS_CATS, parseVcfHeader, parseVcfRecord, popFreqOf, vafOf, alleleKey, type GnomadFreq, alleleOf, alleleSpan, annotatedConsequences, filterPassed, sameTranscript, termText, zygosityOf, type ConsCat, type TxConsequence, type VcfHeader, type VcfRecord, type Allele } from './sashimi/vcfModel';
-import { computeConsequence, seqFromWindows, txSequence, txWindows, type TxSeq } from './sashimi/vcfConsequence';
+import { aa3, computeConsequence, seqFromWindows, txSequence, txWindows, type TxSeq } from './sashimi/vcfConsequence';
 import SvCartoon from './sashimi/SvCartoon';
 import { plainCopy } from './sashimi/SvNomenclatureBox';
 import { jointOf, jointReads, TEMPLATE_SPAN, type SvJoint } from './sashimi/svJoint';
@@ -2148,7 +2148,7 @@ export default function SashimiViewer({
   /** the transcript shown, built from the reference: its consequences computed, its protein's length */
   const [vcfTs, setVcfTs] = useState<{ id: string; ts: TxSeq | null } | null>(null);
   useEffect(() => {
-    if (!vcfFiles.length || !tx || tx.cdsStart == null || vcfTs?.id === tx.transcriptId) return;
+    if ((!vcfFiles.length && !repeatSel) || !tx || tx.cdsStart == null || vcfTs?.id === tx.transcriptId) return;
     let off = false;
     const m = tx, ws = txWindows(m);
     Promise.all(ws.map(([x, y]) => ds.getReference(currentChrom, x, y))).then(got => {
@@ -2157,7 +2157,7 @@ export default function SashimiViewer({
       setVcfTs({ id: m.transcriptId, ts: txSequence(m, seqFromWindows(ws, got as string[])) });
     }).catch(() => { if (!off) setVcfTs({ id: m.transcriptId, ts: null }); });
     return () => { off = true; };
-  }, [vcfFiles.length, tx]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [vcfFiles.length, tx, !!repeatSel]); // eslint-disable-line react-hooks/exhaustive-deps
   const vcfTxSeq = tx && vcfTs?.id === tx.transcriptId ? vcfTs.ts : null;
   /** the protein's domains, for the protein view */
   const [vcfDomains, setVcfDomains] = useState<{ id: string; list: import('./sashimi/types').ProteinDomain[] } | null>(null);
@@ -3187,6 +3187,25 @@ export default function SashimiViewer({
     let coding = 0;
     for (const e of tx.exons) coding += Math.max(0, Math.min(b, e.end) - Math.max(a, e.start));
     return { n, coding: coding || null };
+  };
+  /**
+   * The protein side of a selected stretch, on the transcript shown: the residues its coding bases encode (codons cut by
+   * the selection's ends included), and the protein change if the stretch were deleted (computeConsequence, as for a
+   * VCF deletion: c. and p. names, 3′ rule). Null without a coding transcript, its sequence, or coding bases selected.
+   */
+  const selProtein = (start: number, end: number): { first: number; last: number; residues: string; partial: boolean; hgvsc?: string; hgvsp?: string; term?: string } | null => {
+    if (!tx || tx.cdsStart == null || !vcfTxSeq) return null;
+    const prot = vcfTxSeq.canonical.protein;
+    const codes: number[] = [];
+    for (let p = start; p < end; p++) { const c = cdnaPosition(p, tx); if (c.kind === 'cds' && /^\d+$/.test(c.bare)) codes.push(Number(c.bare)); }
+    if (!codes.length) return null;
+    const lo = Math.min(...codes), hi = Math.max(...codes), first = Math.ceil(lo / 3), last = Math.ceil(hi / 3);
+    const residues = Array.from({ length: last - first + 1 }, (_, k) => prot[first - 1 + k] ?? '*').join('');
+    const partial = (lo - 1) % 3 !== 0 || hi % 3 !== 0 || codes.length !== hi - lo + 1;
+    const ref = vcfTxSeq.seqAt(start, end).toUpperCase();
+    if (!/^[ACGT]+$/.test(ref)) return { first, last, residues, partial };
+    const c = computeConsequence({ pos0: start, ref, alt: '', kind: 'del', raw: '' }, [start, end], tx, vcfTxSeq);
+    return { first, last, residues, partial, hgvsc: c.hgvsc?.replace(/^[^:]*:/, ''), hgvsp: c.hgvsp?.replace(/^[^:]*:/, ''), term: c.terms[0] };
   };
   const handleMouseDown = useCallback((e: React.MouseEvent) => {
     if (e.button !== 0) return;
@@ -8751,7 +8770,9 @@ export default function SashimiViewer({
             const x2 = Math.max(regionSelect.startX, regionSelect.currentX);
             // the stretch's length as the drag goes, and whether it keeps the frame (Shift+drag: the bases selected)
             const a = Math.floor(scale.invert(x1)), b = Math.ceil(scale.invert(x2)), f = frameOf(Math.min(a, b), Math.max(a, b));
-            const t = `${f.n.toLocaleString('en-US')} bp · ${f.n % 3 === 0 ? '×3 ✓' : `not ×3 (+${f.n % 3})`}${f.coding != null && f.coding !== f.n ? ` · coding ${f.coding.toLocaleString('en-US')} bp ${f.coding % 3 === 0 ? '×3 ✓' : `(+${f.coding % 3})`}` : ''}`;
+            const pr = regionSelect.repeat ? selProtein(Math.min(a, b), Math.max(a, b)) : null;
+            const aaSpan = pr ? ` · ${aa3(pr.residues[0])}${pr.first}${pr.last > pr.first ? `_${aa3(pr.residues[pr.residues.length - 1])}${pr.last}` : ''}${pr.hgvsp ? ` → ${pr.hgvsp}` : ''}` : '';
+            const t = `${f.n.toLocaleString('en-US')} bp · ${f.n % 3 === 0 ? '×3 ✓' : `not ×3 (+${f.n % 3})`}${f.coding != null && f.coding !== f.n ? ` · coding ${f.coding.toLocaleString('en-US')} bp ${f.coding % 3 === 0 ? '×3 ✓' : `(+${f.coding % 3})`}` : ''}${aaSpan}`;
             const w = t.length * 6.3 + 12, lx = Math.min(plotRight - w, Math.max(PLOT_LEFT, (x1 + x2) / 2 - w / 2));
             return (
               <g data-export="skip" pointerEvents="none">
@@ -8788,15 +8809,29 @@ export default function SashimiViewer({
         {repeatSel && (() => {
           const xa = scale.x(repeatSel.start), xb = scale.x(repeatSel.end), l = Math.max(PLOT_LEFT, Math.min(xa, xb));
           return (
-            <div className="absolute z-20 flex items-center gap-2 rounded-lg border border-orange-300 bg-white px-2 py-1 text-[11.5px] shadow-lg" style={{ left: Math.max(0, Math.min(l, svgWidth - 620)), top: RULER_H + 6 }} onMouseDown={e => e.stopPropagation()}>
+            <div className="absolute z-20 flex flex-wrap items-center gap-x-2 gap-y-1 max-w-[680px] rounded-lg border border-orange-300 bg-white px-2 py-1 text-[11.5px] shadow-lg" style={{ left: Math.max(0, Math.min(l, svgWidth - 690)), top: RULER_H + 6 }} onMouseDown={e => e.stopPropagation()}>
               <span className="font-mono text-slate-600">{currentChrom}:{(repeatSel.start + 1).toLocaleString('en-US')}-{repeatSel.end.toLocaleString('en-US')}</span>
               {(() => {
                 const f = frameOf(repeatSel.start, repeatSel.end), ok = f.n % 3 === 0;
                 return (
                   <span data-sel-frame className={`rounded px-1.5 py-0.5 font-semibold ${ok ? 'bg-emerald-50 text-emerald-800' : 'bg-amber-50 text-amber-800'}`}
                     title={`${f.n} bp selected: ${ok ? `${f.n / 3} codons, a multiple of 3 (its loss or gain keeps the reading frame)` : `not a multiple of 3 (${f.n} = 3 × ${Math.floor(f.n / 3)} + ${f.n % 3}): its loss or gain shifts the reading frame`}${f.coding != null ? `\non ${tx?.transcriptId}: ${f.coding} coding bases in the selection (exons within the CDS), ${f.coding % 3 === 0 ? 'a multiple of 3' : `not a multiple of 3 (+${f.coding % 3})`}` : ''}`}>
-                    {f.n.toLocaleString('en-US')} bp · {ok ? `×3 ✓ (${(f.n / 3).toLocaleString('en-US')} codons)` : `not ×3 (+${f.n % 3})`}
+                    {f.n.toLocaleString('en-US')} bp · {ok ? `×3 ✓ (${(f.n / 3).toLocaleString('en-US')} codon${f.n === 3 ? '' : 's'})` : `not ×3 (+${f.n % 3})`}
                     {f.coding != null && f.coding !== f.n && <> · coding {f.coding.toLocaleString('en-US')} bp {f.coding % 3 === 0 ? '×3 ✓' : `(+${f.coding % 3})`}</>}
+                  </span>
+                );
+              })()}
+              {(() => {
+                const pr = selProtein(repeatSel.start, repeatSel.end);
+                if (!pr) return tx?.cdsStart != null && !vcfTxSeq && frameOf(repeatSel.start, repeatSel.end).coding ? <span className="text-slate-500">translating…</span> : null;
+                const name = (k: number) => `${aa3(pr.residues[k - pr.first])}${k}`;
+                const span = pr.first === pr.last ? name(pr.first) : `${name(pr.first)}_${name(pr.last)}`;
+                const shown = pr.residues.length > 24 ? `${pr.residues.slice(0, 10)}…${pr.residues.slice(-10)}` : pr.residues;
+                return (
+                  <span data-sel-protein className="font-mono text-[11px] text-slate-700"
+                    title={`On ${tx?.transcriptId}: the selection's coding bases encode residues ${pr.first}–${pr.last} (${pr.last - pr.first + 1} aa${pr.partial ? '; the codons at its ends are cut by the selection' : ''}):\n${pr.residues}${pr.hgvsp ? `\n\nIf the stretch were deleted: ${pr.hgvsc} ${pr.hgvsp}${pr.term ? ` (${pr.term.replace(/_/g, ' ')})` : ''}, computed from the reference as for a VCF deletion (HGVS 3′ rule)` : ''}`}>
+                    <b className="text-violet-800">{span}</b> {shown}{pr.partial ? ' (partial codons)' : ''}
+                    {pr.hgvsp && <> · <span className="text-slate-500">deleted:</span> <b className="text-rose-800">{pr.hgvsp}</b></>}
                   </span>
                 );
               })()}

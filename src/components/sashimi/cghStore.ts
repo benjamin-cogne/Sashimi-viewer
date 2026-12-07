@@ -5,6 +5,7 @@
  */
 import { useSyncExternalStore } from 'react';
 import { unzipSync } from 'fflate';
+import { packCgh, unpackCgh } from './cghSnapshot';
 import { parseCghFile, aberrationHeader, leafOf, toClass, type CghFile, type CghCnv, type CghSample, type CghSex } from './cghIntervals';
 import type { GenomeBuild } from '../../standalone/ensembl';
 import { NeedsMapping, findMap, splitRecords, splitDelimited, lrSignalOf, signalWord, type MapSpec } from './cghMapping';
@@ -420,8 +421,35 @@ let viewBusy: () => boolean = () => false;
 /** the chromosome the whole-genome panel opens with (addComputed) */
 let focusChrom: string | null = null;
 
+/** what an exported page keeps of the store (cghSnapshot.ts): the patients and everything done on them */
+type SavedState = Pick<CghState, 'files' | 'classes' | 'sample' | 'shown' | 'notes' | 'sex' | 'ungrouped' | 'manual' | 'collapsed' | 'binOff' | 'dirtyKeys' | 'dirty' | 'probeOpts' | 'ann' | 'modes'> & { optsOver: [string, Partial<SegOpts>][] };
+
 export const cgh = {
   get: () => state,
+  /**
+   * The patients and all done on them, packed for an exported page (cghSnapshot.ts): their files and calls, classes,
+   * notes, sexes, groups, the annotations read, and each one's probes or bins as columns. Null when there is none.
+   */
+  async snapshot(): Promise<Uint8Array | null> {
+    if (!state.files.length) return null;
+    const keys = state.files.flatMap(f => f.samples.map(x => x.key));
+    const probes: { key: string; name?: string; probes: CghProbes }[] = [];
+    for (const k of keys) { const pr = await probesAsync(k); if (pr) probes.push({ key: k, ...(probeName.get(k) ? { name: probeName.get(k) } : {}), probes: pr }); }
+    const ann = Object.fromEntries(Object.entries(state.ann).filter(([, a]) => a.state === 'done').map(([id, a]) => [id, { ...a, asking: [] }]));
+    const modes = Object.fromEntries(Object.entries(state.modes).filter(([, m]) => m !== 'loading'));
+    const saved: SavedState = { files: state.files, classes: state.classes, sample: state.sample, shown: state.shown, notes: state.notes, sex: state.sex, ungrouped: state.ungrouped, manual: state.manual,
+      collapsed: state.collapsed, binOff: state.binOff, dirtyKeys: state.dirtyKeys, dirty: state.dirty, probeOpts: state.probeOpts, ann, modes, optsOver: [...optsOver] };
+    return packCgh({ state: saved, probes });
+  },
+  /** An exported page's patients put back (cgh.snapshot): the page as it was, closed; their probe calls computed again on first use. */
+  restore(packed: Uint8Array) {
+    const { state: s, probes } = unpackCgh<SavedState>(packed);
+    for (const p of probes) { dropProbes([p.key]); probeRead.set(p.key, p.probes); probeBuild.set(p.key, p.probes.build); if (p.name) probeName.set(p.key, p.name); bump(p.key); }
+    for (const [k, o] of s.optsOver ?? []) optsOver.set(k, o);
+    // a page saved before the segmentation of WisecondorX bins was on by default has `binCalls` and no `binOff`: every patient segmented
+    const { optsOver: _o, binCalls: _b, ...rest } = s as SavedState & { binCalls?: unknown };
+    set({ ...rest, binOff: rest.binOff ?? {}, probeCalls: {}, probeErrors: {}, pending: null, toMap: [], open: false });
+  },
   /** told at each change of the state (who is not a component: the scan's own check of its calls) */
   subscribe,
   setOpen(open: boolean) { set({ open, leaving: false, back: null }); },

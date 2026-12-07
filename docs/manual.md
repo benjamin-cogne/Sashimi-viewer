@@ -66,7 +66,10 @@ Files of one name in different folders take the folders that tell them apart (`p
 Shift+drag selects a stretch: its length shows as you drag and in the box it leaves, green with its codon count
 when it is a multiple of 3, amber with the remainder when not (a loss or gain of it would shift the frame); when it
 crosses an intron of the CDS shown, its coding bases (exonic, within the CDS) are counted too, as they decide a
-deletion's frame; the box also inspects a repeat there · right-click a highlight removes it. The search box **inside the plot** (next to the
+deletion's frame. On a coding transcript the box also translates it: the residues its coding bases encode
+(`Val11_Gln12 VQ`, *partial codons* when its ends cut a codon) and the protein change if it were deleted
+(`p.(Val11Glufs*11)`, `p.(Ile15del)`; its c. name in the tooltip), computed as for a VCF deletion (HGVS 3′ rule);
+the drag's label shows them as it goes. The box also inspects a repeat there · right-click a highlight removes it. The search box **inside the plot** (next to the
 gene name) also takes positions on the transcript drawn: `c.234`, `c.-12`, `c.*30`, `c.288+1`, `c.234_267`, whole
 descriptions (`c.2033dup`: the change is ignored), `n.412`, `12`, `exon 12`, `exons 3-5`. A position the transcript
 does not have is refused with the reason (often a sign it was written against another transcript).
@@ -197,9 +200,20 @@ index also opens a file at once. Its chip says how it is read, its samples and i
 
 ## The screen
 
-**App bar**: logo · sample chips · **+ Add** · search box with the *GRCh 38 | 37* build switch · **Save session** /
-**Load session** · **Export** (*Export HTML*, *SVG · N views*) · ⌃ folds it to one line. Second line: the **Views**
-tabs, the **Known variants** menu, the reporting reminder.
+**App bar**: logo · **Apps** (the 9-dot button) · sample chips · **+ Add** · search box with the *GRCh 38 | 37* build
+switch · **Save session** / **Load session** · **Export** (*Export HTML*, *SVG · N views*) · ⌃ folds it to one line.
+Second line: the **Views** tabs, the **Known variants** menu, the reporting reminder.
+
+**Apps** opens a grid of the page's applications, each a tile with what it does, a badge when it needs something first
+(*needs BAM*, *human only*) and actions on what is open; a click on the tile runs its first action, and the footer
+names the app opened last. An app holding data has an orange dot on its tile, and the Apps button one too; their
+tooltips say what (the SV browser's last search, the patients loaded, the scans done):
+- **SV browser**: *Open* (*Reopen* on its last search); *View as deletion* / *as duplication*: the SV browser on the view's span
+  (`chrX:g.147907998_147955046del`), its genes lost or gained, the CNV's nomenclature and tracks.
+- **CNVs** (array-CGH, shallow WGS, read-depth scans): *Open*; *Last scan* (the patient of the last CNV screen); the
+  patients loaded.
+- **CNV screen**: *Scan* each alignment loaded (up to three): the scan's panel opens under the Apps button on that
+  sample. It is reached from here only.
 
 **A file's details**: a click on its chip opens what its header says (a double-click still renames a sample).
 - *BAM / CRAM*: the file and its index, the library type; the reference it was aligned on (the build from the
@@ -629,7 +643,7 @@ ISCN, Classification, Comment; the UCSC bands are read for every call before wri
 patient when its question is accepted: the question says so, and that the classes and notes given to the probe calls are
 not carried over (Cancel to export them first).
 
-**CNV screen** (button of the viewer's toolbar, beside *Basket*, GRCh38 / GRCh37). The read depth of a BAM or CRAM
+**CNV screen** (in the **Apps** menu: *Scan* on its tile, GRCh38 / GRCh37). The read depth of a BAM or CRAM
 sample along the chromosome of the view, or along chr1–22, X and Y, made into an array: one "probe" per bin, its log
 ratio log2 of the sample's depth over the expected depth. The scan is a probes-only patient of the CNVs page,
 `<sample> · depth` (above), and that page is the only place it is shown: once the scan is done the **CNVs page opens
@@ -1163,7 +1177,11 @@ clips, haplotags; names replaced by numbers); the **methylation** and reads' CpG
 **page's phasing** of views grouped *phased here*. The reader can switch views, zoom and pan within the windows, click
 arcs and exons, collapse reads. Not carried: depth-based exon usage (add the BAM/CRAM), reads of views without the
 reads track, anything outside the windows (*not in this exported file*). Keep the tab open during the export; it
-needs the built page. Format: [`embedded-format.md`](embedded-format.md).
+needs the built page. The **apps' data** go with it: the SV browser's last search (*Reopen* on its tile), and the CNVs
+page whole: its patients (array-CGH, shallow WGS, the CNV screen's scans) with their calls, classes, notes, sexes and
+groups, the annotations read, and their probes or bins as compressed columns (Parquet's layout: deltas, byte planes).
+The exported page's Apps menu marks them; the scan's strip (GC switch, read check) needs the alignment and is not
+carried, its bins and calls are. Format: [`embedded-format.md`](embedded-format.md).
 
 **SVG**: *Export › SVG · N views* stacks every view on one vector page; **⋯** › *Export this view as SVG* saves one.
 

@@ -58,16 +58,21 @@ export interface CnvScan {
 }
 
 
-export function DepthScanButton({ ds, samples, build, chromOfView, onResult }: {
+export function DepthScanButton({ ds, samples, build, chromOfView, onResult, ask, bare }: {
   ds: LocalDataSource; samples: LocalSample[]; build: GenomeBuild;
   /** the chromosome of the view shown (read when the panel opens) */
   chromOfView: () => string | null;
   /** a scan done: its patient is on the CNVs store */
   onResult: (s: CnvScan) => void;
+  /** asked from elsewhere (the Apps menu): the panel opens, on that sample when given; a new key each time */
+  ask?: { key: number; sampleId?: number } | null;
+  /** no button of its own: the panel only, opened by `ask` (the Apps menu), under the place it is put */
+  bare?: boolean;
 }) {
   const usable = samples.filter(s => (s.kind === 'bam' || s.kind === 'cram') && !s.embedded && !s.pending);
   const [open, setOpen] = useState(false);
   const [id, setId] = useState<number | null>(null);
+  useEffect(() => { if (!ask) return; if (ask.sampleId != null) setId(ask.sampleId); setOpen(true); }, [ask?.key]); // eslint-disable-line react-hooks/exhaustive-deps
   const [scope, setScope] = useState<'chrom' | 'genome'>('chrom');
   /** 'own': the sample's autosomal median; 'others': the median of every other sample; else one sample's id */
   const [norm, setNorm] = useState<string>('own');
@@ -230,7 +235,7 @@ export function DepthScanButton({ ds, samples, build, chromOfView, onResult }: {
   return (
     <Popover width={360} open={open} onOpenChange={v => { setOpen(v); if (!v) { abort.current?.abort(); setBusy(null); } }} label="CNV screen"
       title="CNV screen: the read depth of a sample along this chromosome, or the whole genome, from its index alone (seconds), shown like an array-CGH with its gains and losses"
-      buttonClass="inline-flex items-center gap-1.5 h-[30px] px-2.5 rounded-[6px] border border-slate-200 bg-white text-[12.5px] font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
+      buttonClass={bare ? 'hidden' : "inline-flex items-center gap-1.5 h-[30px] px-2.5 rounded-[6px] border border-slate-200 bg-white text-[12.5px] font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"}
       button={<><Icon name="depth" size={15} />CNV screen</>}>
       <div className="space-y-2.5 text-[12px] text-slate-700" data-depth-scan>
         <div className="font-semibold text-slate-900">Read depth along the genome</div>

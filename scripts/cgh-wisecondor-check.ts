@@ -318,5 +318,19 @@ const file = (name: string, b: Uint8Array | string) => new File([typeof b === 's
   await cgh.add([file('DEMO.wisecondorx-calls.txt', outM), file('DEMO_bins.bed', bt2)]); await wait(250);
   eq('re-import of a table exported with the mask on: nothing said, the same state (bins of each call, the mark)', [cgh.get().view.cenMask && !pend()?.notes.some(n => /is not changed/.test(n)), pf()[0].build, pf()[0].samples[0].cnvs.map(c => [c.probes, c.maskShare ?? null]), cgh.maskOf(pf()[0].samples[0].key)], [true, 'GRCh38', [[30, null], [10, 0.5]], { on: true, masked: 50, maskedValued: 50 }]);
   cgh.cancel();
+  {
+    // a saved page (cgh.snapshot / restore, the exported page): a call from CBS and the switch come back; an older save (binCalls, no binOff) restores
+    await cgh.add([file('DEMO_bins.bed', bt2), file('DEMO_aberrations.bed', aberText)]); await wait(250); cgh.setPendingBuild(pf()[0].id, 'GRCh38'); cgh.accept(3); await wait(400);
+    const k = cgh.get().files.find(f => f.wcx)!.samples[0].key, add = cgh.addCbsCall({ chrom: 'chr2', start: 1000001, end: 1500000, kind: 'loss', mean: -0.8, n: 50 }, k)!;
+    cgh.setBinCalls(k, false);
+    const snap = (await cgh.snapshot())!;
+    cgh.setBinCalls(k, true); cgh.restore(snap);
+    const x = cgh.get().files.find(f => f.wcx)!.samples[0];
+    eq('restored: the call from CBS, the switch off', [x.cnvs.some(c => c.id === add.id && c.fromCbs), !!cgh.get().binOff[k]], [true, true]);
+    const { unpackCgh, packCgh } = await import('../src/components/sashimi/cghSnapshot');
+    const old = unpackCgh<any>(snap); delete old.state.binOff; old.state.binCalls = {};
+    cgh.restore(packCgh(old));
+    eq('an older save (no binOff): restored, every patient segmented', [cgh.get().binOff, 'binCalls' in cgh.get()], [{}, false]);
+  }
   console.log(bad ? `${bad} FAILED` : 'all ok'); process.exit(bad ? 1 : 0);
 })();

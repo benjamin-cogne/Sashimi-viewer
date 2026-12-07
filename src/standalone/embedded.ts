@@ -28,7 +28,7 @@ import { encodeCoverage as encodeCoverageColumns, decodeCoverage as decodeCovera
 import type { SessionFile } from './session';
 import type { MethylWindow } from './methylation';
 import type { SampleKind } from './fileKinds';
-import type { Assembly } from './ensembl';
+import type { Assembly, GenomeBuild } from './ensembl';
 
 export const EMBEDDED_APP = 'sashimi-viewer-export';
 export const EMBEDDED_VERSION = 5;
@@ -187,6 +187,11 @@ export interface EmbeddedExport {
   /** the gnomAD frequencies the page had read from the gnomAD API for those records: the stretches read, the alleles found */
   gnomad?: { chrom: string; regions: [number, number][]; freqs: Record<string, GnomadFreq> }[];
   knownVariants: KnownVariant[];
+  /**
+   * The apps' data: the SV browser's last search; the CNVs page's patients and all done on them (classes, notes, sexes,
+   * groups, annotations, probes and bins as columns: cghSnapshot.ts, gzip, base64), the CNV screen's scans among them.
+   */
+  apps?: { sv?: { text: string; build: GenomeBuild }; cnvs?: string };
 }
 
 export function encodeCoverage(c: SampleCoverage, window: { start: number; end: number }): EncodedCoverage {
