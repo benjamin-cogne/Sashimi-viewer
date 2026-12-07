@@ -681,7 +681,7 @@ the same window and x-axis, the **reads at the call** (below), then the page's c
 - *Getting there and back.* The page's back control reads *← <view>* and returns to the view the scan was made from, as
   it was left, without a question (Esc on the page's base view still asks, naming the view); opened from the SV
   browser (*CNVs ▸*) the page goes back to the SV browser as before. A shortcut stays in the views bar,
-  **CNV screen · <sample> ›**: a click opens the page on the patient again, without scanning; × removes the shortcut
+  **CNV screen ›** (no sample's name: they are in its tooltip): a click opens the page on the patient again, without scanning; × removes the shortcut
   (the patient stays on the page). *Open in the viewer* (in the call view) closes the page and moves that view to the
   call.
 - *The scan strip*, on the patient's own tab: region, bin size, normalisation, sex, noise per bin, difficult bins left
