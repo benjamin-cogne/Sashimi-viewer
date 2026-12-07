@@ -1447,17 +1447,19 @@ function App() {
   /** the address is the viewer's again (the SV browser wrote its own, #cgh, while the CNVs page was open) */
   const viewerAddress = () => setTimeout(() => { try { history.replaceState(history.state, '', svLinkHref(null, build === 'custom' ? 'GRCh38' : build, null)); } catch { /* a sandboxed frame */ } }, 0);
   /** the CNVs page opened on a scan's patient, straight from the viewer; its back control returns to the view the scan was made from, as it was left */
-  const cnvOpenPage = (scan: { cghKey: string; fromTab: number | null }) => {
-    const label = viewsRef.current.find(v => v.id === scan.fromTab)?.label ?? 'viewer';
+  const cnvOpenPage = (scan: { cghKey: string; fromTab: number | null }) => cnvOpenFromViewer(scan.cghKey, scan.fromTab);
+  /** the CNVs page opened from the viewer (the Apps menu, a scan): on a patient when given; its back control returns to the
+   *  viewer (the view it was opened from), not the SV browser it is drawn over */
+  const cnvOpenFromViewer = (cghKey: string | null, fromTab: number | null = activeIdRef.current) => {
+    const label = viewsRef.current.find(v => v.id === fromTab)?.label ?? 'viewer';
     setSvBrowser(true);
-    cgh.openFrom(scan.cghKey, { label, go: () => {
+    cgh.openFrom(cghKey, { label, go: () => {
       setSvBrowser(false); setSvInit(null); viewerAddress();
-      const from = scan.fromTab;
-      if (from != null && from !== activeIdRef.current && viewsRef.current.some(v => v.id === from)) activateTab(from);
+      if (fromTab != null && fromTab !== activeIdRef.current && viewsRef.current.some(v => v.id === fromTab)) activateTab(fromTab);
     } });
   };
   /** the scan's shortcut, after the views: opens the CNVs page on its patient; × removes the shortcut (the patient stays on the page) */
-  /** the Apps menu: the CNV screen opened from it (on a sample) */
+  /** the Apps menu: the CNV screen's panel opened from it */
   const [scanAsk, setScanAsk] = useState<{ key: number; sampleId?: number; all?: boolean } | null>(null);
   /** the SV browser's last search (an exported page's, at first): its tile says so, Open reopens it, the export keeps it */
   const [svLast, setSvLast] = useState<{ text: string; build: GenomeBuild } | null>(() => EMBEDDED?.apps?.sv ?? null);
@@ -1476,12 +1478,11 @@ function App() {
     const human = isHumanBuild(build), v = viewerStateRef.current?.view ?? null;
     const svAt = (op: 'del' | 'dup') => () => { if (!v) return; setSvInit({ text: `${v.chrom}:g.${v.start}_${v.end}${op}`, build: build as GenomeBuild, key: Date.now() }); setSvBrowser(true); };
     const scannable = samples.filter(x => (x.kind === 'bam' || x.kind === 'cram') && !x.embedded && !x.pending);
-    const scanDna = scannable.some(x => x.lib?.type === 'dna') ? scannable.filter(x => x.lib?.type === 'dna') : scannable.filter(x => x.lib?.type !== 'rna');
     const scanReady = human;
     const patients = cghNow.files.flatMap(f => f.samples).length, scanned = cghNow.files.filter(f => f.scan).flatMap(f => f.samples);
     const pl = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
     return [
-      { id: 'sv', name: 'SV browser', glyph: '🧬', colors: ['#7c3aed', '#4f46e5'], description: 'A rearrangement as HGVS or ISCN, drawn on its chromosome with its genes',
+      { id: 'sv', section: 'dna', name: 'SV browser', glyph: '🧬', colors: ['#7c3aed', '#4f46e5'], description: 'A rearrangement as HGVS or ISCN, drawn on its chromosome with its genes',
         badge: human ? undefined : { text: 'human only', tone: 'need' },
         data: svLast ? `Last search: ${svLast.text} (${svLast.build})` : undefined,
         actions: [
@@ -1490,22 +1491,20 @@ function App() {
           { label: 'View as deletion', disabled: !human || !v, title: v ? `The genes of the view deleted: ${v.chrom}:g.${v.start}_${v.end}del` : 'Open a gene or locus first', run: svAt('del') },
           { label: 'as duplication', disabled: !human || !v, title: v ? `The view duplicated in tandem: ${v.chrom}:g.${v.start}_${v.end}dup` : 'Open a gene or locus first', run: svAt('dup') },
         ] },
-      { id: 'cnvs', name: 'CNVs', glyph: '▤', colors: ['#e11d48', '#be123c'], description: 'Array-CGH and shallow WGS calls, each classified and drawn',
+      { id: 'cnvs', section: 'dna', name: 'CNVs', glyph: '▤', colors: ['#e11d48', '#be123c'], description: 'Array-CGH and shallow WGS calls, each classified and drawn',
         badge: human ? undefined : { text: 'human only', tone: 'need' },
         data: patients ? `${pl(patients, 'patient')} loaded: ${cghNow.files.flatMap(f => f.samples.map(x => x.name)).slice(0, 4).join(', ')}${patients > 4 ? '…' : ''}` : undefined,
         status: patients ? `${pl(patients, 'patient')} loaded` : undefined,
         actions: [
-          { label: 'Open', primary: true, disabled: !human, title: 'The CNVs page: load array-CGH tables, WisecondorX files, BED or VCF', run: () => { setSvBrowser(true); cgh.setOpen(true); } },
+          { label: 'Open', primary: true, disabled: !human, title: 'The CNVs page: load array-CGH tables, WisecondorX files, BED or VCF', run: () => cnvOpenFromViewer(null) },
           ...(cnvScan ? [{ label: 'Last scan', title: 'The patient of the last CNV screen', run: () => cnvOpenPage(cnvScan) }] : []),
         ] },
-      { id: 'scan', name: 'CNV screen', glyph: '≋', colors: ['#f97316', '#c2410c'], description: "A read-depth scan of an alignment for deletions and duplications",
+      { id: 'scan', section: 'dna', name: 'CNV screen', glyph: '≋', colors: ['#f97316', '#c2410c'], description: "A read-depth scan of an alignment for deletions and duplications",
         badge: !scannable.length ? { text: 'needs BAM', tone: 'need' } : !scanReady ? { text: 'human only', tone: 'need' } : undefined,
         data: scanned.length ? `${pl(scanned.length, 'scan')} on the CNVs page: ${scanned.map(x => x.name).join(', ')}` : undefined,
         status: scanned.length ? `${pl(scanned.length, 'scan')} done` : undefined,
-        actions: [
-          ...scannable.slice(0, 3).map((x, i) => ({ label: `Scan ${x.name}`, primary: i === 0, disabled: !scanReady, title: `Open the CNV screen on ${x.name} (this chromosome or the genome)`, run: () => setScanAsk({ key: Date.now(), sampleId: x.id }) })),
-          ...(scanDna.length > 1 ? [{ label: `Scan all (${scanDna.length})`, disabled: !scanReady, title: `Open the CNV screen on every DNA sample (${scanDna.map(x => x.name).join(', ')}): each scanned in turn, a patient each`, run: () => setScanAsk({ key: Date.now(), all: true }) }] : []),
-        ] },
+        // its panel: the samples (one, or all the DNA ones) and the parameters chosen there
+        actions: [{ label: 'Open', primary: true, disabled: !scanReady || !scannable.length, title: `The CNV screen's panel: choose the sample (${scannable.length > 1 ? `one of ${scannable.length}, or all the DNA ones` : 'the alignment loaded'}), the region and the depth's source`, run: () => setScanAsk({ key: Date.now() }) }] },
     ];
   };
   /** the CNV screen: its panel only, opened from its tile in the Apps menu (under the Apps button) */

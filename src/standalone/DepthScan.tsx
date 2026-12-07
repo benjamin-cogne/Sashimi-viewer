@@ -64,7 +64,7 @@ export function DepthScanButton({ ds, samples, build, chromOfView, onResult, ask
   chromOfView: () => string | null;
   /** a scan done: its patient is on the CNVs store; `last`: the last of the scans asked (the CNVs page opens on it) */
   onResult: (s: CnvScan, last: boolean) => void;
-  /** asked from elsewhere (the Apps menu): the panel opens, on that sample when given; a new key each time */
+  /** asked from elsewhere (the Apps menu): the panel opens (on that sample, or on all, when given); a new key each time */
   ask?: { key: number; sampleId?: number; all?: boolean } | null;
   /** no button of its own: the panel only, opened by `ask` (the Apps menu), under the place it is put */
   bare?: boolean;
@@ -74,7 +74,7 @@ export function DepthScanButton({ ds, samples, build, chromOfView, onResult, ask
   const [id, setId] = useState<number | null>(null);
   /** every DNA sample scanned in turn, each a patient of its own (the CNVs page opens on the last) */
   const [all, setAll] = useState(false);
-  useEffect(() => { if (!ask) return; if (ask.all) setAll(true); else { setAll(false); if (ask.sampleId != null) setId(ask.sampleId); } setOpen(true); }, [ask?.key]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (!ask) return; if (ask.all) setAll(true); else if (ask.sampleId != null) { setAll(false); setId(ask.sampleId); } setOpen(true); }, [ask?.key]); // eslint-disable-line react-hooks/exhaustive-deps
   const [scope, setScope] = useState<'chrom' | 'genome'>('chrom');
   /** 'own': the sample's autosomal median; 'others': the median of every other sample; else one sample's id */
   const [norm, setNorm] = useState<string>('own');

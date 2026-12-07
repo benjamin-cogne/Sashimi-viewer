@@ -211,16 +211,17 @@ index also opens a file at once. Its chip says how it is read, its samples and i
 switch · **Save session** / **Load session** · **Export** (*Export HTML*, *SVG · N views*) · ⌃ folds it to one line.
 Second line: the **Views** tabs, the **Known variants** menu, the reporting reminder.
 
-**Apps** opens a grid of the page's applications, each a tile with what it does, a badge when it needs something first
+**Apps** opens the page's applications in two sections, **DNA** (structural variants, copy number) and **RNA**
+(splicing, expression: in development, no app yet), each a tile with what it does, a badge when it needs something first
 (*needs BAM*, *human only*) and actions on what is open; a click on the tile runs its first action, and the footer
 names the app opened last. An app holding data has an orange dot on its tile, and the Apps button one too; their
 tooltips say what (the SV browser's last search, the patients loaded, the scans done):
 - **SV browser**: *Open* (*Reopen* on its last search); *View as deletion* / *as duplication*: the SV browser on the view's span
   (`chrX:g.147907998_147955046del`), its genes lost or gained, the CNV's nomenclature and tracks.
-- **CNVs** (array-CGH, shallow WGS, read-depth scans): *Open*; *Last scan* (the patient of the last CNV screen); the
+- **CNVs** (array-CGH, shallow WGS, read-depth scans): *Open* (its back control returns to the viewer); *Last scan* (the patient of the last CNV screen); the
   patients loaded.
-- **CNV screen**: *Scan* each alignment loaded (up to three), *Scan all (n)* the DNA samples: the scan's panel opens
-  under the Apps button on that sample, or on all. It is reached from here only.
+- **CNV screen**: *Open* opens its panel under the Apps button, where the sample (one, or *All DNA samples*), the
+  region and the depth's source are chosen. It is reached from here only.
 
 **The files** are summed up in one pill per kind, however many are loaded: each alignment format (*BAM · 6 samples ·
 4 DNA · 2 RNA*), *VCF · 2 files · 5 samples*, *GENES · 1 file · 3 genes*, *REF* (a FASTA): counts, the names in its list; a spinner while

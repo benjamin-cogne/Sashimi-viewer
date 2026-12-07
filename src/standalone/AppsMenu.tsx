@@ -16,8 +16,17 @@ export interface AppAction {
   disabled?: boolean;
   run: () => void;
 }
+/** the Apps menu's sections, in their order: the DNA apps, the RNA apps (none yet: in development) */
+export type AppSection = 'dna' | 'rna';
+const SECTIONS: { id: AppSection; title: string; note: string; color: string }[] = [
+  { id: 'dna', title: 'DNA', note: 'structural variants, copy number', color: '#0f766e' },
+  { id: 'rna', title: 'RNA', note: 'splicing, expression', color: '#7c3aed' },
+];
+
 export interface AppEntry {
   id: string;
+  /** the section it is listed in: what it studies */
+  section: AppSection;
   name: string;
   description: string;
   /** a glyph, and the gradient of its square */
@@ -54,9 +63,8 @@ export function AppsMenu({ apps }: { apps: AppEntry[] }) {
         const run = (a: AppEntry, act: AppAction) => { if (act.disabled) return; writeLast(a.id); close(); act.run(); };
         return (
           <div className="p-1.5" data-apps-menu>
-            <div className="text-[10.5px] font-bold tracking-[.08em] uppercase text-slate-500 px-1 mb-2">Apps</div>
-            <div className="grid grid-cols-3 gap-2">
-              {list.map(a => {
+            {(() => {
+              const tile = (a: AppEntry) => {
                 const main = a.actions.find(x => x.primary && !x.disabled);
                 return (
                   <div key={a.id} data-app={a.id}
@@ -81,8 +89,25 @@ export function AppsMenu({ apps }: { apps: AppEntry[] }) {
                     {a.status && <span className="mt-1 text-[10.5px] text-slate-500">{a.status}</span>}
                   </div>
                 );
-              })}
-            </div>
+              };
+              return SECTIONS.map(sec => {
+                const here = list.filter(a => a.section === sec.id);
+                return (
+                  <section key={sec.id} className="mb-2 last:mb-0" data-apps-section={sec.id}>
+                    <div className="flex items-baseline gap-2 px-1 mb-1.5 pb-1 border-b border-slate-100">
+                      <span className="text-[11px] font-extrabold tracking-[.1em] uppercase px-1.5 rounded text-white" style={{ background: sec.color }}>{sec.title}</span>
+                      <span className="text-[11px] text-slate-500">{sec.note}</span>
+                    </div>
+                    {here.length
+                      ? <div className="grid grid-cols-3 gap-2">{here.map(tile)}</div>
+                      : <div className="flex items-center gap-3 mx-1 my-1 px-3 py-2.5 rounded-[10px] border border-dashed border-slate-300 bg-slate-50/60 text-slate-500" data-apps-soon={sec.id}>
+                          <span className="w-9 h-9 rounded-xl grid place-items-center text-[17px] text-white opacity-70 shrink-0" style={{ background: sec.color }} aria-hidden="true">⚙</span>
+                          <span className="text-[12px] leading-snug"><b className="text-slate-700">In development</b><br />{sec.title} apps will appear here.</span>
+                        </div>}
+                  </section>
+                );
+              });
+            })()}
             <div className="mt-2 pt-2 px-1 border-t border-slate-100 flex justify-between text-[11px] text-slate-500">
               <span>A click on a tile opens it · Esc closes</span>
               {last && <span>Opened last: {last.name}</span>}
