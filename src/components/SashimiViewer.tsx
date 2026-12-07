@@ -484,13 +484,13 @@ interface PackedName { i: number; x: number; text: string; w: number; row: numbe
  * (three rows at least, six at most); else slanted at 35°, 20 px apart (parallel names never cross; of two closer, the
  * higher `prio` named), past 22 characters shortened. `band`: the band's height, so that no name is cut.
  */
-function packNames(cands: { x: number; text: string; prio: number }[], left: number, right: number): { labels: PackedName[]; band: number } {
+function packNames(cands: { x: number; text: string; prio: number; /** px drawn after the name (a link), never cut */ extra?: number }[], left: number, right: number): { labels: PackedName[]; band: number } {
   const CW = 6.1, list = cands.map((c, i) => ({ ...c, i })).filter(c => c.text).sort((a, b) => a.x - b.x);
   if (!list.length) return { labels: [], band: 0 };
-  const slantW = Math.max(...list.map(c => Math.min(22, c.text.length) * CW)), rows = Math.max(3, Math.min(6, Math.floor((slantW * 0.574 + 10) / 13)));
+  const slantW = Math.max(...list.map(c => Math.min(22, c.text.length) * CW + (c.extra ?? 0))), rows = Math.max(3, Math.min(6, Math.floor((slantW * 0.574 + 10) / 13)));
   const ends = Array<number>(rows).fill(-Infinity), hor: PackedName[] = [];
   for (const c of list) {
-    const w = c.text.length * CW + 4, lx = Math.min(right - 2 - w, Math.max(left + 2, c.x - w / 2));
+    const w = c.text.length * CW + 4 + (c.extra ?? 0), lx = Math.min(right - 2 - w, Math.max(left + 2, c.x - w / 2));
     const row = ends.findIndex(e => lx >= e + 6);
     if (row < 0) break;
     ends[row] = lx + w; hor.push({ i: c.i, x: c.x, text: c.text, w, row, lx, slant: null });
@@ -502,7 +502,7 @@ function packNames(cands: { x: number; text: string; prio: number }[], left: num
     if (!prev || c.x - prev.x >= 20) kept.push(c);
     else if (c.prio > prev.prio) kept[kept.length - 1] = c;
   }
-  const labels = kept.map(c => { const text = c.text.length > 22 ? `${c.text.slice(0, 21)}…` : c.text, w = text.length * CW; return { i: c.i, x: c.x, text, w, row: 0, lx: c.x, slant: c.x + w * 0.82 > right ? 'back' as const : 'fwd' as const }; });
+  const labels = kept.map(c => { const text = c.text.length > 22 ? `${c.text.slice(0, 21)}…` : c.text, w = text.length * CW + (c.extra ?? 0); return { i: c.i, x: c.x, text, w, row: 0, lx: c.x, slant: c.x + w * 0.82 > right ? 'back' as const : 'fwd' as const }; });
   return { labels, band: Math.max(...labels.map(l => l.w * 0.574)) + 14 };
 }
 
@@ -534,7 +534,9 @@ const GTEX_MIN_TPM = 1;      // below this median TPM a GTEx tissue track only s
 const PROT_INTRON_V = 40, PROT_PANEL_H = 54;
 /** Splicing predictions track: its header, and a row per variant studied */
 /** the Splicing predictions track: its header, and per variant a title line then one lane per model (SpliceAI, Pangolin) */
-const SPLICE_HEAD_H = 34, SPLICE_TITLE_H = 20, SPLICE_LANE_H = 124, SPLICE_ROW_H = SPLICE_TITLE_H + 2 * SPLICE_LANE_H + 8;
+const SPLICE_HEAD_H = 34, SPLICE_TITLE_H = 20, SPLICE_HALF = 32;
+/** SpliceAI's acceptor and donor, Pangolin's splice site */
+const SPLICE_ACC = '#0d9488', SPLICE_DON = '#2563eb', SPLICE_PAN = '#c2410c';
 const CLINVAR_PANEL_H = 84, CLINVAR_MAX_WINDOW = 4_000_000, CLINVAR_SUM_SPAN = 1_000_000, CLINVAR_TILE = 100_000;
 const CLIN_VUS = '#94a3b8';
 /** the header of a record without sample or INFO (a ClinVar or a known variant), for the variant panel */
@@ -1911,26 +1913,35 @@ export default function SashimiViewer({
   const primaryKnownElsewhere = primaryKnown.length - primaryKnownHere.length;
   /** Title line of the known-variant panel: the sample and how many of its variants fall on this chromosome. */
   const knownStatus = `${primaryKnownHere.length} on ${currentChrom}${primaryKnownElsewhere ? ` · ${primaryKnownElsewhere} elsewhere (${[...new Set(primaryKnown.filter(v => !primaryKnownHere.includes(v)).map(v => v.chrom || '?'))].join(', ')})` : ''}`;
-  /** Rows of the known-variant panel: variants stacked so their marks and labels do not overlap on screen.
-   *  The first row is the title line: variants that would sit under the title text move to the next row. */
-  const knownRows = useMemo((): KnownVariant[][] => {
-    if (!showKnown || !primaryKnown.length) return [];
-    const titleW = 8 + 14 * 6.2 + knownStatus.length * 5.3 + 8;
-    const rows: { items: KnownVariant[]; spans: [number, number][] }[] = [{ items: [], spans: [[PLOT_LEFT, PLOT_LEFT + titleW]] }];
+  /** the variant opened in the variant panel (a VCF, ClinVar or known variant) */
+  const [vcfSel, setVcfSel] = useState<VcfSelection | null>(null);
+  /**
+   * The known-variant panel's layout: its title line; the names of the variants in view in a band (packNames: horizontal
+   * when they fit, else slanted; a variant naming its bases with its *predict splicing* link after its name); their marks
+   * on rows under it (stacked only where intervals overlap); then the off-screen ones as edge arrows, a left and a right
+   * one a row. The panel is as tall as all that: no name cut.
+   */
+  const knownLayout = useMemo(() => {
+    if (!showKnown || !primaryKnown.length) return null;
+    const right = PLOT_LEFT + plotWidth;
+    const ext = (v: KnownVariant) => { const xa = scale.x(v.start), xb = scale.x(v.end); return { l: Math.min(xa, xb), r: Math.max(xa, xb) }; };
     const sorted = [...primaryKnownHere].sort((a, b) => a.start - b.start);
-    for (const v of sorted) {
-      const xa = scale.x(v.start), xb = scale.x(v.end);
-      const left = Math.max(PLOT_LEFT, Math.min(xa, xb)), right = Math.min(PLOT_LEFT + plotWidth, Math.max(xa, xb));
-      const lo = Math.min(left, right) - 6, hi = Math.max(left + 8, right) + v.label.length * 5.4 + (v.vcf && ds.getSplicePredictions ? 82 : 0) + 12;
-      let row = rows.find(r => r.spans.every(([a, b]) => hi < a || lo > b));
-      if (!row) { row = { items: [], spans: [] }; rows.push(row); }
-      row.items.push(v); row.spans.push([lo, hi]);
-    }
-    return rows.map(r => r.items);
-  }, [showKnown, primaryKnown.length, primaryKnownHere, scale, plotWidth, knownStatus]);
-  const knownPanelH = knownRows.length ? KNOWN_PAD * 2 + knownRows.length * KNOWN_ROW_H : 0;
-  /** Vertical centre of row `i` of the known-variant panel, relative to the panel top. */
-  const knownRowMid = (i: number) => KNOWN_PAD + i * KNOWN_ROW_H + KNOWN_ROW_H / 2;
+    const inView: KnownVariant[] = [], leftOff: KnownVariant[] = [], rightOff: KnownVariant[] = [];
+    for (const v of sorted) { const { l, r } = ext(v), cx = (l + r) / 2; if (r >= PLOT_LEFT && l <= right && (cx >= PLOT_LEFT && cx <= right || !isPointVariant(v))) inView.push(v); else (cx < PLOT_LEFT ? leftOff : rightOff).push(v); }
+    // marks: each on the first row where it touches no other (6 px apart)
+    const rowEnds: number[] = [], markRow = new Map<KnownVariant, number>();
+    for (const v of inView) { const { l, r } = ext(v), a = Math.max(PLOT_LEFT, l) - 6; let k = rowEnds.findIndex(e => a > e); if (k < 0) k = rowEnds.length; rowEnds[k] = Math.min(right, r) + 6; markRow.set(v, k); }
+    const linked = (v: KnownVariant) => !!(v.vcf && ds.getSplicePredictions);
+    const pk = packNames(inView.map(v => { const { l, r } = ext(v); return { x: Math.min(right, Math.max(PLOT_LEFT, (l + r) / 2)), text: v.label, prio: vcfSel?.known?.id === v.id ? 1 : 0, extra: linked(v) ? 96 : 0 }; }), PLOT_LEFT, right);
+    const names = new Map(pk.labels.map(l => [inView[l.i], l]));
+    const edgeRows = Array.from({ length: Math.max(leftOff.length, rightOff.length) }, (_, i) => [leftOff[i], rightOff[i]].filter((v): v is KnownVariant => !!v));
+    const markRows = Math.max(1, rowEnds.length);
+    const h = KNOWN_PAD * 2 + KNOWN_ROW_H + pk.band + (inView.length ? markRows : 0) * KNOWN_ROW_H + edgeRows.length * KNOWN_ROW_H;
+    const markMid = (k: number) => KNOWN_PAD + KNOWN_ROW_H + pk.band + k * KNOWN_ROW_H + KNOWN_ROW_H / 2;
+    const edgeMid = (k: number) => KNOWN_PAD + KNOWN_ROW_H + pk.band + (inView.length ? markRows : 0) * KNOWN_ROW_H + k * KNOWN_ROW_H + KNOWN_ROW_H / 2;
+    return { inView, markRow, names, band: pk.band, edgeRows, h, markMid, edgeMid, titleMid: KNOWN_PAD + KNOWN_ROW_H / 2, bandBottom: KNOWN_PAD + KNOWN_ROW_H + pk.band };
+  }, [showKnown, primaryKnown.length, primaryKnownHere, scale, plotWidth, vcfSel, ds]);
+  const knownPanelH = knownLayout?.h ?? 0;
   /** Centre the window on a known variant (bands get a 10 % margin, points a 1 kb window at most). */
   // ---- Neighbouring genes: canonical transcript of every other gene overlapping the window ----
   // The data sources cache 500 kb chunks, so panning only costs a request when a new chunk is entered.
@@ -2121,8 +2132,6 @@ export default function SashimiViewer({
   const [gnomadApi, setGnomadApi] = useState<Map<string, GnomadFreq | null>>(() => new Map());
   const [gnomadStatus, setGnomadStatus] = useState<{ done: number; total: number; error?: string } | null>(null);
   const gnomadAllowed = !!ds.getGnomadFrequencies && (build === 'GRCh38' || build === 'GRCh37');
-  /** the variant clicked: its panel on the right */
-  const [vcfSel, setVcfSel] = useState<VcfSelection | null>(null);
   /**
    * The gene's transcripts as the viewer asks for them (its id and region hint: one cached request, ucsc.ts), for the
    * variant panel; null for another gene. Asked ahead as soon as a variant could be opened (VCF, ClinVar, known
@@ -4796,7 +4805,45 @@ export default function SashimiViewer({
     return { file, sample, f, sIdx, d, tooWide, items, shown, placed, dense, zf, r0, step, gap, levels, labels, band, h, isSel };
   };
   const vcfLayout = (key: string) => { let l = vcfLayoutMemo.get(key); if (!l) vcfLayoutMemo.set(key, l = vcfLayoutOf(key)); return l; };
-  const annotH: Record<string, number> = { tx: transcriptPanelH, seq: seqPanelH, known: knownPanelH, snps: snpPanelH, clinvar: clinvarPanelH, prot: proteinShown ? PROT_PANEL_H : 0, splice: spliceStudies.length ? SPLICE_HEAD_H + spliceStudies.length * SPLICE_ROW_H + 4 : 0, alt: altPanelH, ...Object.fromEntries(annFiles.map(f => [`ann:${f}`, annPanelH(f)])),
+  /**
+   * The Splicing predictions track's layout: per variant a title line and a lane per model; in a lane, every change of
+   * splice-site probability drawn (|Δ| ≥ 0.02) as a bar, each named with its kind and Δ (SpliceAI AG / AL / DG / DL,
+   * Pangolin gain / loss) in a band above the bars (gains) or below them (losses), laid out by packNames (horizontal
+   * when they fit, else slanted; the largest Δ named first), the lane as tall as its bands.
+   */
+  const spliceLayout = (() => {
+    const right = PLOT_LEFT + plotWidth;
+    type Bar = { x: number; d: number; color: string; name: string; tip: string; k: string };
+    let at = 0;
+    const rows = spliceStudies.map((st, i) => {
+      const r = st.result;
+      const lanes = (['spliceai', 'pangolin'] as const).map(model => {
+        const bars: Bar[] = [];
+        if (r) (model === 'spliceai' ? r.spliceai : r.pangolin).profile.forEach((p, k) => {
+          const x = scale.x(p.pos - 1 + 0.5);
+          if (x < PLOT_LEFT || x > right) return;
+          const rel = `${p.pos - st.pos > 0 ? '+' : ''}${p.pos - st.pos} bp`;
+          const parts: [number, string, string, string][] = model === 'spliceai'
+            ? [[p.altA - p.refA, SPLICE_ACC, 'A', `acceptor ${p.refA.toFixed(2)} → ${p.altA.toFixed(2)}`], [p.altD - p.refD, SPLICE_DON, 'D', `donor ${p.refD.toFixed(2)} → ${p.altD.toFixed(2)}`]]
+            : [[p.altA - p.refA, SPLICE_PAN, '', `splice site (gain) ${p.refA.toFixed(2)} → ${p.altA.toFixed(2)}`], [p.altD - p.refD, SPLICE_PAN, '', `splice site (loss) ${p.refD.toFixed(2)} → ${p.altD.toFixed(2)}`]];
+          parts.forEach(([d, color, ad, what], q) => {
+            if (Math.abs(d) < 0.02) return;
+            const kind = model === 'spliceai' ? `${ad}${d > 0 ? 'G' : 'L'}` : d > 0 ? 'gain' : 'loss';
+            bars.push({ x, d, color, name: `${kind} ${Math.abs(d).toFixed(2)}`, k: `${model}${i}${k}${q}`,
+              tip: `${model === 'spliceai' ? 'SpliceAI' : 'Pangolin'} at ${st.chrom}:${p.pos.toLocaleString('en-US')} (${rel} from the variant)\n${what} (Δ ${d >= 0 ? '+' : ''}${d.toFixed(2)})` });
+          });
+        });
+        const pack = (gain: boolean) => { const bs = bars.filter(b => (b.d > 0) === gain), pk = packNames(bs.map(b => ({ x: b.x, text: b.name, prio: Math.abs(b.d) })), PLOT_LEFT, right - 52); return { band: pk.band, names: pk.labels.map(l => [bs[l.i], l] as const) }; };
+        const up = pack(true), down = pack(false);
+        return { model, bars, names: new Map([...up.names, ...down.names]), bandUp: up.band, bandDown: down.band, h: 26 + up.band + 2 * SPLICE_HALF + down.band + 14 };
+      });
+      const row = { top: at, lanes, h: SPLICE_TITLE_H + lanes[0].h + lanes[1].h + 8 };
+      at += row.h;
+      return row;
+    });
+    return { rows, h: spliceStudies.length ? SPLICE_HEAD_H + at + 4 : 0 };
+  })();
+  const annotH: Record<string, number> = { tx: transcriptPanelH, seq: seqPanelH, known: knownPanelH, snps: snpPanelH, clinvar: clinvarPanelH, prot: proteinShown ? PROT_PANEL_H : 0, splice: spliceLayout.h, alt: altPanelH, ...Object.fromEntries(annFiles.map(f => [`ann:${f}`, annPanelH(f)])),
     ...Object.fromEntries(vcfKeys.map(k => [k, vcfLayout(k).h])) };
   /**
    * The panels under the ruler in the order drawn: the stored order (panels dragged by their grips) of those shown, each
@@ -7214,7 +7261,7 @@ export default function SashimiViewer({
   const renderSplice = (yOff: number) => {
     const els: JSX.Element[] = [];
     // SpliceAI: acceptor and donor; Pangolin: one splice-site probability (gain and loss)
-    const ACC = '#0d9488', DON = '#2563eb', PAN = '#c2410c';
+    const ACC = SPLICE_ACC, DON = SPLICE_DON, PAN = SPLICE_PAN;
     const DCOL: Record<string, { bg: string; fg: string }> = { high: { bg: '#fee2e2', fg: '#991b1b' }, mid: { bg: '#ffedd5', fg: '#9a3412' }, low: { bg: '#fef3c7', fg: '#92400e' }, none: { bg: '#f1f5f9', fg: '#475569' } };
     const right = PLOT_LEFT + plotWidth;
     const inView = (x: number) => x >= PLOT_LEFT && x <= right;
@@ -7236,7 +7283,7 @@ export default function SashimiViewer({
     };
     const st0 = (site: SpliceSite) => `position ${site.pos.toLocaleString('en-US')}`;
     spliceStudies.forEach((st, i) => {
-      const top = yOff + SPLICE_HEAD_H + i * SPLICE_ROW_H;
+      const SR = spliceLayout.rows[i], top = yOff + SPLICE_HEAD_H + SR.top;
       const r = st.result, vx = scale.x(st.pos - 1 + 0.5);
       const txs = r ? mergedTranscripts(r, tx?.transcriptId ?? null) : [];
       const best = txs[0], mxAi = Math.max(0, ...[best?.ag, best?.al, best?.dg, best?.dl].map(x => x?.ds ?? 0)), mxPa = Math.max(0, ...[best?.sg, best?.sl].map(x => x?.ds ?? 0));
@@ -7266,65 +7313,47 @@ export default function SashimiViewer({
         { model: 'spliceai', name: 'SpliceAI', cite: 'Jaganathan 2019', color: DON },
         { model: 'pangolin', name: 'Pangolin', cite: 'Zeng & Li 2022', color: PAN },
       ];
+      // a lane's top, from the layout (each as tall as its bands of names)
+      const laneTop = (li: number) => top + SPLICE_TITLE_H + (li ? SR.lanes[0].h : 0);
       lanes.forEach((ln, li) => {
-        // the lane's name plate on top (26 px), a strip for the gains' names (14), the bars, a strip for the losses' (14)
-        const LAB = 14, lt = top + SPLICE_TITLE_H + li * SPLICE_LANE_H, half = (SPLICE_LANE_H - 26 - 2 * LAB - 6) / 2, mid = lt + 26 + LAB + 2 + half;
+        // the name plate (26 px), the band of the gains' names, the bars, the band of the losses' names (spliceLayout)
+        const LL = SR.lanes[li], lt = laneTop(li), half = SPLICE_HALF, mid = lt + 26 + LL.bandUp + 4 + half;
         els.push(
           <g key={`lane${i}${li}`} data-splice-lane={ln.model}>
-            <rect x={PLOT_LEFT + 1} y={lt + 1} width={plotWidth - 2} height={SPLICE_LANE_H - 2} fill={li === 0 ? '#f8fafc' : '#fffbf5'} />
+            <rect x={PLOT_LEFT + 1} y={lt + 1} width={plotWidth - 2} height={LL.h - 2} fill={li === 0 ? '#f8fafc' : '#fffbf5'} />
             {[0.5, -0.5].map(g => <line key={g} x1={PLOT_LEFT} y1={mid - g * half} x2={right} y2={mid - g * half} stroke={INK.grid} strokeDasharray="3 4" />)}
             <line x1={PLOT_LEFT} y1={mid} x2={right} y2={mid} stroke="#94a3b8" />
             {[[1, '+1 gain'], [0.5, '+0.5'], [-0.5, '−0.5'], [-1, '−1 loss']].map(([g, t]) => <text key={t} x={right - 6} y={mid - (g as number) * half + 3} fontSize={9} textAnchor="end" fill={INK.muted}>{t}</text>)}
-            {inView(vx) && <line x1={vx} x2={vx} y1={lt + 2} y2={lt + SPLICE_LANE_H - 2} stroke="#7c3aed" strokeWidth={1} strokeDasharray="2 2" opacity={0.7} />}
+            {inView(vx) && <line x1={vx} x2={vx} y1={lt + 2} y2={lt + LL.h - 2} stroke="#7c3aed" strokeWidth={1} strokeDasharray="2 2" opacity={0.7} />}
           </g>,
         );
         if (!r) return;
-        const res = ln.model === 'spliceai' ? r.spliceai : r.pangolin;
-        res.profile.forEach((p, k) => {
-          const x = scale.x(p.pos - 1 + 0.5);
-          if (!inView(x)) return;
+        for (const b of LL.bars) {
           // as wide as most of a base at this zoom (3 px at least)
-          const bw = Math.max(3, Math.min(14, Math.abs(scale.x(p.pos) - scale.x(p.pos - 1)) * 0.7));
-          const rel = `${p.pos - st.pos > 0 ? '+' : ''}${p.pos - st.pos} bp`;
-          const parts: [number, string, string][] = ln.model === 'spliceai'
-            ? [[p.altA - p.refA, ACC, `acceptor ${p.refA.toFixed(2)} → ${p.altA.toFixed(2)}`], [p.altD - p.refD, DON, `donor ${p.refD.toFixed(2)} → ${p.altD.toFixed(2)}`]]
-            : [[p.altA - p.refA, PAN, `splice site (gain) ${p.refA.toFixed(2)} → ${p.altA.toFixed(2)}`], [p.altD - p.refD, PAN, `splice site (loss) ${p.refD.toFixed(2)} → ${p.altD.toFixed(2)}`]];
-          parts.forEach(([d, c, what], q) => {
-            if (Math.abs(d) < 0.02) return;
-            const hgt = Math.max(2, Math.abs(d) * half);
-            els.push(<rect key={`${ln.model}${i}${k}${q}`} x={x - bw / 2} y={d > 0 ? mid - hgt : mid} width={bw} height={hgt} fill={c} opacity={0.9}>
-              <title>{`${ln.name} at ${st.chrom}:${p.pos.toLocaleString('en-US')} (${rel} from the variant)\n${what} (Δ ${d >= 0 ? '+' : ''}${d.toFixed(2)})`}</title></rect>);
-          });
-        });
-        // the model's strongest changes on the transcript reported first, named in the strips above (gains) and below
-        // (losses) the bars, centred on their site and pushed apart so that no name covers a bar or another name
-        const named: [keyof SpliceTx, string, boolean, string][] = ln.model === 'spliceai'
-          ? [['ag', 'AG', true, ACC], ['al', 'AL', false, ACC], ['dg', 'DG', true, DON], ['dl', 'DL', false, DON]]
-          : [['sg', 'gain', true, PAN], ['sl', 'loss', false, PAN]];
-        if (best) for (const up of [true, false]) {
-          const labs = named.filter(([, , u]) => u === up).map(([k, name, , c]) => {
-            const site = best[k] as SpliceSite | undefined;
-            if (!site || site.ds < 0.2) return null;
-            const x = scale.x(site.pos - 1 + 0.5), t = `${name} ${site.ds.toFixed(2)}`, w = t.length * 6 + 4;
-            return inView(x) ? { x, t, w, c, key: name } : null;
-          }).filter((l): l is NonNullable<typeof l> => !!l).sort((a, b) => a.x - b.x);
-          let edge = PLOT_LEFT + 2;
-          for (const l of labs) {
-            const lx = Math.min(right - 52 - l.w, Math.max(edge, l.x - l.w / 2));
-            edge = lx + l.w + 6;
-            const y = up ? mid - half - 5 : mid + half + 12;
-            els.push(
-              <g key={`n${ln.model}${i}${l.key}`} pointerEvents="none">
-                {Math.abs(lx + l.w / 2 - l.x) > l.w / 2 && <line x1={l.x} x2={lx + l.w / 2} y1={up ? mid - half : mid + half} y2={up ? y + 2 : y - 9} stroke={l.c} strokeWidth={0.8} />}
-                <text x={lx + l.w / 2} y={y} fontSize={10.5} fontWeight={700} fill={l.c} textAnchor="middle">{l.t}</text>
-              </g>,
-            );
+          const bw = Math.max(3, Math.min(14, Math.abs(scale.x(1) - scale.x(0)) * 0.7)), hgt = Math.max(2, Math.abs(b.d) * half);
+          els.push(<rect key={b.k} x={b.x - bw / 2} y={b.d > 0 ? mid - hgt : mid} width={bw} height={hgt} fill={b.color} opacity={0.9}><title>{b.tip}</title></rect>);
+          // its name and Δ, in the band above (a gain) or below (a loss), joined to the bar's end by a dotted line
+          const l = LL.names.get(b);
+          if (!l) continue;
+          const gain = b.d > 0, barEnd = gain ? mid - hgt : mid + hgt;
+          if (!l.slant) {
+            const ly = gain ? mid - half - 8 - l.row * 13 : mid + half + 4 + 10 + l.row * 13;
+            els.push(<g key={`n${b.k}`} pointerEvents="none">
+              <line x1={b.x} x2={b.x} y1={barEnd} y2={gain ? ly + 2 : ly - 9} stroke="#cbd5e1" strokeWidth={0.8} strokeDasharray="1.5 1.5" />
+              <text x={l.lx + l.w / 2} y={ly} fontSize={10.5} fontWeight={700} fill={b.color} textAnchor="middle" data-splice-name="h">{l.text}</text>
+            </g>);
+          } else {
+            const ly = gain ? mid - half - 6 : mid + half + 4 + 9, ang = (gain ? -35 : 35) * (l.slant === 'back' ? -1 : 1);
+            els.push(<g key={`n${b.k}`} pointerEvents="none">
+              <line x1={b.x} x2={b.x} y1={barEnd} y2={gain ? ly + 1 : ly - 9} stroke="#cbd5e1" strokeWidth={0.8} strokeDasharray="1.5 1.5" />
+              <text x={b.x} y={ly} fontSize={10.5} fontWeight={700} fill={b.color} textAnchor={l.slant === 'back' ? 'end' : 'start'} transform={`rotate(${ang} ${b.x} ${ly})`} data-splice-name="slant">{l.text}</text>
+            </g>);
           }
         }
       });
       // each lane's name and its Δ scores, over a white plate so the bars do not hide them
       lanes.forEach((ln, li) => {
-        const lt = top + SPLICE_TITLE_H + li * SPLICE_LANE_H;
+        const lt = laneTop(li);
         const items = ln.model === 'spliceai'
           ? [{ name: 'AG', site: best?.ag, hint: 'acceptor gain' }, { name: 'AL', site: best?.al, hint: 'acceptor loss' }, { name: 'DG', site: best?.dg, hint: 'donor gain' }, { name: 'DL', site: best?.dl, hint: 'donor loss' }]
           : [{ name: 'gain', site: best?.sg, hint: 'splice gain' }, { name: 'loss', site: best?.sl, hint: 'splice loss' }];
@@ -7342,7 +7371,7 @@ export default function SashimiViewer({
         );
       });
     });
-    const n = spliceStudies.length, H = SPLICE_HEAD_H + n * SPLICE_ROW_H + 4;
+    const n = spliceStudies.length, H = spliceLayout.h;
     return (
       <g fontFamily={FONT} data-splice-track>
         <defs><clipPath id={`${idPrefix}sashimi-clip-splice`}><rect x={PLOT_LEFT} y={yOff} width={plotWidth} height={H} /></clipPath></defs>
@@ -7539,40 +7568,58 @@ export default function SashimiViewer({
       );
     }
     const l = Math.max(PLOT_LEFT, left), rr = Math.min(plotRight, right);
-    const lx = point ? cx + r + 3 : Math.min(l + 4, plotRight - v.label.length * 5.4 - 4);
-    // a variant naming its bases (VCF-like, an HGVS substitution or indel, a transcript name mapped to the genome): its
-    // splicing predictions (SpliceAI-lookup) on demand, as for a VCF variant
-    const sv = withLabel && v.vcf && ds.getSplicePredictions ? { chrom: v.chrom, ...v.vcf } : null;
-    const study = sv ? spliceStudies.find(x => spliceKey(x) === spliceKey(sv)) : undefined;
-    const label = withLabel ? (
-      <text x={lx} y={mid + 3.5} fill={color} fontSize={9} fontWeight={600}>{v.label}
-        {sv && <tspan fill={study?.status === 'error' ? UNIQUE_COLOR : '#0c625b'} fontWeight={600} textDecoration={study ? undefined : 'underline'} data-known-splice={v.id}
-          onClick={e => { e.stopPropagation(); if (study?.status !== 'loading') studySplice({ ...sv, label: v.cdna ? v.cdna.replace(/^[^:]*:/, '') : v.label }, { distance: study?.distance ?? 500, masked: study?.masked ?? true }); }}>
-          {'  '}{study?.status === 'loading' ? 'splicing…' : study?.status === 'done' ? 'splicing ✓' : study?.status === 'error' ? 'splicing: retry' : 'predict splicing'}
-          <title>{study?.status === 'done' ? 'SpliceAI and Pangolin predictions are in the Splicing predictions track; click to compute them again' : `SpliceAI and Pangolin (SpliceAI-lookup, Broad Institute) for ${v.chrom}-${sv.pos}-${sv.ref}-${sv.alt}: ±500 bp, masked scores; the result opens in the Splicing predictions track`}</title>
-        </tspan>}
-      </text>
-    ) : null;
     return (
       <g key={v.id} style={{ cursor: 'pointer' }} onMouseDown={stop} onClick={onClick}>
         {point
           ? <>{picked && <circle cx={cx} cy={mid} r={r + 3.5} fill="none" stroke="#7c3aed" strokeWidth={1.6} data-known-picked />}<path d={`M${cx},${mid - r} L${cx + r},${mid} L${cx},${mid + r} L${cx - r},${mid} Z`} fill={color} stroke={INK.bg} strokeWidth={0.8} /></>
           : <rect x={l} y={mid - (small ? 3 : 5)} width={Math.max(2, rr - l)} height={small ? 6 : 10} rx={1.5} fill={color} opacity={0.55} stroke={color} strokeWidth={0.8} />}
-        {label}
       </g>
     );
   };
 
-  /** Known-variant panel: the primary sample's identified variants stacked in rows, with the ones off-screen as edge arrows. */
-  const renderKnown = (yOff: number) => {
+  /**
+   * A known variant's *predict splicing* link, after its name: a variant naming its bases (VCF-like, an HGVS substitution
+   * or indel, a transcript name mapped to the genome) sent to SpliceAI-lookup on demand, as a VCF variant
+   */
+  const knownSpliceLink = (v: KnownVariant) => {
+    const sv = v.vcf && ds.getSplicePredictions ? { chrom: v.chrom, ...v.vcf } : null;
+    if (!sv) return null;
+    const study = spliceStudies.find(x => spliceKey(x) === spliceKey(sv));
     return (
-      <g fontFamily={FONT}>
+      <tspan fill={study?.status === 'error' ? UNIQUE_COLOR : '#0c625b'} fontWeight={600} textDecoration={study ? undefined : 'underline'} data-known-splice={v.id}
+        onClick={e => { e.stopPropagation(); if (study?.status !== 'loading') studySplice({ ...sv, label: v.cdna ? v.cdna.replace(/^[^:]*:/, '') : v.label }, { distance: study?.distance ?? 500, masked: study?.masked ?? true }); }}>
+        {'  '}{study?.status === 'loading' ? 'splicing…' : study?.status === 'done' ? 'splicing ✓' : study?.status === 'error' ? 'splicing: retry' : 'predict splicing'}
+        <title>{study?.status === 'done' ? 'SpliceAI and Pangolin predictions are in the Splicing predictions track; click to compute them again' : `SpliceAI and Pangolin (SpliceAI-lookup, Broad Institute) for ${v.chrom}-${sv.pos}-${sv.ref}-${sv.alt}: ±500 bp, masked scores; the result opens in the Splicing predictions track`}</title>
+      </tspan>
+    );
+  };
+
+  /** Known-variant panel (knownLayout): the names in their band, the marks under them, the ones off-screen as edge arrows. */
+  const renderKnown = (yOff: number) => {
+    const K = knownLayout;
+    if (!K) return null;
+    return (
+      <g fontFamily={FONT} data-known-panel>
         <rect x={PLOT_LEFT} y={yOff} width={plotWidth} height={knownPanelH} fill="none" stroke={INK.grid} strokeWidth={1} rx={4} />
-        <text x={PLOT_LEFT + 8} y={yOff + knownRowMid(0) + 3.5} fontSize={10}>
+        <text x={PLOT_LEFT + 8} y={yOff + K.titleMid + 3.5} fontSize={10}>
           <tspan fill={INK.text} fontWeight={700}>Known variants</tspan>
           <tspan fill={INK.muted}>{'  '}{knownStatus}</tspan>
         </text>
-        {knownRows.map((row, i) => row.map(v => knownMark(v, yOff + knownRowMid(i), false, true)))}
+        {K.inView.map(v => {
+          const mid = yOff + K.markMid(K.markRow.get(v) ?? 0), l = K.names.get(v);
+          const xa = scale.x(v.start), xb = scale.x(v.end), x = Math.min(plotRight, Math.max(PLOT_LEFT, (xa + xb) / 2));
+          const color = KNOWN_VARIANT_COLORS[v.kind], weight = vcfSel?.known?.id === v.id ? 700 : 600, ly = yOff + K.bandBottom - (l && !l.slant ? 4 + l.row * 13 : 2);
+          return (
+            <g key={v.id}>
+              {l && <line x1={x} y1={mid - 5} x2={x} y2={ly + 2} stroke="#cbd5e1" strokeWidth={0.8} strokeDasharray="1.5 1.5" />}
+              {knownMark(v, mid, false, false)}
+              {l && (!l.slant
+                ? <text x={l.lx + l.w / 2} y={ly} textAnchor="middle" fontSize={10.5} fontWeight={weight} fill={color} data-known-name="h">{v.label}{knownSpliceLink(v)}</text>
+                : <text x={x} y={ly} fontSize={10.5} fontWeight={weight} fill={color} textAnchor={l.slant === 'back' ? 'end' : 'start'} transform={`rotate(${l.slant === 'back' ? 35 : -35} ${x} ${ly})`} data-known-name="slant">{l.text}{knownSpliceLink(v)}</text>)}
+            </g>
+          );
+        })}
+        {K.edgeRows.map((row, i) => row.map(v => knownMark(v, yOff + K.edgeMid(i), false, true)))}
       </g>
     );
   };
@@ -7715,8 +7762,8 @@ export default function SashimiViewer({
       const hit = (v: KnownVariant) => { const { l, r } = extent(v); return isPointVariant(v) ? Math.abs((l + r) / 2 - px) <= 6 : px >= l && px <= r; };
       for (const v of primaryKnownHere) if (hit(v)) known.push({ v, sample: null, off: false });
       // edge arrows of the off-screen variants, in their panel row
-      knownRows.forEach((row, i) => {
-        const y0 = knownY + knownRowMid(i) - KNOWN_ROW_H / 2;
+      knownLayout?.edgeRows.forEach((row, i) => {
+        const y0 = knownY + knownLayout.edgeMid(i) - KNOWN_ROW_H / 2;
         if (hover.py < y0 || hover.py > y0 + KNOWN_ROW_H) return;
         for (const v of row) {
           const { l, r } = extent(v); const cx = (l + r) / 2;
@@ -7755,7 +7802,7 @@ export default function SashimiViewer({
       const lanes = (phased ? [1, 2, ...(c.t[0] ? [0] : [])] : [3]).map(l => ({ label: l === 3 ? (P.tagged ? 'all (not phased)' : '5mC') : l === 0 ? 'other' : `HP${l}`, f: c.f[l], t: c.t[l] }));
       return { n: c.b - c.a, from: P.pos[c.a], to: P.pos[c.b - 1] + 2, lanes, ps: phased ? c.ps : NaN };
     }
-  }, [hover, dragging, regionSelect, scale, layouts, methylData, methylDraws, methylIslands, dnaSites, tx, showAllTx, altModels, altY, currentGeneName, currentChrom, showSnps, visibleSnps, showKnown, primaryKnownHere, knownRows, knownY, knownOnChrom, plotRight]);
+  }, [hover, dragging, regionSelect, scale, layouts, methylData, methylDraws, methylIslands, dnaSites, tx, showAllTx, altModels, altY, currentGeneName, currentChrom, showSnps, visibleSnps, showKnown, primaryKnownHere, knownLayout, knownY, knownOnChrom, plotRight]);
 
   // ---- Popover content: junction (HGVS, frame, share vs canonical, usage of skipped exons) or exon (depth usage + junction ψ) ----
   interface PopTable { caption?: string; head: string[]; rows: string[][] }

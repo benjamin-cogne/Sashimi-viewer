@@ -185,7 +185,9 @@ index also opens a file at once. Its chip says how it is read, its samples and i
   −1 to +1, dashed at ±0.5) and its name plate listing its Δ scores coloured by the cut-offs (0.2, 0.5, 0.8):
   **SpliceAI** (AG acceptor gain, AL acceptor loss, DG donor gain, DL donor loss), its acceptor (teal) and donor (blue)
   probability changes as bars; **Pangolin** (splice gain, splice loss: one splice-site probability), its changes as
-  orange bars. Gains above a lane's line, losses below, the strongest changes named at their site, the variant as a
+  orange bars. Gains above a lane's line, losses below; **every bar named** with its kind and Δ (SpliceAI
+  *AG / AL / DG / DL*, Pangolin *gain / loss*) in a band above the bars (gains) or below them (losses), laid out as the
+  VCF tracks' names (horizontal when they fit, else slanted; the largest Δ first), the lane as tall as its bands; the variant as a
   dashed violet line through both lanes; on the view's axis, so they line up with the sequence, the exons and an RNA-seq
   sample's junctions; *zoom* frames the variant and its sites, *remove* / *clear* drop rows. The answers are kept:
   a variant is never asked twice: the browser keeps the last 200 answers across visits (its local storage; not in a
@@ -1103,7 +1105,10 @@ genome; when UCSC lacks that version, for an Ensembl transcript (`ENST…:c.`) o
 Ensembl's Variant Recoder (rest.ensembl.org, slower). Its genomic name follows HGVS: the indel at its most 3′ position
 on the + strand, a duplication named `dup` (`NM_007294.4:c.68_69del` → `NC_000017.11:g.43124030_43124031del`, as
 Ensembl), and the variant is drawn there, whichever way it was typed (a left-aligned VCF line, a c. name on a minus
-strand gene). Each is drawn on every view; *go to…* (Show) centres on one. A click on a variant naming its bases
+strand gene). Each is drawn on every view; *go to…* (Show) centres on one. In the **Known variants** panel the names
+(with *predict splicing*) sit in a band above the marks, laid out as the VCF tracks' names (horizontal when they fit,
+else slanted), the marks stacked only where they overlap, the ones off-screen as edge arrows under them; the panel
+grows with them, no name cut. A click on a variant naming its bases
 opens it in the variant panel on the right, as a VCF or ClinVar variant: its names (as typed, its label, on the
 transcript, on the genome, as VCF) instead of the call, then its c. and p. names and consequence on each transcript,
 the NMD test and the splicing predictions (the marker picked is ringed; one off-screen is brought into view); a
