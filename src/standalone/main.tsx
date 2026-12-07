@@ -1459,7 +1459,7 @@ function App() {
   };
   /** the scan's shortcut, after the views: opens the CNVs page on its patient; × removes the shortcut (the patient stays on the page) */
   /** the Apps menu: the CNV screen opened from it (on a sample) */
-  const [scanAsk, setScanAsk] = useState<{ key: number; sampleId?: number } | null>(null);
+  const [scanAsk, setScanAsk] = useState<{ key: number; sampleId?: number; all?: boolean } | null>(null);
   /** the SV browser's last search (an exported page's, at first): its tile says so, Open reopens it, the export keeps it */
   const [svLast, setSvLast] = useState<{ text: string; build: GenomeBuild } | null>(() => EMBEDDED?.apps?.sv ?? null);
   /** the same, for the export (a callback made once) */
@@ -1477,6 +1477,7 @@ function App() {
     const human = isHumanBuild(build), v = viewerStateRef.current?.view ?? null;
     const svAt = (op: 'del' | 'dup') => () => { if (!v) return; setSvInit({ text: `${v.chrom}:g.${v.start}_${v.end}${op}`, build: build as GenomeBuild, key: Date.now() }); setSvBrowser(true); };
     const scannable = samples.filter(x => (x.kind === 'bam' || x.kind === 'cram') && !x.embedded && !x.pending);
+    const scanDna = scannable.some(x => x.lib?.type === 'dna') ? scannable.filter(x => x.lib?.type === 'dna') : scannable.filter(x => x.lib?.type !== 'rna');
     const scanReady = human;
     const patients = cghNow.files.flatMap(f => f.samples).length, scanned = cghNow.files.filter(f => f.scan).flatMap(f => f.samples);
     const pl = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
@@ -1502,11 +1503,14 @@ function App() {
         badge: !scannable.length ? { text: 'needs BAM', tone: 'need' } : !scanReady ? { text: 'human only', tone: 'need' } : undefined,
         data: scanned.length ? `${pl(scanned.length, 'scan')} on the CNVs page: ${scanned.map(x => x.name).join(', ')}` : undefined,
         status: scanned.length ? `${pl(scanned.length, 'scan')} done` : undefined,
-        actions: scannable.slice(0, 3).map((x, i) => ({ label: `Scan ${x.name}`, primary: i === 0, disabled: !scanReady, title: `Open the CNV screen on ${x.name} (this chromosome or the genome)`, run: () => setScanAsk({ key: Date.now(), sampleId: x.id }) })) },
+        actions: [
+          ...scannable.slice(0, 3).map((x, i) => ({ label: `Scan ${x.name}`, primary: i === 0, disabled: !scanReady, title: `Open the CNV screen on ${x.name} (this chromosome or the genome)`, run: () => setScanAsk({ key: Date.now(), sampleId: x.id }) })),
+          ...(scanDna.length > 1 ? [{ label: `Scan all (${scanDna.length})`, disabled: !scanReady, title: `Open the CNV screen on every DNA sample (${scanDna.map(x => x.name).join(', ')}): each scanned in turn, a patient each`, run: () => setScanAsk({ key: Date.now(), all: true }) }] : []),
+        ] },
     ];
   };
   /** the CNV screen: its panel only, opened from its tile in the Apps menu (under the Apps button) */
-  const cnvScreen = build !== 'custom' ? (<DepthScanButton bare ask={scanAsk} ds={ds} samples={samples} build={build} chromOfView={() => viewerStateRef.current?.view.chrom ?? shown?.chrom ?? null} onResult={r => {
+  const cnvScreen = build !== 'custom' ? (<DepthScanButton bare ask={scanAsk} ds={ds} samples={samples} build={build} chromOfView={() => viewerStateRef.current?.view.chrom ?? shown?.chrom ?? null} onResult={(r, last) => {
               const fromTab = activeIdRef.current;
               registerScanReads(r, ds, {
                 viewer: (l, pad) => { cgh.setOpen(false); setSvBrowser(false); setSvInit(null); viewerAddress(); cnvOpenRef.current(l, pad, fromTab); },
@@ -1514,7 +1518,8 @@ function App() {
                 svBrowser: text => { cgh.setOpen(false); setSvInit({ text, build: r.build, key: Date.now(), fromCall: true }); setSvBrowser(true); },
               });
               registerScan(r, ds);
-              setCnvScan({ ...r, fromTab }); cnvOpenPage({ cghKey: r.cghKey, fromTab });
+              // several scans asked (all DNA samples): the CNVs page opens on the last
+              setCnvScan({ ...r, fromTab }); if (last) cnvOpenPage({ cghKey: r.cghKey, fromTab });
             }} />) : null;
   const cnvTab = cnvScan && build !== 'custom' ? <CnvScanShortcut key="cnv" scan={cnvScan} from={views.find(v => v.id === cnvScan.fromTab)?.label ?? null} onOpen={() => cnvOpenPage(cnvScan)} onClose={() => setCnvScan(null)} /> : null;
   const viewTabs = [...views.map(v => (

@@ -212,8 +212,8 @@ tooltips say what (the SV browser's last search, the patients loaded, the scans 
   (`chrX:g.147907998_147955046del`), its genes lost or gained, the CNV's nomenclature and tracks.
 - **CNVs** (array-CGH, shallow WGS, read-depth scans): *Open*; *Last scan* (the patient of the last CNV screen); the
   patients loaded.
-- **CNV screen**: *Scan* each alignment loaded (up to three): the scan's panel opens under the Apps button on that
-  sample. It is reached from here only.
+- **CNV screen**: *Scan* each alignment loaded (up to three), *Scan all (n)* the DNA samples: the scan's panel opens
+  under the Apps button on that sample, or on all. It is reached from here only.
 
 **A file's details**: a click on its chip opens what its header says (a double-click still renames a sample).
 - *BAM / CRAM*: the file and its index, the library type; the reference it was aligned on (the build from the
@@ -647,7 +647,11 @@ not carried over (Cancel to export them first).
 sample along the chromosome of the view, or along chr1–22, X and Y, made into an array: one "probe" per bin, its log
 ratio log2 of the sample's depth over the expected depth. The scan is a probes-only patient of the CNVs page,
 `<sample> · depth` (above), and that page is the only place it is shown: once the scan is done the **CNVs page opens
-on the patient's tab** (not the SV browser first). From top to bottom: the patient's tab and its **scan strip**
+on the patient's tab** (not the SV browser first). **All DNA samples** (the *Sample* list's last choice, or *Scan all*
+on the tile; with two DNA samples or more; samples marked RNA left out, every non-RNA one when none says DNA) scans
+them in turn with the same settings, each a patient of its own, the normalisation each one's: its own median, the
+median of the others, or one sample (itself on its own median); the progress names the sample (*HG002 (2/3): …*), a
+sample that fails is named and the others still scanned, and the CNVs page opens on the last. From top to bottom: the patient's tab and its **scan strip**
 (below), the calls' table with their band, copies, ISCN, genes, dosage, DGV, PanelApp, priority and classification
 (the call's detail under its row); the whole-genome and chromosome plots (a scan of one chromosome opens on it); and,
 once a call is clicked (its row, or its bar in a plot), the **call view**: the bins around the call and, under them on
