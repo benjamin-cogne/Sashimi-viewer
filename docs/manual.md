@@ -125,7 +125,9 @@ index also opens a file at once. Its chip says how it is read, its samples and i
   said) and the known variants' tooltips. CADD's own API cannot serve this page: it sends no CORS header (a browser
   refuses its answers to another site), scores SNVs only and ranges of 100 bases at most, and is not meant for
   thousands of variants; UCSC's tracks hold the same scores (identical on the 300 SNVs checked). Only the coordinates of
-  windows of at most 10 kb around the alleles are sent, one request at a time, the answers kept for the page's life.
+  windows of at most 10 kb around the alleles are sent, every track a window needs in one request, three requests at a
+  time, the answers kept for the page's life: about 0.3 s for the alleles of an exon or a narrow view, 1 s for 100
+  alleles over a gene of 80 kb, 7 s for 200 over 2 Mb (hg38, timed); the scores appear as they come.
   The **CADD ≥** filter (*VCF* section: all, 10, 15, 20, 25, 30) hides the alleles scored below it; those without a
   score are kept. Usual cut-offs: 10 (top 10 % of possible substitutions), 20 (top 1 %), 30 (top 0.1 %).
 - **More filters** in the *VCF* section: *min VAF* (sample tracks: the allele's AD count over the sum of AD, else its

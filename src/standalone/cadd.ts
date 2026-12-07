@@ -9,8 +9,11 @@
  *  - SNVs: one bigWig per alternate base, cadd1_7_A / _C / _G / _T, the PHRED of each position for that base;
  *  - indels: cadd1_7_Del / cadd1_7_Ins (bigBed), the pre-scored deletions and insertions (gnomAD's and others'), each
  *    with its change (del.CT, ins.TTT) at its 0-based start, the PHRED in `phred`; an indel CADD did not pre-score has none.
- * The alleles are grouped into windows of at most 10 kb (clusters of nearby alleles), each track read once per window,
- * one request at a time; the answers are kept for the page's life. Only the windows' coordinates leave the page.
+ * The alleles are grouped into windows of at most 10 kb (clusters of nearby alleles, a window as tight as its alleles but
+ * for an indel's repeat), every track a window needs asked in one request (the API takes a list of tracks), three
+ * requests at a time; the answers are kept for the page's life. Only the windows' coordinates leave the page. Timed on
+ * hg38: 84 SNVs in 3 kb 0.3 s, 100 SNVs over an 81-kb gene 1 s, 200 over 2 Mb 7 s (one request a window and three at a
+ * time, against 0.5, 5 and 32 s with a request per track, one at a time).
  */
 import { alleleKey, alleleOf, parseVcfRecord } from '../components/sashimi/vcfModel';
 import type { GenomeBuild } from './ensembl';
@@ -20,22 +23,29 @@ const SPAN = 10000, GAP = 2000;
 /** the reference around an indel, to find its equivalent positions in a repeat (0-based half-open), or null */
 export type RefAt = (chrom: string, start: number, end: number) => Promise<string | null>;
 
-const windows = new Map<string, Promise<any[]>>();
-let queue: Promise<unknown> = Promise.resolve();
+const windows = new Map<string, Promise<Record<string, any[]>>>();
+/** requests in flight (at most PARALLEL), the others waiting their turn */
+const PARALLEL = 3;
+let inFlight = 0;
+const waiting: (() => void)[] = [];
+async function turn<T>(f: () => Promise<T>): Promise<T> {
+  if (inFlight >= PARALLEL) await new Promise<void>(res => waiting.push(res));
+  inFlight++;
+  try { return await f(); } finally { inFlight--; waiting.shift()?.(); }
+}
 
-/** one track over one window (cached; one request at a time) */
-function trackWindow(build: GenomeBuild, track: string, chrom: string, start: number, end: number, signal?: AbortSignal): Promise<any[]> {
-  const key = `${build}|${track}|${chrom}:${start}-${end}`;
+/** the tracks asked over one window, in one request (cached): each track's items */
+function trackWindow(build: GenomeBuild, tracks: string[], chrom: string, start: number, end: number, signal?: AbortSignal): Promise<Record<string, any[]>> {
+  const key = `${build}|${tracks.join(',')}|${chrom}:${start}-${end}`;
   let p = windows.get(key);
   if (!p) {
     const ucscChrom = /^chr/i.test(chrom) ? chrom : `chr${chrom}`;
-    p = (queue = queue.catch(() => {}).then(async () => {
-      const r = await fetch(`${API}?genome=${build === 'GRCh38' ? 'hg38' : 'hg19'};track=${track};chrom=${ucscChrom};start=${start};end=${end}`, { signal });
+    p = turn(async () => {
+      const r = await fetch(`${API}?genome=${build === 'GRCh38' ? 'hg38' : 'hg19'};track=${tracks.join(',')};chrom=${ucscChrom};start=${start};end=${end}`, { signal });
       const body = await r.json().catch(() => null);
       if (!r.ok || !body) throw new Error(`UCSC CADD: ${body?.error ?? `HTTP ${r.status}`}`);
-      const items = body[track] ?? (body[ucscChrom] && body[ucscChrom][track]) ?? [];
-      return Array.isArray(items) ? items : Object.values(items).flat();
-    })) as Promise<any[]>;
+      return Object.fromEntries(tracks.map(t => { const items = body[t]; return [t, Array.isArray(items) ? items : items ? Object.values(items).flat() as any[] : []]; }));
+    });
     windows.set(key, p);
     p.catch(() => windows.delete(key));
   }
@@ -83,31 +93,30 @@ export async function caddScores(build: GenomeBuild, chrom: string, alleles: { p
     const g = groups[groups.length - 1];
     if (g && w.pos0 - g[g.length - 1].pos0 <= GAP && w.pos0 - g[0].pos0 <= SPAN) g.push(w); else groups.push([w]);
   }
-  for (const g of groups) {
-    if (opts?.signal?.aborted) break;
-    const start = Math.max(0, g[0].pos0 - 210), end = g[g.length - 1].pos0 + 260;
-    // SNVs: the bigWig of each alternate base asked
-    for (const base of [...new Set(g.filter(w => w.kind === 'snv').map(w => w.alt))]) {
-      const runs = await trackWindow(build, `cadd1_7_${base}`, chrom, start, end, opts?.signal);
-      for (const w of g) if (w.kind === 'snv' && w.alt === base) {
-        const r = runs.find((x: any) => x.start <= w.pos0 && x.end > w.pos0);
+  // every window in parallel (three requests at a time), each one request for all the tracks it needs
+  await Promise.all(groups.map(async g => {
+    if (opts?.signal?.aborted) return;
+    // an indel's equivalent positions in a repeat need a margin; SNVs alone, their positions only
+    const indels = g.some(w => w.kind !== 'snv');
+    const start = Math.max(0, g[0].pos0 - (indels ? 210 : 0)), end = g[g.length - 1].pos0 + (indels ? 260 : 1);
+    const bases = [...new Set(g.filter(w => w.kind === 'snv').map(w => w.alt))];
+    const tracks = [...bases.map(b => `cadd1_7_${b}`), ...(g.some(w => w.kind === 'del') ? ['cadd1_7_Del'] : []), ...(g.some(w => w.kind === 'ins') ? ['cadd1_7_Ins'] : [])];
+    const got = await trackWindow(build, tracks, chrom, start, end, opts?.signal);
+    for (const w of g) {
+      if (w.kind === 'snv') {
+        const r = got[`cadd1_7_${w.alt}`].find((x: any) => x.start <= w.pos0 && x.end > w.pos0);
         out.set(w.key, r && Number.isFinite(Number(r.value)) ? Number(r.value) : null);
+        continue;
       }
-    }
-    // indels: the pre-scored ones, matched by their change at any of their equivalent placements in a repeat
-    for (const [kind, track] of [['del', 'cadd1_7_Del'], ['ins', 'cadd1_7_Ins']] as const) {
-      const ws = g.filter(w => w.kind === kind);
-      if (!ws.length) continue;
-      const items = await trackWindow(build, track, chrom, start, end, opts?.signal);
-      for (const w of ws) {
-        let score: number | null = null;
-        for (const [p, s] of await placements(w, opts?.refAt)) {
-          const hit = items.find((x: any) => Number(x.chromStart) === p && String(x.change).toUpperCase() === `${kind.toUpperCase()}.${s}`);
-          if (hit) { score = Number(hit.phred); break; }
-        }
-        out.set(w.key, Number.isFinite(score) ? score : null);
+      // indels: the pre-scored ones, matched by their change at any of their equivalent placements in a repeat
+      const items = got[w.kind === 'del' ? 'cadd1_7_Del' : 'cadd1_7_Ins'];
+      let score: number | null = null;
+      for (const [p, sq] of await placements(w, opts?.refAt)) {
+        const hit = items.find((x: any) => Number(x.chromStart) === p && String(x.change).toUpperCase() === `${w.kind.toUpperCase()}.${sq}`);
+        if (hit) { score = Number(hit.phred); break; }
       }
+      out.set(w.key, Number.isFinite(score) ? score : null);
     }
-  }
+  }));
   return out;
 }
