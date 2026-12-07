@@ -142,7 +142,7 @@ export function FileGroups(p: FileGroupsProps) {
         const list = p.samples.filter(s => s.kind === kind), lc = libCount(list);
         const label = kindLabel(kind);
         return (
-          <Group key={kind} testId={`kind:${kind}`} tag={label} tone="accent" busy={list.some(s => s.pending)} warn={list.some(s => s.asm)}
+          <Group key={kind} testId={`kind:${kind}`} tag={label} tone="accent" width={Math.min(720, (typeof window !== 'undefined' ? window.innerWidth : 1200) - 32)} busy={list.some(s => s.pending)} warn={list.some(s => s.asm)}
             title={`${label}: ${plural(list.length, 'sample')} (${list.map(s => s.name).slice(0, 12).join(', ')}${list.length > 12 ? '…' : ''})${list.some(s => s.asm) ? ` · ${list.filter(s => s.asm).length} with a build warning (⚠ in the list)` : ''} · click to list, rename, make primary, remove`}
             summary={<>
               <span className="font-semibold">{plural(list.length, 'sample')}</span>
