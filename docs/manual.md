@@ -336,7 +336,9 @@ reads on the wrong strand* under 5 % of an intron with ≥ 20 reads (stranded ki
 
 **GTEx** tissue tracks (v10, v8 fallback; hg38 only): the tissue's median junction reads as arcs and the usage (0–1)
 of each exon of **GTEx's own gene model** (its collapsed exons) and of the exons its junctions imply outside it, from
-the junction medians at each exon's two boundaries: the same profile whichever transcript is shown.
+the junction medians at each exon's two boundaries. Its arcs are classed against the same model: solid when both
+ends are boundaries of its exons, dashed when one is not (a novel or cryptic site), without reading-frame marks. The
+whole track (exon usage and arcs) is the same whichever transcript is shown.
 
 **Variant sites** (*Variants*, on by default): a background scan of every read (views ≤ 3 Mb); ≥ 3 alternate reads
 and *min VAF*. A star and an allele bar mark each site; click for reads by strand, the **allelic balance** (binomial

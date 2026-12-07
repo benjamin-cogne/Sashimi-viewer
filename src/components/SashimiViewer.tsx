@@ -5083,8 +5083,12 @@ export default function SashimiViewer({
         const dragKey = `${track.sampleId}:${key}`;
         const { model, info, foreign } = junctionContext(j);
         const lr = track.gtex ? null : longRangeOf(j);
+        // a GTEx tissue's arcs, as its exon usage, against GTEx's own gene model, never the transcript shown: solid when
+        // both ends are boundaries of its collapsed exons, dashed when one is not (a novel or cryptic site); no frame
+        const gtexModel = track.gtex ? (track.gtex.exons?.length ? track.gtex.exons : null) : null;
+        const gtexKnown = gtexModel ? gtexModel.some(e => e.end === j.start) && gtexModel.some(e => e.start === j.end) : null;
         // no reading frame across two genes from one model: a fusion's frame needs both partners' coding sequences
-        const frame = model && info.cls !== 'canonical' && !lr ? junctionFrame(j, model, track.junctions) : null;
+        const frame = model && info.cls !== 'canonical' && !lr && !track.gtex ? junctionFrame(j, model, track.junctions) : null;
         const unique = idx === 0 && rnaOthers.length > 0 && !otherTrackJunctionKeys.has(key);
         const agg = trackEvents?.get(key);
         const share = agg?.shares[0];
@@ -5127,7 +5131,8 @@ export default function SashimiViewer({
         const title = (lr ? `${longRangeLabel(j, lr)}\n${lrEnds ? `reading frame: ${fusionFrame(lrEnds.five, lrEnds.three).text}\n` : ''}` : '') + (track.gtex ? `median ${j.count.toLocaleString('en-US')} junction reads per sample (${track.sampleName})\n` : aggText ?? `${j.count.toLocaleString('en-US')} spliced read${j.count > 1 ? 's' : ''}\n`) +
           `${currentChrom}:${(j.start + 1).toLocaleString('en-US')}-${j.end.toLocaleString('en-US')} · intron ${formatBp(j.end - j.start)}\n` +
           (j.snapped ? `including ${j.snapped.toLocaleString('en-US')} long read${j.snapped > 1 ? 's' : ''} that placed it up to ${JUNCTION_SNAP_BP} bp off (alignment jitter; a site a few bases away used by ${Math.round(100 / JUNCTION_SNAP_RATIO)} % of the reads or more stays its own arc)\n` : '') +
-          info.label + (foreign ? ` (${foreign.strand === tx?.strand ? 'same strand as' : 'antisense to'} ${tx?.geneName ?? 'the queried gene'})` : '') +
+          (gtexKnown != null ? (gtexKnown ? 'joins exons of GTEx\'s gene model' : 'an end off GTEx\'s gene model: a novel or cryptic site')
+            : info.label + (foreign ? ` (${foreign.strand === tx?.strand ? 'same strand as' : 'antisense to'} ${tx?.geneName ?? 'the queried gene'})` : '')) +
           (inAlt ? `\nannotated in ${inAlt.slice(0, 4).join(', ')}${inAlt.length > 4 ? ` +${inAlt.length - 4}` : ''}` : '') +
           (frame ? `\nreading frame: ${frameLabel(frame)} · ${frame.text}` : '') +
           (unique ? `\nnot seen in the comparison ${track.group ? 'group' : 'sample'}${comparedTracks.length > 2 ? 's' : ''}` : '') +
@@ -5135,7 +5140,7 @@ export default function SashimiViewer({
           deltas.map(d => `\nvs ${d.name}: ${d.text} (difference of the two shares, in points)`).join('') +
           '\nclick the × on the pill to hide this arc (it still counts in the percentages)';
         return {
-          j, key, dragKey, level, color: lr ? LONG_RANGE_COLOR : unique ? UNIQUE_COLOR : agg?.cls === 'pseudo_exon' ? PSEUDO_EXON_COLOR : color, dashed: info.cls !== 'canonical', unique, title,
+          j, key, dragKey, level, color: lr ? LONG_RANGE_COLOR : unique ? UNIQUE_COLOR : agg?.cls === 'pseudo_exon' ? PSEUDO_EXON_COLOR : color, dashed: gtexKnown != null ? !gtexKnown : info.cls !== 'canonical', unique, title,
           strokeW: agg && !lr ? 1 + 3.5 * (share?.pct ?? 0) : Math.min(4.5, 1 + Math.log2(Math.max(1, j.count)) * 0.55), longRange: !!lr, geom, label, edge, offset, frame, apexH, text, deltas, labelScale, labelRange, agg,
         };
       });
