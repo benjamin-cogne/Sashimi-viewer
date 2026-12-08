@@ -29,9 +29,12 @@ const order = vals.map((_, i) => i).sort(() => 0).reverse();
 const t2 = head + order.map(i => [`q${i}`, i < 7 ? '2' : '3', String(1000 * (i + 1)), String(1000 * (i + 1) + 59), '1', 'd', 'g', String(vals[i])].join('\t')).join('\n');
 const diffs: number[] = [];
 for (const [a0, b0] of [[0, 7], [7, 14]]) { const v = vals.slice(a0, b0).filter(x => !Number.isNaN(x)); for (let i = 1; i < v.length; i++) diffs.push(v[i] - v[i - 1]); }
-const mu = diffs.reduce((a, b) => a + b) / diffs.length, want = Math.sqrt(diffs.reduce((a, b) => a + (b - mu) ** 2, 0) / (diffs.length - 1)) / Math.SQRT2;
+const sd = [...diffs].sort((a, b) => a - b), qt = (f: number) => { const x = (sd.length - 1) * f, lo = Math.floor(x); return sd[lo] + (sd[Math.min(lo + 1, sd.length - 1)] - sd[lo]) * (x - lo); }, want = (qt(0.75) - qt(0.25)) / 1.349 / Math.SQRT2;
 const got = dlrsOf(parseProbes(new TextEncoder().encode(t2)).byChrom)!;
 ok(diffs.length === 11 && Math.abs(got - want) < 1e-6, `DLRS ${got} vs ${want} (${diffs.length} differences)`);
+// one extreme probe barely moves it (an SD would jump)
+const t3 = t2.replace(/\t0\.3$/m, '\t6');
+ok(Math.abs(dlrsOf(parseProbes(new TextEncoder().encode(t3)).byChrom)! - got) < 0.05, 'DLRS: an extreme probe does not weigh');
 
 // segmentation: every non-NaN probe in exactly one segment, per chromosome; the hybrid path too
 const rnd = (() => { let x = 7; return () => ((x = (x * 1103515245 + 12345) % 2147483648) / 2147483648); })();
