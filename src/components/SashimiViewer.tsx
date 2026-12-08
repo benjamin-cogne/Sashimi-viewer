@@ -1629,6 +1629,10 @@ export default function SashimiViewer({
   const [varEdit, setVarEdit] = useState<{ start: number; end: number; x: number; y: number } | null>(null);
   /** the base under a point of the sequence row, while its letters show (set once the panel's place is known) */
   const seqBaseAt = useRef<(p: { x: number; y: number }) => number | null>(() => null);
+  /** a press on the reference letters: the base it started on, whether it moved, whether that base alone was selected */
+  const baseDrag = useRef<{ from: number; moved: boolean; wasSel: boolean } | null>(null);
+  /** a variant just added from the editor: the known variants there were before it, to open the new one in the panel */
+  const openAdded = useRef<Set<string> | null>(null);
   useEffect(() => { setBaseSel(null); setVarEdit(null); }, [currentChrom]);
   /** the repeat inspector's locus, while it is open */
   const [inspect, setInspect] = useState<RepeatLocus | null>(null);
@@ -3400,6 +3404,13 @@ export default function SashimiViewer({
       setVarEdit(null);
       return;
     }
+    if (onBase != null && !(e.ctrlKey || e.metaKey)) {
+      // a press on the reference letters selects bases (a drag a stretch), it does not pan
+      setBaseSel(prev => { baseDrag.current = { from: onBase, moved: false, wasSel: !!prev && prev.start === onBase && prev.end === onBase + 1 }; return { start: onBase, end: onBase + 1 }; });
+      setVarEdit(null);
+      setHover(null); probeBefore.current = null;
+      return;
+    }
     if (e.ctrlKey || e.metaKey || e.shiftKey) {
       setRegionSelect({ startX: x, currentX: x, repeat: e.shiftKey && !(e.ctrlKey || e.metaKey) });
       setRepeatSel(null);
@@ -3416,14 +3427,8 @@ export default function SashimiViewer({
     if (e.button !== 0 || panMoved.current || e.ctrlKey || e.metaKey || e.shiftKey) return;
     const p = svgPoint(e);
     if (p.x < PLOT_LEFT || p.x > PLOT_LEFT + plotWidth) return;
-    // a click on the reference letters selects that base (again: unselects it)
-    const onBase = seqBaseAt.current(p);
-    if (onBase != null) {
-      probeBefore.current = null;
-      setVarEdit(null);
-      setBaseSel(prev => prev && prev.start === onBase && prev.end === onBase + 1 ? null : { start: onBase, end: onBase + 1 });
-      return;
-    }
+    // the reference letters select bases (press, drag and release: handleMouseDown / Move / Up)
+    if (seqBaseAt.current(p) != null) return;
     const was = probeBefore.current;
     probeBefore.current = null;
     if (was && Math.abs(was.px - p.x) < 4 && Math.abs(was.py - p.y) < 4) return;   // the same spot: closed
@@ -3444,6 +3449,12 @@ export default function SashimiViewer({
         return;
       }
       const p = svgPoint({ clientX: m.x, clientY: m.y });
+      if (baseDrag.current) {
+        const d = baseDrag.current, pos = Math.floor(scale.invert(Math.max(PLOT_LEFT + 0.5, Math.min(PLOT_LEFT + plotWidth - 0.5, p.x))));
+        if (pos !== d.from) d.moved = true;
+        if (d.moved) setBaseSel({ start: Math.min(d.from, pos), end: Math.max(d.from, pos) + 1 });
+        return;
+      }
       if (regionSelect) {
         setRegionSelect(prev => prev ? { ...prev, currentX: p.x } : null);
         return;
@@ -3457,10 +3468,16 @@ export default function SashimiViewer({
         return;
       }
     });
-  }, [dragging, regionSelect, reverse, plotWidth, setViewFromV]);
+  }, [dragging, regionSelect, reverse, plotWidth, setViewFromV, scale]);
 
   const handleMouseUp = useCallback(() => {
     if (junctionDrag.current) { junctionDrag.current = null; return; }
+    if (baseDrag.current) {
+      // a click (no drag) on the base that alone was selected unselects it
+      if (!baseDrag.current.moved && baseDrag.current.wasSel) setBaseSel(null);
+      baseDrag.current = null;
+      return;
+    }
     if (regionSelect) {
       const x1 = Math.min(regionSelect.startX, regionSelect.currentX);
       const x2 = Math.max(regionSelect.startX, regionSelect.currentX);
@@ -4895,7 +4912,9 @@ export default function SashimiViewer({
     const nm = describeEdit(a);
     const c = nm.c?.replace(/^[^:]*:/, '');
     const label = c ? `${tx?.geneName ? `${tx.geneName} ` : ''}${c}${nm.p ? ` ${nm.p}` : ''}` : nm.g?.replace(/^[^:]*:/, `${currentChrom}:`) ?? `${currentChrom}:${a.pos} ${a.ref}>${a.alt}`;
+    const before = new Set(primaryKnown.map(v => v.id));
     const err = await onAddKnown({ chrom: currentChrom, pos: a.pos, ref: a.ref, alt: a.alt, label });
+    if (!err) { openAdded.current = before; setVarEdit(null); }
     return err;
   };
   const snpPanelH = showSnps ? SNP_PANEL_H : 0;
@@ -7758,6 +7777,12 @@ export default function SashimiViewer({
     const rec = parseVcfRecord(`${v.chrom}\t${v.vcf.pos}\t.\t${v.vcf.ref}\t${v.vcf.alt}\t.\t.\t.`);
     if (rec) setVcfSel({ file: 'Known variants', header: CLINVAR_HEADER, rec, a: 1, sampleIdx: null, known: v });
   };
+  // a variant created in the editor opens in the variant panel once the host hands it back
+  useEffect(() => {
+    if (!openAdded.current) return;
+    const v = primaryKnown.find(x => !openAdded.current!.has(x.id) && x.vcf);
+    if (v) { openAdded.current = null; openKnown(v); }
+  }, [primaryKnown]); // eslint-disable-line react-hooks/exhaustive-deps
   const renderClinvar = (yOff: number) => {
     const CL = clinvarLayout, H = clinvarH, half = CL.half;
     // the marks' area between the two bands of names: the line at its middle
@@ -9898,7 +9923,7 @@ export default function SashimiViewer({
         </div>
       )}
       <div className={`px-5 pb-2 text-[10.5px] ${t.muted}`}>
-        Drag to pan · Ctrl+drag to zoom into a region · Shift+drag to select a stretch (its length, whether it is a multiple of 3, the repeat inspector) · zoomed in to the letters, click a reference base to select it (Shift+click extends), right-click it to create a variant (substitution, deletion, duplication, insertion, delins) and add it to the known variants · Ctrl+scroll to zoom around the cursor · double-click to reset · right-click a searched locus to remove its highlight · drag an arc up or down to change its height (its ends stay put) · click for the position, c. position and depths (again or Esc to close) · click an arc (HGVS, frame, share vs canonical) or an exon (depth-based usage) for details
+        Drag to pan · Ctrl+drag to zoom into a region · Shift+drag to select a stretch (its length, whether it is a multiple of 3, the repeat inspector) · zoomed in to the letters, click a reference base or drag over several to select them (Shift+click extends), right-click them to create a variant (substitution, deletion, duplication, insertion, delins) and add it to the known variants · Ctrl+scroll to zoom around the cursor · double-click to reset · right-click a searched locus to remove its highlight · drag an arc up or down to change its height (its ends stay put) · click for the position, c. position and depths (again or Esc to close) · click an arc (HGVS, frame, share vs canonical) or an exon (depth-based usage) for details
       </div>
     </div>
   );

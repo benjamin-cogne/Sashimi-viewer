@@ -75,15 +75,15 @@ descriptions (`c.2033dup`: the change is ignored), `n.412`, `12`, `exon 12`, `ex
 does not have is refused with the reason (often a sign it was written against another transcript).
 
 **Creating a variant on the reference.** Zoomed in until the reference row shows its letters (7 px a base), a click
-on a base selects it (purple frame; again to unselect), Shift+click extends the selection to another base, and a
-right click on it opens the **variant editor** (a Shift+drag stretch has a *✎ Variant…* button for the same). It
+on a base selects it (purple frame; again to unselect), a **drag along the letters selects a stretch** (it does not
+pan there), Shift+click extends the selection to another base, and a right click on it opens the **variant editor** (a Shift+drag stretch has a *✎ Variant…* button for the same). It
 offers a **substitution** (one base: the three other bases, + strand), a **deletion** or a **duplication** of the
 selection, an **insertion after it** (after it on screen, which is 5′→3′ on the transcript, so before it on the genome
 for a minus-strand gene drawn flipped) and a **deletion-insertion** (*Replace by*). On a minus-strand gene, typed bases
 are read on the transcript's strand unless the box is unticked. The editor builds the VCF allele from the reference
 (an indel anchored on the base before it) and names it as the variant panel does, with the same code: the c. and p.
 names and consequence on the transcript shown (3′ rule, dup), the g. name on the chromosome's RefSeq accession, and
-the VCF line. *+ Add to known variants* adds it to the variants of interest, labelled by its gene and c. (p.) name:
+the VCF line. *+ Add to known variants* adds it to the variants of interest and **opens it in the variant panel** at once, labelled by its gene and c. (p.) name:
 drawn in the Known variants track, opened in the variant panel with its CADD score and splicing predictions, saved
 with the session.
 
