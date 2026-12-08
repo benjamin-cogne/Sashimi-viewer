@@ -14,6 +14,8 @@ import { DLRS_TIP, dlrsNum, dlrsWord } from './cghProbes';
 import { Info, Warn } from './CghInfo';
 import { wcxSegText, wcxSegUnder } from './cghWisecondor';
 
+const DLRS_CHIP: Record<string, string> = { excellent: 'border-emerald-300 bg-emerald-50 text-emerald-800', good: 'border-amber-300 bg-amber-50 text-amber-800 font-semibold', poor: 'border-red-300 bg-red-50 text-red-700 font-semibold', '': 'border-slate-200 bg-white text-slate-700' };
+
 const sensOf = (t: number): Sensitivity => (t <= SENSITIVITY.high ? 'high' : t >= SENSITIVITY.low ? 'low' : 'normal');
 const TUNED = 'The defaults (probes, |log ratio|, sensitivity) were tuned on Agilent 60K arrays; denser formats (180K, 400K, 1M) may need others.';
 const HOW = 'Circular binary segmentation of the probes (Olshen et al. 2004) with a fixed threshold, the segments called by their probes and mean log ratio, adjacent ones of one direction merged; chrY only for a patient said male. A second opinion beside the file\'s calls.';
@@ -102,9 +104,9 @@ export function ProbeCallsBar({ listed, shown, onShow }: { listed: { x: CghSampl
         <ProbeSettings how={how} />
         <Info label={Calls} section="probe-calls"><div>{how}</div>{(!scan || wx) && <div><b>n not in the file</b> lists the events the file does not call; a click draws one below. They are never exported{wx ? <>, except for a WisecondorX patient's event added to the calls with <b>+ calls</b> (marked <i>from CBS</i>)</> : ''}.</div>}{(!scan || wx) && <div>{TUNED}</div>}</Info>
         {withProbes.some(({ f }) => !f.wcx) && <span className="mx-auto inline-flex items-center gap-1.5" data-cgh-dlrs-line>{withProbes.filter(({ f }) => !f.wcx).map(({ x }) => {
-          const d = cgh.probes(x.key)?.dlrs, poor = d != null && dlrsWord(d) === 'poor';
+          const d = cgh.probes(x.key)?.dlrs;
           return <span key={x.key} data-cgh-dlrs-chip={x.key} title={`${DLRS_TIP}${d != null ? `\n${x.name}: ${dlrsNum(d)} (${dlrsWord(d)})` : ''}`}
-            className={`h-[20px] inline-flex items-center px-1.5 rounded border text-[11px] tabular-nums ${poor ? 'border-amber-300 bg-amber-50 text-amber-800 font-semibold' : 'border-slate-200 bg-white text-slate-700'}`}>{many ? `${x.name}: ` : ''}DLRS {dlrsNum(d)}{d != null ? ` · ${dlrsWord(d)}` : ''}</span>;
+            className={`h-[20px] inline-flex items-center px-1.5 rounded border text-[11px] tabular-nums ${DLRS_CHIP[d != null ? dlrsWord(d) : '']}`}>{many ? `${x.name}: ` : ''}DLRS {dlrsNum(d)}{d != null ? ` · ${dlrsWord(d)}` : ''}</span>;
         })}</span>}
       </div>
       {withProbes.filter(({ x, f }) => s.probeOpen[x.key] && !isProbeOnly(f)).map(({ x, f }) => {
