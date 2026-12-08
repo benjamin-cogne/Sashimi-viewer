@@ -3,7 +3,7 @@
  * number of probes), and the table of each patient's calls with their annotations. A call clicked is drawn by the page
  * in the SV browser's own browser, as a deletion or a duplication.
  */
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { labHits, parseLabBenign, LAB_COVER, type LabHit } from './cghLabBenign';
 import { topoLabel, topoWords, rearrangementHints } from './cghTopo';
 import { seriesOf, duplicateNames, SERIES_OVERLAP, type SeriesInfo } from './cghSeries';
@@ -551,7 +551,7 @@ export function CghFrame({ onShow, dropping, loadersFor }: { onShow: (c: CghCnv,
       {(() => { const one = s.sample ? s.files.flatMap(fl => fl.samples.map(x => ({ x, fl }))).find(y => y.x.key === s.sample) : null; return one ? <PatientIscn x={one.x} build={one.fl.build ?? 'GRCh37'} /> : null; })()}
       <div ref={tableBox} style={{ maxHeight: 'max(250px, 40vh)' }} className="mx-5 mb-1.5 border border-[#9db6d6] rounded-lg overflow-auto outline-none focus:ring-2 focus:ring-accent-100 bg-[#eef4fb]" tabIndex={0} aria-label="CNV calls (↑ ↓ to go from one to the next)"
         onKeyDown={e => { if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && !/^(SELECT|INPUT|TEXTAREA)$/.test((e.target as HTMLElement).tagName)) { e.preventDefault(); e.stopPropagation(); show(Math.max(0, Math.min(rows.length - 1, at < 0 ? 0 : at + (e.key === 'ArrowDown' ? 1 : -1)))); } }}>
-        <table className={`text-[11.5px] border-collapse ${cols.fixed ? '[&_td]:overflow-hidden [&_td]:text-ellipsis' : 'w-full'}`} style={cols.tableStyle([...(!s.sample && samples.length > 1 ? ['sample'] : []), 'band', 'pos', 'size', 'type', ...(hasProbeCol ? ['probes'] : []), ...(hasLrCol ? ['logr'] : []), ...(hasWcx ? ['zscore'] : []), ...(samples.length > 1 ? ['series'] : []), 'genes', 'panelapp', 'dosage', 'priority', ...(hasWcx ? ['source'] : []), 'class', 'links'])} data-cgh-table>
+        <table className={`text-[11.5px] border-collapse [&_th]:border-r [&_th]:border-r-[#3d5f8a] [&_td]:border-r [&_td]:border-r-[#d3deec] ${cols.fixed ? '[&_td]:overflow-hidden [&_td]:text-ellipsis' : 'w-full'}`} style={cols.tableStyle([...(!s.sample && samples.length > 1 ? ['sample'] : []), 'band', 'pos', 'size', 'type', ...(hasProbeCol ? ['probes'] : []), ...(hasLrCol ? ['logr'] : []), ...(hasWcx ? ['zscore'] : []), ...(samples.length > 1 ? ['series'] : []), 'genes', 'panelapp', 'dosage', ...(hasWcx ? ['source'] : []), 'priority', 'class', 'links'])} data-cgh-table>
           <thead data-cgh-thead className="sticky top-0 z-10 bg-[#24456f] text-[#f1f5f9] text-left whitespace-nowrap">
             <tr className="border-b border-[#13253b]">
               {!s.sample && samples.length > 1 && <th {...cols.th('sample')} className="relative px-1.5 py-0.5 font-medium">Sample{cols.grip('sample')}</th>}
@@ -564,9 +564,9 @@ export function CghFrame({ onShow, dropping, loadersFor }: { onShow: (c: CghCnv,
               <th {...cols.th('genes')} className="relative px-1.5 py-0.5 font-medium" title="RefSeq NM_ genes of the interval (UCSC, the file's build); the file's Gene Name only when they cannot be read">Genes{rc('genes')}{cols.grip('genes')}</th>
               <th {...cols.th('panelapp')} className="relative px-1.5 py-0.5 font-medium" title={`${PANEL_SOURCE.label}, every panel: the genes by their best rating, green first (with their mode of inheritance), then amber, then red`}>PanelApp{rc('panelapp')}{cols.grip('panelapp')}</th>
               <th {...cols.th('dosage')} className="relative px-1.5 py-0.5 font-medium" title="ClinGen dosage scores (haploinsufficiency for a loss, triplosensitivity for a gain; 3 sufficient, 2 some evidence) and the lowest gnomAD LOEUF">Dosage{rc('dosage')}{cols.grip('dosage')}</th>
-              <th {...cols.th('priority')} className="relative px-1.5 py-0.5 font-medium" title="A priority for the review from the genes' scores (the rules are listed under the table); not a classification">Priority{cols.grip('priority')}</th>
               {hasWcx && <th {...cols.th('source')} className="relative px-1.5 py-0.5 font-medium" title="Where the call comes from" data-cgh-th-source>Source{cols.grip('source')}</th>}
-              <th {...cols.th('class')} className="px-1.5 py-0.5 font-medium sticky right-[72px] z-[1] bg-[#24456f] shadow-[-6px_0_6px_-6px_rgba(15,23,42,0.18)]">Classification</th><th {...cols.th('links')} className="px-1.5 py-0.5 font-medium sticky right-0 z-[1] bg-[#24456f] w-[72px] min-w-[72px]">Links</th>
+              <th {...cols.th('priority')} className="relative px-1.5 py-0.5 font-medium sticky z-[1] bg-[#24456f] shadow-[-6px_0_6px_-6px_rgba(15,23,42,0.18)]" style={{ ...cols.th('priority').style, right: cols.prioRight }} title="A priority for the review from the genes' scores (the rules are listed under the table); not a classification">Priority{cols.grip('priority')}</th>
+              <th {...cols.th('class')} className="px-1.5 py-0.5 font-medium sticky right-[72px] z-[1] bg-[#24456f]">Classification</th><th {...cols.th('links')} className="px-1.5 py-0.5 font-medium sticky right-0 z-[1] bg-[#24456f] w-[72px] min-w-[72px]">Links</th>
             </tr>
           </thead>
           <tbody>
@@ -605,14 +605,13 @@ export function CghFrame({ onShow, dropping, loadersFor }: { onShow: (c: CghCnv,
                   {hasLrCol && <td className="px-1.5 py-0.5 text-right tabular-nums whitespace-nowrap">{c.logRatio != null ? <span className="text-slate-600">{c.logRatio.toFixed(2)}</span> : <span className="text-slate-400">–</span>}<MosaicTag c={c} sex={s.sex[c.sampleKey]} build={fl.build} mm={refMismatch(s, c)} /></td>}
                   {hasWcx && <td className="px-1.5 py-0.5 text-right tabular-nums whitespace-nowrap" data-cgh-z>{c.z != null ? <span className="text-slate-600">{c.z > 0 ? '+' : ''}{c.z.toFixed(1)}</span> : <span className="text-slate-400">–</span>}</td>}
                   {samples.length > 1 && <SeriesCell info={series.get(c.id)} />}
-                  {na ? <><NotAnnCell /><NotAnnCell /><NotAnnCell /><td className="px-1.5 py-0.5 whitespace-nowrap" onClick={e => e.stopPropagation()}>
-                    <button className="px-1 rounded border border-slate-300 bg-white text-[10px] font-semibold text-slate-600 hover:bg-slate-50" onClick={() => annotateNow([c])} title="Annotate this call (genes, PanelApp, ClinGen, gnomAD, DGV Gold)">annotate</button></td></>
+                  {na ? <><NotAnnCell /><NotAnnCell /><NotAnnCell /></>
                   : <><GenesCell c={c} v={v} />
                   <PanelCell v={v} />
-                  <DosageCell c={c} v={v} />
-                  <td className="px-1.5 py-0.5 whitespace-nowrap" data-cgh-priority><PriorityBadge v={v} /></td></>}
+                  <DosageCell c={c} v={v} /></>}
                   {hasWcx && <td className="px-1.5 py-0.5 whitespace-nowrap text-[10.5px] text-slate-600" data-cgh-source title={fl.wcx ? `${WCX} aberrations file: ${fl.wcx.calls ?? ''}` : fl.name}>{fl.wcx ? `${WCX} aberrations` : isProbeOnly(fl) ? 'this page' : 'file'}</td>}
-                  <td data-cgh-class className="px-1.5 py-0.5 whitespace-nowrap sticky right-[72px] z-[1] bg-inherit shadow-[-6px_0_6px_-6px_rgba(15,23,42,0.18)]" onClick={e => e.stopPropagation()}>
+                  <td className={`px-1.5 py-0.5 whitespace-nowrap ${STICKY_PRIO}`} style={{ right: cols.prioRight }} data-cgh-priority>{na ? <button className="px-1 rounded border border-slate-300 bg-white text-[10px] font-semibold text-slate-600 hover:bg-slate-50" onClick={e => { e.stopPropagation(); annotateNow([c]); }} title="Annotate this call (genes, PanelApp, ClinGen, gnomAD, DGV Gold)">annotate</button> : <PriorityBadge v={v} />}</td>
+                  <td data-cgh-class className="px-1.5 py-0.5 whitespace-nowrap sticky right-[72px] z-[1] bg-inherit" onClick={e => e.stopPropagation()}>
                     <select value={inList ? cls : ''} aria-label={`Classification of ${c.chrom}:${c.start}-${c.end}`} style={{ borderLeftColor: inList ? col ?? '#d3dbe5' : '#d3dbe5' }}
                       title={!inList && cls ? `The file says “${cls}”: kept in the export unless a class is chosen` : 'The class written in the export'}
                       onChange={e => cgh.setClass(c, e.target.value)}
@@ -987,6 +986,8 @@ function InCall({ g }: { g: CnvGene }) {
 /** the calls table's column widths, by column id (only ids and pixels kept, localStorage): automatic until a header
  * border is dragged; then every column fixed at its width (the others measured at that moment); double-click: automatic again */
 const COLS_KEY = 'sashimi.cghColumns', COL_MIN = 36;
+/** the Priority cell kept in view with Classification and Links when the table scrolls sideways */
+const STICKY_PRIO = 'sticky z-[1] bg-inherit shadow-[-6px_0_6px_-6px_rgba(15,23,42,0.18)]';
 /** the least each column may take (its header or content badge stays readable); Genes keeps room so the row does not reflow when the genes arrive */
 const COL_MINS: Record<string, number> = { sample: 70, band: 56, pos: 150, size: 56, type: 70, probes: 52, logr: 52, series: 52, genes: 130, panelapp: 70, dosage: 70, priority: 64, class: 150, links: 72, zscore: 56, source: 178 };
 const minOf = (id: string) => COL_MINS[id] ?? COL_MIN;
@@ -996,9 +997,14 @@ function useColWidths(box: React.RefObject<HTMLDivElement | null>) {
   const ths = () => [...(box.current?.querySelectorAll<HTMLTableCellElement>('thead th[data-col]') ?? [])];
   // a column not seen when the widths were taken (Sample, Series): 90 px until dragged
   const fixed = !!widths;
+  // the Classification column's drawn width, for the sticky Priority beside it (its select sets it, not its minimum)
+  const [clsW, setClsW] = useState(minOf('class'));
+  useLayoutEffect(() => { const th = box.current?.querySelector<HTMLElement>('thead th[data-col="class"]'); const w = th ? Math.round(th.getBoundingClientRect().width) : clsW; if (w !== clsW) setClsW(w); });
   const wOf = (id: string) => id === 'links' ? 72 : Math.max(minOf(id), widths?.[id] ?? 90);
   return {
     fixed,
+    /** where the sticky Priority stops from the right: beside Classification (its width) and Links (72 px) */
+    prioRight: 72 + clsW,
     /** `ids`: the columns shown */
     tableStyle: (ids: string[]) => (fixed ? { tableLayout: 'fixed' as const, width: ids.reduce((a, id) => a + wOf(id), 0), minWidth: '100%' } : undefined),
     th: (id: string) => ({ 'data-col': id, style: fixed ? { width: wOf(id), minWidth: wOf(id) } : { minWidth: minOf(id) } }),
