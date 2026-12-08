@@ -387,9 +387,12 @@ tick (dashed lines at 10, 20 and 30). Each base is drawn as its **highest-scorin
 sensitive it is to any change. Away from coding sequence its three substitutions score alike (over 10 kb of BRCA1,
 mostly intronic: a median spread of 0.4 PHRED, under 3 at 96 % of the bases), so the highest is the base's score; in
 a CDS they differ more (exon 5: median spread 3.7, a stop gain often on top), and the variant panel gives the exact
-allele's score. Zoomed in to the bases (7 px a base), the bar takes the colour of that substitution's new base, named
-under the line (on the transcript's strand, as the Conservation letters); hover a base for its three scores. Wider
-views draw a bar a base, or a pixel's highest. Read in 10-kb tiles, the four tracks in one request (about 1 s and 3 MB a tile),
+allele's score. The bar is **shared between the colours of the three new bases in proportion to
+their scores** (each cut at 30; the highest at the bottom): three substitutions above 20 give three about equal
+parts, two above 20 and one under 10 two large parts and a thin one. Zoomed in to the bases (7 px a base), the
+highest one's letter is under the line and each part carries its letter when it has room (on the transcript's
+strand, as the Conservation letters); hover a base for its three scores. Wider views draw the same shared bar a
+base, or a pixel's highest (grey) past a base a pixel. Read in 10-kb tiles, the four tracks in one request (about 1 s and 3 MB a tile),
 three at a time, kept for the page's life; saved with sessions.
 
 **GTEx** tissue tracks (v10, v8 fallback; hg38 only): the tissue's median junction reads as arcs and the usage (0–1)
