@@ -9,6 +9,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import ReactDOM from 'react-dom/client';
 import SvBrowserDialog from '../components/sashimi/SvBrowserDialog';
 import SplicingSignaturePage, { runScores, type SplicingRun } from './SplicingSignaturePage';
+import { countSignatureSamples } from './signatureWorkers';
 import type { A5ssEvent } from './spliceSignature';
 import { svLoadersFor } from './svLoaders';
 import RecorderHost, { type RecorderHandle } from '../components/recorder/RecorderHost';
@@ -1918,7 +1919,7 @@ function App() {
         const v = vcfRef.current.find(x => x.info.name === details.name);
         return v ? <FileDetailsDialog onClose={() => setDetails(null)} target={{ kind: 'vcf', vcf: v, onRemove: () => removeVcf(v.info.name) }} /> : null;
       })()}
-      {sigOpen && <SplicingSignaturePage ds={ds} build={build} runs={sigRuns} onRuns={setSigRuns} onClose={() => setSigOpen(false)}
+      {sigOpen && <SplicingSignaturePage ds={ds} counter={(tasks, events, o) => countSignatureSamples(ds, tasks, events, o)} build={build} runs={sigRuns} onRuns={setSigRuns} onClose={() => setSigOpen(false)}
         back={views.find(v => v.id === activeId)?.label ?? 'viewer'}
         samples={samples.filter(x => !x.embedded && !x.pending && x.kind !== 'vcf').map(x => ({ id: x.id, name: x.name, kind: x.kind, rna: x.lib?.type !== 'dna', strand: x.lib?.strand?.call }))}
         onOpenEvent={(smp, ctl, e, note) => void openSignatureEvent(smp, ctl, e, note)} />}

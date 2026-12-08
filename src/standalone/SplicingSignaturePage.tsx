@@ -16,8 +16,8 @@ import { useMemo, useRef, useState } from 'react';
 import type { SashimiDataSource } from '../components/sashimi/datasource';
 import type { LibraryStrand } from '../components/sashimi/types';
 import {
-  SIGNATURES, RENU_RMATS_OPTIONS, countA5ss, eventWindow, parseSignatureToml, readRmatsJc, scoreSignature,
-  type A5ssEvent, type CountOutcome, type RmatsLibType, type SampleRole, type SignatureSampleInput, type SignatureScores, type SplicingSignature,
+  SIGNATURES, RENU_RMATS_OPTIONS, countSampleEvents, parseSignatureToml, readRmatsJc, scoreSignature,
+  type A5ssEvent, type CountOutcome, type EventCounts, type RmatsLibType, type RmatsOptions, type SampleRole, type SignatureSampleInput, type SignatureScores, type SplicingSignature,
 } from './spliceSignature';
 
 /** One scoring: the signatures, the samples with their roles and their counts. Everything else is computed from it. */
@@ -76,8 +76,14 @@ function download(name: string, text: string) {
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 
-export default function SplicingSignaturePage({ ds, samples, build, runs, onRuns, onOpenEvent, back, onClose }: {
+/** counts several samples' events at once (signatureWorkers.ts: a worker a sample); the progress in events counted */
+export type SignatureCounter = (tasks: { sampleId: number; opts: RmatsOptions }[], events: A5ssEvent[],
+  opt: { signal?: AbortSignal; onProgress?: (eventsDone: number, label: string) => void }) => Promise<Map<number, { counts: Record<string, EventCounts>; outcome: CountOutcome }>>;
+
+export default function SplicingSignaturePage({ ds, counter, samples, build, runs, onRuns, onOpenEvent, back, onClose }: {
   ds: SashimiDataSource; samples: SignatureSample[]; build: string;
+  /** the samples counted in parallel; without it, one after the other on the page */
+  counter?: SignatureCounter;
   runs: SplicingRun[]; onRuns: (runs: SplicingRun[]) => void;
   /** an event of a sample opened in the viewer, with a control of the same scoring */
   onOpenEvent: (sample: { id?: number; name: string }, control: { id?: number; name: string } | null, e: A5ssEvent, note: string) => void;
@@ -95,6 +101,8 @@ export default function SplicingSignaturePage({ ds, samples, build, runs, onRuns
   const [allowClipping, setAllowClipping] = useState(RENU_RMATS_OPTIONS.allowClipping);
   const [readLength, setReadLength] = useState<number | null>(RENU_RMATS_OPTIONS.readLength);
   const [busy, setBusy] = useState<{ done: number; total: number; what: string } | null>(null);
+  /** seconds the last counting took */
+  const [took, setTook] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [shown, setShown] = useState<number>(runs.length - 1);
   const [sel, setSel] = useState<{ sample: string; sig: string } | null>(null);
@@ -120,25 +128,27 @@ export default function SplicingSignaturePage({ ds, samples, build, runs, onRuns
     setError(null);
     const ctl = new AbortController(); abort.current = ctl;
     const total = chosen.length * events.length;
-    let done = 0;
     const out: SplicingRun['samples'] = [];
+    const started = performance.now();
     try {
-      for (const s of chosen) {
-        const opts = { libType: libs[s.id], anchor: RENU_RMATS_OPTIONS.anchor, allowClipping, readLength };
-        const counts: SplicingRun['samples'][number]['counts'] = {};
-        const outcome: CountOutcome = { used: 0, notPaired: 0, notNh1: 0, noNh: 0, clipped: 0, badCigar: 0, wrongLength: 0, wrongStrand: 0 };
-        for (const e of events) {
-          setBusy({ done, total, what: `${s.name} · ${e.gene}` });
-          const w = eventWindow(e);
-          const recs = await ds.getAlignmentRecords(s.id, e.chrom, w.start, w.end, { signal: ctl.signal });
-          if (recs == null) throw new Error(`${s.name}: its file kind gives no alignment records`);
-          const c = countA5ss(recs, e, opts);
-          counts[e.id] = { ijc: c.ijc, sjc: c.sjc, longToFlanking: c.longToFlanking, acrossShort: c.acrossShort };
-          for (const k of Object.keys(outcome) as (keyof CountOutcome)[]) outcome[k] += c.outcome[k];
-          done++;
+      const optsOf = (id: number): RmatsOptions => ({ libType: libs[id], anchor: RENU_RMATS_OPTIONS.anchor, allowClipping, readLength });
+      setBusy({ done: 0, total, what: 'starting' });
+      let got: Map<number, { counts: Record<string, EventCounts>; outcome: CountOutcome }>;
+      if (counter) got = await counter(chosen.map(s => ({ sampleId: s.id, opts: optsOf(s.id) })), events, { signal: ctl.signal, onProgress: (done, what) => setBusy({ done, total, what }) });
+      else {
+        got = new Map();
+        let before = 0;
+        for (const s of chosen) {
+          got.set(s.id, await countSampleEvents((chrom, a, b) => ds.getAlignmentRecords!(s.id, chrom, a, b, { signal: ctl.signal }), events, optsOf(s.id),
+            (n, gene) => setBusy({ done: before + n, total, what: `${s.name} · ${gene}` })));
+          before += events.length;
         }
-        out.push({ id: s.id, name: s.name, role: roles[s.id] as SampleRole, libType: libs[s.id], counts, outcome });
       }
+      for (const s of chosen) {
+        const r = got.get(s.id)!;
+        out.push({ id: s.id, name: s.name, role: roles[s.id] as SampleRole, libType: libs[s.id], counts: r.counts, outcome: r.outcome });
+      }
+      setTook((performance.now() - started) / 1000);
       addRun({ ...sigFields(), date: new Date().toISOString(), source: 'alignments', options: { anchor: RENU_RMATS_OPTIONS.anchor, allowClipping, readLength }, samples: out });
     } catch (e: any) {
       if (e?.name !== 'AbortError') setError(e?.message ?? String(e));
@@ -255,7 +265,7 @@ export default function SplicingSignaturePage({ ds, samples, build, runs, onRuns
               <button disabled={!!busy || !chosen.length || !sigs.length || !human38} onClick={() => void count()} data-sig-run
                 className="rounded-lg bg-violet-600 px-3 py-1.5 font-semibold text-white hover:bg-violet-700 disabled:opacity-40">{busy ? 'Counting…' : `Score ${chosen.length} sample${chosen.length === 1 ? '' : 's'} · ${sigs.length} signature${sigs.length === 1 ? '' : 's'}`}</button>
               {busy && <button className="text-slate-500 hover:text-red-600" onClick={() => abort.current?.abort()}>stop</button>}
-              {!busy && <span className="text-[11px] text-slate-500">{events.length} events</span>}
+              {!busy && <span className="text-[11px] text-slate-500" data-sig-took>{events.length} events{took != null ? ` · last run ${took.toFixed(1)} s` : ''}</span>}
             </div>
             {busy && (
               <div className="mt-1.5">

@@ -139,9 +139,9 @@ export interface SashimiDataSource {
    * Every mapped alignment record overlapping [start, end) (0-based half-open), none filtered (duplicates, QC-failed,
    * secondary and supplementary records included), in its light form: start, CIGAR, flags, NH tag. For tools that apply
    * their own read rules (the splicing signatures count as rMATS-turbo does). Null when the sample's file kind cannot
-   * give records.
+   * give records. The CIGAR is packed as BAM stores it (length << 4 | op).
    */
-  getAlignmentRecords?(sampleId: number, chrom: string, start: number, end: number, opts?: { signal?: AbortSignal }): Promise<{ start: number; cigar: string; flags: number; nh: number | null }[] | null>;
+  getAlignmentRecords?(sampleId: number, chrom: string, start: number, end: number, opts?: { signal?: AbortSignal }): Promise<{ start: number; ops: ArrayLike<number>; flags: number; nh: number | null }[] | null>;
   /** base-wise conservation (phyloP, 100 vertebrates) of [start, end), a value a base (NaN: none); the track read */
   getConservation?(chrom: string, start: number, end: number, opts?: { signal?: AbortSignal }): Promise<{ start: number; values: Float32Array; track: string }>;
   /** the CADD track: PHRED (v1.7) of every substitution of every base of [start, end), an array an alternate base (NaN: none) */

@@ -449,6 +449,11 @@ them** (its own code ported, rule by rule):
   (`--variable-read-length`; a fixed length can be set); each mate counts on its own; duplicates are kept (rMATS does not
   remove them); MAPQ is not read.
 
+**Speed**: the samples are counted **in parallel**, each in a Web Worker of its own (up to one a core but one, at most six):
+the inflating and decoding of their BAM / CRAM blocks run at the same time and off the page, only the counts come
+back; the time of the last run shows next to the button. Without workers, a few samples at a time on the page. The
+counting is the same function wherever it runs: the counts are identical.
+
 The one difference from rMATS: it knows every exon of the gene from its GTF, the page only the event's three exons, so a
 read whose rMATS encoding depends on another exon of the gene may count differently. Under the details table, the
 reads left out by each rule.

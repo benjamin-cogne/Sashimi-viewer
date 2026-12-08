@@ -50,7 +50,7 @@ export interface SampleProvider {
   rescueClips?(s: LocalSample, chrom: string, breakpoints: Breakpoint[], minMapq: number): Promise<RescuedClips[]>;
   getPrimaryRecord?(s: LocalSample, chrom: string, start: number, name: string): Promise<{ seq: string; flags: number; cigar: string } | null>;
   /** every mapped record over a window, unfiltered, light (start, CIGAR, flags, NH): SashimiDataSource.getAlignmentRecords */
-  getAlignmentRecords?(s: LocalSample, chrom: string, start: number, end: number, opts?: { signal?: AbortSignal }): Promise<{ start: number; cigar: string; flags: number; nh: number | null }[] | null>;
+  getAlignmentRecords?(s: LocalSample, chrom: string, start: number, end: number, opts?: { signal?: AbortSignal }): Promise<{ start: number; ops: ArrayLike<number>; flags: number; nh: number | null }[] | null>;
   setReference?(reference: ReferenceChoice): void;
   /** drop what was kept for an overlay switched off, or decoded records */
   release?(what: 'methylation' | 'variants' | 'records'): void;

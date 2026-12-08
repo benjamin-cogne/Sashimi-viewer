@@ -179,8 +179,8 @@ export interface RmatsOptions {
 }
 export const RENU_RMATS_OPTIONS: Omit<RmatsOptions, 'libType'> = { anchor: 1, allowClipping: true, readLength: null };
 
-/** An alignment record, as much of it as rMATS reads. */
-export interface AlignmentRecord { start: number; cigar: string; flags: number; nh: number | null }
+/** An alignment record, as much of it as rMATS reads: its CIGAR as text, or packed as BAM stores it (length << 4 | op). */
+export interface AlignmentRecord { start: number; cigar?: string; ops?: ArrayLike<number>; flags: number; nh: number | null }
 
 /** What became of the records read for an event (rMATS's read outcome counts, for the event's window). */
 export interface CountOutcome {
@@ -198,6 +198,9 @@ export interface A5ssCounts {
 const CIGAR_RE = /(\d+)([MIDNSHP=X])/g;
 type Op = { len: number; t: string };
 const parseOps = (cigar: string): Op[] => { const out: Op[] = []; CIGAR_RE.lastIndex = 0; let m: RegExpExecArray | null; while ((m = CIGAR_RE.exec(cigar))) out.push({ len: +m[1], t: m[2] }); return out; };
+const OP_CHARS = 'MIDNSHP=X';
+/** a packed CIGAR (BAM: length << 4 | op) as operations */
+const unpackOps = (ops: ArrayLike<number>): Op[] => { const out: Op[] = []; for (let i = 0; i < ops.length; i++) out.push({ len: ops[i] >>> 4, t: OP_CHARS[ops[i] & 15] ?? '?' }); return out; };
 
 /** drop_clipping_info: clipping at the ends removed; clipping inside the read makes it invalid. */
 function dropClipping(ops: Op[]): { ops: Op[]; clipped: number; wasClipped: boolean; invalid: boolean } {
@@ -305,7 +308,7 @@ export function countA5ss(records: Iterable<AlignmentRecord>, e: A5ssEvent, o: R
   const inc = (k: 'longToFlanking' | 'acrossShort') => { out[k]++; out.ijc++; };
   for (const r of records) {
     if (r.flags & 0x4) continue;
-    const c = dropClipping(parseOps(r.cigar));
+    const c = dropClipping(r.ops ? unpackOps(r.ops) : parseOps(r.cigar ?? ''));
     if (c.invalid) { oc.badCigar++; continue; }
     if (c.wasClipped && !o.allowClipping) { oc.clipped++; continue; }
     const paired = (r.flags & F_PAIRED) !== 0;
@@ -366,6 +369,30 @@ export function countA5ss(records: Iterable<AlignmentRecord>, e: A5ssEvent, o: R
 
 /** The window holding every read that can count toward an event (0-based half-open). */
 export const eventWindow = (e: A5ssEvent): { start: number; end: number } => ({ start: Math.min(e.ls, e.fs), end: Math.max(e.le, e.fe) });
+
+export type EventCounts = { ijc: number; sjc: number; longToFlanking: number; acrossShort: number };
+export const emptyOutcome = (): CountOutcome => ({ used: 0, notPaired: 0, notNh1: 0, noNh: 0, clipped: 0, badCigar: 0, wrongLength: 0, wrongStrand: 0 });
+/**
+ * One sample's counts of a list of events: each event's window read (`records`), counted with countA5ss. The same loop
+ * runs on the page or in a worker (SplicingSignaturePage, variantWorker.ts), so the counts are the same wherever.
+ */
+export async function countSampleEvents(
+  records: (chrom: string, start: number, end: number) => Promise<AlignmentRecord[] | null>,
+  events: A5ssEvent[], o: RmatsOptions, onEvent?: (done: number, gene: string) => void,
+): Promise<{ counts: Record<string, EventCounts>; outcome: CountOutcome }> {
+  const counts: Record<string, EventCounts> = {}, outcome = emptyOutcome();
+  let done = 0;
+  for (const e of events) {
+    const w = eventWindow(e);
+    const recs = await records(e.chrom, w.start, w.end);
+    if (recs == null) throw new Error('its file kind gives no alignment records');
+    const c = countA5ss(recs, e, o);
+    counts[e.id] = { ijc: c.ijc, sjc: c.sjc, longToFlanking: c.longToFlanking, acrossShort: c.acrossShort };
+    for (const k of Object.keys(outcome) as (keyof CountOutcome)[]) outcome[k] += c.outcome[k];
+    onEvent?.(++done, e.gene);
+  }
+  return { counts, outcome };
+}
 
 // ---------------------------------------------------------------- scoring (renu-score's) ----------------
 
