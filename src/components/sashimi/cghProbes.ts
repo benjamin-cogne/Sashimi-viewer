@@ -207,25 +207,31 @@ function findProbeMap(lines: string[], fileName: string): ProbeSpec[] | null {
 }
 
 /**
- * DLRS (derivative log ratio spread, Agilent's QC metric): the standard deviation of the differences between consecutive
- * probes (by position, within a chromosome, NaN skipped), divided by √2 (the difference of two noises doubles the variance).
+ * DLRS (derivative log ratio spread, Agilent's QC metric): the spread of the differences between consecutive probes (by
+ * position, within a chromosome, NaN skipped), as their interquartile range / 1.349 (the SD of a normal noise, outliers
+ * ignored), divided by √2 (the difference of two noises doubles the variance). On the normalised log ratios of the probe
+ * file it gives CytoGenomics' DerivativeLR_Spread_Norm (0.14398 vs 0.143983 on a real array; a plain SD read 0.27). Its
+ * DerivativeLR_Spread (0.148 there) is computed before normalisation, from values the probe file does not hold.
  */
+/** the interquartile range of a normal law in standard deviations (2 × 0.6745) */
+const IQR_SD = 1.3489795003921634;
 export function dlrsOf(byChrom: Map<string, CghProbeChrom>): number | null {
-  let n = 0, sum = 0, sq = 0;
+  let n = 0;
+  for (const { lr } of byChrom.values()) { let k = 0; for (let i = 0; i < lr.length; i++) if (!Number.isNaN(lr[i])) k++; n += Math.max(0, k - 1); }
+  if (n < 10) return null;
+  const d = new Float64Array(n); let m = 0;
   for (const { lr } of byChrom.values()) {
     let prev = NaN;
-    for (let i = 0; i < lr.length; i++) {
-      const v = lr[i]; if (Number.isNaN(v)) continue;
-      if (!Number.isNaN(prev)) { const d = v - prev; n++; sum += d; sq += d * d; }
-      prev = v;
-    }
+    for (let i = 0; i < lr.length; i++) { const v = lr[i]; if (Number.isNaN(v)) continue; if (!Number.isNaN(prev)) d[m++] = v - prev; prev = v; }
   }
-  return n < 10 ? null : Math.sqrt(Math.max(0, (sq - sum * sum / n) / (n - 1))) / Math.SQRT2;
+  d.sort();
+  const q = (f: number) => { const x = (n - 1) * f, lo = Math.floor(x); return d[lo] + (d[Math.min(lo + 1, n - 1)] - d[lo]) * (x - lo); };
+  return (q(0.75) - q(0.25)) / IQR_SD / Math.SQRT2;
 }
 export const dlrsNum = (v: number | null | undefined) => (v == null ? 'N/A' : v.toFixed(2));
 /** Agilent guidance on the DLRS */
 export const dlrsWord = (d: number) => (d < 0.2 ? 'excellent' : d <= 0.25 ? 'good' : 'poor');
-export const DLRS_TIP = 'DLRS (derivative log ratio spread): the standard deviation of the log-ratio differences between consecutive probes, divided by √2; the noise of the array. below 0.2 excellent, 0.2 to 0.25 good, above 0.25 poor (the 0.25 limit is the laboratory\'s diagnostic standard, not a published Agilent value).';
+export const DLRS_TIP = 'DLRS (derivative log ratio spread): the spread (interquartile range / 1.349, outliers ignored) of the normalised log-ratio differences between consecutive probes, divided by √2 (CytoGenomics\' DerivativeLR_Spread_Norm); the noise of the array. below 0.2 excellent, 0.2 to 0.25 good, above 0.25 poor (the 0.25 limit is the laboratory\'s diagnostic standard, not a published Agilent value).';
 
 /** the first probe whose start is ≥ pos (binary search) */
 export function lowerBound(a: Uint32Array, pos: number): number {
