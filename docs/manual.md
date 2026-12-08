@@ -239,7 +239,7 @@ switch · **Save session** / **Load session** · **Export** (*Export HTML*, *SVG
 Second line: the **Views** tabs, the **Known variants** button (their count; a click lists them), the reporting reminder.
 
 **Apps** opens the page's applications in two sections, **DNA** (structural variants, copy number) and **RNA**
-(splicing, expression: in development, no app yet), each a tile with what it does, a badge when it needs something first
+(splicing, expression), each a tile with what it does, a badge when it needs something first
 (*needs BAM*, *human only*) and actions on what is open; a click on the tile runs its first action, and the footer
 names the app opened last. An app holding data has an orange dot on its tile, and the Apps button one too; their
 tooltips say what (the SV browser's last search, the patients loaded, the scans done):
@@ -249,6 +249,8 @@ tooltips say what (the SV browser's last search, the patients loaded, the scans 
   patients loaded.
 - **CNV screen**: *Open* opens its panel under the Apps button, where the sample (one, or *All DNA samples*), the
   region and the depth's source are chosen. It is reached from here only.
+- **Splicing signature** (RNA, *beta*): *Open* (*Reopen* once scored); its last scores in its tooltip. See
+  [Splicing signature](#splicing-signature).
 
 **The files** are summed up in one pill per kind, however many are loaded: each alignment format (*BAM · 6 samples ·
 4 DNA · 2 RNA*), *VCF · 2 files · 5 samples*, *GENES · 1 file · 3 genes*, *REF* (a FASTA): counts, the names in its list; a spinner while
@@ -409,6 +411,65 @@ qualities, the quality cells, whether it is a common SNP, **Copy** chips (`chr1:
 
 **Long reads**: a junction within 6 bp of one with ≥ 20× its reads is counted with it; a real cryptic site holding
 ≥ 5 % as many reads keeps its own arc. Short-read junctions are never merged.
+
+### Splicing signature
+
+*Apps › RNA › Splicing signature* (beta; GRCh38). A **validated splicing signature** scored in the page's RNA-seq
+alignments, in three steps, each as its authors define it. Research use: a biomarker under evaluation, not a
+diagnostic test.
+
+**1 · The signature.** Two are built in, those of **RNU4-2 (ReNU syndrome)** by Dawes et al. (*A cross-tissue splicing
+signature as a quantitative biomarker for ReNU syndrome*, medRxiv 2026, doi:10.64898/2026.09.26.26364077), as published
+with their scoring tool *renu-score* (`config/insT.toml`, `config/stem3.toml` of
+github.com/Computational-Rare-Disease-Genomics-WHG/renu_splicing_signature):
+- **RNU4-2 n.64_65insT** (T-loop): eleven alternative 5′ splice site (A5SS) events (*TOP1, PTBP3, CTDSP2, RAPGEF6,
+  MAP4K4, NOSIP, STX16, RPS15A, GMPR2, KLHDC4, PHF3*);
+- **RNU4-2 Stem III** (n.75–79, provisional): six (*SF1, PRRC2C, NUP98, GNB1, MAP4K4, HNRNPC*).
+
+Each event has a **direction** (more, or less, use of the long exon form in cases) and a **LASSO weight**; the model an
+**intercept**. They were selected in whole blood (Genomics England, 11 cases and 33 controls) and cultured lymphocytes
+(Nava et al. 2025, 19 and 21), with rMATS-turbo 4.3.0 (`--libType fr-firststrand --anchorLength 1 --novelSS`, junction
+counts), by significance and the same direction in both cohorts, then a LASSO logistic regression (glmnet, weights ≥ 0,
+leave-one-case-out, λ 1-SE). *Load a signature file* reads another one in renu-score's form (TOML, `schema_version = 1`).
+*Its events, source and limits* lists them.
+
+**2 · The counts.** Mark each RNA sample **tested**, **control** or *left out*, and its library orientation (rMATS's
+`--libType`: *fr-firststrand* for dUTP / TruSeq Stranded, set from the reads once a gene has been opened with the
+sample). *Count and score* reads each event's window (a few kilobases) in every sample and counts, **as rMATS-turbo counts
+them** (its own code ported, rule by rule):
+- **IJC** (inclusion, the long form): reads spliced from the long exon form to the flanking exon, plus unspliced reads
+  across the short form's donor (at least one base on each side, ending within the long exon), the *junction counts*
+  of rMATS (its JC file: these unspliced reads are in it);
+- **SJC** (skipping, the short form): reads spliced from the short form to the flanking exon;
+- read rules: **NH:i:1** only (a file without NH tags counts nothing, as with rMATS), proper pairs, **no insertion or
+  deletion**, clipping at the ends allowed (`--allow-clipping`), on the gene's strand by the library type, any read length
+  (`--variable-read-length`; a fixed length can be set); each mate counts on its own; duplicates are kept (rMATS does not
+  remove them); MAPQ is not read.
+
+The one difference from rMATS: it knows every exon of the gene from its GTF, the page only the event's three exons, so a
+read whose rMATS encoding depends on another exon of the gene may count differently. Under the details table, the
+reads left out by each rule.
+
+**3 · The score**, as renu-score scores: per event the log ratio **log(2·IJC + 1) − log(2·SJC + 1)** (the logit of
+(IJC + 0.5) / (IJC + SJC + 1)), **centred on the mean of the controls**, times the event's direction: its contribution.
+**Uniform sum** = the sum of the contributions; **P(case)** = σ(intercept + Σ weight × contribution). A sample is scored
+on the events it has reads for (*partial*), never imputed; *unavailable* without any. The controls must be of the same
+tissue, library preparation, read length and aligner as the tested samples, **at least two** (the more, the better):
+the signature's control means are not portable, they are recomputed from yours, as its authors do.
+
+Results: P(case) and the uniform sum of every sample on two axes (controls grey, tested rose), the table of scores, and
+for the sample clicked each event's IJC, SJC, inclusion, log ratio, control mean, contribution and weighted contribution
+(a bar); a click on a gene opens the event in the viewer. **scores.tsv** and **events.tsv** have renu-score's columns.
+*Or score rMATS's own counts*: its unfiltered `A5SS.MATS.JC.txt` (group 1 / 2: which holds the controls) is scored the
+same way. The scorings are kept in the page and saved in the HTML export.
+
+**Checking the counts against rMATS-turbo**: run rMATS-turbo 4.3.0 on the same BAM files with the signature's settings,
+export *events.tsv* here, then `scripts/splice-signature-compare.py events.tsv A5SS.MATS.JC.txt --group1 … --group2 …`
+lists every count that differs. `scripts/splice-signature-check.ts` checks each counting rule on invented reads.
+
+**Limits**: the signatures were made for heterozygous de novo RNU4-2 variants of the T-loop and of Stem III;
+individuals with biallelic RNU4-2 variants lack the 5′ splice site signature, and RNU5B-1 / RNU5A-1 variants have their
+own (Nava et al. 2025). Stem III is provisional.
 
 ## Genomic DNA
 

@@ -295,6 +295,8 @@ interface ScanOptions {
   filter?: (light: RawRead, full: () => RawRead) => boolean;
   /** sample fragments rather than reads: the two mates of a pair are kept or dropped together (see `scan`) */
   pairs?: boolean;
+  /** every mapped record, whatever its flags (duplicates, QC-failed, secondary, supplementary) and MAPQ */
+  allMapped?: boolean;
 }
 
 /** Rejects with the standard AbortError once the caller has given up on the request. */
@@ -850,7 +852,7 @@ export class LocalDataSource implements SashimiDataSource {
    * nor the pauses grow with the depth of the library. `opts.signal` drops the decoding and the fetch in flight.
    */
   private async scan(id: number, chrom: string, start: number, end: number, minMapq: number, cap: number, light: boolean, opts: ScanOptions = {}): Promise<Scan> {
-    const { structural = false, signal, filter, pairs = false, secondary = false } = opts;
+    const { structural = false, signal, filter, pairs = false, secondary = false, allMapped = false } = opts;
     const loc = await this.locate(id, chrom);
     if (!loc) return { total: 0, rate: 1, kept: [] };
     const view: RecordView<any> = loc.o.kind === 'bam' ? BAM_VIEW : CRAM_VIEW;
@@ -867,7 +869,7 @@ export class LocalDataSource implements SashimiDataSource {
       for (const r of recs) {
         if (ts > start && view.start(r) < ts) continue; // already counted in the previous tile
         seen++;
-        if (!keepFlagsWith(view.flags(r), secondary)) continue;
+        if (allMapped ? (view.flags(r) & 4) !== 0 : !keepFlagsWith(view.flags(r), secondary)) continue;
         if (minMapq > 0 && view.mapq(r) < mapqThreshold(minMapq)) continue;
         if (filter && !filter(view.raw(r, true, true, loc.o.refNames), () => view.raw(r, false, true, loc.o.refNames))) continue;
         if (pairs) {
@@ -940,6 +942,12 @@ export class LocalDataSource implements SashimiDataSource {
     const seq = await this.getReferenceSeq(chrom, lo, hi);
     const found = rescueClipEnds(clipped, breakpoints, seq ? { start: lo, seq } : null);
     return [...found].map(([k, n]) => { const [kind, span] = k.split(':'); const [a, b] = span.split('-').map(Number); return { start: a, end: b, kind: kind as Breakpoint['kind'], count: n.count, hard: n.hard, own: false }; });
+  }
+  async getAlignmentRecords(sampleId: number, chrom: string, start: number, end: number, opts?: { signal?: AbortSignal }): Promise<{ start: number; cigar: string; flags: number; nh: number | null }[] | null> {
+    const k = this.providerOf(sampleId);
+    if (k) return k.p.getAlignmentRecords ? k.p.getAlignmentRecords(k.s, chrom, start, end, opts) : null;
+    const { kept } = await this.scan(sampleId, chrom, start, end, 0, Number.MAX_SAFE_INTEGER, true, { allMapped: true, signal: opts?.signal });
+    return kept.map(r => ({ start: r.start, cigar: r.cigar, flags: r.flags, nh: r.nh }));
   }
   async getPrimaryRecord(sampleId: number, chrom: string, start: number, name: string): Promise<{ seq: string; flags: number; cigar: string } | null> {
     const k = this.providerOf(sampleId);

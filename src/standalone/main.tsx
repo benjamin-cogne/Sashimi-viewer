@@ -8,6 +8,7 @@ import '../plugins';   // registered file kinds (fileKinds.ts), before anything 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import ReactDOM from 'react-dom/client';
 import SvBrowserDialog from '../components/sashimi/SvBrowserDialog';
+import SplicingSignatureDialog, { runScores, type SplicingRun } from './SplicingSignatureDialog';
 import { svLoadersFor } from './svLoaders';
 import RecorderHost, { type RecorderHandle } from '../components/recorder/RecorderHost';
 import SashimiViewer, { DEFAULT_VIEWER_SETTINGS, type ViewerSettings, type ViewerState } from '../components/SashimiViewer';
@@ -1186,7 +1187,7 @@ function App() {
       progress('Writing the apps\' data…');
       const cnvPacked = await cgh.snapshot();
       const sv = svLastRef.current;
-      if (sv || cnvPacked) payload.apps = { ...(sv ? { sv } : {}), ...(cnvPacked ? { cnvs: toBase64(cnvPacked) } : {}) };
+      if (sv || cnvPacked || sigRuns.length) payload.apps = { ...(sv ? { sv } : {}), ...(cnvPacked ? { cnvs: toBase64(cnvPacked) } : {}), ...(sigRuns.length ? { splicing: sigRuns } : {}) };
       progress('Writing the file…');
       const html = await buildExportHtml(payload);
       done = total; progress('Starting the download…');
@@ -1487,6 +1488,9 @@ function App() {
   const [scanAsk, setScanAsk] = useState<{ key: number; sampleId?: number; all?: boolean } | null>(null);
   /** the SV browser's last search (an exported page's, at first): its tile says so, Open reopens it, the export keeps it */
   const [svLast, setSvLast] = useState<{ text: string; build: GenomeBuild } | null>(() => EMBEDDED?.apps?.sv ?? null);
+  /** the Splicing signature app: open, and its scorings (counts kept, scores computed from them) */
+  const [sigOpen, setSigOpen] = useState(false);
+  const [sigRuns, setSigRuns] = useState<SplicingRun[]>(() => (EMBEDDED?.apps?.splicing as SplicingRun[] | undefined) ?? []);
   /** the same, for the export (a callback made once) */
   const svLastRef = useRef(svLast); svLastRef.current = svLast;
   /** the CNVs page's state, followed for the tiles' marks */
@@ -1529,6 +1533,18 @@ function App() {
         status: scanned.length ? `${pl(scanned.length, 'scan')} done` : undefined,
         // its panel: the samples (one, or all the DNA ones) and the parameters chosen there
         actions: [{ label: 'Open', primary: true, disabled: !scanReady || !scannable.length, title: `The CNV screen's panel: choose the sample (${scannable.length > 1 ? `one of ${scannable.length}, or all the DNA ones` : 'the alignment loaded'}), the region and the depth's source`, run: () => setScanAsk({ key: Date.now() }) }] },
+      (() => {
+        const rna = scannable.filter(x => x.lib?.type !== 'dna');
+        const last = sigRuns[sigRuns.length - 1], sc = last ? runScores(last) : null;
+        const tested = sc?.samples.filter(x => x.role === 'case') ?? [];
+        const entry: AppEntry = { id: 'splicing', section: 'rna', name: 'Splicing signature', glyph: '✂', colors: ['#7c3aed', '#db2777'],
+          description: 'A validated splicing signature (RNU4-2 / ReNU) scored in RNA-seq',
+          badge: build !== 'GRCh38' ? { text: 'GRCh38 only', tone: 'need' } : !rna.length ? { text: 'needs RNA BAM', tone: 'need' } : { text: 'beta', tone: 'new' },
+          data: sc ? `${sc.sig.name}: ${tested.map(x => `${x.sample} P(case) ${x.probability == null ? '—' : x.probability.toFixed(2)}`).join(', ') || `${sc.samples.length} samples`}` : undefined,
+          status: sigRuns.length ? `${sigRuns.length} scoring${sigRuns.length === 1 ? '' : 's'}` : undefined,
+          actions: [{ label: sigRuns.length ? 'Reopen' : 'Open', primary: true, title: "Count a signature's splicing events in the RNA-seq samples and score them against the controls", run: () => setSigOpen(true) }] };
+        return entry;
+      })(),
     ];
   };
   /** the CNV screen: its panel only, opened from its tile in the Apps menu (under the Apps button) */
@@ -1868,6 +1884,9 @@ function App() {
         const v = vcfRef.current.find(x => x.info.name === details.name);
         return v ? <FileDetailsDialog onClose={() => setDetails(null)} target={{ kind: 'vcf', vcf: v, onRemove: () => removeVcf(v.info.name) }} /> : null;
       })()}
+      {sigOpen && <SplicingSignatureDialog ds={ds} build={build} runs={sigRuns} onRuns={setSigRuns} onClose={() => setSigOpen(false)}
+        samples={samples.filter(x => !x.embedded && !x.pending && x.kind !== 'vcf').map(x => ({ id: x.id, name: x.name, kind: x.kind, rna: x.lib?.type !== 'dna', strand: x.lib?.strand?.call }))}
+        onGo={l => { setSigOpen(false); void open(l); }} />}
       {svBrowser && <SvBrowserDialog key={svInit?.key ?? 'sv'} build={build} loaders={svLoaders} loadersFor={svLoadersFor} initial={svInit ?? undefined} initialPage={PAGE_LINK === 'cgh' && !svInit?.fromCall ? 'cgh' : undefined} onSearch={(text, b) => setSvLast({ text, build: b })} onClose={() => { setSvBrowser(false); setSvInit(null); }} />}
       {exportProgress && (
         <div className="fixed inset-0 z-[60] bg-black/40 flex items-start justify-center p-6" role="status" aria-live="polite" data-export-progress>
