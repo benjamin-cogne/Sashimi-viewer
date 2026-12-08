@@ -355,6 +355,17 @@ usage** (median exon depth over the gene's other coding exons) against the other
 opposite strand in violet below. An opposite-strand arc's panel names the gene it joins, or says *likely the gene's
 reads on the wrong strand* under 5 % of an intron with ≥ 20 reads (stranded kits leave about 0.5–3 % there).
 
+**Conservation** (*Show › Conservation*, off by default, human builds; views up to 100 kb): **phyloP across 100
+vertebrates** (Pollard et al. 2010; UCSC's `phyloP100way` on hg38, `phyloP100wayAll` on hg19, through its API), each
+base's own score: positive where it changed less than neutral evolution would (conserved), negative where it changed
+more (accelerated). Zoomed in to the bases (7 px a base), each base is drawn as its **letter, as tall as its
+conservation** (the transcript's strand, in the bases' colours): conserved above the line, up to +7.5; accelerated
+below it, faded, down to −4; a splice site's GT…AG or a codon's 1st and 2nd bases stand out over its 3rd. Wider views
+draw a bar a base, or a pixel's highest above and lowest below. phyloP rather than phastCons, which gives the
+probability of lying in a conserved element smoothed over neighbouring bases (they would come out at much the same
+height). Read in 10-kb tiles (the API answers a value a base: about 1 s for 100 kb), three at a time, kept for the
+page's life.
+
 **GTEx** tissue tracks (v10, v8 fallback; hg38 only): the tissue's median junction reads as arcs and the usage (0–1)
 of each exon of **GTEx's own gene model** (its collapsed exons) and of the exons its junctions imply outside it, from
 the junction medians at each exon's two boundaries. Its arcs are classed against the same model: solid when both

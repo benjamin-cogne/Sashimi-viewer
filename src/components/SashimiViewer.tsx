@@ -143,6 +143,8 @@ export interface ViewerSettings {
   clinvar?: boolean;
   /** the ClinVar track shows the variants of uncertain significance too (default off) */
   clinvarVus?: boolean;
+  /** the Conservation track: phyloP of each base, 100 vertebrates (default off; human builds) */
+  conservation?: boolean;
   /** width of every intron in equal-introns mode, bp-equivalents; null = default (median exon length, 80–300) */
   intronWidth: number | null;
   depthAxis: DepthAxis;
@@ -556,6 +558,8 @@ const PROT_INTRON_V = 40, PROT_PANEL_H = 54;
 const SPLICE_HEAD_H = 34, SPLICE_TITLE_H = 20, SPLICE_HALF = 32;
 /** SpliceAI's acceptor and donor, Pangolin's splice site */
 const SPLICE_ACC = '#0d9488', SPLICE_DON = '#2563eb', SPLICE_PAN = '#c2410c';
+/** the Conservation track: its height, the widest window it reads (the API answers a value a base) */
+const CONS_PANEL_H = 86, CONS_MAX_BP = 100_000;
 const CLINVAR_PANEL_H = 84, CLINVAR_MAX_WINDOW = 4_000_000, CLINVAR_SUM_SPAN = 1_000_000, CLINVAR_TILE = 100_000;
 const CLIN_VUS = '#94a3b8';
 /** the header of a record without sample or INFO (a ClinVar or a known variant), for the variant panel */
@@ -630,7 +634,7 @@ const READS_SUPPORT_MAX_ROWS = 1000;
 /** Widest view whose variants are scanned (every DNA track, while Variants is on): a whole gene such as DMD (2.2 Mb) fits. */
 const VARIANTS_MAX_VIEW_BP = 3_000_000;
 /** the annotation panels under the ruler, in their default order: gene model, sequence, known variants, SNPs, all transcripts */
-const ANNOT_KEYS = ['tx', 'seq', 'known', 'snps', 'clinvar', 'prot', 'splice', 'alt'];
+const ANNOT_KEYS = ['tx', 'seq', 'cons', 'known', 'snps', 'clinvar', 'prot', 'splice', 'alt'];
 const ANNOT_NAMES: Record<string, string> = { tx: 'the gene model', seq: 'the sequence strip', known: 'the known variants', snps: 'the common SNPs', alt: 'all transcripts' };
 /** a sample, group or GTEx track's key in the panel order */
 const panelKeyOf = (t: { sampleId: number; gtex?: { tissue: { id: string } }; group?: { id: number } }) => (t.gtex ? `gtex:${t.gtex.tissue.id}` : t.group ? `grp:${t.group.id}` : `s:${t.sampleId}`);
@@ -1512,6 +1516,24 @@ export default function SashimiViewer({
   const spliceKey = (x: { chrom: string; pos: number; ref: string; alt: string }) => `${x.chrom.replace(/^chr/i, '')}-${x.pos}-${x.ref}-${x.alt}`;
   // ---- ClinVar: pathogenic / likely pathogenic short variants of the window (UCSC's clinvarMain track) ----
   const [showClinvarAsked, setShowClinvar] = useState(init.clinvar ?? false);
+  // ---- Conservation: phyloP of each base (100 vertebrates, UCSC), for windows up to CONS_MAX_BP ----
+  const [showConsAsked, setShowCons] = useState(init.conservation ?? false);
+  const showCons = showConsAsked && human && !!ds.getConservation;
+  const [consData, setConsData] = useState<{ chrom: string; start: number; end: number; values: Float32Array; track: string } | { chrom: string; start: number; end: number; error: string } | null>(null);
+  useEffect(() => {
+    if (!showCons || viewEnd - viewStart > CONS_MAX_BP) return;
+    const s = Math.max(0, Math.floor(viewStart)), e = Math.ceil(viewEnd);
+    if (consData && consData.chrom === currentChrom && consData.start <= s && consData.end >= e && !('error' in consData)) return;
+    const ctl = new AbortController();
+    // the view and half of it on each side, so that a pan stays within what was read
+    const pad = Math.round((e - s) / 2), a = Math.max(0, s - pad), b = e + pad;
+    const timer = window.setTimeout(() => {
+      ds.getConservation!(currentChrom, a, b, { signal: ctl.signal })
+        .then(r => setConsData({ chrom: currentChrom, start: a, end: b, values: r.values, track: r.track }))
+        .catch(err => { if (err?.name !== 'AbortError') setConsData({ chrom: currentChrom, start: a, end: b, error: err?.message || String(err) }); });
+    }, 250);
+    return () => { window.clearTimeout(timer); ctl.abort(); };
+  }, [showCons, currentChrom, viewStart, viewEnd]); // eslint-disable-line react-hooks/exhaustive-deps
   const showClinvar = showClinvarAsked && human && !!ds.getClinvar;
   const [clinvarVus, setClinvarVus] = useState(init.clinvarVus ?? false);
   /**
@@ -4935,7 +4957,7 @@ export default function SashimiViewer({
     });
     return { rows, h: spliceStudies.length ? SPLICE_HEAD_H + at + 4 : 0 };
   })();
-  const annotH: Record<string, number> = { tx: transcriptPanelH, seq: seqPanelH, known: knownPanelH, snps: snpPanelH, clinvar: clinvarPanelH, prot: proteinShown ? PROT_PANEL_H : 0, splice: spliceLayout.h, alt: altPanelH, ...Object.fromEntries(annFiles.map(f => [`ann:${f}`, annPanelH(f)])),
+  const annotH: Record<string, number> = { tx: transcriptPanelH, seq: seqPanelH, known: knownPanelH, cons: showCons ? CONS_PANEL_H : 0, snps: snpPanelH, clinvar: clinvarPanelH, prot: proteinShown ? PROT_PANEL_H : 0, splice: spliceLayout.h, alt: altPanelH, ...Object.fromEntries(annFiles.map(f => [`ann:${f}`, annPanelH(f)])),
     ...Object.fromEntries(vcfKeys.map(k => [k, vcfLayout(k).h])) };
   /**
    * The panels under the ruler in the order drawn: the stored order (panels dragged by their grips) of those shown, each
@@ -5504,7 +5526,7 @@ export default function SashimiViewer({
     return out;
   }, [layouts, methylData, currentChrom]);
 
-  const seqY = annotY.seq ?? RULER_H, knownY = annotY.known ?? RULER_H, snpY = annotY.snps ?? RULER_H, clinvarY = annotY.clinvar ?? RULER_H, altY = annotY.alt ?? RULER_H;
+  const seqY = annotY.seq ?? RULER_H, knownY = annotY.known ?? RULER_H, snpY = annotY.snps ?? RULER_H, clinvarY = annotY.clinvar ?? RULER_H, consY = annotY.cons ?? RULER_H, altY = annotY.alt ?? RULER_H;
   const transcriptYAt = annotY.tx ?? RULER_H;
   // the bottom of the stack: its last sample (in the order drawn) or an annotation panel dragged under the samples
   const lastLayout = layouts.reduce<TrackLayout | null>((m, L) => (!m || L.yOff > m.yOff ? L : m), null);
@@ -7490,6 +7512,73 @@ export default function SashimiViewer({
     );
   };
 
+  /**
+   * The Conservation track's shapes (consData: phyloP of each base, 100 vertebrates), relative to its baseline: zoomed in
+   * to the bases (7 px a base or more, the reference read), each base its letter (the transcript's strand), as tall as
+   * its score: conserved (> 0) above the line in its colour, accelerated (< 0) below it, faded; else a bar a base, or a
+   * pixel's highest above and lowest below where bases are narrower than a pixel. Kept until the data or the axis change.
+   */
+  const CONS_UP = 46, CONS_DOWN = 16, CONS_MAX = 7.5, CONS_MIN = -4;
+  const consShapes = useMemo(() => {
+    const d = consData && consData.chrom === currentChrom && 'values' in consData ? consData : null;
+    if (!showCons || !d || viewEnd - viewStart > CONS_MAX_BP) return null;
+    const els: JSX.Element[] = [];
+    const flip = (tx?.strand ?? 1) < 0;
+    const s = Math.max(Math.floor(viewStart), d.start), e = Math.min(Math.ceil(viewEnd), d.end);
+    const up = (v: number) => Math.max(1.5, (Math.min(v, CONS_MAX) / CONS_MAX) * CONS_UP), dn = (v: number) => Math.max(1.5, (Math.min(-v, -CONS_MIN) / -CONS_MIN) * CONS_DOWN);
+    const px = new Map<number, { hi: number; lo: number }>();
+    for (let pos = s; pos < e; pos++) {
+      const v = d.values[pos - d.start];
+      if (!Number.isFinite(v)) continue;
+      const a = scale.x(pos), b = scale.x(pos + 1), left = Math.min(a, b), w = Math.abs(b - a);
+      if (left + w < PLOT_LEFT || left > PLOT_LEFT + plotWidth) continue;
+      const refBase = seqRef && seqRef.chrom === currentChrom ? seqRef.seq[pos - seqRef.start]?.toUpperCase() : undefined;
+      if (w >= 7 && refBase && /[ACGT]/.test(refBase)) {
+        // the base's letter, scaled to its width and to its score (a 20-px glyph: cap height ~14.4, advance ~13)
+        const letter = flip ? COMPLEMENT[refBase] : refBase, h = v >= 0 ? up(v) : dn(v), sx = (w * 0.86) / 13, sy = h / 14.4;
+        els.push(
+          <text key={`l${pos}`} transform={`translate(${left + w / 2},${v >= 0 ? 0 : h}) scale(${sx},${sy})`} textAnchor="middle" fontSize={20} fontWeight={800}
+            fill={BASE_COLORS[letter] || BASE_COLORS.N} opacity={v >= 0 ? 1 : 0.45} data-cons-letter={letter}>
+            <title>{`${currentChrom}:${(pos + 1).toLocaleString('en-US')} ${letter}${flip ? ` (${refBase} on the + strand)` : ''} · phyloP ${v.toFixed(2)}${v >= 0 ? ' (conserved)' : ' (accelerated)'}`}</title>
+            {letter}
+          </text>,
+        );
+      } else if (w >= 1) {
+        els.push(<rect key={`b${pos}`} x={left} y={v >= 0 ? -up(v) : 0} width={Math.max(0.6, w - (w > 3 ? 0.6 : 0))} height={v >= 0 ? up(v) : dn(v)} fill={v >= 0 ? '#334155' : '#94a3b8'} />);
+      } else {
+        const k = Math.floor(left), m = px.get(k) ?? { hi: 0, lo: 0 };
+        if (v > m.hi) m.hi = v; if (v < m.lo) m.lo = v;
+        px.set(k, m);
+      }
+    }
+    for (const [k, m] of px) {
+      if (m.hi > 0) els.push(<rect key={`p${k}`} x={k} y={-up(m.hi)} width={1} height={up(m.hi)} fill="#334155" />);
+      if (m.lo < 0) els.push(<rect key={`n${k}`} x={k} y={0} width={1} height={dn(m.lo)} fill="#94a3b8" />);
+    }
+    return els;
+  }, [showCons, consData, currentChrom, viewStart, viewEnd, scale, plotWidth, seqRef, tx?.strand]); // eslint-disable-line react-hooks/exhaustive-deps
+  const renderCons = (yOff: number) => {
+    const H = CONS_PANEL_H, base = yOff + 18 + CONS_UP + 2, plotRight = PLOT_LEFT + plotWidth;
+    const tooWide = viewEnd - viewStart > CONS_MAX_BP;
+    const err = consData && consData.chrom === currentChrom && 'error' in consData ? consData.error : null;
+    const status = tooWide ? `zoom in below ${formatBp(CONS_MAX_BP)} to read it` : err ? `not read: ${err.slice(0, 80)}` : !consShapes ? 'reading…'
+      : (viewEnd - viewStart) * 7 > plotWidth ? 'zoom in to the bases to see each one as its letter' : 'each base as tall as its conservation';
+    return (
+      <g fontFamily={FONT} data-cons-track>
+        <defs><clipPath id={`${idPrefix}sashimi-clip-cons`}><rect x={PLOT_LEFT} y={yOff} width={plotWidth} height={H} /></clipPath></defs>
+        <rect x={PLOT_LEFT} y={yOff} width={plotWidth} height={H} fill="none" stroke={INK.grid} strokeWidth={1} rx={4} />
+        <text x={PLOT_LEFT + 8} y={yOff + 13} fontSize={10}>
+          <tspan fill={INK.text} fontWeight={700}>Conservation</tspan>
+          <tspan fill={INK.muted}>{'  phyloP, 100 vertebrates (UCSC) · above the line conserved, below accelerated · '}</tspan>
+          <tspan fill={err ? UNIQUE_COLOR : INK.muted}>{status}</tspan>
+          <title>{'phyloP (Pollard et al. 2010) across UCSC\'s alignment of 100 vertebrates: each base\'s own score, positive where it changed less than neutral evolution would (conserved), negative where it changed more (accelerated). Drawn up to +7.5 above the line and down to −4 below it.'}</title>
+        </text>
+        <line x1={PLOT_LEFT} y1={base} x2={plotRight} y2={base} stroke={INK.grid} />
+        {[[CONS_MAX, `+${CONS_MAX}`], [0, '0'], [CONS_MIN, `${CONS_MIN}`]].map(([v, t]) => <text key={t as string} x={plotRight - 4} y={base - ((v as number) >= 0 ? ((v as number) / CONS_MAX) * CONS_UP : -((v as number) / CONS_MIN) * CONS_DOWN) + 3} fontSize={8.5} textAnchor="end" fill={INK.faint}>{t}</text>)}
+        <g clipPath={`url(#${idPrefix}sashimi-clip-cons)`}><g transform={`translate(0,${base})`}>{consShapes}</g></g>
+      </g>
+    );
+  };
   /** A ClinVar variant in the variant panel: ClinVar's allele as a record without samples (VcfVariantPanel). */
   const openClinvar = (v: ClinvarVariant) => {
     if (!v.vcf) return;
@@ -8367,7 +8456,7 @@ export default function SashimiViewer({
   onStateChangeRef.current = onStateChange;
   useEffect(() => {
     onStateChangeRef.current?.({
-      equalIntrons, intronWidth, allTranscripts: showAllTx, commonSnps: showSnps, clinvar: showClinvar || undefined, clinvarVus: clinvarVus || undefined, snpMinAf, depthAxis, minMapq,
+      equalIntrons, intronWidth, allTranscripts: showAllTx, commonSnps: showSnps, clinvar: showClinvar || undefined, clinvarVus: clinvarVus || undefined, conservation: showCons || undefined, snpMinAf, depthAxis, minMapq,
       reads: showReads, readsAll, readsSample: readsSampleId, collapseReads, minVafPct,
       minJunctionReads: minJunctionCount, minJunctionReadsSet: minReadsSet, minUsagePct, arcLabels: arcLabel, intronRetention: includeRetention,
       viewMode, groups: groups.map(g => ({ name: g.name, sampleIds: [...g.sampleIds], color: g.color })), knownVariants: showKnown, hiddenJunctions: hiddenArcs, labelScales, hiddenTranscripts, hiddenAnnTracks: hiddenAnnTracks.length ? hiddenAnnTracks : undefined, expandedAnnTracks: expandedAnnTracks.length ? expandedAnnTracks : undefined, vcfProtein: vcfProtein || undefined, proteinNoIntrons: protNoIntrons || undefined, spliceStudies: spliceStudies.some(x => x.status === 'done') ? spliceStudies.filter(x => x.status === 'done') : undefined, vcfOff: vcfOff.length ? vcfOff : undefined, vcfMinVaf: vcfMinVaf || undefined, vcfMaxAf: vcfMaxAf ?? undefined, vcfMinCadd: vcfMinCadd ?? undefined, vcfGnomadApi: vcfGnomadApi ? undefined : false, vcfShown: vcfSeenList.length ? vcfShownKeys : undefined, vcfFiles: vcfSeenList.length ? vcfSeenList : undefined, consensusMode, longReadMinVafPct, coverageVariants, rnaVariants, methylation: showMethyl, methylIslands, coverage: showCoverage, pairs: showPairs, haplotypes, phaseSource, readsGroup, clippedBases: showClipped, insertedBases: showInserted, clipMarks: showClipMarks, coverageHeight: (coverageAuto ? manualCoverageH.current : coverageH) === COVERAGE_H_DEFAULT ? undefined : coverageAuto ? manualCoverageH.current : coverageH, coverageAuto: coverageAuto || undefined, readsWindow, secondary: showSecondary, strands: showStrands, readsColor: readsColor === 'none' ? undefined : readsColor, minReadLength: minReadLength ?? undefined, panelOrder: panelOrder.length ? panelOrder : undefined,
@@ -8377,7 +8466,7 @@ export default function SashimiViewer({
       view: { chrom: currentChrom, start: viewStart + 1, end: viewEnd },
       mark: locusMark ? { start: locusMark.start + 1, end: locusMark.end } : null,
     });
-  }, [equalIntrons, intronWidth, showAllTx, showSnps, showClinvar, clinvarVus, snpMinAf, depthAxis, minMapq, showReads, readsAll, readsSampleId, collapseReads, minVafPct, minJunctionCount, minReadsSet, minUsagePct, arcLabel, includeRetention, viewMode, groups, showKnown, hiddenArcs, labelScales, hiddenTranscripts, hiddenAnnTracks, expandedAnnTracks, vcfProtein, protNoIntrons, spliceStudies, vcfOff, vcfMinVaf, vcfMaxAf, vcfMinCadd, vcfGnomadApi, vcfShownKeys, vcfSeenList, consensusMode, minIndelBp, longReadMinVafPct, coverageVariants, rnaVariants, showMethyl, methylIslands, showCoverage, showPairs, haplotypes, phaseSource, readsGroup, showClipped, showInserted, showClipMarks, coverageH, coverageAuto, readsWindow, showSecondary, showStrands, readsColor, minReadLength, panelOrder, transcript, currentGeneName, currentGeneId, currentChrom, currentGeneStart, currentGeneEnd, viewStart, viewEnd, locusMark, shownKey, sampleId]);
+  }, [equalIntrons, intronWidth, showAllTx, showSnps, showClinvar, clinvarVus, showCons, snpMinAf, depthAxis, minMapq, showReads, readsAll, readsSampleId, collapseReads, minVafPct, minJunctionCount, minReadsSet, minUsagePct, arcLabel, includeRetention, viewMode, groups, showKnown, hiddenArcs, labelScales, hiddenTranscripts, hiddenAnnTracks, expandedAnnTracks, vcfProtein, protNoIntrons, spliceStudies, vcfOff, vcfMinVaf, vcfMaxAf, vcfMinCadd, vcfGnomadApi, vcfShownKeys, vcfSeenList, consensusMode, minIndelBp, longReadMinVafPct, coverageVariants, rnaVariants, showMethyl, methylIslands, showCoverage, showPairs, haplotypes, phaseSource, readsGroup, showClipped, showInserted, showClipMarks, coverageH, coverageAuto, readsWindow, showSecondary, showStrands, readsColor, minReadLength, panelOrder, transcript, currentGeneName, currentGeneId, currentChrom, currentGeneStart, currentGeneEnd, viewStart, viewEnd, locusMark, shownKey, sampleId]);
 
   const t = {
     bg: 'bg-white', text: 'text-gray-900', muted: 'text-gray-500', border: 'border-gray-200',
@@ -8661,6 +8750,8 @@ export default function SashimiViewer({
                   { value: '0.05', label: '5 %', hint: 'Common variants only (5 % or more)' },
                 ]} />
             )}
+            {human && !!ds.getConservation && <Pill on={showCons} onChange={setShowCons} label="Conservation" icon="depth"
+              title="Track of each base's conservation: phyloP across 100 vertebrates (UCSC, via its API; views up to 100 kb). Zoomed in to the bases, each base is drawn as its letter, as tall as its conservation: conserved bases (phyloP > 0) stand above the line in their colour, accelerated ones (phyloP < 0) hang below it, faded; wider views draw a bar a pixel (the highest above, the lowest below)." />}
             {human && !!ds.getClinvar && <Pill on={showClinvar} onChange={setShowClinvar} label="ClinVar" icon="snp"
               title="Track of ClinVar's pathogenic and likely pathogenic short variants (under 50 bp; UCSC's ClinVar track, via its API), drawn as in the SV browser: loss of function (nonsense, frameshift, splice donor / acceptor, start lost) above the line, in orange when predicted to escape NMD on the transcript shown (50–55-nt rule), missense below it (triangles), the others on it; filled: pathogenic, hollow: likely pathogenic. A mark gathers the variants within 3 px (its tooltip lists them; a click opens the variant's ClinVar page, or zooms in to several). Too many for a mark each (or past 1 Mb): a histogram alone, loss of function above the line, missense below (log heights; a bin's tooltip counts it, a click zooms in). Off by default." />}
             {showClinvar && <Pill size="sm" on={clinvarVus} onChange={setClinvarVus} label="VUS" icon="snp"
@@ -8988,6 +9079,7 @@ export default function SashimiViewer({
           {knownPanelH > 0 && renderKnown(knownY)}
           {showSnps && renderSnps(snpY)}
           {showClinvar && renderClinvar(clinvarY)}
+          {showCons && renderCons(consY)}
           {proteinShown && renderProtein(annotY.prot ?? RULER_H)}
           {spliceStudies.length > 0 && renderSplice(annotY.splice ?? RULER_H)}
           {showAllTx && renderAltTranscripts(altY)}

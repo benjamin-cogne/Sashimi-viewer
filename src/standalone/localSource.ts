@@ -37,6 +37,7 @@ import type { SvTranscript, DosageScore, Constraint } from '../components/sashim
 import { getCommonSnps } from './snps';
 import { getGtexProfile, getGtexTissues } from './gtex';
 import { caddScores } from './cadd';
+import { conservation } from './conservation';
 
 export interface LocalSample { id: number; name: string; /** 'bam', 'cram', or a registered file kind (fileKinds.ts) */ kind: SampleKind; /** a file of this computer, or a file at a URL (remote.ts) */ file: SampleFile; index: SampleFile; /** paths relative to the run folder, when the files came from one */ path?: string; indexPath?: string; /** a sample of an exported page: no file, its regions are embedded in the page */ embedded?: boolean; /** RNA-seq or genomic DNA, and how that was decided */ lib?: LibraryEvidence; /** the file is being opened (header and index read) */ pending?: boolean; /** the build it was aligned on, from its header (assembly.ts); null: not told */ asm?: AssemblyCall | null }
 export interface ReferenceChoice { build: Assembly; fasta?: { fa: SampleFile; fai: SampleFile; gzi?: SampleFile } }
@@ -443,6 +444,9 @@ export class LocalDataSource implements SashimiDataSource {
   vcfTrackFiles() { return this.vcfs.map(v => ({ file: v.info.name, samples: v.info.samples, annotation: v.info.annotation })); }
   async getSplicePredictions(chrom: string, pos: number, ref: string, alt: string, opts?: { distance?: number; masked?: boolean }) {
     return splicePredictions(this.human('Splicing predictions'), chrom, pos, ref, alt, opts?.distance ?? 500, opts?.masked ?? true);
+  }
+  async getConservation(chrom: string, start: number, end: number, opts?: { signal?: AbortSignal }) {
+    return conservation(this.human('Conservation'), chrom, start, end, opts?.signal);
   }
   async getCaddScores(chrom: string, alleles: { pos: number; ref: string; alt: string }[], opts?: { signal?: AbortSignal }) {
     return caddScores(this.human('CADD scores'), chrom, alleles, { signal: opts?.signal, refAt: (c, s, e) => this.getReference(c, s, e).catch(() => null) });
