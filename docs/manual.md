@@ -74,6 +74,19 @@ gene name) also takes positions on the transcript drawn: `c.234`, `c.-12`, `c.*3
 descriptions (`c.2033dup`: the change is ignored), `n.412`, `12`, `exon 12`, `exons 3-5`. A position the transcript
 does not have is refused with the reason (often a sign it was written against another transcript).
 
+**Creating a variant on the reference.** Zoomed in until the reference row shows its letters (7 px a base), a click
+on a base selects it (purple frame; again to unselect), a **drag along the letters selects a stretch** (it does not
+pan there), Shift+click extends the selection to another base, and a right click on it opens the **variant editor** (a Shift+drag stretch has a *✎ Variant…* button for the same). It
+offers a **substitution** (one base: the three other bases, + strand), a **deletion** or a **duplication** of the
+selection, an **insertion after it** (after it on screen, which is 5′→3′ on the transcript, so before it on the genome
+for a minus-strand gene drawn flipped) and a **deletion-insertion** (*Replace by*). On a minus-strand gene, typed bases
+are read on the transcript's strand unless the box is unticked. The editor builds the VCF allele from the reference
+(an indel anchored on the base before it) and names it as the variant panel does, with the same code: the c. and p.
+names and consequence on the transcript shown (3′ rule, dup), the g. name on the chromosome's RefSeq accession, and
+the VCF line. *+ Add to known variants* adds it to the variants of interest and **opens it in the variant panel** at once, labelled by its gene and c. (p.) name:
+drawn in the Known variants track, opened in the variant panel with its CADD score, its **gnomAD frequency** (gnomAD API: v4.1, v2.1.1 on GRCh37) and splicing predictions, saved
+with the session.
+
 ### Variant files (VCF)
 
 Add a VCF like the other files (*Add › Files…*, or dropped on the page): bgzipped with its tabix (`.tbi`) or CSI
@@ -117,6 +130,20 @@ index also opens a file at once. Its chip says how it is read, its samples and i
   8 px a base); close discs stack, each on the lowest free level (up to twelve), never overlapping; the track grows to
   hold the stack and the names, none cut at its top;
   in the protein view, the p. names of the protein-changing ones. The panel's title gives the c. name first, then the p.
+- **CADD** (Kircher 2014; v1.7, Schubach 2024): each allele's PHRED, the file's when it has one (VEP's `CADD_PHRED`,
+  an INFO key `CADD`), else CADD 1.7's, read from the UCSC Genome Browser's CADD 1.7 tracks (hg38, hg19): SNVs from its
+  four bigWigs (the PHRED of each position for each alternate base), indels from its pre-scored deletions and
+  insertions, matched by their exact change at any of their equivalent positions in a repeat; an indel CADD did not
+  pre-score, or a symbolic allele, has none. In the alleles' tooltips, the variant panel's *Predictions* (its source
+  said) and its **CADD** column of the consequence table (each transcript's score in the file's annotation, else the
+  allele's; amber from 20, red from 30) and the known variants' tooltips. CADD's own API cannot serve this page: it sends no CORS header (a browser
+  refuses its answers to another site), scores SNVs only and ranges of 100 bases at most, and is not meant for
+  thousands of variants; UCSC's tracks hold the same scores (identical on the 300 SNVs checked). Only the coordinates of
+  windows of at most 10 kb around the alleles are sent, every track a window needs in one request, three requests at a
+  time, the answers kept for the page's life: about 0.3 s for the alleles of an exon or a narrow view, 1 s for 100
+  alleles over a gene of 80 kb, 7 s for 200 over 2 Mb (hg38, timed); the scores appear as they come.
+  The **CADD ≥** filter (*VCF* section: all, 10, 15, 20, 25, 30) hides the alleles scored below it; those without a
+  score are kept. Usual cut-offs: 10 (top 10 % of possible substitutions), 20 (top 1 %), 30 (top 0.1 %).
 - **More filters** in the *VCF* section: *min VAF* (sample tracks: the allele's AD count over the sum of AD, else its
   AF / VAF field; a call without them is kept) and the *gnomAD AF* cursor (all, ≤ 5 %, ≤ 1 %, ≤ 0.1 %, ≤ 0.01 %): the
   highest population frequency the file gives the allele (VEP `gnomADe_AF` / `gnomADg_AF` / `MAX_AF`, INFO keys such
@@ -209,10 +236,10 @@ index also opens a file at once. Its chip says how it is read, its samples and i
 
 **App bar**: logo · **Apps** (the 9-dot button) · the **files**, one pill per kind · **+ Add** · search box with the *GRCh 38 | 37* build
 switch · **Save session** / **Load session** · **Export** (*Export HTML*, *SVG · N views*) · ⌃ folds it to one line.
-Second line: the **Views** tabs, the **Known variants** menu, the reporting reminder.
+Second line: the **Views** tabs, the **Known variants** button (their count; a click lists them), the reporting reminder.
 
 **Apps** opens the page's applications in two sections, **DNA** (structural variants, copy number) and **RNA**
-(splicing, expression: in development, no app yet), each a tile with what it does, a badge when it needs something first
+(splicing, expression), each a tile with what it does, a badge when it needs something first
 (*needs BAM*, *human only*) and actions on what is open; a click on the tile runs its first action, and the footer
 names the app opened last. An app holding data has an orange dot on its tile, and the Apps button one too; their
 tooltips say what (the SV browser's last search, the patients loaded, the scans done):
@@ -222,6 +249,9 @@ tooltips say what (the SV browser's last search, the patients loaded, the scans 
   patients loaded.
 - **CNV screen**: *Open* opens its panel under the Apps button, where the sample (one, or *All DNA samples*), the
   region and the depth's source are chosen. It is reached from here only.
+- **Splicing signature** (RNA, *beta*): *Open* (*Reopen* once scored) opens its page, full frame as the CNVs page;
+  its last scores in its tooltip; once something is scored, a **Signature** tab after the views reopens it (*case-like*
+  when a tested sample scores P(case) ≥ 0.5). See [Splicing signature](#splicing-signature).
 
 **The files** are summed up in one pill per kind, however many are loaded: each alignment format (*BAM · 6 samples ·
 4 DNA · 2 RNA*), *VCF · 2 files · 5 samples*, *GENES · 1 file · 3 genes*, *REF* (a FASTA): counts, the names in its list; a spinner while
@@ -341,6 +371,33 @@ usage** (median exon depth over the gene's other coding exons) against the other
 opposite strand in violet below. An opposite-strand arc's panel names the gene it joins, or says *likely the gene's
 reads on the wrong strand* under 5 % of an intron with ≥ 20 reads (stranded kits leave about 0.5–3 % there).
 
+**Conservation** (*Show › Conservation*, off by default, human builds; views up to 100 kb): **phyloP across 100
+vertebrates** (Pollard et al. 2010; UCSC's `phyloP100way` on hg38, `phyloP100wayAll` on hg19, through its API), each
+base's own score: positive where it changed less than neutral evolution would (conserved), negative where it changed
+more (accelerated). Zoomed in to the bases (7 px a base), each base is drawn as its **letter, as tall as its
+conservation** (the transcript's strand, in the bases' colours): conserved above the line, up to +7.5; accelerated
+below it, faded, down to −4; a splice site's GT…AG or a codon's 1st and 2nd bases stand out over its 3rd. Wider views
+draw a bar a base, or a pixel's highest above and lowest below. phyloP rather than phastCons, which gives the
+probability of lying in a conserved element smoothed over neighbouring bases (they would come out at much the same
+height). Read in 10-kb tiles (the API answers a value a base: about 1 s for 100 kb), three at a time, kept for the
+page's life.
+
+**CADD** (*Show › CADD*, off by default, human builds; views up to 50 kb): the **CADD 1.7 PHRED** (Schubach et al.,
+*Nucleic Acids Res* 2024) of **every possible substitution** of each base, from UCSC's `cadd1_7_A/C/G/T` tracks through
+its API, the same scores as the variant panel's CADD column. PHRED 10 is the top 10 % of all possible substitutions of
+the genome, 20 the top 1 %, 30 the top 0.1 %; the track is drawn up to **30**, higher scores cut there with a dark
+tick (dashed lines at 10, 20 and 30). Each base is drawn as its **highest-scoring substitution**: how
+sensitive it is to any change. Away from coding sequence its three substitutions score alike (over 10 kb of BRCA1,
+mostly intronic: a median spread of 0.4 PHRED, under 3 at 96 % of the bases), so the highest is the base's score; in
+a CDS they differ more (exon 5: median spread 3.7, a stop gain often on top), and the variant panel gives the exact
+allele's score. The bar is **shared between the colours of the three new bases in proportion to
+their scores** (each cut at 30; the highest at the bottom): three substitutions above 20 give three about equal
+parts, two above 20 and one under 10 two large parts and a thin one. Zoomed in to the bases (7 px a base), the
+highest one's letter is under the line and each part carries its letter when it has room (on the transcript's
+strand, as the Conservation letters); hover a base for its three scores. Wider views draw the same shared bar a
+base, or a pixel's highest (grey) past a base a pixel. Read in 10-kb tiles, the four tracks in one request (about 1 s and 3 MB a tile),
+three at a time, kept for the page's life; saved with sessions.
+
 **GTEx** tissue tracks (v10, v8 fallback; hg38 only): the tissue's median junction reads as arcs and the usage (0–1)
 of each exon of **GTEx's own gene model** (its collapsed exons) and of the exons its junctions imply outside it, from
 the junction medians at each exon's two boundaries. Its arcs are classed against the same model: solid when both
@@ -355,6 +412,80 @@ qualities, the quality cells, whether it is a common SNP, **Copy** chips (`chr1:
 
 **Long reads**: a junction within 6 bp of one with ≥ 20× its reads is counted with it; a real cryptic site holding
 ≥ 5 % as many reads keeps its own arc. Short-read junctions are never merged.
+
+### Splicing signature
+
+*Apps › RNA › Splicing signature* (beta; GRCh38): a full page (its *← back* returns to the view; the **Signature** tab
+in the Views row reopens it). **Validated splicing signatures** scored in the page's RNA-seq alignments, in three
+steps, each as its authors define it; **every signature ticked is scored in the same pass** (each event counted once:
+*MAP4K4* is in both RNU4-2 signatures). Research use: a biomarker under evaluation, not a
+diagnostic test.
+
+**1 · The signature.** Two are built in, those of **RNU4-2 (ReNU syndrome)** by Dawes et al. (*A cross-tissue splicing
+signature as a quantitative biomarker for ReNU syndrome*, medRxiv 2026, doi:10.64898/2026.09.26.26364077), as published
+with their scoring tool *renu-score* (`config/insT.toml`, `config/stem3.toml` of
+github.com/Computational-Rare-Disease-Genomics-WHG/renu_splicing_signature):
+- **RNU4-2 n.64_65insT** (T-loop): eleven alternative 5′ splice site (A5SS) events (*TOP1, PTBP3, CTDSP2, RAPGEF6,
+  MAP4K4, NOSIP, STX16, RPS15A, GMPR2, KLHDC4, PHF3*);
+- **RNU4-2 Stem III** (n.75–79, provisional): six (*SF1, PRRC2C, NUP98, GNB1, MAP4K4, HNRNPC*).
+
+Each event has a **direction** (more, or less, use of the long exon form in cases) and a **LASSO weight**; the model an
+**intercept**. They were selected in whole blood (Genomics England, 11 cases and 33 controls) and cultured lymphocytes
+(Nava et al. 2025, 19 and 21), with rMATS-turbo 4.3.0 (`--libType fr-firststrand --anchorLength 1 --novelSS`, junction
+counts), by significance and the same direction in both cohorts, then a LASSO logistic regression (glmnet, weights ≥ 0,
+leave-one-case-out, λ 1-SE). *Load a signature file* reads another one in renu-score's form (TOML, `schema_version = 1`).
+*Its events, source and limits* lists them.
+
+**2 · The counts.** Mark each RNA sample **tested**, **control** or *left out*, and its library orientation (rMATS's
+`--libType`: *fr-firststrand* for dUTP / TruSeq Stranded, set from the reads once a gene has been opened with the
+sample). *Count and score* reads each event's window (a few kilobases) in every sample and counts, **as rMATS-turbo counts
+them** (its own code ported, rule by rule):
+- **IJC** (inclusion, the long form): reads spliced from the long exon form to the flanking exon, plus unspliced reads
+  across the short form's donor (at least one base on each side, ending within the long exon), the *junction counts*
+  of rMATS (its JC file: these unspliced reads are in it);
+- **SJC** (skipping, the short form): reads spliced from the short form to the flanking exon;
+- read rules: **NH:i:1** only (a file without NH tags counts nothing, as with rMATS), proper pairs, **no insertion or
+  deletion**, clipping at the ends allowed (`--allow-clipping`), on the gene's strand by the library type, any read length
+  (`--variable-read-length`; a fixed length can be set); each mate counts on its own; duplicates are kept (rMATS does not
+  remove them); MAPQ is not read.
+
+**Speed**: the samples are counted **in parallel**, each in a Web Worker of its own (up to one a core but one, at most six):
+the inflating and decoding of their BAM / CRAM blocks run at the same time and off the page, only the counts come
+back; the time of the last run shows next to the button. Without workers, a few samples at a time on the page. The
+counting is the same function wherever it runs: the counts are identical.
+
+The one difference from rMATS: it knows every exon of the gene from its GTF, the page only the event's three exons, so a
+read whose rMATS encoding depends on another exon of the gene may count differently. Under the details table, the
+reads left out by each rule.
+
+**3 · The score**, as renu-score scores: per event the log ratio **log(2·IJC + 1) − log(2·SJC + 1)** (the logit of
+(IJC + 0.5) / (IJC + SJC + 1)), **centred on the mean of the controls**, times the event's direction: its contribution.
+**Uniform sum** = the sum of the contributions; **P(case)** = σ(intercept + Σ weight × contribution). A sample is scored
+on the events it has reads for (*partial*), never imputed; *unavailable* without any. The controls must be of the same
+tissue, library preparation, read length and aligner as the tested samples, **at least two** (the more, the better):
+the signature's control means are not portable, they are recomputed from yours, as its authors do.
+
+Results: **one plot for all the signatures**, as methylation episignatures are shown (EpiSign's score plot): the
+signatures along the bottom, **P(case) up a linear axis from 0 to 1** with the 0.5 line, in each signature's column the
+controls as grey dots spread across it and each tested sample as a larger dot of its own colour (a legend under the plot
+names them; no label on the plot); beside it the **table of samples × signatures** (P(case), events used), each tested
+sample with its colour. A click on a dot or a
+cell shows that sample's events for that signature: IJC, SJC, the long form's share, log ratio, control mean,
+contribution and weighted contribution (a bar). **A click on a gene opens the event in the viewer**, in a new view:
+that sample and a control of the scoring picked at random as its two tracks, the event's window, the **long form**
+(rose: its donor, its junction to the flanking exon) and the **short form** (blue) drawn out, the alternative stretch
+shaded, the counts in the labels' tooltip. **scores.tsv** and **events.tsv** have renu-score's columns, a `signature`
+column first.
+*Or score rMATS's own counts*: its unfiltered `A5SS.MATS.JC.txt` (group 1 / 2: which holds the controls) is scored the
+same way. The scorings are kept in the page and saved in the HTML export.
+
+**Checking the counts against rMATS-turbo**: run rMATS-turbo 4.3.0 on the same BAM files with the signature's settings,
+export *events.tsv* here, then `scripts/splice-signature-compare.py events.tsv A5SS.MATS.JC.txt --group1 … --group2 …`
+lists every count that differs. `scripts/splice-signature-check.ts` checks each counting rule on invented reads.
+
+**Limits**: the signatures were made for heterozygous de novo RNU4-2 variants of the T-loop and of Stem III;
+individuals with biallelic RNU4-2 variants lack the 5′ splice site signature, and RNU5B-1 / RNU5A-1 variants have their
+own (Nava et al. 2025). Stem III is provisional.
 
 ## Genomic DNA
 
@@ -681,7 +812,7 @@ the same window and x-axis, the **reads at the call** (below), then the page's c
 - *Getting there and back.* The page's back control reads *← <view>* and returns to the view the scan was made from, as
   it was left, without a question (Esc on the page's base view still asks, naming the view); opened from the SV
   browser (*CNVs ▸*) the page goes back to the SV browser as before. A shortcut stays in the views bar,
-  **CNV screen · <sample> ›**: a click opens the page on the patient again, without scanning; × removes the shortcut
+  **CNV screen ›** (no sample's name: they are in its tooltip): a click opens the page on the patient again, without scanning; × removes the shortcut
   (the patient stays on the page). *Open in the viewer* (in the call view) closes the page and moves that view to the
   call.
 - *The scan strip*, on the patient's own tab: region, bin size, normalisation, sex, noise per bin, difficult bins left
@@ -1107,6 +1238,13 @@ reference CpGs, strands combined, 5hmC not counted as 5mC, primary alignments, a
 confidence** filtered, the threshold estimated per **100 kb block** (a CpG's value never depends on the zoom).
 
 ## Variants of interest and deep links
+
+The app bar shows **Known variants** with their **count** (a red badge), not the variants themselves: a click opens
+their **list** (label, locus and g. name; a filter past 8 of them; a click on one opens its locus; × removes it;
+*clear all*), with the box that adds one under it.
+Every known variant that names its bases (a substitution or an indel, typed or created on the reference) is looked
+up in **gnomAD** as soon as it is added (gnomAD API, once each: v4.1 exomes and genomes joint, v2.1.1 on GRCh37):
+its allele frequency, count and homozygotes show in its tooltip and in the variant panel, or *Not in gnomAD*.
 
 **Known variants** (app bar): a locus, interval, HGVS g. (`chr19:g.54189435G>A`, `NC_000019.10:g.54189435G>A`),
 an HGVS name on a RefSeq transcript (`NM_024298.5:c.-101C>T`, `NM_007294.4(BRCA1):c.68_69del`, `n.` for a

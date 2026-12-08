@@ -135,6 +135,19 @@ export interface SashimiDataSource {
    * gnomAD frequencies of alleles (1-based VCF positions) from the gnomAD API, keyed by alleleKey(); null for an allele
    * gnomAD does not have. A human build only; onPartial reports the stretches read so far.
    */
+  /**
+   * Every mapped alignment record overlapping [start, end) (0-based half-open), none filtered (duplicates, QC-failed,
+   * secondary and supplementary records included), in its light form: start, CIGAR, flags, NH tag. For tools that apply
+   * their own read rules (the splicing signatures count as rMATS-turbo does). Null when the sample's file kind cannot
+   * give records. The CIGAR is packed as BAM stores it (length << 4 | op).
+   */
+  getAlignmentRecords?(sampleId: number, chrom: string, start: number, end: number, opts?: { signal?: AbortSignal }): Promise<{ start: number; ops: ArrayLike<number>; flags: number; nh: number | null }[] | null>;
+  /** base-wise conservation (phyloP, 100 vertebrates) of [start, end), a value a base (NaN: none); the track read */
+  getConservation?(chrom: string, start: number, end: number, opts?: { signal?: AbortSignal }): Promise<{ start: number; values: Float32Array; track: string }>;
+  /** the CADD track: PHRED (v1.7) of every substitution of every base of [start, end), an array an alternate base (NaN: none) */
+  getCaddBases?(chrom: string, start: number, end: number, opts?: { signal?: AbortSignal }): Promise<{ start: number; values: Record<'A' | 'C' | 'G' | 'T', Float32Array> }>;
+  /** CADD PHRED scores (v1.7) of alleles, by alleleKey (null: CADD has none for it), for those a VCF does not score */
+  getCaddScores?(chrom: string, alleles: { pos: number; ref: string; alt: string }[], opts?: { signal?: AbortSignal }): Promise<Map<string, number | null>>;
   getGnomadFrequencies?(chrom: string, alleles: { pos: number; ref: string; alt: string }[], opts?: { signal?: AbortSignal; onPartial?: (done: number, total: number, found: Map<string, import('./vcfModel').GnomadFreq | null>) => void }): Promise<Map<string, import('./vcfModel').GnomadFreq | null>>;
   /** Every entity of each annotation file overlapping a 0-based half-open window, file by file. */
   getAnnotationTracks?(chrom: string, start: number, end: number): Promise<TrackData[]>;

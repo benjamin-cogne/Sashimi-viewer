@@ -200,11 +200,13 @@ function CnvScanStrip({ k }: { k: string }) {
 export function CnvScanShortcut({ scan, from, onOpen, onClose }: { scan: CnvScan; /** the view the scan was made from (its label; null: closed since) */ from: string | null; onOpen: () => void; onClose: () => void }) {
   const s = useCgh();
   if (!s.files.some(f => f.samples.some(x => x.key === scan.cghKey))) return null;
+  // no sample's name on the shortcut: they are in its tooltip and on the CNVs page (several after "All DNA samples")
+  const scanned = s.files.filter(f => f.scan).flatMap(f => f.samples.map(x => x.name.replace(/ · depth$/, '')));
   return (
     <span onClick={onOpen} data-cnv-tab role="button"
       className="inline-flex items-center gap-1.5 h-7 pl-2.5 pr-1.5 rounded-lg text-xs font-medium border cursor-pointer whitespace-nowrap bg-bar-ctrl border-bar-line text-bar-text hover:border-accent-300"
-      title={`CNV screen of ${scan.sample.name} (${scan.chrom ?? 'whole genome'}), made from the view ${from ?? '(closed)'}: opens the CNVs page on its patient, without scanning again`}>
-      <Icon name="depth" size={12} />CNV screen · {scan.sample.name} ›
+      title={`CNV screen: ${scanned.length > 1 ? `${scanned.length} samples scanned (${scanned.join(', ')})` : `${scan.sample.name} (${scan.chrom ?? 'whole genome'})`}, made from the view ${from ?? '(closed)'}: opens the CNVs page on ${scanned.length > 1 ? `the last (${scan.sample.name})` : 'its patient'}, without scanning again`}>
+      <Icon name="depth" size={12} />CNV screen ›
       <button onClick={e => { e.stopPropagation(); onClose(); }} className="w-4 h-4 grid place-items-center rounded text-bar-muted hover:text-red-400" title="Remove this shortcut (its patient stays on the CNVs page)" aria-label="Remove the CNV screen's shortcut"><Icon name="x" size={12} /></button>
     </span>
   );

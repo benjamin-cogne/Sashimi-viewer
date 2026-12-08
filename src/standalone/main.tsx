@@ -8,9 +8,12 @@ import '../plugins';   // registered file kinds (fileKinds.ts), before anything 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import ReactDOM from 'react-dom/client';
 import SvBrowserDialog from '../components/sashimi/SvBrowserDialog';
+import SplicingSignaturePage, { ClassifierIcon, runScores, type SplicingRun } from './SplicingSignaturePage';
+import { countSignatureSamples } from './signatureWorkers';
+import type { A5ssEvent } from './spliceSignature';
 import { svLoadersFor } from './svLoaders';
 import RecorderHost, { type RecorderHandle } from '../components/recorder/RecorderHost';
-import SashimiViewer, { DEFAULT_VIEWER_SETTINGS, type ViewerSettings, type ViewerState } from '../components/SashimiViewer';
+import SashimiViewer, { DEFAULT_VIEWER_SETTINGS, type IsoformFocus, type ViewerSettings, type ViewerState } from '../components/SashimiViewer';
 import { readsWindowOf } from '../components/sashimi/datasource';
 import { buildSession, defaultSessionName, matchSession, parseSession, viewerSettingsOf, type SessionFile } from './session';
 import { unreadableNote, FOLDER_MAX_FILES, fileInFolder, filesFromDrop, filesFromFolderInput, filesInFolder, hasFileSystemAccess, permitted, pickFiles, pickFolder, recallFile, recallFolder, rememberFiles, rememberFolder, type FSDirHandle, type FSHandle, type PathedFile } from './handles';
@@ -44,6 +47,7 @@ import type { KnownVariant, LibraryEvidence, LibraryStrand, LibraryType, SampleC
 import { breakpointsOf } from './alignments';
 import { safeFileName, serializePlotSvg, stackSvgs } from '../components/sashimi/svgExport';
 import { isTranscriptHgvs, placeAllele, resolveGenomic, resolveTranscriptHgvs } from './variantResolve';
+import { kindOfVcfAllele } from '../components/sashimi/knownVariants';
 import { describeLink, parseLink, parseLinkFiles, variantOfInterest, parseSvLink, parsePageLink, svLinkHref, type LinkFile } from './link';
 import { cgh, useCgh } from '../components/sashimi/cghStore';
 import { Icon, MenuItem, Popover, Segmented } from '../components/sashimi/controls';
@@ -81,7 +85,7 @@ const LINK_TEXT = LINK ? `${LINK.mark.chrom}:${LINK.mark.start.toLocaleString('e
 const EMBEDDED = readEmbedded();
 
 /** A region open in the viewer: the gene (1-based inclusive bounds) and, optionally, the window, the pinned locus and the reads track. */
-type Opened = { geneName: string; geneId?: string; chrom: string; start: number; end: number; view?: { start: number; end: number }; /** undefined: the window itself is pinned when there is one; null: nothing pinned */ mark?: { start: number; end: number } | null; reads?: boolean };
+type Opened = { geneName: string; geneId?: string; chrom: string; start: number; end: number; view?: { start: number; end: number }; /** undefined: the window itself is pinned when there is one; null: nothing pinned */ mark?: { start: number; end: number } | null; reads?: boolean; /** a splicing signature's event drawn out (its two forms) */ isoforms?: IsoformFocus };
 /** A registered view (tab): its region, the last state the viewer reported for it, and the options it must start with when reopened. */
 interface ViewTab {
   id: number; label: string; opened: Opened; state: ViewerState | null; settings?: Partial<ViewerSettings>;
@@ -682,40 +686,62 @@ function App() {
   /** Sets the variants of interest: the data source serves them for every sample and the viewer fetches them again. */
   const setKnown = useCallback((list: KnownVariant[]) => { ds.knownVariants = list; knownSeq.current++; setKnownVars(list); }, [ds]);
   const [knownBusy, setKnownBusy] = useState(false);
+  /** the filter of the known variants' list (shown past 8 of them) */
+  const [knownFilter, setKnownFilter] = useState('');
   /** the reference bases for the resolver (variantResolve.ts) */
   const refAt = useCallback((chrom: string, start: number, end: number) => ds.getReference(chrom, start, end).catch(() => null), [ds]);
   /**
    * A typed variant: a transcript HGVS name (NM_024298.5:c.-101C>T) is mapped to the genome first (its RefSeq model,
-   * else Ensembl); a genomic indel gets its VCF allele from the reference, for splicing predictions.
+   * else Ensembl); a genomic indel gets its VCF allele from the reference, for splicing predictions. The variant, or
+   * what is wrong with the text.
    */
-  const addKnown = useCallback(async () => {
-    const text = knownLocus.trim();
-    if (!text) return;
+  const knownOfText = useCallback(async (text: string, label: string): Promise<KnownVariant | { error: string }> => {
     const id = `user${nextKnownId.current++}`;
     const hb: GenomeBuild | null = isHumanBuild(build) ? build as GenomeBuild : null;
     let v: KnownVariant | null = null;
     if (isTranscriptHgvs(text)) {
-      if (!hb) { setKnownError('a transcript HGVS name is mapped on GRCh38 or GRCh37 only: give its genomic position on this genome'); return; }
-      setKnownBusy(true); setKnownError(null);
+      if (!hb) return { error: 'a transcript HGVS name is mapped on GRCh38 or GRCh37 only: give its genomic position on this genome' };
       const r = await resolveTranscriptHgvs(text, hb, refAt);
-      setKnownBusy(false);
-      if ('error' in r) { setKnownError(r.error); return; }
+      if ('error' in r) return r;
       const cdna = `${r.transcript ?? ''}:${r.cdna ?? ''}`;
-      v = { id, kind: r.kind, chrom: r.chrom, start: r.start, end: r.end, label: knownLabel.trim() || `${r.gene ? `${r.gene} ` : ''}${r.cdna}`, gene: r.gene, cdna,
+      return { id, kind: r.kind, chrom: r.chrom, start: r.start, end: r.end, label: label.trim() || `${r.gene ? `${r.gene} ` : ''}${r.cdna}`, gene: r.gene, cdna,
         text, source: 'indication', build: null, ...(r.vcf ? { vcf: r.vcf } : {}), ...(r.hgvsg ? { hgvsg: r.hgvsg } : {}) };
-    } else {
-      v = variantOfInterest(text, knownLabel, id);
-      if (!v) { setKnownError(`"${text}" is not a locus (chr17:43,094,464 or chr17:43,094,464-43,094,470), an HGVS name (chr19:g.54189435G>A, NC_000019.10:g.54189435G>A, NM_024298.5:c.-101C>T) or a VCF-like line (19-54189435-G-A)`); return; }
-      // a genomic indel: its VCF allele from the reference; any allele: drawn where its genomic name puts it (3′ rule)
-      if (hb && (v.vcf || /g\./i.test(text))) {
-        const r = v.vcf ? { chrom: v.chrom, vcf: v.vcf, ...(await placeAllele(hb, v.chrom, v.vcf, refAt)) } : await resolveGenomic(text, hb, refAt);
-        if (!('error' in r) && r.vcf) v = { ...v, start: r.start, end: r.end, vcf: r.vcf, ...(r.hgvsg ? { hgvsg: r.hgvsg } : {}) };
-      }
     }
-    setKnownError(null);
+    v = variantOfInterest(text, label, id);
+    if (!v) return { error: `"${text}" is not a locus (chr17:43,094,464 or chr17:43,094,464-43,094,470), an HGVS name (chr19:g.54189435G>A, NC_000019.10:g.54189435G>A, NM_024298.5:c.-101C>T) or a VCF-like line (19-54189435-G-A)` };
+    // a genomic indel: its VCF allele from the reference; any allele: drawn where its genomic name puts it (3′ rule)
+    if (hb && (v.vcf || /g\./i.test(text))) {
+      const r = v.vcf ? { chrom: v.chrom, vcf: v.vcf, ...(await placeAllele(hb, v.chrom, v.vcf, refAt)) } : await resolveGenomic(text, hb, refAt);
+      if (!('error' in r) && r.vcf) v = { ...v, start: r.start, end: r.end, vcf: r.vcf, ...(r.hgvsg ? { hgvsg: r.hgvsg } : {}) };
+    }
+    return v;
+  }, [build, refAt]);
+  const addKnown = useCallback(async () => {
+    const text = knownLocus.trim();
+    if (!text) return;
+    setKnownBusy(true); setKnownError(null);
+    const v = await knownOfText(text, knownLabel);
+    setKnownBusy(false);
+    if ('error' in v) { setKnownError(v.error); return; }
     setKnown([...ds.knownVariants, v]);
     setKnownLocus(''); setKnownLabel('');
-  }, [knownLocus, knownLabel, build, ds, refAt, setKnown]);
+  }, [knownLocus, knownLabel, ds, knownOfText, setKnown]);
+  /**
+   * A variant created in the viewer on the reference bases (a VCF allele): added to the known variants as one typed as
+   * a VCF-like line; on a contig no human build names, as it is.
+   */
+  const addKnownAllele = useCallback(async (a: { chrom: string; pos: number; ref: string; alt: string; label: string }): Promise<string | null> => {
+    const text = `${a.chrom}-${a.pos}-${a.ref}-${a.alt}`;
+    let v = await knownOfText(text, a.label);
+    if ('error' in v) {
+      const isSnv = a.ref.length === 1 && a.alt.length === 1, start = isSnv ? a.pos - 1 : a.pos;
+      v = { id: `user${nextKnownId.current++}`, kind: kindOfVcfAllele(a.ref, a.alt), chrom: a.chrom, start, end: Math.max(start + 1, a.pos - 1 + a.ref.length),
+        label: a.label, text, source: 'indication', build: null, vcf: { pos: a.pos, ref: a.ref, alt: a.alt } };
+    }
+    if (ds.knownVariants.some(k => k.vcf && k.chrom === v.chrom && k.vcf.pos === a.pos && k.vcf.ref === a.ref && k.vcf.alt === a.alt)) return 'already among the known variants';
+    setKnown([...ds.knownVariants, v]);
+    return null;
+  }, [ds, knownOfText, setKnown]);
   const removeKnown = useCallback((id: string) => setKnown(knownVars.filter(v => v.id !== id)), [knownVars, setKnown]);
 
   const changeBuild = (b: Assembly) => { setBuild(b); ds.setReference({ build: b, fasta: fastaRef.current }); if (liftTo === b || !isHumanBuild(b)) setLiftTo(null); };
@@ -876,8 +902,9 @@ function App() {
   /** Shift held on the Enter or the click that submitted the search: a new view even when one shows that gene */
   const forceNewView = useRef(false);
 
-  const open = useCallback(async () => {
-    const q = gene.trim();
+  /** Opens the gene or locus typed in the search box, or `asked` (a known variant's locus from its list) */
+  const open = useCallback(async (asked?: string) => {
+    const q = (asked ?? gene).trim();
     const force = forceNewView.current;
     forceNewView.current = false;
     if (!q) return;
@@ -1162,7 +1189,7 @@ function App() {
       progress('Writing the apps\' data…');
       const cnvPacked = await cgh.snapshot();
       const sv = svLastRef.current;
-      if (sv || cnvPacked) payload.apps = { ...(sv ? { sv } : {}), ...(cnvPacked ? { cnvs: toBase64(cnvPacked) } : {}) };
+      if (sv || cnvPacked || sigRuns.length) payload.apps = { ...(sv ? { sv } : {}), ...(cnvPacked ? { cnvs: toBase64(cnvPacked) } : {}), ...(sigRuns.length ? { splicing: sigRuns } : {}) };
       progress('Writing the file…');
       const html = await buildExportHtml(payload);
       done = total; progress('Starting the download…');
@@ -1463,6 +1490,9 @@ function App() {
   const [scanAsk, setScanAsk] = useState<{ key: number; sampleId?: number; all?: boolean } | null>(null);
   /** the SV browser's last search (an exported page's, at first): its tile says so, Open reopens it, the export keeps it */
   const [svLast, setSvLast] = useState<{ text: string; build: GenomeBuild } | null>(() => EMBEDDED?.apps?.sv ?? null);
+  /** the Splicing signature app: open, and its scorings (counts kept, scores computed from them) */
+  const [sigOpen, setSigOpen] = useState(false);
+  const [sigRuns, setSigRuns] = useState<SplicingRun[]>(() => (EMBEDDED?.apps?.splicing as SplicingRun[] | undefined) ?? []);
   /** the same, for the export (a callback made once) */
   const svLastRef = useRef(svLast); svLastRef.current = svLast;
   /** the CNVs page's state, followed for the tiles' marks */
@@ -1505,6 +1535,19 @@ function App() {
         status: scanned.length ? `${pl(scanned.length, 'scan')} done` : undefined,
         // its panel: the samples (one, or all the DNA ones) and the parameters chosen there
         actions: [{ label: 'Open', primary: true, disabled: !scanReady || !scannable.length, title: `The CNV screen's panel: choose the sample (${scannable.length > 1 ? `one of ${scannable.length}, or all the DNA ones` : 'the alignment loaded'}), the region and the depth's source`, run: () => setScanAsk({ key: Date.now() }) }] },
+      (() => {
+        const rna = scannable.filter(x => x.lib?.type !== 'dna');
+        const last = sigRuns[sigRuns.length - 1], all = last ? runScores(last) : [];
+        const sc = all.length ? { sig: { name: all.map(r => r.sig.name.replace(/^RNU4-2 /, '')).join(' / ') }, samples: all[0].samples.map(x => ({ ...x, probability: Math.max(...all.map(r => r.samples.find(y => y.sample === x.sample)?.probability ?? -1)) })) } : null;
+        const tested = sc?.samples.filter(x => x.role === 'case') ?? [];
+        const entry: AppEntry = { id: 'splicing', section: 'rna', name: 'Splicing signature', glyph: <ClassifierIcon size={28} />, colors: ['#7c3aed', '#db2777'],
+          description: 'A validated splicing signature (RNU4-2 / ReNU) scored in RNA-seq',
+          badge: build !== 'GRCh38' ? { text: 'GRCh38 only', tone: 'need' } : !rna.length ? { text: 'needs RNA BAM', tone: 'need' } : { text: 'beta', tone: 'new' },
+          data: sc ? `${sc.sig.name}: ${tested.map(x => `${x.sample} P(case) ${x.probability < 0 ? '—' : x.probability.toFixed(2)}`).join(', ') || `${sc.samples.length} samples`}` : undefined,
+          status: sigRuns.length ? `${sigRuns.length} scoring${sigRuns.length === 1 ? '' : 's'}` : undefined,
+          actions: [{ label: sigRuns.length ? 'Reopen' : 'Open', primary: true, title: "Count a signature's splicing events in the RNA-seq samples and score them against the controls", run: () => setSigOpen(true) }] };
+        return entry;
+      })(),
     ];
   };
   /** the CNV screen: its panel only, opened from its tile in the Apps menu (under the Apps button) */
@@ -1520,6 +1563,38 @@ function App() {
               setCnvScan({ ...r, fromTab }); if (last) cnvOpenPage({ cghKey: r.cghKey, fromTab });
             }} />) : null;
   const cnvTab = cnvScan && build !== 'custom' ? <CnvScanShortcut key="cnv" scan={cnvScan} from={views.find(v => v.id === cnvScan.fromTab)?.label ?? null} onOpen={() => cnvOpenPage(cnvScan)} onClose={() => setCnvScan(null)} /> : null;
+  /** the Splicing signature page, as a tab after the views once something has been scored: a click reopens it */
+  const sigTab = sigRuns.length ? (
+    <span key="sig" onClick={() => setSigOpen(true)} data-sig-tab
+      className="inline-flex items-center gap-1.5 h-7 pl-2.5 pr-1.5 rounded-lg text-xs font-medium border cursor-pointer whitespace-nowrap bg-bar-ctrl border-violet-400/60 text-bar-text hover:border-violet-300"
+      title="The Splicing signature page: its scorings (a click reopens it)">
+      <ClassifierIcon size={14} color="#c4b5fd" />Signature
+      {(() => { const r = runScores(sigRuns[sigRuns.length - 1]); const top = Math.max(-1, ...r.flatMap(x => x.samples.filter(y => y.role === 'case').map(y => y.probability ?? -1))); return top >= 0 ? <span className={`rounded px-1 text-[10px] font-bold ${top >= 0.5 ? 'bg-rose-500 text-white' : 'bg-bar-line text-bar-muted'}`}>{top >= 0.5 ? 'case-like' : 'control-like'}</span> : null; })()}
+      <button onClick={e => { e.stopPropagation(); if (window.confirm('Forget the splicing signature scorings?')) setSigRuns([]); }} className="w-4 h-4 grid place-items-center rounded text-bar-muted hover:text-red-400" title="Forget the scorings" aria-label="Forget the scorings"><Icon name="x" size={12} /></button>
+    </span>
+  ) : null;
+  /**
+   * A signature's event opened from its page: a new view of the event (its gene, the event's window), with the sample and
+   * a control as its two tracks, the two forms drawn out
+   */
+  const openSignatureEvent = async (smp: { id?: number; name: string }, ctl: { id?: number; name: string } | null, e: A5ssEvent, note: string) => {
+    setSigOpen(false);
+    const lo = Math.min(e.ls, e.fs), hi = Math.max(e.le, e.fe), pad = Math.max(60, Math.round((hi - lo) * 0.15));
+    const genes = await ds.getRegionGenes(e.chrom, lo + 1, hi).catch(() => []);
+    const g = genes.find(x => x.gene_name === e.gene) ?? genes[0];
+    const plus = e.strand === '+';
+    const isoforms: IsoformFocus = {
+      gene: e.gene, chrom: e.chrom, strand: e.strand, note,
+      long: plus ? { start: e.le, end: e.fs } : { start: e.fe, end: e.ls },
+      short: plus ? { start: e.se, end: e.fs } : { start: e.fe, end: e.ss },
+      alt: plus ? { start: e.se, end: e.le } : { start: e.ls, end: e.ss },
+    };
+    const view = { start: Math.max(1, lo + 1 - pad), end: hi + pad };
+    openNew({ geneName: g?.gene_name ?? e.gene, chrom: e.chrom, start: g?.start ?? view.start, end: g?.end ?? view.end, view, mark: null, isoforms });
+    // the two tracks: the sample, then the control (by the page's sample ids; a scoring read from an rMATS file has none)
+    const ids = [smp.id, ctl?.id].filter((x): x is number => x != null && samples.some(s => s.id === x));
+    if (ids.length) pendingSettingsRef.current = { ...(pendingSettingsRef.current ?? {}), shownSamples: ids };
+  };
   const viewTabs = [...views.map(v => (
     <span key={v.id} onClick={() => activateTab(v.id)}
       className={`inline-flex items-center gap-1.5 h-7 pl-2.5 pr-1.5 rounded-lg text-xs font-medium border cursor-pointer whitespace-nowrap ${v.id === activeId ? 'bg-accent-600 border-accent-600 text-white' : 'bg-bar-ctrl border-bar-line text-bar-text hover:border-accent-300'}`}
@@ -1527,7 +1602,7 @@ function App() {
       {v.label}
       <button onClick={e => { e.stopPropagation(); closeTab(v.id); }} className={`w-4 h-4 grid place-items-center rounded ${v.id === activeId ? 'text-accent-100 hover:text-white' : 'text-bar-muted hover:text-red-400'}`} title="Forget this view" aria-label="Forget this view"><Icon name="x" size={12} /></button>
     </span>
-  )), cnvTab];
+  )), cnvTab, sigTab];
   // the DEV banner can be dismissed; remembered in this browser for this build (a new dev build shows it again), and the
   // version pill and the footer still say "dev"
   const devKey = DEV ? `sashimi.devBanner.hidden.${DEV.sha || DEV.date || DEV.branch}` : '';
@@ -1673,37 +1748,76 @@ function App() {
         <input ref={fileInputRef} type="file" multiple className="hidden" accept={['.bam', '.bai', '.cram', '.crai', ...kindExtensions(), '.fa', '.fasta', '.fna', '.gz', '.fai', '.gzi', '.gff', '.gff3', '.gtf', '.bed', '.vcf', '.bgz', '.tbi', '.csi'].join(',')} onChange={e => { if (e.target.files) addFiles(e.target.files); e.target.value = ''; }} />
         {!panelHidden && (
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-5 pb-2.5">
-            {(views.length > 1 || !!cnvTab) && (
+            {(views.length > 1 || !!cnvTab || !!sigTab) && (
               <div className="flex flex-wrap items-center gap-1.5" title="Registered views: each gene or locus opened from the search box is kept as a tab with its own options. Click one to reopen it, × to forget it. Views are saved with the session and in the HTML export.">
                 <span className="text-[10px] font-bold tracking-[.08em] uppercase text-bar-muted mr-0.5">Views</span>
                 {viewTabs}
               </div>
             )}
             <div className="flex flex-wrap items-center gap-1.5" title="Variants of interest: each is drawn on every view (a panel under the transcript with its label, guide lines through the tracks) and can be jumped to from the viewer's Known variants menu. Saved with the session and the exported page.">
-              <Popover width={420} title="Add a variant of interest, drawn on every view"
+              <Popover width={460} flush title="Variants of interest: the list (click one to open its locus), and a box to add one"
                 buttonClass="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg text-xs font-medium border border-bar-line bg-bar-ctrl text-bar-text hover:bg-bar-line whitespace-nowrap"
-                button={<><Icon name="marker" size={14} />Known variants{knownVars.length ? ` · ${knownVars.length}` : ''}<Icon name="plus" size={12} className="text-bar-muted" /></>}>
-                <form onSubmit={e => { e.preventDefault(); addKnown(); }} className="p-1 space-y-2">
-                  <input value={knownLocus} onChange={e => { setKnownLocus(e.target.value); setKnownError(null); }} placeholder="chr17:43,094,464 · chr19:g.54189435G>A · NM_024298.5:c.-101C>T" spellCheck={false} autoFocus aria-label="Variant locus"
-                    className={`w-full border rounded-lg px-2 py-1.5 text-xs bg-white font-mono outline-none ${knownError ? 'border-red-400' : 'border-slate-200 focus:border-accent-300'}`}
-                    title="Where the variant is: chr:position, chr:start-end, an HGVS genomic name (chr19:g.54189435G>A, NC_000019.10:g.54189435G>A), an HGVS name on a RefSeq transcript (NM_024298.5:c.-101C>T, NM_007294.4(BRCA1):c.68_69del: mapped to the genome by its RefSeq model, else by Ensembl) or a VCF-like line (19-54189435-G-A). Those naming their bases can be sent to SpliceAI and Pangolin from the viewer." />
-                  <div className="flex gap-2">
-                    <input value={knownLabel} onChange={e => setKnownLabel(e.target.value)} placeholder="label, e.g. BRCA1 p.Glu23Asp" aria-label="Variant label"
-                      className="flex-1 border border-slate-200 rounded-lg px-2 py-1.5 text-xs bg-white outline-none focus:border-accent-300"
-                      title="Text drawn next to the variant (gene and change, sample, anything); the locus itself when empty" />
-                    <button type="submit" disabled={!knownLocus.trim() || knownBusy} className="px-3 rounded-lg text-xs font-medium bg-accent-600 text-white hover:bg-accent-700 disabled:opacity-40">{knownBusy ? 'Mapping…' : 'Add'}</button>
-                  </div>
-                  {knownError && <div className="text-[11.5px] text-red-600">{knownError}</div>}
-                  {knownBusy && <div className="text-[11.5px] text-slate-500" role="status">Mapping the transcript name to the genome (RefSeq model from UCSC, else Ensembl Variant Recoder)…</div>}
-                </form>
+                button={<><Icon name="marker" size={14} />Known variants
+                  {knownVars.length > 0
+                    ? <span data-known-count className="ml-0.5 min-w-[20px] px-1.5 rounded-full bg-rose-500 text-white text-[11px] font-bold leading-[18px] text-center">{knownVars.length}</span>
+                    : <Icon name="plus" size={12} className="text-bar-muted" />}
+                  <Icon name="chev" size={12} className="text-bar-muted" /></>}>
+                {close => {
+                  const q = knownFilter.trim().toLowerCase();
+                  const shown = q ? knownVars.filter(v => `${v.label} ${v.text} ${v.chrom}:${v.start + 1} ${v.cdna ?? ''} ${v.hgvsg ?? ''}`.toLowerCase().includes(q)) : knownVars;
+                  return (
+                    <div className="text-xs text-slate-800" data-known-list>
+                      {knownVars.length > 0 && (
+                        <>
+                          <div className="flex items-center gap-2 px-3 pt-2.5 pb-1.5 border-b border-slate-100">
+                            <span className="font-semibold text-slate-900">{knownVars.length} variant{knownVars.length === 1 ? '' : 's'} of interest</span>
+                            {knownVars.length > 8 && (
+                              <input value={knownFilter} onChange={e => setKnownFilter(e.target.value)} placeholder="filter…" aria-label="Filter the known variants"
+                                className="ml-auto w-[150px] border border-slate-200 rounded-md px-2 py-0.5 outline-none focus:border-accent-300" />
+                            )}
+                            <button onClick={() => { if (window.confirm(`Remove the ${knownVars.length} variants of interest?`)) setKnown([]); }}
+                              className={`${knownVars.length > 8 ? '' : 'ml-auto '}text-[11px] text-slate-400 hover:text-red-600`} title="Remove every variant of interest">clear all</button>
+                          </div>
+                          <ul className="max-h-[300px] overflow-y-auto py-1">
+                            {shown.map(v => {
+                              const locus = `${v.chrom || '?'}:${(v.start + 1).toLocaleString('en-US')}${v.end > v.start + 1 ? `-${v.end.toLocaleString('en-US')}` : ''}`;
+                              return (
+                                <li key={v.id} className="group flex items-center gap-2 px-3 py-1 hover:bg-rose-50">
+                                  <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-rose-600" />
+                                  <button className="min-w-0 flex-1 text-left" disabled={!v.chrom}
+                                    title={`${v.text}${v.label !== v.text ? ` · ${v.label}` : ''}\nClick to open its locus`}
+                                    onClick={() => { close(); void open(`${v.chrom}:${Math.max(1, v.start + 1 - 40)}-${v.end + 40}`); }}>
+                                    <div className="truncate font-medium text-slate-900 group-hover:text-rose-800">{v.label}</div>
+                                    <div className="truncate font-mono text-[10.5px] text-slate-500">{locus}{v.hgvsg ? ` · ${v.hgvsg}` : v.text !== v.label ? ` · ${v.text}` : ''}</div>
+                                  </button>
+                                  <button onClick={() => removeKnown(v.id)} className="shrink-0 text-slate-300 hover:text-red-600" title="Remove" aria-label={`Remove ${v.label}`}><Icon name="x" size={12} /></button>
+                                </li>
+                              );
+                            })}
+                            {!shown.length && <li className="px-3 py-2 text-slate-400">no variant matches “{knownFilter}”</li>}
+                          </ul>
+                        </>
+                      )}
+                      <div className={`px-3 pb-2.5 pt-2 ${knownVars.length ? 'border-t border-slate-100 bg-slate-50/60' : ''}`}>
+                        <div className="mb-1.5 font-semibold text-slate-700">Add a variant of interest <span className="font-normal text-slate-400">(drawn on every view)</span></div>
+                        <form onSubmit={e => { e.preventDefault(); addKnown(); }} className="p-1 space-y-2">
+                          <input value={knownLocus} onChange={e => { setKnownLocus(e.target.value); setKnownError(null); }} placeholder="chr17:43,094,464 · chr19:g.54189435G>A · NM_024298.5:c.-101C>T" spellCheck={false} autoFocus aria-label="Variant locus"
+                            className={`w-full border rounded-lg px-2 py-1.5 text-xs bg-white font-mono outline-none ${knownError ? 'border-red-400' : 'border-slate-200 focus:border-accent-300'}`}
+                            title="Where the variant is: chr:position, chr:start-end, an HGVS genomic name (chr19:g.54189435G>A, NC_000019.10:g.54189435G>A), an HGVS name on a RefSeq transcript (NM_024298.5:c.-101C>T, NM_007294.4(BRCA1):c.68_69del: mapped to the genome by its RefSeq model, else by Ensembl) or a VCF-like line (19-54189435-G-A). Those naming their bases can be sent to SpliceAI and Pangolin from the viewer." />
+                          <div className="flex gap-2">
+                            <input value={knownLabel} onChange={e => setKnownLabel(e.target.value)} placeholder="label, e.g. BRCA1 p.Glu23Asp" aria-label="Variant label"
+                              className="flex-1 border border-slate-200 rounded-lg px-2 py-1.5 text-xs bg-white outline-none focus:border-accent-300"
+                              title="Text drawn next to the variant (gene and change, sample, anything); the locus itself when empty" />
+                            <button type="submit" disabled={!knownLocus.trim() || knownBusy} className="px-3 rounded-lg text-xs font-medium bg-accent-600 text-white hover:bg-accent-700 disabled:opacity-40">{knownBusy ? 'Mapping…' : 'Add'}</button>
+                          </div>
+                          {knownError && <div className="text-[11.5px] text-red-600">{knownError}</div>}
+                          {knownBusy && <div className="text-[11.5px] text-slate-500" role="status">Mapping the transcript name to the genome (RefSeq model from UCSC, else Ensembl Variant Recoder)…</div>}
+                        </form>
+                      </div>
+                    </div>
+                  );
+                }}
               </Popover>
-              {knownVars.map(v => (
-                <span key={v.id} className="inline-flex items-center gap-1 h-7 px-2 rounded-lg text-xs border bg-rose-50 border-rose-200 text-rose-900" title={`${v.text}${v.label !== v.text ? ` · ${v.label}` : ''}`}>
-                  <span className="font-medium">{v.label}</span>
-                  <span className="font-mono text-rose-700/80">{v.chrom || '?'}:{(v.start + 1).toLocaleString('en-US')}{v.end > v.start + 1 ? `-${v.end.toLocaleString('en-US')}` : ''}</span>
-                  <button onClick={() => removeKnown(v.id)} className="text-rose-400 hover:text-red-600" title="Remove" aria-label="Remove"><Icon name="x" size={12} /></button>
-                </span>
-              ))}
             </div>
             <p className="ml-auto text-[11px] font-medium text-amber-300" role="note">⚠ Check the HGVS nomenclature, the predicted transcript, amino-acid changes and the NMD verdict before anything from it goes into a clinical report.</p>
           </div>
@@ -1789,7 +1903,7 @@ function App() {
           <div className="bg-white border border-slate-200 rounded-[11px] overflow-hidden shadow-[0_1px_2px_rgba(15,23,42,.06)]">
           <SashimiViewer key={viewerKey} geneName={shown!.geneName} geneId={shown!.geneId} chrom={shown!.chrom} geneStart={shown!.start} geneEnd={shown!.end}
             sampleId={samples[0]?.id ?? 0} sampleName={samples[0]?.name ?? ''} runId={0} darkMode={false} onClose={() => { if (activeId != null) closeTab(activeId); }} embedded dataSource={ds}
-            onNavigator={onNavigator} allowPrimarySwitch onPrimaryChange={makePrimary} initialView={shown!.view} initialMark={shown!.mark} initialReads={shown!.reads} sampleNames={sampleNames} knownVariantsVersion={knownSeq.current} sampleTypes={sampleTypes} onLibraryEvidence={onLibraryEvidence} sampleStrands={sampleStrands} onStrandEvidence={onStrandEvidence} liftover={liftover} build={build}
+            onNavigator={onNavigator} allowPrimarySwitch onPrimaryChange={makePrimary} initialView={shown!.view} initialMark={shown!.mark} isoformFocus={shown!.isoforms} initialReads={shown!.reads} sampleNames={sampleNames} knownVariantsVersion={knownSeq.current} onAddKnown={addKnownAllele} sampleTypes={sampleTypes} onLibraryEvidence={onLibraryEvidence} sampleStrands={sampleStrands} onStrandEvidence={onStrandEvidence} liftover={liftover} build={build}
             initialSettings={viewerInit} onStateChange={s => { viewerStateRef.current = s; pendingSettingsRef.current = undefined; }} />
           </div>
         </div>
@@ -1805,6 +1919,10 @@ function App() {
         const v = vcfRef.current.find(x => x.info.name === details.name);
         return v ? <FileDetailsDialog onClose={() => setDetails(null)} target={{ kind: 'vcf', vcf: v, onRemove: () => removeVcf(v.info.name) }} /> : null;
       })()}
+      {sigOpen && <SplicingSignaturePage ds={ds} counter={(tasks, events, o) => countSignatureSamples(ds, tasks, events, o)} build={build} runs={sigRuns} onRuns={setSigRuns} onClose={() => setSigOpen(false)}
+        back={views.find(v => v.id === activeId)?.label ?? 'viewer'}
+        samples={samples.filter(x => !x.embedded && !x.pending && x.kind !== 'vcf').map(x => ({ id: x.id, name: x.name, kind: x.kind, rna: x.lib?.type !== 'dna', strand: x.lib?.strand?.call }))}
+        onOpenEvent={(smp, ctl, e, note) => void openSignatureEvent(smp, ctl, e, note)} />}
       {svBrowser && <SvBrowserDialog key={svInit?.key ?? 'sv'} build={build} loaders={svLoaders} loadersFor={svLoadersFor} initial={svInit ?? undefined} initialPage={PAGE_LINK === 'cgh' && !svInit?.fromCall ? 'cgh' : undefined} onSearch={(text, b) => setSvLast({ text, build: b })} onClose={() => { setSvBrowser(false); setSvInit(null); }} />}
       {exportProgress && (
         <div className="fixed inset-0 z-[60] bg-black/40 flex items-start justify-center p-6" role="status" aria-live="polite" data-export-progress>

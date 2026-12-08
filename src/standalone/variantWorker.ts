@@ -8,12 +8,14 @@
  * the same reference (a local FASTA, or the web APIs, fetched from here), with the same code as the page would run — countVariants, allele counts kept per sample.
  *
  * Messages in: reference, sample, forget, scan {req, …}, methyl {req, …}, collapse {req, …} (a collapsed reads window),
+ * signature {req, …} (a splicing signature's events counted in a sample: spliceSignature.ts),
  * cancel {req}, release {what}. Out: progress, done, error.
  * The CpG methylation of long reads (methylation.ts) is counted here too, for the same reason.
  */
 import '../plugins';   // registered file kinds (fileKinds.ts): their samples are read here too
 import { LocalDataSource, type LocalSample, type ReferenceChoice } from './localSource';
 import type { ReadsOptions, VariantScanOptions } from '../components/sashimi/datasource';
+import { countSampleEvents, type A5ssEvent, type RmatsOptions } from './spliceSignature';
 
 type In =
   | { type: 'reference'; reference: ReferenceChoice }
@@ -23,6 +25,7 @@ type In =
   | { type: 'release'; what: 'methylation' | 'variants' }
   | { type: 'collapse'; req: number; sampleId: number; chrom: string; start: number; end: number; minMapq: number; maxReads: number; minSupport: number; minVaf: number; opts: Omit<ReadsOptions, 'signal'> }
   | { type: 'methyl'; req: number; sampleId: number; chrom: string; start: number; end: number }
+  | { type: 'signature'; req: number; sampleId: number; events: A5ssEvent[]; opts: RmatsOptions }
   | { type: 'scan'; req: number; sampleId: number; chrom: string; start: number; end: number; minMapq: number; minVaf: number; opts: Omit<VariantScanOptions, 'signal' | 'onProgress'> };
 
 const ds = new LocalDataSource({ build: 'GRCh38' });
@@ -55,6 +58,16 @@ self.onmessage = (e: MessageEvent<In>) => {
     const ctl = new AbortController();
     running.set(m.req, ctl);
     ds.getReads(m.sampleId, m.chrom, m.start, m.end, m.minMapq, m.maxReads, 'collapsed', m.minSupport, m.minVaf, { ...m.opts, signal: ctl.signal })
+      .then(result => post({ type: 'done', req: m.req, result }))
+      .catch((err: any) => post({ type: 'error', req: m.req, name: err?.name ?? 'Error', message: err?.message ?? String(err) }))
+      .finally(() => settle(m.req));
+  }
+  else if (m.type === 'signature') {
+    // a splicing signature's events counted in one sample (spliceSignature.ts): only the counts go back
+    const ctl = new AbortController();
+    running.set(m.req, ctl);
+    countSampleEvents((chrom, start, end) => ds.getAlignmentRecords(m.sampleId, chrom, start, end, { signal: ctl.signal }), m.events, m.opts,
+      done => post({ type: 'progress', req: m.req, fraction: done / m.events.length }))
       .then(result => post({ type: 'done', req: m.req, result }))
       .catch((err: any) => post({ type: 'error', req: m.req, name: err?.name ?? 'Error', message: err?.message ?? String(err) }))
       .finally(() => settle(m.req));

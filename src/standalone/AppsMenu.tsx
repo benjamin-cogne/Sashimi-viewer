@@ -1,10 +1,11 @@
 /**
  * The Apps launcher of the app bar: a 9-dot button opening a grid of the page's applications (the SV browser, the CNVs
- * page, the CNV screen). Each tile has its icon, name and one line of what it does, a badge when it needs something
+ * page, the CNV screen; the Splicing signature for RNA). Each tile has its icon, name and one line of what it does, a badge when it needs something
  * first, and actions that use what is open (the view, the samples). A click on the tile runs its first action; the app
  * opened last is remembered in this browser. An app holding data (a search, patients, scans) has a dot on its tile, and
  * the Apps button one too.
  */
+import type React from 'react';
 import { Popover } from '../components/sashimi/controls';
 
 export interface AppAction {
@@ -16,7 +17,7 @@ export interface AppAction {
   disabled?: boolean;
   run: () => void;
 }
-/** the Apps menu's sections, in their order: the DNA apps, the RNA apps (none yet: in development) */
+/** the Apps menu's sections, in their order: the DNA apps, the RNA apps (a section without apps says they are in development) */
 export type AppSection = 'dna' | 'rna';
 const SECTIONS: { id: AppSection; title: string; note: string; color: string }[] = [
   { id: 'dna', title: 'DNA', note: 'structural variants, copy number', color: '#0f766e' },
@@ -30,7 +31,7 @@ export interface AppEntry {
   name: string;
   description: string;
   /** a glyph, and the gradient of its square */
-  glyph: string; colors: [string, string];
+  glyph: React.ReactNode; colors: [string, string];
   /** what it needs first (amber), or news (teal) */
   badge?: { text: string; tone: 'need' | 'new' };
   /** a line of state under the actions (patients loaded, a scan done) */
@@ -55,7 +56,7 @@ function Dots() {
 export function AppsMenu({ apps }: { apps: AppEntry[] }) {
   const held = apps.filter(a => a.data);
   return (
-    <Popover width={560} title={`Apps: the SV browser, the CNVs page, the CNV screen${held.length ? `\nWith data: ${held.map(a => `${a.name} (${a.data})`).join('; ')}` : ''}`} label="Apps"
+    <Popover width={560} title={`Apps: the SV browser, the CNVs page, the CNV screen, the Splicing signature${held.length ? `\nWith data: ${held.map(a => `${a.name} (${a.data})`).join('; ')}` : ''}`} label="Apps"
       buttonClass="inline-flex items-center justify-center w-8 h-8 rounded-lg border border-bar-line bg-bar-ctrl hover:bg-bar-line"
       button={<span className="relative"><Dots />{held.length > 0 && <span className="absolute -top-2 -right-2 w-2.5 h-2.5 rounded-full bg-orange-500 ring-2 ring-bar" data-apps-held aria-label="apps with data" />}</span>}>
       {close => {

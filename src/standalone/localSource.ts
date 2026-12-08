@@ -36,6 +36,8 @@ import type { GnomadFreq } from '../components/sashimi/vcfModel';
 import type { SvTranscript, DosageScore, Constraint } from '../components/sashimi/svGenes';
 import { getCommonSnps } from './snps';
 import { getGtexProfile, getGtexTissues } from './gtex';
+import { caddBases, caddScores } from './cadd';
+import { conservation } from './conservation';
 
 export interface LocalSample { id: number; name: string; /** 'bam', 'cram', or a registered file kind (fileKinds.ts) */ kind: SampleKind; /** a file of this computer, or a file at a URL (remote.ts) */ file: SampleFile; index: SampleFile; /** paths relative to the run folder, when the files came from one */ path?: string; indexPath?: string; /** a sample of an exported page: no file, its regions are embedded in the page */ embedded?: boolean; /** RNA-seq or genomic DNA, and how that was decided */ lib?: LibraryEvidence; /** the file is being opened (header and index read) */ pending?: boolean; /** the build it was aligned on, from its header (assembly.ts); null: not told */ asm?: AssemblyCall | null }
 export interface ReferenceChoice { build: Assembly; fasta?: { fa: SampleFile; fai: SampleFile; gzi?: SampleFile } }
@@ -293,6 +295,10 @@ interface ScanOptions {
   filter?: (light: RawRead, full: () => RawRead) => boolean;
   /** sample fragments rather than reads: the two mates of a pair are kept or dropped together (see `scan`) */
   pairs?: boolean;
+  /** every mapped record, whatever its flags (duplicates, QC-failed, secondary, supplementary) and MAPQ */
+  allMapped?: boolean;
+  /** only start, flags, NH and the packed CIGAR of each record kept (`ops`), nothing else decoded */
+  bare?: boolean;
 }
 
 /** Rejects with the standard AbortError once the caller has given up on the request. */
@@ -442,6 +448,15 @@ export class LocalDataSource implements SashimiDataSource {
   vcfTrackFiles() { return this.vcfs.map(v => ({ file: v.info.name, samples: v.info.samples, annotation: v.info.annotation })); }
   async getSplicePredictions(chrom: string, pos: number, ref: string, alt: string, opts?: { distance?: number; masked?: boolean }) {
     return splicePredictions(this.human('Splicing predictions'), chrom, pos, ref, alt, opts?.distance ?? 500, opts?.masked ?? true);
+  }
+  async getConservation(chrom: string, start: number, end: number, opts?: { signal?: AbortSignal }) {
+    return conservation(this.human('Conservation'), chrom, start, end, opts?.signal);
+  }
+  async getCaddBases(chrom: string, start: number, end: number, opts?: { signal?: AbortSignal }) {
+    return caddBases(this.human('CADD track'), chrom, start, end, opts?.signal);
+  }
+  async getCaddScores(chrom: string, alleles: { pos: number; ref: string; alt: string }[], opts?: { signal?: AbortSignal }) {
+    return caddScores(this.human('CADD scores'), chrom, alleles, { signal: opts?.signal, refAt: (c, s, e) => this.getReference(c, s, e).catch(() => null) });
   }
   async getGnomadFrequencies(chrom: string, alleles: { pos: number; ref: string; alt: string }[], opts?: { signal?: AbortSignal; onPartial?: (done: number, total: number, found: Map<string, GnomadFreq | null>) => void }) {
     return gnomadFrequencies(this.human('gnomAD frequencies'), chrom, alleles, opts);
@@ -839,7 +854,7 @@ export class LocalDataSource implements SashimiDataSource {
    * nor the pauses grow with the depth of the library. `opts.signal` drops the decoding and the fetch in flight.
    */
   private async scan(id: number, chrom: string, start: number, end: number, minMapq: number, cap: number, light: boolean, opts: ScanOptions = {}): Promise<Scan> {
-    const { structural = false, signal, filter, pairs = false, secondary = false } = opts;
+    const { structural = false, signal, filter, pairs = false, secondary = false, allMapped = false, bare = false } = opts;
     const loc = await this.locate(id, chrom);
     if (!loc) return { total: 0, rate: 1, kept: [] };
     const view: RecordView<any> = loc.o.kind === 'bam' ? BAM_VIEW : CRAM_VIEW;
@@ -856,7 +871,7 @@ export class LocalDataSource implements SashimiDataSource {
       for (const r of recs) {
         if (ts > start && view.start(r) < ts) continue; // already counted in the previous tile
         seen++;
-        if (!keepFlagsWith(view.flags(r), secondary)) continue;
+        if (allMapped ? (view.flags(r) & 4) !== 0 : !keepFlagsWith(view.flags(r), secondary)) continue;
         if (minMapq > 0 && view.mapq(r) < mapqThreshold(minMapq)) continue;
         if (filter && !filter(view.raw(r, true, true, loc.o.refNames), () => view.raw(r, false, true, loc.o.refNames))) continue;
         if (pairs) {
@@ -871,7 +886,7 @@ export class LocalDataSource implements SashimiDataSource {
             }
           }
         } else if (total % rate === 0) {
-          kept.push(view.raw(r, light, structural, loc.o.refNames));
+          kept.push(bare ? { start: view.start(r), ops: view.ops(r), flags: view.flags(r), nh: view.nh(r) } as unknown as RawRead : view.raw(r, light, structural, loc.o.refNames));
           if (kept.length > cap) { kept = kept.filter((_, i) => i % 2 === 0); rate *= 2; }
         }
         total++;
@@ -929,6 +944,12 @@ export class LocalDataSource implements SashimiDataSource {
     const seq = await this.getReferenceSeq(chrom, lo, hi);
     const found = rescueClipEnds(clipped, breakpoints, seq ? { start: lo, seq } : null);
     return [...found].map(([k, n]) => { const [kind, span] = k.split(':'); const [a, b] = span.split('-').map(Number); return { start: a, end: b, kind: kind as Breakpoint['kind'], count: n.count, hard: n.hard, own: false }; });
+  }
+  async getAlignmentRecords(sampleId: number, chrom: string, start: number, end: number, opts?: { signal?: AbortSignal }): Promise<{ start: number; ops: ArrayLike<number>; flags: number; nh: number | null }[] | null> {
+    const k = this.providerOf(sampleId);
+    if (k) return k.p.getAlignmentRecords ? k.p.getAlignmentRecords(k.s, chrom, start, end, opts) : null;
+    const { kept } = await this.scan(sampleId, chrom, start, end, 0, Number.MAX_SAFE_INTEGER, true, { allMapped: true, bare: true, signal: opts?.signal });
+    return kept as unknown as { start: number; ops: ArrayLike<number>; flags: number; nh: number | null }[];
   }
   async getPrimaryRecord(sampleId: number, chrom: string, start: number, name: string): Promise<{ seq: string; flags: number; cigar: string } | null> {
     const k = this.providerOf(sampleId);
