@@ -5,7 +5,7 @@
  * as for a BED. Classes and notes come back from INFO CGH_CLASS / CGH_NOTE (written by the export).
  */
 import type { GenomeBuild } from '../../standalone/ensembl';
-import { cghChrom, cghBuild, nextFileId, leafOf, type CghCnv, type CghFile, type CghKind, type CghSample } from './cghIntervals';
+import { CBS_WORDS, cghChrom, cghBuild, nextFileId, leafOf, type CghCnv, type CghFile, type CghKind, type CghSample } from './cghIntervals';
 import { eolOf } from './cghMapping';
 
 export const isVcf = (text: string) => /^﻿?##fileformat=VCF/i.test(text);
@@ -68,7 +68,7 @@ export function parseVcf(text: string, fileName: string, fallbackSample?: string
     cnvs.push({
       id: `${id}:${i}`, sample: name, sampleKey: s.key, chrom, start, end, cytoband: '', genes: [], sizeKb: (end - start + 1) / 1000, kind,
       typeText: type === 'CNV' ? `CNV CN=${cn}` : type, probes: null, logRatio: null, iscn: null, copies: cn, copiesHi: null, amp: false,
-      suppressed: false, classification: pctDecode(info.get('CGH_CLASS') ?? ''), classRest: '', note: pctDecode(info.get('CGH_NOTE') ?? ''), line: i,
+      suppressed: false, classification: pctDecode(info.get('CGH_CLASS') ?? ''), classRest: '', note: pctDecode(info.get('CGH_NOTE') ?? ''), line: i, ...(info.get('CGH_SOURCE') === 'CBS' ? { fromCbs: true, typeText: `${type} (${CBS_WORDS})` } : {}),
     });
   }
   warnings.push('VCF: no probe count, the minimum number of probes does not apply');

@@ -130,6 +130,8 @@ function iscnCopies(iscn: string | null): { copies: number | null; copiesHi: num
   return { copies: null, copiesHi: null, amp: !!iscn && /\)\s*amp\b/i.test(iscn) };
 }
 /** a loss or a gain as a Type cell says it (deletion, CN loss, hemizygous, perte, x1, CN=1, 1 copy; dup, amp, trip, CN gain, x3…) */
+/** how a call added from the page's segmentation (CBS) is named (table, export) and recognised when its export is read back */
+export const CBS_WORDS = 'from CBS';
 export const kindOfText = (raw: string): CghKind | null => {
   const t = raw.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
   return /del|loss|perte|hemi|\bx[01]\b|\bcn\s*[=:]?\s*[01]\b|\b[01]\s*cop/i.test(t) ? 'loss'
@@ -285,13 +287,13 @@ function parseInterval(lines: string[], id: string, fileName: string, base: stri
       sizeKb: size != null ? size * SIZE_MULT[opts.sizeUnit] : (end - start) / 1000, kind, typeText: typeText || (lrBy?.kind && lr ? lrBy.name : kind === 'loss' ? 'Deletion' : 'Gain'),
       probes: c.probes >= 0 ? nn(f[c.probes]) : null, logRatio: lr, iscn, ...cn,
       suppressed: c.sup >= 0 && /^(true|yes|1)$/i.test((f[c.sup] ?? '').trim()),
-      ...splitClass(cell), note: c.note >= 0 ? (f[c.note] ?? '').trim() : '', line: i, ...(cnSex ? { cnSex } : {}),
+      ...splitClass(cell), note: c.note >= 0 ? (f[c.note] ?? '').trim() : '', line: i, ...(cnSex ? { cnSex } : {}), ...(typeText.includes(CBS_WORDS) ? { fromCbs: true } : {}),
     });
   }
   for (const s of samples.values()) {
     s.declaredCalls = declared.get(s.name) ?? (samples.size === 1 && declared.size === 1 ? [...declared.values()][0] : null);
     // the footer counts the calls the software made; a different count is said, not corrected
-    if (s.declaredCalls != null && s.declaredCalls !== s.cnvs.length) warnings.push(`${s.name}: the file announces ${s.declaredCalls} calls, ${s.cnvs.length} were read`);
+    if (s.declaredCalls != null && s.declaredCalls !== s.cnvs.filter(c => !c.fromCbs).length) warnings.push(`${s.name}: the file announces ${s.declaredCalls} calls, ${s.cnvs.filter(c => !c.fromCbs).length} were read`);
   }
   if (untyped) warnings.push(`${count(untyped, 'row')} skipped: no type could be deduced (no type, no copy number, log ratio 0 or missing)`);
   if (normal) warnings.push(`${count(normal, 'row')} skipped: copy number normal (2; 1 on a male's X or a Y)`);
@@ -362,21 +364,21 @@ function parseAberrations(lines: string[], id: string, fileName: string, base: s
     for (const x of lrCols) { const v = parseNum(f[x.i]); if (v != null && v !== 0 && (lr == null || Math.abs(v) > Math.abs(lr))) { lr = v; best = x; } }
     const kind = best?.kind ?? (lr != null ? (lr < 0 ? 'loss' : 'gain') : null);
     if (!kind) { skip(`line ${i + 1}: no log ratio in Amplification / Gain / Loss / Deletion`); warnings.push(`line ${i + 1}: no log ratio, not read`); continue; }
-    const name = current ?? design ?? base;
+    const name = current ?? design ?? base, cbs = col('aberrationno') >= 0 && (f[col('aberrationno')] ?? '').trim() === CBS_WORDS;
     let s = samples.get(name);
     if (!s) { s = { key: `${id}:${name}`, name, fileId: id, declaredCalls: null, cnvs: [], sex: sexOf(metaOf(/^(gender|sex|sexe)$/i)) }; samples.set(name, s); }
     s.cnvs.push({
       id: `${id}:${i}`, sample: name, sampleKey: s.key, chrom, start, end,
       cytoband: cBand >= 0 ? (f[cBand] ?? '').trim() : '',
       genes: cGenes >= 0 ? (f[cGenes] ?? '').split(/[,;]/).map(g => g.trim()).filter(Boolean) : [],
-      sizeKb: (end - start) / 1000, kind, typeText: best?.name ?? (kind === 'loss' ? 'Loss' : 'Gain'),
+      sizeKb: (end - start) / 1000, kind, typeText: `${best?.name ?? (kind === 'loss' ? 'Loss' : 'Gain')}${cbs ? ` (${CBS_WORDS})` : ''}`, ...(cbs ? { fromCbs: true } : {}),
       probes: cProbes >= 0 ? parseNum(f[cProbes]) : null, logRatio: lr, iscn: null, copies: null, copiesHi: null, amp: false,
       suppressed: false, classification: '', classRest: '', note: '', line: i, pval: cP >= 0 ? parseNum(f[cP]) : null,
     });
   }
   for (const s of samples.values()) {
     s.declaredCalls = declared.get(s.name) ?? null;
-    if (s.declaredCalls != null && s.declaredCalls !== s.cnvs.length) warnings.push(`${s.name}: the file announces ${s.declaredCalls} calls, ${s.cnvs.length} were read`);
+    if (s.declaredCalls != null && s.declaredCalls !== s.cnvs.filter(c => !c.fromCbs).length) warnings.push(`${s.name}: the file announces ${s.declaredCalls} calls, ${s.cnvs.filter(c => !c.fromCbs).length} were read`);
   }
   if (mito) warnings.push(`${count(mito, 'call')} on chrM skipped`);
   if (badPos) warnings.push(`${count(badPos, 'row')} ${BAD_COORDS}`);
@@ -408,7 +410,7 @@ function parseBed(lines: string[], id: string, fileName: string, base: string, e
     const cn = name.includes('(') ? iscnCopies(name) : bare ? { copies: +bare[1], copiesHi: bare[2] ? +bare[2] : null, amp: false } : { copies: null, copiesHi: null, amp: /\bamp/i.test(name) };
     const kind = kindOfText(`${name} ${f.slice(4).join(' ')}`) ?? (cn.copies != null ? (cn.copies < 2 ? 'loss' : 'gain') : null);
     if (!kind) { noType++; continue; }
-    s.cnvs.push({ id: `${id}:${i}`, sample: base, sampleKey: s.key, chrom, start: a + 1, end: b, cytoband: '', genes: [], sizeKb: (b - a) / 1000, kind, typeText: name || kind, probes: null, logRatio: null, iscn: null, ...cn, suppressed: false, classification: '', classRest: '', note: '', line: i });
+    s.cnvs.push({ id: `${id}:${i}`, sample: base, sampleKey: s.key, chrom, start: a + 1, end: b, cytoband: '', genes: [], sizeKb: (b - a) / 1000, kind, typeText: name || kind, probes: null, logRatio: null, iscn: null, ...cn, suppressed: false, classification: '', classRest: '', note: '', line: i, ...(name.includes(CBS_WORDS) ? { fromCbs: true } : {}) });
   }
   if (noType) warnings.push(`${count(noType, 'interval')} without a type (the 4th column should say del / dup, loss / gain or x1 / x3), not read`);
   if (loh) warnings.push(`${count(loh, 'LOH / ROH interval')} skipped (copy-neutral)`);
@@ -430,7 +432,13 @@ function parseBed(lines: string[], id: string, fileName: string, base: string, e
 export function exportCghFile(file: CghFile, classOf: (cnv: CghCnv) => string, noteOf: (cnv: CghCnv) => string = c => c.note, iscnOf?: (cnv: CghCnv) => string, groupOf?: (cnv: CghCnv) => string): string {
   const out = file.lines.slice(), d = file.delim, sp = (l: string) => splitDelimited(l, d);
   const flat = (t: string) => t.replace(/[\t\r\n]+/g, ' ').trim();
-  const byLine = new Map(file.samples.flatMap(s => s.cnvs).map(c => [c.line, c]));
+  // calls added from the page's segmentation (cbsRows): written before the file's trailing blank lines, then filled as the others
+  const own = file.samples.flatMap(s => s.cnvs), added = own.filter(c => c.fromCbs && c.line < 0);
+  let at = out.length; while (at > 0 && !out[at - 1].trim()) at--;
+  const placed = added.map(c => { const rows = cbsRows(file, c, own); out.splice(at, 0, ...rows); at += rows.length; return { ...c, line: at - 1 }; });
+  // shortcut: a file mixing line endings (`eols`) is written with its main one once rows are added; keep them per line if it matters
+  if (placed.length) file = { ...file, eols: undefined };
+  const byLine = new Map([...own.filter(c => !added.includes(c)), ...placed].map(c => [c.line, c]));
   // the CNV group column (cghGroups.ts): only when a call of the file is in a group, or the column is there from an earlier export
   const ownGroup = file.headerLine != null ? sp(out[file.headerLine]).findIndex(isOwnGroupHeader) : -1;
   if (groupOf && ownGroup < 0 && ![...byLine.values()].some(c => groupOf!(c))) groupOf = undefined;
@@ -471,6 +479,36 @@ export function exportCghFile(file: CghFile, classOf: (cnv: CghCnv) => string, n
     } else out[i] = `${out[i].replace(/\t+$/, '')}\t${cell}\t${note}${iscnOf && !hasIscn ? `\t${iscnOf(cnv)}` : ''}${groupOf ? `\t${flat(groupOf(cnv))}` : ''}`;
   }
   return file.eols?.length === out.length - 1 ? out.map((l, k) => l + (file.eols![k] ?? '')).join('') : out.join(file.eol);
+}
+/** an added call (`fromCbs`) as rows of the file's own form, read back as a call marked from CBS: a VCF record (CGH_SOURCE=CBS), a BED
+ * interval named by its type, a mapped table's row (its type `Loss (from CBS)`), an interval-based report's row under the sample's
+ * name (AberrationNo `from CBS`) */
+function cbsRows(file: CghFile, c: CghCnv, own: CghCnv[]): string[] {
+  const d = file.delim, sp = (l: string) => splitDelimited(l, d), r4 = (v: number) => String(Math.round(v * 1e4) / 1e4);
+  // the chromosome written as the file writes it (chr1 or 1)
+  const ref = own.find(y => y.line >= 0), refText = ref ? file.lines[ref.line] : '';
+  const chr = (cell: string | undefined) => (/^\s*chr/i.test(cell ?? 'chr') ? c.chrom : c.chrom.replace(/^chr/, ''));
+  if (file.format === 'vcf') {
+    const n = (file.lines.find(l => l.startsWith('#CHROM'))?.split('\t').length ?? 8) - 9;
+    return [[chr(refText.split('\t')[0]), c.start - 1, '.', 'N', c.kind === 'loss' ? '<DEL>' : '<DUP>', '.', '.', `SVTYPE=${c.kind === 'loss' ? 'DEL' : 'DUP'};END=${c.end};CGH_SOURCE=CBS`, ...(n > 0 ? ['GT', ...Array(n).fill('./.')] : [])].join('\t')];
+  }
+  if (file.format === 'bed') return [[chr(refText.split('\t')[0]), c.start - 1, c.end, c.typeText].join('\t')];
+  const head = file.headerLine != null ? sp(file.lines[file.headerLine]) : [], row: string[] = Array(Math.max(head.length, sp(refText).length)).fill('');
+  if (!file.spec) {
+    // the interval-based report: the log ratio in its Loss / Deletion or Gain / Amplification column, the others 0
+    const h = head.map(norm), put = (k: string, v: string | number) => { const j = h.indexOf(k); if (j >= 0) row[j] = String(v); };
+    for (const k of ['amplification', 'gain', 'loss', 'deletion']) put(k, 0);
+    put('aberrationno', CBS_WORDS); put('chr', chr(sp(refText)[h.indexOf('chr')])); put('start', c.start); put('stop', c.end); put('probes', c.probes ?? '');
+    put(c.kind === 'loss' ? (h.includes('loss') ? 'loss' : 'deletion') : (h.includes('gain') ? 'gain' : 'amplification'), r4(c.logRatio ?? 0));
+    return [c.sample, joinDelimited(row, d)];
+  }
+  const { cols: k, opts } = file.spec, put = (j: number, v: string | number) => { if (j >= 0) row[j] = String(v); };
+  if (k.chrom >= 0 && k.start >= 0 && k.stop >= 0) { put(k.chrom, chr(sp(refText)[k.chrom])); put(k.start, opts.zeroBased ? c.start - 1 : c.start); put(k.stop, c.end); }
+  else put(k.pos ?? -1, `${chr(sp(refText)[k.pos ?? -1])}:${c.start}-${c.end}`);
+  put(k.type, c.typeText); put(k.probes, c.probes ?? ''); put(k.sample, c.sample); put(k.size, r4(c.sizeKb / SIZE_MULT[opts.sizeUnit]));
+  // the log ratio in the file's own signal (log2 at reading)
+  if (c.logRatio != null) put(k.lr, r4(opts.signal === 'log10' ? c.logRatio / Math.log2(10) : opts.signal === 'ratio' ? 2 ** c.logRatio : c.logRatio));
+  return [joinDelimited(row, d)];
 }
 /** INFO values: no blank, `;`, `=`, `,` or `%` as such */
 export const vcfEncode = (t: string) => t.replace(/[%;=,\s]/g, ch => `%${ch.charCodeAt(0).toString(16).toUpperCase().padStart(2, '0')}`);
