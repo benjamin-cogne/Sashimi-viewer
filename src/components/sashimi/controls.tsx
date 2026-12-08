@@ -61,6 +61,10 @@ const ICON_PATHS: Record<string, string> = {
  * A full-screen page over the app: what lies under it (the app, the page it was opened from) is made `inert` while it is
  * shown, so Tab and screen readers stay on it; given back as it was when the page goes. The ref goes on the page's root.
  */
+/** a field that takes typing: Esc leaves it before it leaves the page */
+export const isTextField = (t: EventTarget | null): t is HTMLElement => t instanceof HTMLElement && (t.tagName === 'TEXTAREA' || t.isContentEditable
+  || (t.tagName === 'INPUT' && !/^(checkbox|radio|file|range|button|submit|reset|color)$/i.test((t as HTMLInputElement).type)));
+
 export function useInertBelow<T extends HTMLElement>(on = true) {
   const ref = useRef<T>(null);
   useEffect(() => {

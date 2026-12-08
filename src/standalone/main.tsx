@@ -60,7 +60,7 @@ import '../index.css';
 const VERSION = __APP_VERSION__;
 const REPORT_WARN = 'Check the HGVS nomenclature, the predicted transcript, amino-acid changes and the NMD verdict before anything from it goes into a clinical report.';
 /** the version as the badge and the footer show it: v1.4.1 */
-const VERSION_SHORT = `v${VERSION}`;
+const VERSION_TAG = `v${VERSION}`;
 const DEV = import.meta.env.VITE_DEV_MODE === '1'
   ? { branch: import.meta.env.VITE_DEV_BRANCH || 'dev', sha: (import.meta.env.VITE_DEV_SHA || '').slice(0, 7), date: import.meta.env.VITE_DEV_DATE || '', stable: import.meta.env.VITE_STABLE_URL || '../' }
   : null;
@@ -1612,7 +1612,7 @@ function App() {
   // the report warning in full once per tab session, then a small 'i' holding it
   const [warnFull] = useState(() => { try { const seen = sessionStorage.getItem('sashimi.reportWarnSeen'); sessionStorage.setItem('sashimi.reportWarnSeen', '1'); return !seen; } catch { return true; } });
   const versionPill = (
-    <span className="px-1.5 py-0.5 rounded-full text-[10.5px] font-semibold leading-none bg-bar-ctrl text-accent-300" title={`Sashimi viewer ${VERSION}${DEV ? ' · development build' : ''}`}>{VERSION_SHORT}{DEV ? ' · dev' : ''}</span>
+    <span className="px-1.5 py-0.5 rounded-full text-[10.5px] font-semibold leading-none bg-bar-ctrl text-accent-300" title={`Sashimi viewer ${VERSION}${DEV ? ' · development build' : ''}`}>{VERSION_TAG}{DEV ? ' · dev' : ''}</span>
   );
   const brandNote = 'Files are read in your browser and never uploaded. Gene models (RefSeq, UCSC API) and reference bases come from the network unless you add a FASTA.';
 
@@ -1853,7 +1853,7 @@ function App() {
       })()}
       {EMBEDDED && (
         <div className="mx-5 mt-2 px-3 py-2 text-xs rounded-lg border border-emerald-200 bg-emerald-50 text-emerald-900">
-          <b>Exported viewer</b> ({VERSION_SHORT}) · {EMBEDDED.views.length} view{EMBEDDED.views.length === 1 ? '' : 's'} and {EMBEDDED.samples.length} sample{EMBEDDED.samples.length === 1 ? '' : 's'} embedded{EMBEDDED.saved ? ` on ${EMBEDDED.saved.slice(0, 10)}` : ''}: coverage, junctions and retention counts of each view's window are in this file, the alignment files are not needed for them.
+          <b>Exported viewer</b> ({VERSION_TAG}) · {EMBEDDED.views.length} view{EMBEDDED.views.length === 1 ? '' : 's'} and {EMBEDDED.samples.length} sample{EMBEDDED.samples.length === 1 ? '' : 's'} embedded{EMBEDDED.saved ? ` on ${EMBEDDED.saved.slice(0, 10)}` : ''}: coverage, junctions and retention counts of each view's window are in this file, the alignment files are not needed for them.
           Other genes, the reads track and exon depths need the original BAM/CRAM files (add them with the buttons above){EMBEDDED.build === 'custom' ? '; other genes of this custom genome need its annotation files' : '; gene lookups, common SNPs and GTEx use the network when it is available'}.
         </div>
       )}
@@ -2021,7 +2021,7 @@ function App() {
         </div>
       )}
       <footer className="px-5 py-3 text-[11px] text-slate-600 flex flex-wrap gap-x-3 gap-y-1">
-        <span>Sashimi viewer {VERSION_SHORT}</span>
+        <span>Sashimi viewer {VERSION_TAG}</span>
         <span>·</span>
         <span>Benjamin Cogné (CHU Nantes, 2026)</span>
         <span>·</span>

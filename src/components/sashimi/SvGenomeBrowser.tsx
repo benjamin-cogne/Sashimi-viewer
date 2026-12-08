@@ -1452,9 +1452,9 @@ export default function SvGenomeBrowser({ rec: eventRec, chrom, window: eventWin
             ? `Only the ClinVar SVs that are the same event as a loss or gain of the rebuilt chromosome: same type (a loss for a loss, a gain for a gain) and a reciprocal overlap of ${Math.round(RO_MATCH * 100)} % or more (the shared part is at least ${Math.round(RO_MATCH * 100)} % of each). Click to show every pathogenic / likely pathogenic ClinVar SV of the view.`
             : `Every ClinVar SV of the view. Click to keep only those of the same type with a reciprocal overlap of ${Math.round(RO_MATCH * 100)} % or more with a loss or gain of the event.`}</title></text>}
         {yClinSnv >= 0 && <g fontSize={9} pointerEvents="none">
-          <text x={14} y={yClinSnv + 21}><tspan fill={CLIN_EFFECT_COLOR.lof}>● LoF</tspan><tspan fill={C.faint}> · </tspan><tspan fill={CLIN_LOF_ESC}>● NMD esc.</tspan></text>
+          <text x={14} y={yClinSnv + 24}><tspan fill={CLIN_EFFECT_COLOR.lof}>● LoF</tspan><tspan fill={C.faint}> · </tspan><tspan fill={CLIN_LOF_ESC}>● NMD esc.</tspan></text>
           <text x={14} y={yClinSnv + snvH - 2} fill={CLIN_EFFECT_COLOR.missense}>▼ missense</text></g>}
-        {yClinSnv >= 0 && <text x={14} y={yClinSnv + 8} fontWeight={600} fill={C.text}>ClinVar SNV<title>ClinVar variants under 50 bp (SNVs, short indels) classified pathogenic or likely pathogenic (UCSC track clinvarMain)</title></text>}
+        {yClinSnv >= 0 && <text x={14} y={yClinSnv + 12} fontWeight={600} fill={C.text}>ClinVar SNV<title>ClinVar variants under 50 bp (SNVs, short indels) classified pathogenic or likely pathogenic (UCSC track clinvarMain)</title></text>}
         {yClinSnv >= 0 && clinSnvMode === 'gene' && <text x={14} y={yClinSnv + snvH / 2 + 11} fontSize={9.5} fill={C.accent} style={{ cursor: 'pointer' }}
           onClick={e => { e.stopPropagation(); setPinned(null); setTip(null); setClinSnvMode('each'); store.set('sashimi.svClinvarSnvMode', 'each'); }}>▸ each variant<title>Each variant at its place instead of the counts per gene</title></text>}
         {yClinSnv >= 0 && clinSnvMode === 'each' && <text x={14} y={yClinSnv + snvH / 2 + 11} fontSize={9.5} fill={C.accent} style={{ cursor: 'pointer' }}

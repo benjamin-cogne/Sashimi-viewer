@@ -12,7 +12,7 @@
  * A click on an event of a sample opens it in the viewer, with that sample and a control, its two forms drawn out.
  * The counts are kept (SplicingRun) and saved with the exported page; the scores are computed from them.
  */
-import { useInertBelow } from '../components/sashimi/controls';
+import { useInertBelow, isTextField } from '../components/sashimi/controls';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { SashimiDataSource } from '../components/sashimi/datasource';
 import type { LibraryStrand } from '../components/sashimi/types';
@@ -98,12 +98,12 @@ export default function SplicingSignaturePage({ ds, counter, samples, build, run
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape' || e.defaultPrevented) return;
       const t = e.target as HTMLElement | null;
-      if (t && (t.tagName === 'TEXTAREA' || (t.tagName === 'INPUT' && !/^(checkbox|radio|file|range|button)$/i.test((t as HTMLInputElement).type)))) { t.blur(); return; }
+      if (isTextField(t)) { t.blur(); return; }
       abort.current?.abort(); onClose();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  });
+  }, [onClose]);
   const human38 = build === 'GRCh38';
   const [fileSigs, setFileSigs] = useState<SplicingSignature[]>([]);
   const allSigs = [...SIGNATURES, ...fileSigs];

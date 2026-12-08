@@ -16,7 +16,7 @@ import { buildOfNc } from './knownVariants';
 import { chromLength } from '../../standalone/assembly';
 import type { GenomeBuild } from '../../standalone/ensembl';
 import { GeneSuggest } from './GeneSuggest';
-import { useInertBelow, Segmented } from './controls';
+import { useInertBelow, isTextField, Segmented } from './controls';
 import { rememberGene } from '../../standalone/geneSuggest';
 import { svLinkHref } from '../../standalone/link';
 import { parseSmallGenomic, TRANSCRIPT_HGVS_RE, SMALL_KIND_WORD, SMALL_MAX, type SmallVariant } from './smallVariant';
@@ -193,7 +193,7 @@ export default function SvBrowserDialog({ build: sessionBuild, loaders: sessionL
       // an HGVS or ISCN description (its NC_ accession's build already picked above)
       const parsed = parseSv(t, b, c => chromLength(b, c));
       setShown({ kind: 'sv', parsed, text: t }); setFocus(null); setMark(null); save(KEY, t); setLink(raw, b);
-    } catch (e) { setError((e as Error).message); setNote(n => (n?.endsWith('…') ? null : n)); }
+    } catch (e) { const m = (e as Error).message; setError(/failed to fetch|networkerror|load failed/i.test(m) ? 'The lookup could not be reached (network). Coordinates work without it: chr20:10300000-11000000' : m); setNote(n => (n?.endsWith('…') ? null : n)); }
   };
   const switchBuild = (b: GenomeBuild) => {
     if (b === build) return;
@@ -208,8 +208,7 @@ export default function SvBrowserDialog({ build: sessionBuild, loaders: sessionL
       if (e.key !== 'Escape') return;
       cghMenu = !!document.querySelector('[data-cgh-page] [aria-haspopup][aria-expanded="true"]');
       const t = e.target as HTMLElement | null;
-      field = t && (t.tagName === 'TEXTAREA' || t.isContentEditable
-        || (t.tagName === 'INPUT' && !/^(checkbox|radio|file|range|button|submit|reset|color)$/i.test((t as HTMLInputElement).type))) ? t : null;
+      field = isTextField(t) ? t : null;
       cghField = field?.closest('[data-cgh-page]') ? field : null;
       // left here: some fields (the note, the minimum size) keep their keys from the page
       const g = cgh.get();
@@ -260,7 +259,7 @@ export default function SvBrowserDialog({ build: sessionBuild, loaders: sessionL
         </div>
         <div className="mx-4 mt-3 bg-white border border-slate-200 rounded-xl shadow-sm">
         <div className="flex items-start justify-between px-5 pt-3 pb-2">
-          <div>
+          <div className="flex-1 min-w-0">
             <div className="text-base font-bold flex items-center gap-2">SV browser
               {loadersFor
                 ? <Segmented size="sm" label="Genome build" title="The genome build of the positions" value={build} onChange={switchBuild}
