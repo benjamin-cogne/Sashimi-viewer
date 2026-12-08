@@ -44,6 +44,7 @@ import type { KnownVariant, LibraryEvidence, LibraryStrand, LibraryType, SampleC
 import { breakpointsOf } from './alignments';
 import { safeFileName, serializePlotSvg, stackSvgs } from '../components/sashimi/svgExport';
 import { isTranscriptHgvs, placeAllele, resolveGenomic, resolveTranscriptHgvs } from './variantResolve';
+import { kindOfVcfAllele } from '../components/sashimi/knownVariants';
 import { describeLink, parseLink, parseLinkFiles, variantOfInterest, parseSvLink, parsePageLink, svLinkHref, type LinkFile } from './link';
 import { cgh, useCgh } from '../components/sashimi/cghStore';
 import { Icon, MenuItem, Popover, Segmented } from '../components/sashimi/controls';
@@ -686,36 +687,56 @@ function App() {
   const refAt = useCallback((chrom: string, start: number, end: number) => ds.getReference(chrom, start, end).catch(() => null), [ds]);
   /**
    * A typed variant: a transcript HGVS name (NM_024298.5:c.-101C>T) is mapped to the genome first (its RefSeq model,
-   * else Ensembl); a genomic indel gets its VCF allele from the reference, for splicing predictions.
+   * else Ensembl); a genomic indel gets its VCF allele from the reference, for splicing predictions. The variant, or
+   * what is wrong with the text.
    */
-  const addKnown = useCallback(async () => {
-    const text = knownLocus.trim();
-    if (!text) return;
+  const knownOfText = useCallback(async (text: string, label: string): Promise<KnownVariant | { error: string }> => {
     const id = `user${nextKnownId.current++}`;
     const hb: GenomeBuild | null = isHumanBuild(build) ? build as GenomeBuild : null;
     let v: KnownVariant | null = null;
     if (isTranscriptHgvs(text)) {
-      if (!hb) { setKnownError('a transcript HGVS name is mapped on GRCh38 or GRCh37 only: give its genomic position on this genome'); return; }
-      setKnownBusy(true); setKnownError(null);
+      if (!hb) return { error: 'a transcript HGVS name is mapped on GRCh38 or GRCh37 only: give its genomic position on this genome' };
       const r = await resolveTranscriptHgvs(text, hb, refAt);
-      setKnownBusy(false);
-      if ('error' in r) { setKnownError(r.error); return; }
+      if ('error' in r) return r;
       const cdna = `${r.transcript ?? ''}:${r.cdna ?? ''}`;
-      v = { id, kind: r.kind, chrom: r.chrom, start: r.start, end: r.end, label: knownLabel.trim() || `${r.gene ? `${r.gene} ` : ''}${r.cdna}`, gene: r.gene, cdna,
+      return { id, kind: r.kind, chrom: r.chrom, start: r.start, end: r.end, label: label.trim() || `${r.gene ? `${r.gene} ` : ''}${r.cdna}`, gene: r.gene, cdna,
         text, source: 'indication', build: null, ...(r.vcf ? { vcf: r.vcf } : {}), ...(r.hgvsg ? { hgvsg: r.hgvsg } : {}) };
-    } else {
-      v = variantOfInterest(text, knownLabel, id);
-      if (!v) { setKnownError(`"${text}" is not a locus (chr17:43,094,464 or chr17:43,094,464-43,094,470), an HGVS name (chr19:g.54189435G>A, NC_000019.10:g.54189435G>A, NM_024298.5:c.-101C>T) or a VCF-like line (19-54189435-G-A)`); return; }
-      // a genomic indel: its VCF allele from the reference; any allele: drawn where its genomic name puts it (3′ rule)
-      if (hb && (v.vcf || /g\./i.test(text))) {
-        const r = v.vcf ? { chrom: v.chrom, vcf: v.vcf, ...(await placeAllele(hb, v.chrom, v.vcf, refAt)) } : await resolveGenomic(text, hb, refAt);
-        if (!('error' in r) && r.vcf) v = { ...v, start: r.start, end: r.end, vcf: r.vcf, ...(r.hgvsg ? { hgvsg: r.hgvsg } : {}) };
-      }
     }
-    setKnownError(null);
+    v = variantOfInterest(text, label, id);
+    if (!v) return { error: `"${text}" is not a locus (chr17:43,094,464 or chr17:43,094,464-43,094,470), an HGVS name (chr19:g.54189435G>A, NC_000019.10:g.54189435G>A, NM_024298.5:c.-101C>T) or a VCF-like line (19-54189435-G-A)` };
+    // a genomic indel: its VCF allele from the reference; any allele: drawn where its genomic name puts it (3′ rule)
+    if (hb && (v.vcf || /g\./i.test(text))) {
+      const r = v.vcf ? { chrom: v.chrom, vcf: v.vcf, ...(await placeAllele(hb, v.chrom, v.vcf, refAt)) } : await resolveGenomic(text, hb, refAt);
+      if (!('error' in r) && r.vcf) v = { ...v, start: r.start, end: r.end, vcf: r.vcf, ...(r.hgvsg ? { hgvsg: r.hgvsg } : {}) };
+    }
+    return v;
+  }, [build, refAt]);
+  const addKnown = useCallback(async () => {
+    const text = knownLocus.trim();
+    if (!text) return;
+    setKnownBusy(true); setKnownError(null);
+    const v = await knownOfText(text, knownLabel);
+    setKnownBusy(false);
+    if ('error' in v) { setKnownError(v.error); return; }
     setKnown([...ds.knownVariants, v]);
     setKnownLocus(''); setKnownLabel('');
-  }, [knownLocus, knownLabel, build, ds, refAt, setKnown]);
+  }, [knownLocus, knownLabel, ds, knownOfText, setKnown]);
+  /**
+   * A variant created in the viewer on the reference bases (a VCF allele): added to the known variants as one typed as
+   * a VCF-like line; on a contig no human build names, as it is.
+   */
+  const addKnownAllele = useCallback(async (a: { chrom: string; pos: number; ref: string; alt: string; label: string }): Promise<string | null> => {
+    const text = `${a.chrom}-${a.pos}-${a.ref}-${a.alt}`;
+    let v = await knownOfText(text, a.label);
+    if ('error' in v) {
+      const isSnv = a.ref.length === 1 && a.alt.length === 1, start = isSnv ? a.pos - 1 : a.pos;
+      v = { id: `user${nextKnownId.current++}`, kind: kindOfVcfAllele(a.ref, a.alt), chrom: a.chrom, start, end: Math.max(start + 1, a.pos - 1 + a.ref.length),
+        label: a.label, text, source: 'indication', build: null, vcf: { pos: a.pos, ref: a.ref, alt: a.alt } };
+    }
+    if (ds.knownVariants.some(k => k.vcf && k.chrom === v.chrom && k.vcf.pos === a.pos && k.vcf.ref === a.ref && k.vcf.alt === a.alt)) return 'already among the known variants';
+    setKnown([...ds.knownVariants, v]);
+    return null;
+  }, [ds, knownOfText, setKnown]);
   const removeKnown = useCallback((id: string) => setKnown(knownVars.filter(v => v.id !== id)), [knownVars, setKnown]);
 
   const changeBuild = (b: Assembly) => { setBuild(b); ds.setReference({ build: b, fasta: fastaRef.current }); if (liftTo === b || !isHumanBuild(b)) setLiftTo(null); };
@@ -1789,7 +1810,7 @@ function App() {
           <div className="bg-white border border-slate-200 rounded-[11px] overflow-hidden shadow-[0_1px_2px_rgba(15,23,42,.06)]">
           <SashimiViewer key={viewerKey} geneName={shown!.geneName} geneId={shown!.geneId} chrom={shown!.chrom} geneStart={shown!.start} geneEnd={shown!.end}
             sampleId={samples[0]?.id ?? 0} sampleName={samples[0]?.name ?? ''} runId={0} darkMode={false} onClose={() => { if (activeId != null) closeTab(activeId); }} embedded dataSource={ds}
-            onNavigator={onNavigator} allowPrimarySwitch onPrimaryChange={makePrimary} initialView={shown!.view} initialMark={shown!.mark} initialReads={shown!.reads} sampleNames={sampleNames} knownVariantsVersion={knownSeq.current} sampleTypes={sampleTypes} onLibraryEvidence={onLibraryEvidence} sampleStrands={sampleStrands} onStrandEvidence={onStrandEvidence} liftover={liftover} build={build}
+            onNavigator={onNavigator} allowPrimarySwitch onPrimaryChange={makePrimary} initialView={shown!.view} initialMark={shown!.mark} initialReads={shown!.reads} sampleNames={sampleNames} knownVariantsVersion={knownSeq.current} onAddKnown={addKnownAllele} sampleTypes={sampleTypes} onLibraryEvidence={onLibraryEvidence} sampleStrands={sampleStrands} onStrandEvidence={onStrandEvidence} liftover={liftover} build={build}
             initialSettings={viewerInit} onStateChange={s => { viewerStateRef.current = s; pendingSettingsRef.current = undefined; }} />
           </div>
         </div>

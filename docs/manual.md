@@ -74,6 +74,19 @@ gene name) also takes positions on the transcript drawn: `c.234`, `c.-12`, `c.*3
 descriptions (`c.2033dup`: the change is ignored), `n.412`, `12`, `exon 12`, `exons 3-5`. A position the transcript
 does not have is refused with the reason (often a sign it was written against another transcript).
 
+**Creating a variant on the reference.** Zoomed in until the reference row shows its letters (7 px a base), a click
+on a base selects it (purple frame; again to unselect), Shift+click extends the selection to another base, and a
+right click on it opens the **variant editor** (a Shift+drag stretch has a *✎ Variant…* button for the same). It
+offers a **substitution** (one base: the three other bases, + strand), a **deletion** or a **duplication** of the
+selection, an **insertion after it** (after it on screen, which is 5′→3′ on the transcript, so before it on the genome
+for a minus-strand gene drawn flipped) and a **deletion-insertion** (*Replace by*). On a minus-strand gene, typed bases
+are read on the transcript's strand unless the box is unticked. The editor builds the VCF allele from the reference
+(an indel anchored on the base before it) and names it as the variant panel does, with the same code: the c. and p.
+names and consequence on the transcript shown (3′ rule, dup), the g. name on the chromosome's RefSeq accession, and
+the VCF line. *+ Add to known variants* adds it to the variants of interest, labelled by its gene and c. (p.) name:
+drawn in the Known variants track, opened in the variant panel with its CADD score and splicing predictions, saved
+with the session.
+
 ### Variant files (VCF)
 
 Add a VCF like the other files (*Add › Files…*, or dropped on the page): bgzipped with its tabix (`.tbi`) or CSI

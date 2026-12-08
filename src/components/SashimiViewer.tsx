@@ -25,7 +25,7 @@ import { deltaClass, mergedTranscripts, type SplicePrediction, type SpliceSite, 
 import { predictNmd } from './sashimi/nmd';
 import VcfVariantPanel, { type VcfSelection } from './sashimi/VcfVariantPanel';
 import { CONS, CONS_CATS, parseVcfHeader, parseVcfRecord, popFreqOf, scoresOf, vafOf, alleleKey, type GnomadFreq, alleleOf, alleleSpan, annotatedConsequences, filterPassed, sameTranscript, termText, zygosityOf, type ConsCat, type TxConsequence, type VcfHeader, type VcfRecord, type Allele } from './sashimi/vcfModel';
-import { aa3, computeConsequence, hgvsC, seqFromWindows, txSequence, txWindows, type TxSeq } from './sashimi/vcfConsequence';
+import { aa3, computeConsequence, hgvsC, hgvsG, seqFromWindows, txSequence, txWindows, type TxSeq } from './sashimi/vcfConsequence';
 import SvCartoon from './sashimi/SvCartoon';
 import { plainCopy } from './sashimi/SvNomenclatureBox';
 import { jointOf, jointReads, TEMPLATE_SPAN, type SvJoint } from './sashimi/svJoint';
@@ -42,7 +42,8 @@ import { JUNCTION_SNAP_BP, JUNCTION_SNAP_RATIO } from '../standalone/junctionSna
 import { pairMates } from '../standalone/mates';
 import type { ArcSupport } from '../standalone/arcSupport';
 import { liftPos, liftRange, type LiftSegment } from '../standalone/liftover';
-import { KNOWN_VARIANT_COLORS, KNOWN_VARIANT_KIND_NAMES, isPointVariant, knownVariantTitle } from './sashimi/knownVariants';
+import { KNOWN_VARIANT_COLORS, KNOWN_VARIANT_KIND_NAMES, isPointVariant, knownVariantTitle, ncAccession } from './sashimi/knownVariants';
+import VariantEditor, { type EditAllele, type AlleleNames } from './sashimi/VariantEditor';
 import { GTEX_DEFAULT_FAVOURITES } from '../standalone/gtex';
 import { Icon, Segmented, Pill, Stepper, Select, Section, Sep, Bar, Popover, MenuItem, SwitchRow, PickButton, MinLengthField } from './sashimi/controls';
 import { GeneSuggest } from './sashimi/GeneSuggest';
@@ -95,6 +96,8 @@ interface SashimiViewerProps {
   sampleNames?: Record<number, string>;
   /** Bumped by the host when the known variants of the samples changed (variants of interest added or removed): they are fetched again. */
   knownVariantsVersion?: number;
+  /** Adds a variant created on the reference bases (right click once they show) to the known variants; resolves to an error message, or null. */
+  onAddKnown?: (v: { chrom: string; pos: number; ref: string; alt: string; label: string }) => Promise<string | null>;
   /** Library type of each sample (RNA-seq or genomic DNA), by sample id: DNA tracks show no junction arcs and no usage. */
   sampleTypes?: Record<number, LibraryType>;
   /** structural evidence (DNA tracks: arcs, pills, panel; RNA tracks: fusion junctions): computed and drawn unless false */
@@ -1352,7 +1355,7 @@ function renderFrameGlyph(cx: number, cy: number, f: FrameInfo, key: string): JS
 
 export default function SashimiViewer({
   geneName, geneId, chrom, geneStart, geneEnd, sampleId, sampleName, runId, onClose, embedded, onSnapshot,
-  dataSource, toolbarExtra, onNavigator, hideSamplePicker, allowPrimarySwitch, onPrimaryChange, initialView, initialMark, initialReads, sampleNames, knownVariantsVersion, sampleTypes, sampleStrands, onStrandEvidence, onLibraryEvidence, initialSettings, onStateChange, svHints = true, liftover = null, build = 'GRCh38', bare = false, idPrefix = '',
+  dataSource, toolbarExtra, onNavigator, hideSamplePicker, allowPrimarySwitch, onPrimaryChange, initialView, initialMark, initialReads, sampleNames, knownVariantsVersion, onAddKnown, sampleTypes, sampleStrands, onStrandEvidence, onLibraryEvidence, initialSettings, onStateChange, svHints = true, liftover = null, build = 'GRCh38', bare = false, idPrefix = '',
 }: SashimiViewerProps) {
   const init = initialSettings ?? {};
   // the ruler grows by a line when the other build's coordinates are shown
@@ -1598,6 +1601,13 @@ export default function SashimiViewer({
   const [regionSelect, setRegionSelect] = useState<{ startX: number; currentX: number; repeat?: boolean } | null>(null);
   /** a stretch selected with Shift+drag (0-based half-open), offered to the repeat inspector */
   const [repeatSel, setRepeatSel] = useState<{ start: number; end: number; busy?: boolean; error?: string } | null>(null);
+  /** reference bases selected on the sequence row once its letters show (a click; Shift+click extends), 0-based half-open */
+  const [baseSel, setBaseSel] = useState<{ start: number; end: number } | null>(null);
+  /** the variant editor of a selected stretch (a right click on it), where it opens */
+  const [varEdit, setVarEdit] = useState<{ start: number; end: number; x: number; y: number } | null>(null);
+  /** the base under a point of the sequence row, while its letters show (set once the panel's place is known) */
+  const seqBaseAt = useRef<(p: { x: number; y: number }) => number | null>(() => null);
+  useEffect(() => { setBaseSel(null); setVarEdit(null); }, [currentChrom]);
   /** the repeat inspector's locus, while it is open */
   const [inspect, setInspect] = useState<RepeatLocus | null>(null);
   /**
@@ -2207,7 +2217,7 @@ export default function SashimiViewer({
   const knownAlleles = (showKnown && primaryKnownHere.some(v => !!v.vcf)) || showClinvar;
   const [vcfTs, setVcfTs] = useState<{ id: string; ts: TxSeq | null } | null>(null);
   useEffect(() => {
-    if ((!vcfFiles.length && !repeatSel && !knownAlleles) || !tx || tx.cdsStart == null || vcfTs?.id === tx.transcriptId) return;
+    if ((!vcfFiles.length && !repeatSel && !varEdit && !knownAlleles) || !tx || tx.cdsStart == null || vcfTs?.id === tx.transcriptId) return;
     let off = false;
     const m = tx, ws = txWindows(m);
     Promise.all(ws.map(([x, y]) => ds.getReference(currentChrom, x, y))).then(got => {
@@ -2216,7 +2226,7 @@ export default function SashimiViewer({
       setVcfTs({ id: m.transcriptId, ts: txSequence(m, seqFromWindows(ws, got as string[])) });
     }).catch(() => { if (!off) setVcfTs({ id: m.transcriptId, ts: null }); });
     return () => { off = true; };
-  }, [vcfFiles.length, tx, !!repeatSel, knownAlleles]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [vcfFiles.length, tx, !!repeatSel, !!varEdit, knownAlleles]); // eslint-disable-line react-hooks/exhaustive-deps
   const vcfTxSeq = tx && vcfTs?.id === tx.transcriptId ? vcfTs.ts : null;
   /**
    * The known-variant panel's layout: its title line; the names of the variants in view in a band (packNames: horizontal
@@ -3361,6 +3371,13 @@ export default function SashimiViewer({
     if (e.button !== 0) return;
     const { x } = svgPoint(e);
     setPopover(null); setSeqPanel(null);
+    const onBase = seqBaseAt.current(svgPoint(e));
+    if (onBase != null && e.shiftKey && !(e.ctrlKey || e.metaKey)) {
+      // Shift+click on the reference letters: the base selection reaches that base
+      setBaseSel(prev => prev ? { start: Math.min(prev.start, onBase), end: Math.max(prev.end, onBase + 1) } : { start: onBase, end: onBase + 1 });
+      setVarEdit(null);
+      return;
+    }
     if (e.ctrlKey || e.metaKey || e.shiftKey) {
       setRegionSelect({ startX: x, currentX: x, repeat: e.shiftKey && !(e.ctrlKey || e.metaKey) });
       setRepeatSel(null);
@@ -3377,6 +3394,14 @@ export default function SashimiViewer({
     if (e.button !== 0 || panMoved.current || e.ctrlKey || e.metaKey || e.shiftKey) return;
     const p = svgPoint(e);
     if (p.x < PLOT_LEFT || p.x > PLOT_LEFT + plotWidth) return;
+    // a click on the reference letters selects that base (again: unselects it)
+    const onBase = seqBaseAt.current(p);
+    if (onBase != null) {
+      probeBefore.current = null;
+      setVarEdit(null);
+      setBaseSel(prev => prev && prev.start === onBase && prev.end === onBase + 1 ? null : { start: onBase, end: onBase + 1 });
+      return;
+    }
     const was = probeBefore.current;
     probeBefore.current = null;
     if (was && Math.abs(was.px - p.x) < 4 && Math.abs(was.py - p.y) < 4) return;   // the same spot: closed
@@ -4817,6 +4842,40 @@ export default function SashimiViewer({
   })();
   const seqRows = sequenceRows(stripRef, 0, 2);
   const seqPanelH = !seqRows ? 0 : seqRows.drawn ? seqRows.aaRowH + seqRows.revRowH + seqRows.seqRowH + 2 : SEQ_NOTE_H;
+  /** + strand reference bases [a, b) of the sequence row (the base before the view too: a deletion's VCF anchor), null where not read */
+  const editRefAt = (a: number, b: number): string | null => {
+    const r = seqRef && seqRef.chrom === currentChrom && seqRef.start <= a && seqRef.start + seqRef.seq.length >= b ? seqRef : stripRef;
+    return r && a >= r.start && b <= r.start + r.seq.length ? r.seq.slice(a - r.start, b - r.start) : null;
+  };
+  /** A created allele's names, as the variant panel gives them: g. on the chromosome's RefSeq accession, c. and p. on the transcript shown (3′ rule, dup). */
+  const describeEdit = (a: EditAllele): AlleleNames => {
+    const rec = parseVcfRecord(`${currentChrom}\t${a.pos}\t.\t${a.ref}\t${a.alt}\t.\t.\t.`);
+    if (!rec) return {};
+    const al = alleleOf(rec, 1);
+    // base by base (N where nothing is read): the 3′ rule shifts an indel as far as the reference read goes
+    const seqAt = (x: number, y: number) => {
+      let out = '';
+      for (let q = Math.max(0, x); q < y; q++) out += editRefAt(q, q + 1) ?? vcfTxSeq?.seqAt(q, q + 1) ?? 'N';
+      return out.toUpperCase();
+    };
+    const g = hgvsG(al, ncAccession(build, currentChrom) ?? currentChrom, seqAt);
+    const onTx = tx && chromKey(tx.chrom || currentChrom) === chromKey(currentChrom);
+    if (!onTx) return { g };
+    if (tx.cdsStart != null && vcfTxSeq) {
+      const c = computeConsequence(al, alleleSpan(al, rec), tx, vcfTxSeq);
+      return { g, c: c.hgvsc ?? undefined, p: c.hgvsp?.replace(/^[^:]*:/, ''), term: c.terms[0] };
+    }
+    return { g, c: alleleName(currentChrom, a) ? `${tx.transcriptId}:${alleleName(currentChrom, a)}` : undefined };
+  };
+  /** Adds a created allele to the known variants, labelled by its gene and c. (p.) name, else its g. name. */
+  const addEdited = async (a: EditAllele): Promise<string | null> => {
+    if (!onAddKnown) return null;
+    const nm = describeEdit(a);
+    const c = nm.c?.replace(/^[^:]*:/, '');
+    const label = c ? `${tx?.geneName ? `${tx.geneName} ` : ''}${c}${nm.p ? ` ${nm.p}` : ''}` : nm.g?.replace(/^[^:]*:/, `${currentChrom}:`) ?? `${currentChrom}:${a.pos} ${a.ref}>${a.alt}`;
+    const err = await onAddKnown({ chrom: currentChrom, pos: a.pos, ref: a.ref, alt: a.alt, label });
+    return err;
+  };
   const snpPanelH = showSnps ? SNP_PANEL_H : 0;
   /**
    * The protein view with a ClinVar or VCF track shown: one protein panel for them all, the ClinVar track above it,
@@ -5527,6 +5586,14 @@ export default function SashimiViewer({
   }, [layouts, methylData, currentChrom]);
 
   const seqY = annotY.seq ?? RULER_H, knownY = annotY.known ?? RULER_H, snpY = annotY.snps ?? RULER_H, clinvarY = annotY.clinvar ?? RULER_H, consY = annotY.cons ?? RULER_H, altY = annotY.alt ?? RULER_H;
+  seqBaseAt.current = p => {
+    if (!seqPanelH || !seqRows.drawn || !stripRef) return null;
+    const top = seqY + seqRows.aaRowH, bottom = top + seqRows.revRowH + seqRows.seqRowH;
+    if (p.y < top || p.y > bottom || p.x < PLOT_LEFT || p.x > plotRight) return null;
+    const pos = Math.floor(scale.invert(p.x));
+    if (Math.abs(scale.x(pos + 1) - scale.x(pos)) < 7 || pos < stripRef.start || pos >= stripRef.start + stripRef.seq.length) return null;   // letters only
+    return pos;
+  };
   const transcriptYAt = annotY.tx ?? RULER_H;
   // the bottom of the stack: its last sample (in the order drawn) or an annotation panel dragged under the samples
   const lastLayout = layouts.reduce<TrackLayout | null>((m, L) => (!m || L.yOff > m.yOff ? L : m), null);
@@ -9025,6 +9092,16 @@ export default function SashimiViewer({
           style={{ cursor: regionSelect ? 'col-resize' : dragging ? 'grabbing' : 'crosshair', userSelect: 'none', display: 'block' }}
           onMouseDown={handleMouseDown}
           onContextMenu={e => {
+            // right click on the reference letters: the variant editor of the selected bases (that base when it lies outside)
+            const p = svgPoint(e), onBase = seqBaseAt.current(p);
+            if (onBase != null) {
+              e.preventDefault();
+              const sel = baseSel && onBase >= baseSel.start && onBase < baseSel.end ? baseSel
+                : repeatSel && onBase >= repeatSel.start && onBase < repeatSel.end ? { start: repeatSel.start, end: repeatSel.end } : { start: onBase, end: onBase + 1 };
+              setBaseSel(sel); setHover(null);
+              setVarEdit({ ...sel, x: p.x, y: p.y });
+              return;
+            }
             // right click on the searched locus (its band or line, whatever track element lies on top) removes the highlight
             if (!locusMark || chromKey(locusMark.chrom) !== chromKey(currentChrom)) return;
             const { x } = svgPoint(e);
@@ -9160,6 +9237,17 @@ export default function SashimiViewer({
               </g>
             );
           })()}
+          {/* Reference bases selected on the sequence row (click, Shift+click), the stretch of the variant editor */}
+          {baseSel && seqPanelH > 0 && (() => {
+            const xa = scale.x(baseSel.start), xb = scale.x(baseSel.end), l = Math.max(PLOT_LEFT, Math.min(xa, xb)), r = Math.min(plotRight, Math.max(xa, xb));
+            if (r <= l) return null;
+            return (
+              <g data-export="skip" data-base-sel="" pointerEvents="none">
+                <rect x={l} y={RULER_H} width={r - l} height={legendY - RULER_H} fill={withAlpha('#7c3aed', 0.07)} />
+                <rect x={l} y={seqY + seqRows.aaRowH} width={r - l} height={seqRows.revRowH + seqRows.seqRowH} fill="none" stroke="#7c3aed" strokeWidth={1.6} rx={2} />
+              </g>
+            );
+          })()}
           {/* A stretch picked for the repeat inspector (Shift+drag) */}
           {repeatSel && (() => {
             const xa = scale.x(repeatSel.start), xb = scale.x(repeatSel.end), l = Math.max(PLOT_LEFT, Math.min(xa, xb)), r = Math.min(plotRight, Math.max(xa, xb));
@@ -9213,11 +9301,21 @@ export default function SashimiViewer({
               })()}
               <button disabled={repeatSel.busy} onClick={() => void openRepeat({ start: repeatSel.start, end: repeatSel.end })} className="rounded-md bg-orange-600 px-2 py-0.5 font-semibold text-white hover:bg-orange-700 disabled:opacity-50"
                 title="Find the tandem repeat in the selection (its motif from the reference) and size it in every sample's reads">{repeatSel.busy ? 'Looking…' : '⟲ Inspect repeat'}</button>
+              {stripRef && Math.abs(scale.x(repeatSel.start + 1) - scale.x(repeatSel.start)) >= 7 && (
+                <button onClick={e => { const sel = { start: repeatSel.start, end: repeatSel.end }; setBaseSel(sel); setVarEdit({ ...sel, x: l, y: RULER_H + 30 }); e.stopPropagation(); }}
+                  className="rounded-md border border-violet-400 px-2 py-0.5 font-semibold text-violet-800 hover:bg-violet-50"
+                  title="Create a variant on the selection (a deletion, a duplication, an insertion after it, a deletion-insertion) and add it to the known variants">✎ Variant…</button>
+              )}
               {repeatSel.error && <span className="text-red-700 max-w-[260px]">{repeatSel.error}</span>}
               <button onClick={() => setRepeatSel(null)} className="text-slate-400 hover:text-slate-700" title="Clear the selection">×</button>
             </div>
           );
         })()}
+        {varEdit && (
+          <VariantEditor chrom={currentChrom} start={varEdit.start} end={varEdit.end} x={varEdit.x} y={varEdit.y} maxX={svgWidth}
+            refAt={editRefAt} minus={!!tx && tx.strand < 0} reverse={reverse} describe={describeEdit} onAdd={onAddKnown ? addEdited : undefined}
+            onClose={() => setVarEdit(null)} />
+        )}
         {inspect && (
           <RepeatInspector locus={inspect} ds={ds} onClose={() => setInspect(null)}
             samples={tracks.filter(t => t.sampleId > 0 && !t.gtex).map(t => ({ id: t.sampleId, name: t.sampleName, color: colorOfSample(t.sampleId) }))} />
@@ -9697,7 +9795,7 @@ export default function SashimiViewer({
         </div>
       )}
       <div className={`px-5 pb-2 text-[10.5px] ${t.muted}`}>
-        Drag to pan · Ctrl+drag to zoom into a region · Shift+drag to select a stretch (its length, whether it is a multiple of 3, the repeat inspector) · Ctrl+scroll to zoom around the cursor · double-click to reset · right-click a searched locus to remove its highlight · drag an arc up or down to change its height (its ends stay put) · click for the position, c. position and depths (again or Esc to close) · click an arc (HGVS, frame, share vs canonical) or an exon (depth-based usage) for details
+        Drag to pan · Ctrl+drag to zoom into a region · Shift+drag to select a stretch (its length, whether it is a multiple of 3, the repeat inspector) · zoomed in to the letters, click a reference base to select it (Shift+click extends), right-click it to create a variant (substitution, deletion, duplication, insertion, delins) and add it to the known variants · Ctrl+scroll to zoom around the cursor · double-click to reset · right-click a searched locus to remove its highlight · drag an arc up or down to change its height (its ends stay put) · click for the position, c. position and depths (again or Esc to close) · click an arc (HGVS, frame, share vs canonical) or an exon (depth-based usage) for details
       </div>
     </div>
   );
