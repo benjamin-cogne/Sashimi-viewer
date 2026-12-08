@@ -8,10 +8,11 @@ import '../plugins';   // registered file kinds (fileKinds.ts), before anything 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import ReactDOM from 'react-dom/client';
 import SvBrowserDialog from '../components/sashimi/SvBrowserDialog';
-import SplicingSignatureDialog, { runScores, type SplicingRun } from './SplicingSignatureDialog';
+import SplicingSignaturePage, { runScores, type SplicingRun } from './SplicingSignaturePage';
+import type { A5ssEvent } from './spliceSignature';
 import { svLoadersFor } from './svLoaders';
 import RecorderHost, { type RecorderHandle } from '../components/recorder/RecorderHost';
-import SashimiViewer, { DEFAULT_VIEWER_SETTINGS, type ViewerSettings, type ViewerState } from '../components/SashimiViewer';
+import SashimiViewer, { DEFAULT_VIEWER_SETTINGS, type IsoformFocus, type ViewerSettings, type ViewerState } from '../components/SashimiViewer';
 import { readsWindowOf } from '../components/sashimi/datasource';
 import { buildSession, defaultSessionName, matchSession, parseSession, viewerSettingsOf, type SessionFile } from './session';
 import { unreadableNote, FOLDER_MAX_FILES, fileInFolder, filesFromDrop, filesFromFolderInput, filesInFolder, hasFileSystemAccess, permitted, pickFiles, pickFolder, recallFile, recallFolder, rememberFiles, rememberFolder, type FSDirHandle, type FSHandle, type PathedFile } from './handles';
@@ -83,7 +84,7 @@ const LINK_TEXT = LINK ? `${LINK.mark.chrom}:${LINK.mark.start.toLocaleString('e
 const EMBEDDED = readEmbedded();
 
 /** A region open in the viewer: the gene (1-based inclusive bounds) and, optionally, the window, the pinned locus and the reads track. */
-type Opened = { geneName: string; geneId?: string; chrom: string; start: number; end: number; view?: { start: number; end: number }; /** undefined: the window itself is pinned when there is one; null: nothing pinned */ mark?: { start: number; end: number } | null; reads?: boolean };
+type Opened = { geneName: string; geneId?: string; chrom: string; start: number; end: number; view?: { start: number; end: number }; /** undefined: the window itself is pinned when there is one; null: nothing pinned */ mark?: { start: number; end: number } | null; reads?: boolean; /** a splicing signature's event drawn out (its two forms) */ isoforms?: IsoformFocus };
 /** A registered view (tab): its region, the last state the viewer reported for it, and the options it must start with when reopened. */
 interface ViewTab {
   id: number; label: string; opened: Opened; state: ViewerState | null; settings?: Partial<ViewerSettings>;
@@ -1535,12 +1536,13 @@ function App() {
         actions: [{ label: 'Open', primary: true, disabled: !scanReady || !scannable.length, title: `The CNV screen's panel: choose the sample (${scannable.length > 1 ? `one of ${scannable.length}, or all the DNA ones` : 'the alignment loaded'}), the region and the depth's source`, run: () => setScanAsk({ key: Date.now() }) }] },
       (() => {
         const rna = scannable.filter(x => x.lib?.type !== 'dna');
-        const last = sigRuns[sigRuns.length - 1], sc = last ? runScores(last) : null;
+        const last = sigRuns[sigRuns.length - 1], all = last ? runScores(last) : [];
+        const sc = all.length ? { sig: { name: all.map(r => r.sig.name.replace(/^RNU4-2 /, '')).join(' / ') }, samples: all[0].samples.map(x => ({ ...x, probability: Math.max(...all.map(r => r.samples.find(y => y.sample === x.sample)?.probability ?? -1)) })) } : null;
         const tested = sc?.samples.filter(x => x.role === 'case') ?? [];
         const entry: AppEntry = { id: 'splicing', section: 'rna', name: 'Splicing signature', glyph: '✂', colors: ['#7c3aed', '#db2777'],
           description: 'A validated splicing signature (RNU4-2 / ReNU) scored in RNA-seq',
           badge: build !== 'GRCh38' ? { text: 'GRCh38 only', tone: 'need' } : !rna.length ? { text: 'needs RNA BAM', tone: 'need' } : { text: 'beta', tone: 'new' },
-          data: sc ? `${sc.sig.name}: ${tested.map(x => `${x.sample} P(case) ${x.probability == null ? '—' : x.probability.toFixed(2)}`).join(', ') || `${sc.samples.length} samples`}` : undefined,
+          data: sc ? `${sc.sig.name}: ${tested.map(x => `${x.sample} P(case) ${x.probability < 0 ? '—' : x.probability.toFixed(2)}`).join(', ') || `${sc.samples.length} samples`}` : undefined,
           status: sigRuns.length ? `${sigRuns.length} scoring${sigRuns.length === 1 ? '' : 's'}` : undefined,
           actions: [{ label: sigRuns.length ? 'Reopen' : 'Open', primary: true, title: "Count a signature's splicing events in the RNA-seq samples and score them against the controls", run: () => setSigOpen(true) }] };
         return entry;
@@ -1560,6 +1562,38 @@ function App() {
               setCnvScan({ ...r, fromTab }); if (last) cnvOpenPage({ cghKey: r.cghKey, fromTab });
             }} />) : null;
   const cnvTab = cnvScan && build !== 'custom' ? <CnvScanShortcut key="cnv" scan={cnvScan} from={views.find(v => v.id === cnvScan.fromTab)?.label ?? null} onOpen={() => cnvOpenPage(cnvScan)} onClose={() => setCnvScan(null)} /> : null;
+  /** the Splicing signature page, as a tab after the views once something has been scored: a click reopens it */
+  const sigTab = sigRuns.length ? (
+    <span key="sig" onClick={() => setSigOpen(true)} data-sig-tab
+      className="inline-flex items-center gap-1.5 h-7 pl-2.5 pr-1.5 rounded-lg text-xs font-medium border cursor-pointer whitespace-nowrap bg-bar-ctrl border-violet-400/60 text-bar-text hover:border-violet-300"
+      title="The Splicing signature page: its scorings (a click reopens it)">
+      <span aria-hidden="true">✂</span>Signature
+      {(() => { const r = runScores(sigRuns[sigRuns.length - 1]); const top = Math.max(-1, ...r.flatMap(x => x.samples.filter(y => y.role === 'case').map(y => y.probability ?? -1))); return top >= 0 ? <span className={`rounded px-1 text-[10px] font-bold ${top >= 0.5 ? 'bg-rose-500 text-white' : 'bg-bar-line text-bar-muted'}`}>{top >= 0.5 ? 'case-like' : 'control-like'}</span> : null; })()}
+      <button onClick={e => { e.stopPropagation(); if (window.confirm('Forget the splicing signature scorings?')) setSigRuns([]); }} className="w-4 h-4 grid place-items-center rounded text-bar-muted hover:text-red-400" title="Forget the scorings" aria-label="Forget the scorings"><Icon name="x" size={12} /></button>
+    </span>
+  ) : null;
+  /**
+   * A signature's event opened from its page: a new view of the event (its gene, the event's window), with the sample and
+   * a control as its two tracks, the two forms drawn out
+   */
+  const openSignatureEvent = async (smp: { id?: number; name: string }, ctl: { id?: number; name: string } | null, e: A5ssEvent, note: string) => {
+    setSigOpen(false);
+    const lo = Math.min(e.ls, e.fs), hi = Math.max(e.le, e.fe), pad = Math.max(60, Math.round((hi - lo) * 0.15));
+    const genes = await ds.getRegionGenes(e.chrom, lo + 1, hi).catch(() => []);
+    const g = genes.find(x => x.gene_name === e.gene) ?? genes[0];
+    const plus = e.strand === '+';
+    const isoforms: IsoformFocus = {
+      gene: e.gene, chrom: e.chrom, strand: e.strand, note,
+      long: plus ? { start: e.le, end: e.fs } : { start: e.fe, end: e.ls },
+      short: plus ? { start: e.se, end: e.fs } : { start: e.fe, end: e.ss },
+      alt: plus ? { start: e.se, end: e.le } : { start: e.ls, end: e.ss },
+    };
+    const view = { start: Math.max(1, lo + 1 - pad), end: hi + pad };
+    openNew({ geneName: g?.gene_name ?? e.gene, chrom: e.chrom, start: g?.start ?? view.start, end: g?.end ?? view.end, view, mark: null, isoforms });
+    // the two tracks: the sample, then the control (by the page's sample ids; a scoring read from an rMATS file has none)
+    const ids = [smp.id, ctl?.id].filter((x): x is number => x != null && samples.some(s => s.id === x));
+    if (ids.length) pendingSettingsRef.current = { ...(pendingSettingsRef.current ?? {}), shownSamples: ids };
+  };
   const viewTabs = [...views.map(v => (
     <span key={v.id} onClick={() => activateTab(v.id)}
       className={`inline-flex items-center gap-1.5 h-7 pl-2.5 pr-1.5 rounded-lg text-xs font-medium border cursor-pointer whitespace-nowrap ${v.id === activeId ? 'bg-accent-600 border-accent-600 text-white' : 'bg-bar-ctrl border-bar-line text-bar-text hover:border-accent-300'}`}
@@ -1567,7 +1601,7 @@ function App() {
       {v.label}
       <button onClick={e => { e.stopPropagation(); closeTab(v.id); }} className={`w-4 h-4 grid place-items-center rounded ${v.id === activeId ? 'text-accent-100 hover:text-white' : 'text-bar-muted hover:text-red-400'}`} title="Forget this view" aria-label="Forget this view"><Icon name="x" size={12} /></button>
     </span>
-  )), cnvTab];
+  )), cnvTab, sigTab];
   // the DEV banner can be dismissed; remembered in this browser for this build (a new dev build shows it again), and the
   // version pill and the footer still say "dev"
   const devKey = DEV ? `sashimi.devBanner.hidden.${DEV.sha || DEV.date || DEV.branch}` : '';
@@ -1713,7 +1747,7 @@ function App() {
         <input ref={fileInputRef} type="file" multiple className="hidden" accept={['.bam', '.bai', '.cram', '.crai', ...kindExtensions(), '.fa', '.fasta', '.fna', '.gz', '.fai', '.gzi', '.gff', '.gff3', '.gtf', '.bed', '.vcf', '.bgz', '.tbi', '.csi'].join(',')} onChange={e => { if (e.target.files) addFiles(e.target.files); e.target.value = ''; }} />
         {!panelHidden && (
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-5 pb-2.5">
-            {(views.length > 1 || !!cnvTab) && (
+            {(views.length > 1 || !!cnvTab || !!sigTab) && (
               <div className="flex flex-wrap items-center gap-1.5" title="Registered views: each gene or locus opened from the search box is kept as a tab with its own options. Click one to reopen it, × to forget it. Views are saved with the session and in the HTML export.">
                 <span className="text-[10px] font-bold tracking-[.08em] uppercase text-bar-muted mr-0.5">Views</span>
                 {viewTabs}
@@ -1868,7 +1902,7 @@ function App() {
           <div className="bg-white border border-slate-200 rounded-[11px] overflow-hidden shadow-[0_1px_2px_rgba(15,23,42,.06)]">
           <SashimiViewer key={viewerKey} geneName={shown!.geneName} geneId={shown!.geneId} chrom={shown!.chrom} geneStart={shown!.start} geneEnd={shown!.end}
             sampleId={samples[0]?.id ?? 0} sampleName={samples[0]?.name ?? ''} runId={0} darkMode={false} onClose={() => { if (activeId != null) closeTab(activeId); }} embedded dataSource={ds}
-            onNavigator={onNavigator} allowPrimarySwitch onPrimaryChange={makePrimary} initialView={shown!.view} initialMark={shown!.mark} initialReads={shown!.reads} sampleNames={sampleNames} knownVariantsVersion={knownSeq.current} onAddKnown={addKnownAllele} sampleTypes={sampleTypes} onLibraryEvidence={onLibraryEvidence} sampleStrands={sampleStrands} onStrandEvidence={onStrandEvidence} liftover={liftover} build={build}
+            onNavigator={onNavigator} allowPrimarySwitch onPrimaryChange={makePrimary} initialView={shown!.view} initialMark={shown!.mark} isoformFocus={shown!.isoforms} initialReads={shown!.reads} sampleNames={sampleNames} knownVariantsVersion={knownSeq.current} onAddKnown={addKnownAllele} sampleTypes={sampleTypes} onLibraryEvidence={onLibraryEvidence} sampleStrands={sampleStrands} onStrandEvidence={onStrandEvidence} liftover={liftover} build={build}
             initialSettings={viewerInit} onStateChange={s => { viewerStateRef.current = s; pendingSettingsRef.current = undefined; }} />
           </div>
         </div>
@@ -1884,9 +1918,10 @@ function App() {
         const v = vcfRef.current.find(x => x.info.name === details.name);
         return v ? <FileDetailsDialog onClose={() => setDetails(null)} target={{ kind: 'vcf', vcf: v, onRemove: () => removeVcf(v.info.name) }} /> : null;
       })()}
-      {sigOpen && <SplicingSignatureDialog ds={ds} build={build} runs={sigRuns} onRuns={setSigRuns} onClose={() => setSigOpen(false)}
+      {sigOpen && <SplicingSignaturePage ds={ds} build={build} runs={sigRuns} onRuns={setSigRuns} onClose={() => setSigOpen(false)}
+        back={views.find(v => v.id === activeId)?.label ?? 'viewer'}
         samples={samples.filter(x => !x.embedded && !x.pending && x.kind !== 'vcf').map(x => ({ id: x.id, name: x.name, kind: x.kind, rna: x.lib?.type !== 'dna', strand: x.lib?.strand?.call }))}
-        onGo={l => { setSigOpen(false); void open(l); }} />}
+        onOpenEvent={(smp, ctl, e, note) => void openSignatureEvent(smp, ctl, e, note)} />}
       {svBrowser && <SvBrowserDialog key={svInit?.key ?? 'sv'} build={build} loaders={svLoaders} loadersFor={svLoadersFor} initial={svInit ?? undefined} initialPage={PAGE_LINK === 'cgh' && !svInit?.fromCall ? 'cgh' : undefined} onSearch={(text, b) => setSvLast({ text, build: b })} onClose={() => { setSvBrowser(false); setSvInit(null); }} />}
       {exportProgress && (
         <div className="fixed inset-0 z-[60] bg-black/40 flex items-start justify-center p-6" role="status" aria-live="polite" data-export-progress>

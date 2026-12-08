@@ -249,8 +249,9 @@ tooltips say what (the SV browser's last search, the patients loaded, the scans 
   patients loaded.
 - **CNV screen**: *Open* opens its panel under the Apps button, where the sample (one, or *All DNA samples*), the
   region and the depth's source are chosen. It is reached from here only.
-- **Splicing signature** (RNA, *beta*): *Open* (*Reopen* once scored); its last scores in its tooltip. See
-  [Splicing signature](#splicing-signature).
+- **Splicing signature** (RNA, *beta*): *Open* (*Reopen* once scored) opens its page, full frame as the CNVs page;
+  its last scores in its tooltip; once something is scored, a **✂ Signature** tab after the views reopens it (*case-like*
+  when a tested sample scores P(case) ≥ 0.5). See [Splicing signature](#splicing-signature).
 
 **The files** are summed up in one pill per kind, however many are loaded: each alignment format (*BAM · 6 samples ·
 4 DNA · 2 RNA*), *VCF · 2 files · 5 samples*, *GENES · 1 file · 3 genes*, *REF* (a FASTA): counts, the names in its list; a spinner while
@@ -414,8 +415,10 @@ qualities, the quality cells, whether it is a common SNP, **Copy** chips (`chr1:
 
 ### Splicing signature
 
-*Apps › RNA › Splicing signature* (beta; GRCh38). A **validated splicing signature** scored in the page's RNA-seq
-alignments, in three steps, each as its authors define it. Research use: a biomarker under evaluation, not a
+*Apps › RNA › Splicing signature* (beta; GRCh38): a full page (its *← back* returns to the view; the **✂ Signature** tab
+in the Views row reopens it). **Validated splicing signatures** scored in the page's RNA-seq alignments, in three
+steps, each as its authors define it; **every signature ticked is scored in the same pass** (each event counted once:
+*MAP4K4* is in both RNU4-2 signatures). Research use: a biomarker under evaluation, not a
 diagnostic test.
 
 **1 · The signature.** Two are built in, those of **RNU4-2 (ReNU syndrome)** by Dawes et al. (*A cross-tissue splicing
@@ -457,9 +460,15 @@ on the events it has reads for (*partial*), never imputed; *unavailable* without
 tissue, library preparation, read length and aligner as the tested samples, **at least two** (the more, the better):
 the signature's control means are not portable, they are recomputed from yours, as its authors do.
 
-Results: P(case) and the uniform sum of every sample on two axes (controls grey, tested rose), the table of scores, and
-for the sample clicked each event's IJC, SJC, inclusion, log ratio, control mean, contribution and weighted contribution
-(a bar); a click on a gene opens the event in the viewer. **scores.tsv** and **events.tsv** have renu-score's columns.
+Results: **one vertical column a signature**, the linear predictor (intercept + weighted sum) up a log-odds axis read in
+P(case) (0.001 … 0.999), the 0.5 line between the control-like half and the case-like one, controls grey, tested samples
+rose with their names; beside it the **table of samples × signatures** (P(case), events used). A click on a dot or a
+cell shows that sample's events for that signature: IJC, SJC, the long form's share, log ratio, control mean,
+contribution and weighted contribution (a bar). **A click on a gene opens the event in the viewer**, in a new view:
+that sample and a control of the scoring picked at random as its two tracks, the event's window, the **long form**
+(rose: its donor, its junction to the flanking exon) and the **short form** (blue) drawn out, the alternative stretch
+shaded, the counts in the labels' tooltip. **scores.tsv** and **events.tsv** have renu-score's columns, a `signature`
+column first.
 *Or score rMATS's own counts*: its unfiltered `A5SS.MATS.JC.txt` (group 1 / 2: which holds the controls) is scored the
 same way. The scorings are kept in the page and saved in the HTML export.
 

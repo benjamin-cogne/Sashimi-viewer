@@ -92,6 +92,11 @@ interface SashimiViewerProps {
   initialMark?: { start: number; end: number } | null;
   /** Open with the reads track on (deep links at base resolution). */
   initialReads?: boolean;
+  /**
+   * An alternative 5′ splice site event to show (a splicing signature's event): its alternative stretch, the long and
+   * the short form's donors, and their junctions to the flanking exon (introns, 0-based half-open) drawn out
+   */
+  isoformFocus?: IsoformFocus;
   /** Display names chosen by the host (renamed samples), by sample id; tracks follow without remounting. */
   sampleNames?: Record<number, string>;
   /** Bumped by the host when the known variants of the samples changed (variants of interest added or removed): they are fetched again. */
@@ -140,6 +145,15 @@ export interface SpliceStudy {
   error?: string;
   result?: SplicePrediction;
 }
+/** An A5SS event drawn out in the viewer: the two forms' junctions (introns, 0-based half-open) and the stretch between their donors. */
+export interface IsoformFocus {
+  gene: string; chrom: string; strand: '+' | '-';
+  long: { start: number; end: number }; short: { start: number; end: number };
+  alt: { start: number; end: number };
+  /** a line under the labels (the signature, the counts) */
+  note?: string;
+}
+
 export interface ViewerSettings {
   equalIntrons: boolean; allTranscripts: boolean; commonSnps: boolean; snpMinAf: number;
   /** the ClinVar track of pathogenic / likely pathogenic short variants (default off; human builds) */
@@ -565,6 +579,8 @@ const SPLICE_HEAD_H = 34, SPLICE_TITLE_H = 20, SPLICE_HALF = 32;
 const SPLICE_ACC = '#0d9488', SPLICE_DON = '#2563eb', SPLICE_PAN = '#c2410c';
 /** the Conservation track: its height, the widest window it reads (the API answers a value a base) */
 const CONS_PANEL_H = 86, CONS_MAX_BP = 100_000;
+/** an A5SS event's two forms (isoformFocus): the long form (inclusion, IJC) and the short form (skipping, SJC) */
+const ISOFORM_COLOR = { long: '#e11d48', short: '#2563eb' } as const;
 /** the CADD track: its height; the widest view it reads (a 10-kb tile is ~3 MB: four tracks a base) */
 const CADD_PANEL_H = 84, CADD_MAX_BP = 50_000;
 const CLINVAR_PANEL_H = 84, CLINVAR_MAX_WINDOW = 4_000_000, CLINVAR_SUM_SPAN = 1_000_000, CLINVAR_TILE = 100_000;
@@ -1359,7 +1375,7 @@ function renderFrameGlyph(cx: number, cy: number, f: FrameInfo, key: string): JS
 
 export default function SashimiViewer({
   geneName, geneId, chrom, geneStart, geneEnd, sampleId, sampleName, runId, onClose, embedded, onSnapshot,
-  dataSource, toolbarExtra, onNavigator, hideSamplePicker, allowPrimarySwitch, onPrimaryChange, initialView, initialMark, initialReads, sampleNames, knownVariantsVersion, onAddKnown, sampleTypes, sampleStrands, onStrandEvidence, onLibraryEvidence, initialSettings, onStateChange, svHints = true, liftover = null, build = 'GRCh38', bare = false, idPrefix = '',
+  dataSource, toolbarExtra, onNavigator, hideSamplePicker, allowPrimarySwitch, onPrimaryChange, initialView, initialMark, initialReads, sampleNames, knownVariantsVersion, onAddKnown, isoformFocus, sampleTypes, sampleStrands, onStrandEvidence, onLibraryEvidence, initialSettings, onStateChange, svHints = true, liftover = null, build = 'GRCh38', bare = false, idPrefix = '',
 }: SashimiViewerProps) {
   const init = initialSettings ?? {};
   // the ruler grows by a line when the other build's coordinates are shown
@@ -6695,6 +6711,9 @@ export default function SashimiViewer({
               }}>
               <title>{a.title}</title>
               {svPicked && svPicked.keys.includes(a.dragKey) && <path d={arcPathIn(a.geom, PLOT_LEFT - ARC_EDGE_PX, plotRight + ARC_EDGE_PX)} fill="none" stroke={a.color} strokeWidth={a.strokeW + 9} strokeLinecap="round" opacity={0.25} />}
+              {isoformFocus && !a.sv && (['long', 'short'] as const).map(k => isoformFocus[k].start === a.j.start && isoformFocus[k].end === a.j.end
+                ? <path key={k} data-isoform-arc={k} d={arcPathIn(a.geom, PLOT_LEFT - ARC_EDGE_PX, plotRight + ARC_EDGE_PX)} fill="none" stroke={ISOFORM_COLOR[k]} strokeWidth={a.strokeW + 8} strokeLinecap="round" opacity={0.3} pointerEvents="none" />
+                : null)}
               <path d={arcPathIn(a.geom, PLOT_LEFT - ARC_EDGE_PX, plotRight + ARC_EDGE_PX)} fill="none" stroke="transparent" strokeWidth={Math.max(a.strokeW + 8, 12)} />
               <path d={arcPathIn(a.geom, PLOT_LEFT - ARC_EDGE_PX, plotRight + ARC_EDGE_PX)} fill="none" stroke={a.color} strokeWidth={a.strokeW} strokeLinecap="round"
                 strokeDasharray={a.dashed ? '5 3.5' : undefined} opacity={0.92} />
@@ -9302,6 +9321,43 @@ export default function SashimiViewer({
                   <rect x={lx} y={2} width={w} height={14} rx={3} fill={INK.select} opacity={0.9} />
                   <text x={lx + w / 2} y={12.5} textAnchor="middle" fill="#fff" fontSize={9} fontWeight={600}>{label}</text>
                 </g>
+              </g>
+            );
+          })()}
+
+          {/* An A5SS event drawn out (a splicing signature's): the alternative stretch, the two donors, their labels */}
+          {isoformFocus && chromKey(isoformFocus.chrom) === chromKey(currentChrom) && (() => {
+            const f = isoformFocus, plus = f.strand === '+';
+            const a = scale.x(f.alt.start), b = scale.x(f.alt.end);
+            if (Math.max(a, b) < PLOT_LEFT - 200 || Math.min(a, b) > plotRight + 200) return null;
+            const left = Math.max(PLOT_LEFT, Math.min(a, b)), right = Math.min(plotRight, Math.max(a, b));
+            // the donors: the 3′ end of each form's exon (+ strand: the intron's start; − strand: its end)
+            const donor = (k: 'long' | 'short') => scale.x(plus ? f[k].start : f[k].end);
+            // the two labels on the top row, side by side (each at its donor when they do not meet); the note in their tooltip
+            const text = { long: 'long form · IJC', short: 'short form · SJC' } as const;
+            const wOf = (k: 'long' | 'short') => text[k].length * 5.6 + 12;
+            const xl = donor('long'), xs = donor('short');
+            let ll = xl - wOf('long') / 2, sl = xs - wOf('short') / 2;
+            if (Math.max(ll, sl) < Math.min(ll + wOf('long'), sl + wOf('short')) + 4) {
+              if (xs <= xl) { sl = ll - wOf('short') - 4; } else { sl = ll + wOf('long') + 4; }
+            }
+            const clampX = (x: number, w: number) => Math.min(plotRight - w, Math.max(PLOT_LEFT, x));
+            const chip = (k: 'long' | 'short', x: number) => {
+              const w = wOf(k), lx = clampX(x, w);
+              return (
+                <g key={`c${k}`}>
+                  <title>{`${f.gene}: the ${k} form's donor and its junction to the flanking exon (${k === 'long' ? 'inclusion, IJC' : 'skipping, SJC'})${f.note ? `\n${f.note}` : ''}`}</title>
+                  <rect x={lx} y={2} width={w} height={14} rx={7} fill={ISOFORM_COLOR[k]} />
+                  <text x={lx + w / 2} y={12.5} textAnchor="middle" fill="#fff" fontSize={9} fontWeight={700}>{text[k]}</text>
+                </g>
+              );
+            };
+            return (
+              <g data-isoform-focus="" data-export="skip" fontFamily={FONT}>
+                {right > left && <rect x={left} y={RULER_H} width={right - left} height={legendY - RULER_H} fill={withAlpha(ISOFORM_COLOR.long, 0.08)} pointerEvents="none" />}
+                {(['long', 'short'] as const).map(k => { const x = donor(k); return x >= PLOT_LEFT && x <= plotRight ? <line key={k} x1={x} y1={RULER_H} x2={x} y2={legendY} stroke={ISOFORM_COLOR[k]} strokeWidth={1.3} strokeDasharray="5 3" opacity={0.85} pointerEvents="none" /> : null; })}
+                {chip('long', ll)}
+                {chip('short', sl)}
               </g>
             );
           })()}
