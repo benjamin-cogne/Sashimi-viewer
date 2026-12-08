@@ -156,8 +156,8 @@ export function Stepper({ value, onChange, min, max, step = 1, label, unit, titl
         style={{ width }} />
       {unit && <span className="pr-1.5 text-slate-500 text-xs whitespace-nowrap">{unit}</span>}
       {after}
-      <button type="button" onClick={() => bump(-step)} disabled={value <= min} aria-label="decrease" className="w-6 h-full grid place-items-center text-slate-400 hover:text-slate-800 hover:bg-slate-50 border-l border-slate-100 disabled:opacity-40"><Icon name="minus" size={13} /></button>
-      <button type="button" onClick={() => bump(step)} disabled={max != null && value >= max} aria-label="increase" className="w-6 h-full grid place-items-center text-slate-400 hover:text-slate-800 hover:bg-slate-50 border-l border-slate-100 disabled:opacity-40"><Icon name="plus" size={13} /></button>
+      <button type="button" onClick={() => bump(-step)} disabled={value <= min} aria-label="Decrease" className="w-6 h-full grid place-items-center text-slate-400 hover:text-slate-800 hover:bg-slate-50 border-l border-slate-100 disabled:opacity-40"><Icon name="minus" size={13} /></button>
+      <button type="button" onClick={() => bump(step)} disabled={max != null && value >= max} aria-label="Increase" className="w-6 h-full grid place-items-center text-slate-400 hover:text-slate-800 hover:bg-slate-50 border-l border-slate-100 disabled:opacity-40"><Icon name="plus" size={13} /></button>
     </span>
   );
 }
@@ -187,7 +187,7 @@ export function MinLengthField({ value, onChange }: { value: number | null; onCh
         className={`text-center font-semibold bg-transparent outline-none focus:bg-accent-50 placeholder:font-normal placeholder:text-slate-400 ${bad ? 'text-red-600' : 'text-slate-900'}`}
         style={{ width: 52 }} />
       <span className="pr-1.5 text-slate-500 text-xs whitespace-nowrap">bp</span>
-      {value != null && <button type="button" onClick={() => onChange(null)} aria-label="clear the read length filter" title="Every read again" className="w-6 h-full grid place-items-center text-slate-400 hover:text-slate-800 hover:bg-slate-50 border-l border-slate-100">×</button>}
+      {value != null && <button type="button" onClick={() => onChange(null)} aria-label="Clear the read length filter" title="Every read again" className="w-6 h-full grid place-items-center text-slate-400 hover:text-slate-800 hover:bg-slate-50 border-l border-slate-100">×</button>}
     </span>
   );
 }

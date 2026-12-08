@@ -2021,13 +2021,13 @@ export default function SvGenomeBrowser({ rec: eventRec, chrom, window: eventWin
               style={{ left: Math.max(170, Math.min(br.width - 170, left)), top }} onMouseDown={e => e.stopPropagation()} onPointerDown={e => e.stopPropagation()} onClick={e => e.stopPropagation()}>
               {!inView && selX(sel.e) <= X0 ? <span className="text-slate-400">◂</span> : null}
               {selDer ? <>
-                <span className="font-mono text-slate-700" title={`the highlighted interval on the rebuilt chromosome ${selDer.name}, in its own coordinates (1-based, inclusive)`}>{selDer.name}:{fmt(sel.s - selDerLo + 1)}-{fmt(sel.e - selDerLo)}</span>
+                <span className="font-mono text-slate-700" title={`The highlighted interval on the rebuilt chromosome ${selDer.name}, in its own coordinates (1-based, inclusive)`}>{selDer.name}:{fmt(sel.s - selDerLo + 1)}-{fmt(sel.e - selDerLo)}</span>
                 <span className="text-slate-400">· {kb(sel.e - sel.s)} · from</span>
-                <span className="font-mono text-slate-600" title="the stretches of the reference it is made of, in its order (each with its segment letter)">
+                <span className="font-mono text-slate-600" title="The stretches of the reference it is made of, in its order (each with its segment letter)">
                   {selPieces.slice(0, 3).map((q, i) => <span key={i}>{i ? ' + ' : ''}<b className="font-sans text-slate-500">{q.letter}{q.rev ? '′' : ''}</b> {pieceText(q)}</span>)}{selPieces.length > 3 ? ` + ${selPieces.length - 3} more` : ''}
                 </span>
               </> : <>
-                <span className="font-mono text-slate-700" title="the highlighted interval (1-based, inclusive)">{selText}</span>
+                <span className="font-mono text-slate-700" title="The highlighted interval (1-based, inclusive)">{selText}</span>
                 <span className="text-slate-400">· {kb(sel.e - sel.s)}</span>
               </>}
               <button onClick={zoomToSel} className="ml-1 px-1.5 py-0.5 rounded bg-amber-500 text-white font-semibold hover:bg-amber-600" title={selDer ? `Zoom to this stretch of ${selDer.name} (the rebuilt chromosome stays lined up under it)` : 'Zoom to the highlighted interval'}>🔍 zoom to region</button>

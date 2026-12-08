@@ -894,8 +894,8 @@ function App() {
     const have = force ? undefined : views.find(v => (v.asked ?? searchKey(v.opened)) === k && geneNow(v).toUpperCase() === o.geneName.toUpperCase());
     if (!have) { openNew(o); return; }
     const what = o.mark ? fmtLocus(o.chrom, o.mark.start, o.mark.end) : o.geneName;
-    if (have.id === activeIdRef.current) setNotes([`${what} is the view shown already. Shift+Enter opens a second view of it.`]);
-    else { activateTab(have.id); setNotes([`${what} has a view already: switched to it (${have.label}). Shift+Enter opens a second one.`]); }
+    if (have.id === activeIdRef.current) setNotes([`${what} is the view shown already. Shift + Enter opens a second view of it.`]);
+    else { activateTab(have.id); setNotes([`${what} has a view already: switched to it (${have.label}). Shift + Enter opens a second one.`]); }
   }, [views, openNew, activateTab]);
   /** The search running: its text (the same asked again while it runs is not run twice) and its number (a later search supersedes it). */
   const searching = useRef<{ q: string; seq: number } | null>(null);

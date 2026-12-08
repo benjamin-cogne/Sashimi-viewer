@@ -478,7 +478,7 @@ function SceneDrawing({ scene, t, depthOf, chosen, zygosity, copies }: { scene: 
     if (p.copy > 0 && m >= 1) els.push(<text key={`cp2${dr.name}${seg.id}${p.copy}`} x={p.x + seg.w / 2} y={p.y + 30} fontSize={9.5} fontWeight={700} textAnchor="middle" fill={C.dup}>copy {p.copy + 1}</text>);
     if (p.reversed && m >= 1) els.push(<text key={`inv${dr.name}${seg.id}${p.copy}`} x={p.x + seg.w / 2} y={p.y + 30} fontSize={9.5} fontWeight={700} textAnchor="middle" fill={C.inv}>inverted</text>);
   }
-  if (!chosen.length) els.push(<text key="none" x={VW / 2} y={scene.H - 30} fontSize={12} textAnchor="middle" fill={C.faint}>No junction selected: tick the arcs of one event below, or shift-click them on the track.</text>);
+  if (!chosen.length) els.push(<text key="none" x={VW / 2} y={scene.H - 30} fontSize={12} textAnchor="middle" fill={C.faint}>No junction selected: tick the arcs of one event below, or Shift + click them on the track.</text>);
   return <>{els}</>;
 }
 

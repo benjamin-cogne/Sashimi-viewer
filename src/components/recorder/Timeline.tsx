@@ -111,7 +111,7 @@ export default function Timeline({ duration, lanes, idle, activity, clicks, play
         <div className="relative h-5 cursor-pointer overflow-hidden" style={{ width }} onPointerDown={seekAt}>
           {ticks.map(t => <div key={t} className="absolute top-0 h-full border-l border-gray-300 text-gray-500 pl-0.5" style={{ left: x(t) }}>{fmt(t)}</div>)}
           {activity.map((t, i) => <div key={`a${i}`} className="absolute bottom-0 w-px h-1.5 bg-gray-400" style={{ left: x(t) }} />)}
-          {clicks.map((t, i) => <div key={`c${i}`} className="absolute bottom-0 w-1.5 h-1.5 -ml-[3px] rounded-full bg-accent-600" style={{ left: x(t) }} title="click" />)}
+          {clicks.map((t, i) => <div key={`c${i}`} className="absolute bottom-0 w-1.5 h-1.5 -ml-[3px] rounded-full bg-accent-600" style={{ left: x(t) }} title="Click" />)}
         </div>
       </div>
       <div className="relative overflow-hidden" ref={lanesRef}>
@@ -130,7 +130,7 @@ export default function Timeline({ duration, lanes, idle, activity, clicks, play
             <div className="text-gray-600 font-semibold truncate pr-1" style={{ width: LABEL_W }}>{lane.label}</div>
             <div className="relative cursor-pointer bg-gray-50 overflow-hidden" style={{ width, height: laneH }} onPointerDown={seekAt}>
               {lane.key === 'edit' && idle.map((c, i) => (
-                <div key={`i${i}`} className="absolute top-0 h-full" title="dropped by the pause shortening"
+                <div key={`i${i}`} className="absolute top-0 h-full" title="Dropped by the pause shortening"
                   style={{ left: x(c.start), width: Math.max(1, x(c.end) - x(c.start)), background: 'repeating-linear-gradient(45deg,#e2e8f0 0 4px,#f8fafc 4px 8px)' }} />
               ))}
               {lane.items.map(it => {

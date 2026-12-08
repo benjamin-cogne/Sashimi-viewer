@@ -58,7 +58,7 @@ export function AppsMenu({ apps }: { apps: AppEntry[] }) {
   return (
     <Popover width={560} title={`Apps: the SV browser, the CNVs page, the CNV screen, the Splicing signature${held.length ? `\nWith data: ${held.map(a => `${a.name} (${a.data})`).join('; ')}` : ''}`} label="Apps"
       buttonClass="inline-flex items-center justify-center w-8 h-8 rounded-lg border border-bar-line bg-bar-ctrl hover:bg-bar-line"
-      button={<span className="relative"><Dots />{held.length > 0 && <span className="absolute -top-2 -right-2 w-2.5 h-2.5 rounded-full bg-orange-500 ring-2 ring-bar" data-apps-held aria-label="apps with data" />}</span>}>
+      button={<span className="relative"><Dots />{held.length > 0 && <span className="absolute -top-2 -right-2 w-2.5 h-2.5 rounded-full bg-orange-500 ring-2 ring-bar" data-apps-held aria-label="Apps with data" />}</span>}>
       {close => {
         const list = apps, last = list.find(a => a.id === readLast());
         const run = (a: AppEntry, act: AppAction) => { if (act.disabled) return; writeLast(a.id); close(); act.run(); };
@@ -71,7 +71,7 @@ export function AppsMenu({ apps }: { apps: AppEntry[] }) {
                   <div key={a.id} data-app={a.id}
                     className={`relative flex flex-col items-center text-center rounded-[10px] border border-transparent px-2 pt-3 pb-2.5 ${main ? 'hover:bg-slate-50 hover:border-slate-200 cursor-pointer' : ''}`}
                     onClick={() => main && run(a, main)} title={`${main ? `${a.name}: ${main.title ?? main.label}` : a.name}${a.data ? `\n● ${a.data}` : ''}`}>
-                    {a.data && <span className="absolute top-2 left-2 w-2.5 h-2.5 rounded-full bg-orange-500" data-app-held title={a.data} aria-label="holds data" />}
+                    {a.data && <span className="absolute top-2 left-2 w-2.5 h-2.5 rounded-full bg-orange-500" data-app-held title={a.data} aria-label="Holds data" />}
                     {a.badge && <span className={`absolute top-1.5 right-1.5 text-[9.5px] font-bold rounded px-1.5 py-px ${a.badge.tone === 'need' ? 'bg-amber-50 text-amber-700' : 'bg-accent-50 text-accent-700'}`}>{a.badge.text}</span>}
                     <span className="w-11 h-11 rounded-xl grid place-items-center text-[21px] text-white mb-2 shadow-sm" style={{ background: `linear-gradient(135deg, ${a.colors[0]}, ${a.colors[1]})` }} aria-hidden="true"><span className={main ? 'app-ink' : undefined}>{a.glyph}</span></span>
                     <b className="text-[13px] text-slate-900">{a.name}</b>
@@ -110,7 +110,7 @@ export function AppsMenu({ apps }: { apps: AppEntry[] }) {
               });
             })()}
             <div className="mt-2 pt-2 px-1 border-t border-slate-100 flex justify-between text-[11px] text-slate-500">
-              <span>A click on a tile opens it · Esc closes</span>
+              <span>A click on a tile opens it · Esc to close</span>
               {last && <span>Opened last: {last.name}</span>}
             </div>
           </div>

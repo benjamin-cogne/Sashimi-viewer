@@ -1695,7 +1695,7 @@ export default function SashimiViewer({
   }), [ds, human]);
   /** The toolbar chip of the picked arcs: opens the SV cartoon on them, or unpicks them. */
   const svPickedChip = () => svPicked && (
-    <span className="inline-flex items-center h-[30px] rounded-[6px] border border-accent-200 bg-accent-50 text-accent-800 text-[12.5px] font-medium overflow-hidden" title="Structural arcs picked with shift-click on one DNA track: they are read as the junctions of one event">
+    <span className="inline-flex items-center h-[30px] rounded-[6px] border border-accent-200 bg-accent-50 text-accent-800 text-[12.5px] font-medium overflow-hidden" title="Structural arcs picked with Shift + click on one DNA track: they are read as the junctions of one event">
       <button onClick={() => setSvCartoon({ sampleId: svPicked.sampleId, keys: svPicked.keys })} className="inline-flex items-center gap-1.5 h-full px-2.5 hover:bg-accent-100" title="Animated cartoon: the chromosome rebuilt from the picked junctions, the segments lost or copied, and the copy number of each against the read depth (experimental)">🎬 {svPicked.keys.length} arc{svPicked.keys.length > 1 ? 's' : ''} picked · rebuild the SV</button>
       <button onClick={() => setSvPicked(null)} className="h-full px-2 border-l border-accent-200 text-accent-600 hover:bg-accent-100" title="Unpick the arcs" aria-label="Unpick the arcs">×</button>
     </span>
@@ -1971,7 +1971,7 @@ export default function SashimiViewer({
     return at.find(v => v.cls !== 'snv') ?? at[0] ?? null;
   }, [snpByPos]);
   const snpText = (v: CommonSnp) => {
-    const af = (x: number) => `${(x * 100).toFixed(x < 0.01 ? 2 : 1)}%`;
+    const af = (x: number) => `${(x * 100).toFixed(x < 0.01 ? 2 : 1)} %`;
     const main = v.afs.filter(a => ['1000Genomes', 'TOPMED', 'GnomAD', 'GnomAD_exomes'].includes(a.source));
     const shown = (main.length ? main : v.afs.slice(0, 3)).map(a => `${a.source} ${af(a.af)}`).join(', ');
     return `${v.id} · ${v.ref || '-'}>${v.alts.join('/') || '-'} · ${v.cls}${v.impact ? ` · ${v.impact}` : ''}\nmax AF ${af(v.maxAf)}${shown ? ` (${shown})` : ''}`;
@@ -3837,9 +3837,9 @@ export default function SashimiViewer({
   const siteLabel = useCallback((st: VariantSite) => {
     const what = st.kind === 'snv' ? `${st.ref}>${st.alt}` : st.kind === 'ins' ? `insertion ${st.alt} bp` : `deletion ${st.alt.slice(1)} bp`;
     const k = knownSnp(st);
-    return `${currentChrom}:${(st.pos + 1).toLocaleString('en-US')} · ${what} · ${st.alt_count}/${st.depth} reads (${(st.vaf * 100).toFixed(0)}%)${st.anti ? ' of the gene\'s strand' : ''}` +
-      (st.anti ? `\nopposite strand: ${st.anti.alt}/${st.anti.depth} reads${st.anti.depth ? ` (${Math.round((100 * st.anti.alt) / st.anti.depth)}%)` : ''}` : '') +
-      (k ? `\nknown common variant ${k.id} · max AF ${(k.maxAf * 100).toFixed(1)}%` : showSnps && visibleSnps.length ? '\nnot a common variant (dbSNP 155 common)' : '');
+    return `${currentChrom}:${(st.pos + 1).toLocaleString('en-US')} · ${what} · ${st.alt_count}/${st.depth} reads (${(st.vaf * 100).toFixed(0)} %)${st.anti ? ' of the gene\'s strand' : ''}` +
+      (st.anti ? `\nopposite strand: ${st.anti.alt}/${st.anti.depth} reads${st.anti.depth ? ` (${Math.round((100 * st.anti.alt) / st.anti.depth)} %)` : ''}` : '') +
+      (k ? `\nknown common variant ${k.id} · max AF ${(k.maxAf * 100).toFixed(1)} %` : showSnps && visibleSnps.length ? '\nnot a common variant (dbSNP 155 common)' : '');
   }, [currentChrom, knownSnp, showSnps, visibleSnps.length]);
 
   /**
@@ -4302,7 +4302,7 @@ export default function SashimiViewer({
             </g>,
           );
           const chainTxt = g.chain.map(([js, je]) => junctionContext({ start: js, end: je, count: g.n }).info.label).join('; ');
-          const title = (g.kind === 'consensus' ? `${g.id}: consensus of ${g.n.toLocaleString('en-US')} reads (${(g.frac * 100).toFixed(1)}%)${g.absorbed ? `, ${g.absorbed.toLocaleString('en-US')} absorbed as compatible` : ''}`
+          const title = (g.kind === 'consensus' ? `${g.id}: consensus of ${g.n.toLocaleString('en-US')} reads (${(g.frac * 100).toFixed(1)} %)${g.absorbed ? `, ${g.absorbed.toLocaleString('en-US')} absorbed as compatible` : ''}`
             : g.kind === 'ambiguous' ? `${g.n.toLocaleString('en-US')} reads compatible with ${[...(g.compatible || [])].sort((a, b) => hNum(a) - hNum(b)).join(', ')} (not informative between them)`
             : `${g.n.toLocaleString('en-US')} reads in ${g.patterns} pattern${g.patterns === 1 ? '' : 's'} below ${minJunctionCount} reads`) +
             (chainTxt ? `\nsplicing: ${chainTxt}` : '\nsplicing: none (unspliced)') +
@@ -7411,7 +7411,7 @@ export default function SashimiViewer({
     const list = visibleSnps;
     const dense = list.length > SNP_MAX_MARKS;
     const stem = (af: number) => 6 + 18 * Math.min(1, Math.log10(Math.max(af, 0.001) / 0.001) / Math.log10(0.5 / 0.001));
-    const status = snpStatus.error ? snpStatus.error : snpStatus.loading ? 'loading…' : !snps ? '' : `${list.length.toLocaleString('en-US')} variant${list.length === 1 ? '' : 's'} with AF ≥ ${(snpMinAf * 100).toFixed(snpMinAf < 0.01 ? 1 : 0)}%${dense ? ' (ticks only, zoom in)' : ''}`;
+    const status = snpStatus.error ? snpStatus.error : snpStatus.loading ? 'loading…' : !snps ? '' : `${list.length.toLocaleString('en-US')} variant${list.length === 1 ? '' : 's'} with AF ≥ ${(snpMinAf * 100).toFixed(snpMinAf < 0.01 ? 1 : 0)} %${dense ? ' (ticks only, zoom in)' : ''}`;
     const marks: JSX.Element[] = [];
     for (const v of list) {
       const xa = scale.x(v.start), xb = scale.x(v.end);
@@ -9872,7 +9872,7 @@ export default function SashimiViewer({
               <div className="flex items-center gap-2">
                 {popover.kind === 'structural' && !popover.fusion && popover.sampleId != null && (
                   <button onClick={() => { const sid = popover.sampleId!; setSvCartoon({ sampleId: sid, keys: [...new Set([...(svPicked?.sampleId === sid ? svPicked.keys : []), `${sid}:${popover.key}`])] }); setPopover(null); }}
-                    className="px-2 py-0.5 rounded-full bg-accent-600 text-white text-[11px] font-semibold hover:bg-accent-700" title="Animated cartoon: the chromosome rebuilt from this junction (and the arcs picked with shift-click), the segments lost or copied, and the copy number of each against the read depth (experimental)">🎬 Rebuild the SV</button>
+                    className="px-2 py-0.5 rounded-full bg-accent-600 text-white text-[11px] font-semibold hover:bg-accent-700" title="Animated cartoon: the chromosome rebuilt from this junction (and the arcs picked with Shift + click), the segments lost or copied, and the copy number of each against the read depth (experimental)">🎬 Rebuild the SV</button>
                 )}
                 {popoverContent.cartoon && (
                   <button onClick={() => { const c = popoverContent.cartoon!; const idx = tracks.findIndex(t => t.junctions.some(k => junctionKey(k) === junctionKey(c.j))); const si = c.sampleId != null ? tracks.findIndex(t => t.sampleId === c.sampleId) : idx; setCartoon({ j: c.j, model: c.model, label: c.label, fusion: c.fusion, color: tracks[Math.max(0, si)] ? colorOfSample(tracks[Math.max(0, si)].sampleId) : TRACK_COLORS[0], sample: tracks[Math.max(0, si)]?.sampleName ?? '' }); }}
@@ -9926,8 +9926,8 @@ export default function SashimiViewer({
                     <line x1={x(0)} y1={16} x2={x(max)} y2={16} stroke="#d1d5db" strokeWidth={1} />
                     {[0, 0.5, 1].map(t => <g key={t}><line x1={x(t)} y1={13} x2={x(t)} y2={19} stroke="#8796a8" strokeWidth={1} /><text x={x(t)} y={28} textAnchor="middle" fontSize={8} fill="#5b6b7e">{t * 100}%</text></g>)}
                     {st.median != null && <line x1={x(st.median)} y1={6} x2={x(st.median)} y2={26} stroke="#374151" strokeWidth={1.5} />}
-                    {st.values.filter(v => !v.color).map((v, i) => <circle key={`c${i}`} cx={x(v.value)} cy={16} r={3} fill="#8796a8" opacity={0.55}><title>{`${v.name}: ${(v.value * 100).toFixed(0)}%`}</title></circle>)}
-                    {st.values.filter(v => v.color).map((v, i) => <circle key={`t${i}`} cx={x(v.value)} cy={16} r={4.5} fill={v.color!} stroke="#fff" strokeWidth={1}><title>{`${v.name}: ${(v.value * 100).toFixed(0)}%`}</title></circle>)}
+                    {st.values.filter(v => !v.color).map((v, i) => <circle key={`c${i}`} cx={x(v.value)} cy={16} r={3} fill="#8796a8" opacity={0.55}><title>{`${v.name}: ${(v.value * 100).toFixed(0)} %`}</title></circle>)}
+                    {st.values.filter(v => v.color).map((v, i) => <circle key={`t${i}`} cx={x(v.value)} cy={16} r={4.5} fill={v.color!} stroke="#fff" strokeWidth={1}><title>{`${v.name}: ${(v.value * 100).toFixed(0)} %`}</title></circle>)}
                   </svg>
                 </div>
               );
@@ -10012,7 +10012,7 @@ export default function SashimiViewer({
         </div>
       )}
       <div className={`px-5 pb-2 text-[10.5px] ${t.muted}`}>
-        Drag to pan · Ctrl+drag to zoom into a region · Shift+drag to select a stretch (its length, whether it is a multiple of 3, the repeat inspector) · zoomed in to the letters, click a reference base or drag over several to select them (Shift+click extends), right-click them to create a variant (substitution, deletion, duplication, insertion, delins) and add it to the known variants · Ctrl+scroll to zoom around the cursor · double-click to reset · right-click a searched locus to remove its highlight · drag an arc up or down to change its height (its ends stay put) · click for the position, c. position and depths (again or Esc to close) · click an arc (HGVS, frame, share vs canonical) or an exon (depth-based usage) for details
+        Drag to pan · Ctrl + drag to zoom into a region · Shift + drag to select a stretch (its length, whether it is a multiple of 3, the repeat inspector) · zoomed in to the letters, click a reference base or drag over several to select them (Shift + click extends), right-click them to create a variant (substitution, deletion, duplication, insertion, delins) and add it to the known variants · Ctrl + scroll to zoom around the cursor · double-click to reset · right-click a searched locus to remove its highlight · drag an arc up or down to change its height (its ends stay put) · click for the position, c. position and depths (again or Esc to close) · click an arc (HGVS, frame, share vs canonical) or an exon (depth-based usage) for details
       </div>
     </div>
   );

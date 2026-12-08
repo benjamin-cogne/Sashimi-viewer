@@ -54,7 +54,7 @@ function Group({ tag, tone, summary, title, width = 470, children, busy, warn, t
       button={<span className="inline-flex items-center gap-1.5" data-file-group={testId}>
         <span className={`px-1.5 rounded-full text-[10.5px] font-bold tracking-wide leading-5 ${warn ? 'bg-amber-500 text-white' : tones.tag}`}>{tag}</span>
         {summary}
-        {busy && <span className="inline-block w-2.5 h-2.5 rounded-full border-2 border-current border-t-transparent animate-spin opacity-70" aria-label="opening" />}
+        {busy && <span className="inline-block w-2.5 h-2.5 rounded-full border-2 border-current border-t-transparent animate-spin opacity-70" aria-label="Opening" />}
         <span className="text-[10px] opacity-60" aria-hidden="true">▾</span>
       </span>}>
       {children}

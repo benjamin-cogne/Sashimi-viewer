@@ -202,10 +202,10 @@ export default function SplicingSignaturePage({ ds, counter, samples, build, run
   return (
     <div ref={pageRef} className="fixed inset-0 z-40 bg-page overflow-y-auto text-[12.5px] text-slate-800 accent-accent-600" data-splice-signature>
       <header className="sticky top-0 z-10 flex items-center gap-3 px-5 py-2.5 bg-bar text-bar-text border-b border-bar-line">
-        <button onClick={() => { abort.current?.abort(); onClose(); }} className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg border border-bar-line bg-bar-ctrl hover:bg-bar-line text-xs font-semibold" data-sig-back title="Back to the viewer, Esc (the scorings stay: the Signature tab and the Apps menu reopen them)">← {back}</button>
+        <button onClick={() => { abort.current?.abort(); onClose(); }} className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg border border-bar-line bg-bar-ctrl hover:bg-bar-line text-xs font-semibold" data-sig-back title="Back to the viewer (Esc; the scorings stay: the Signature tab and the Apps menu reopen them)">← {back}</button>
         <span className="w-8 h-8 rounded-lg grid place-items-center" style={{ background: 'linear-gradient(135deg,#7c3aed,#db2777)' }} aria-hidden="true"><ClassifierIcon size={20} /></span>
         <div className="min-w-0">
-          <div className="flex items-center gap-2"><b className="text-[15px]">Splicing signature</b><span className="text-[10px] font-bold rounded px-1.5 py-px bg-violet-500/20 text-violet-200">BETA</span></div>
+          <div className="flex items-center gap-2"><b className="text-[15px]">Splicing signature</b><span className="text-[10px] font-bold rounded px-1.5 py-px bg-violet-500/20 text-violet-200">beta</span></div>
           <div className="text-[11px] text-bar-muted truncate">Validated splicing signatures scored in RNA-seq: events counted as rMATS-turbo counts them, centred on controls of the same run, scored by their LASSO models. Research use.</div>
         </div>
       </header>
@@ -236,7 +236,7 @@ export default function SplicingSignaturePage({ ds, counter, samples, build, run
                   <b className="text-slate-800">{sig.name}</b> · intercept {sig.intercept}
                   <div>{sig.source.citation}{sig.source.doi && <> · <a className="underline text-accent-700" href={`https://doi.org/${sig.source.doi}`} target="_blank" rel="noreferrer">doi:{sig.source.doi}</a></>}{sig.source.url && <> · <a className="underline text-accent-700" href={sig.source.url} target="_blank" rel="noreferrer">{sig.source.file}</a></>}</div>
                   <table className="w-full font-mono text-[10.5px]"><tbody>
-                    {sig.events.map(e => <tr key={e.id}><td className="pr-1 font-sans font-semibold">{e.gene}</td><td>{e.strand}</td><td title="in cases: ↑ more long-form use, ↓ less">{e.direction > 0 ? '↑' : '↓'}</td><td className="text-right">weight {e.weight.toFixed(3)}</td></tr>)}
+                    {sig.events.map(e => <tr key={e.id}><td className="pr-1 font-sans font-semibold">{e.gene}</td><td>{e.strand}</td><td title="In cases: ↑ more long-form use, ↓ less">{e.direction > 0 ? '↑' : '↓'}</td><td className="text-right">weight {e.weight.toFixed(3)}</td></tr>)}
                   </tbody></table>
                 </div>
               ))}
@@ -380,7 +380,7 @@ export default function SplicingSignaturePage({ ds, counter, samples, build, run
                 </div>
                 <table className="w-full text-[11.5px]">
                   <thead><tr className="text-left text-[10px] uppercase tracking-wide text-slate-500 border-b">
-                    <th className="py-1">Gene</th><th title="in cases: ↑ more long-form use, ↓ less">Dir.</th><th className="text-right" title="LASSO weight">Weight</th><th className="text-right" title="inclusion junction counts: the long form">IJC</th><th className="text-right" title="skipping junction counts: the short form">SJC</th><th className="text-right" title="IJC / (IJC + SJC)">Long form</th><th className="text-right" title="log(2·IJC+1) − log(2·SJC+1)">Log ratio</th><th className="text-right" title="mean log ratio of the controls">Ctrl mean</th><th className="text-right" title="direction × (log ratio − control mean)">Contrib.</th><th className="text-right pr-2" title="weight × contribution: what the event adds to the linear predictor">Weight × contrib.</th><th>Status</th>
+                    <th className="py-1">Gene</th><th title="In cases: ↑ more long-form use, ↓ less">Dir.</th><th className="text-right" title="LASSO weight">Weight</th><th className="text-right" title="Inclusion junction counts: the long form">IJC</th><th className="text-right" title="Skipping junction counts: the short form">SJC</th><th className="text-right" title="IJC / (IJC + SJC)">Long form</th><th className="text-right" title="log(2·IJC+1) − log(2·SJC+1)">Log ratio</th><th className="text-right" title="Mean log ratio of the controls">Ctrl mean</th><th className="text-right" title="Direction × (log ratio − control mean)">Contrib.</th><th className="text-right pr-2" title="Weight × contribution: what the event adds to the linear predictor">Weight × contrib.</th><th>Status</th>
                   </tr></thead>
                   <tbody>
                     {rows.map(d => {

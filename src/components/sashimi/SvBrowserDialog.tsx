@@ -255,7 +255,7 @@ export default function SvBrowserDialog({ build: sessionBuild, loaders: sessionL
           <span className="text-sm font-semibold text-bar-text">SV browser</span>
           {shown && <button onClick={() => { void navigator.clipboard?.writeText(window.location.href).then(() => setLinkCopied(true), () => {}); }}
             className="ml-auto inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg text-xs font-medium border bg-bar-ctrl border-bar-line text-bar-text hover:border-accent-300"
-            title={'A link to this search: the page opens on the SV browser with it (#sv=… after the page\'s address; add it to the viewer\'s address to share it)'}>{linkCopied ? '✓ link copied' : '🔗 copy link'}</button>}
+            title={'A link to this search: the page opens on the SV browser with it (#sv=… after the page\'s address; add it to the viewer\'s address to share it)'}>{linkCopied ? '✓ Link copied' : '🔗 Copy link'}</button>}
           <span className={`${shown ? '' : 'ml-auto '}text-[11px] text-bar-muted`}>Esc: back to the viewer</span>
         </div>
         <div className="mx-4 mt-3 bg-white border border-slate-200 rounded-xl shadow-sm">

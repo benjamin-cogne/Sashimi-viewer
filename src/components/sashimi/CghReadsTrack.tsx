@@ -276,7 +276,7 @@ export function CghReadsTrack({ c, src, win, onWin, chromLen, inset }: { c: CghC
         {busy == null && !whole && (allRule.ok
           ? <button className={BTN} onClick={() => void load(true)} data-cgh-reads-all title={`Read ${allWhat}: exact depth everywhere, and the junctions of the whole call${allSize ? ` (${allSize}, by the index)` : ''}. Offered up to ${mb(LOAD_ALL_MAX_BYTES)} of reads and ${bpText(LOAD_ALL_MAX_BP)}`}>Load all reads{allSize ? ` (${allSize})` : ''}</button>
           : <span className="inline-flex items-center gap-1" title={allRule.why} data-cgh-reads-all-off><button className={BTN} disabled>Load all reads</button><span className="text-slate-500">{allRule.why}</span></span>)}
-        {busy != null && <button className={BTN} onClick={() => { abort.current?.abort(); setBusy(null); }}>stop</button>}
+        {busy != null && <button className={BTN} onClick={() => { abort.current?.abort(); setBusy(null); }}>Stop</button>}
         {src.openInViewer && <button className={BTN} data-cgh-reads-open title="Leave for the reads viewer, at this call (the reads themselves, read by read)"
           onClick={() => src.openInViewer!({ chrom: c.chrom, start: c.start, end: c.end }, Math.round((c.end - c.start) * 0.15))}>Open in the viewer</button>}
       </div>

@@ -370,7 +370,7 @@ export function RepeatInspector({ locus, samples, ds, initialSample, onClose }: 
         {alleleCard != null && alleleCons[alleleCard]?.c && (
           <div className="mx-5 mb-3 rounded-lg border border-accent-200 overflow-hidden">
             <ConsensusCard c={alleleCons[alleleCard].c!} locus={locus} sample={sampleShort} onClose={() => setAlleleCard(null)}
-              title={`allele ${alleleCard + 1} core, sizes ${alleles[alleleCard].p10}–${alleles[alleleCard].p90}`} />
+              title={`Allele ${alleleCard + 1} core, sizes ${alleles[alleleCard].p10}–${alleles[alleleCard].p90}`} />
           </div>
         )}
         {browse && <ReadSequences locus={locus} title={browse.title} reads={browse.list} sample={sampleShort} onClose={() => setBrowse(null)} />}

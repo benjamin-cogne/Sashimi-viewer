@@ -333,13 +333,13 @@ export default function RecordingEditor({ rec, names, initial, onClose, onAgain 
         </div>
         <div className="px-5">
           <div className="relative rounded-lg border border-gray-200 overflow-hidden" style={{ height: '56vh' }}>
-            <iframe ref={frame} title="preview" srcDoc={preview} onLoad={onFrameLoad} className="w-full h-full block" />
+            <iframe ref={frame} title="Preview" srcDoc={preview} onLoad={onFrameLoad} className="w-full h-full block" />
             {pick.what && (
               <div className="absolute inset-0 cursor-crosshair bg-accent-500/5" onMouseDown={e => { const p = pos(e); setDrag({ x0: p.x, y0: p.y, x1: p.x, y1: p.y }); }}
                 onMouseMove={e => { if (drag) { const p = pos(e); setDrag({ ...drag, x1: p.x, y1: p.y }); } }} onMouseUp={finishPick}>
                 {drag && pick.what !== 'callout' && <div className="absolute border-2 border-accent-600 bg-accent-500/10 rounded" style={{ left: Math.min(drag.x0, drag.x1), top: Math.min(drag.y0, drag.y1), width: Math.abs(drag.x1 - drag.x0), height: Math.abs(drag.y1 - drag.y0) }} />}
                 {!drag && <div className="absolute top-2 left-1/2 -translate-x-1/2 px-3 py-1 rounded-full bg-gray-900/80 text-white text-xs">
-                  {pick.what === 'callout' ? 'click the place to point at' : pick.what === 'highlight' ? 'drag around the area to highlight' : 'drag over the area to zoom on'}, from this moment · Esc: cancel</div>}
+                  {pick.what === 'callout' ? 'click the place to point at' : pick.what === 'highlight' ? 'drag around the area to highlight' : 'drag over the area to zoom on'}, from this moment · Esc to cancel</div>}
               </div>
             )}
           </div>
@@ -530,7 +530,7 @@ export default function RecordingEditor({ rec, names, initial, onClose, onAgain 
           <button onClick={() => void save()} disabled={saving} className="h-8 px-4 rounded-md bg-accent-600 text-white font-semibold hover:bg-accent-700 disabled:opacity-60">{saving ? 'Packing…' : 'Download'}</button>
         </div>
       </div>
-      {video && <iframe ref={videoFrame} title="video" srcDoc={video.html} onLoad={runVideo} className="fixed inset-0 w-screen h-screen z-[100] bg-white border-0" />}
+      {video && <iframe ref={videoFrame} title="Video" srcDoc={video.html} onLoad={runVideo} className="fixed inset-0 w-screen h-screen z-[100] bg-white border-0" />}
     </div>
   );
 }

@@ -99,7 +99,7 @@ export default function VariantEditor({ chrom, start, end, x, y, maxX, refAt, mi
       onMouseDown={e => e.stopPropagation()} onClick={e => e.stopPropagation()} onContextMenu={e => { e.preventDefault(); e.stopPropagation(); }}>
       <div className="flex items-center gap-2">
         <b className="text-violet-800 whitespace-nowrap">Create a variant</b>
-        <span className="font-mono text-slate-600 truncate" title="the selected reference bases, + strand">
+        <span className="font-mono text-slate-600 truncate" title="The selected reference bases, + strand">
           {chrom}:{pos(start + 1)}{n > 1 ? `-${pos(end)}` : ''} · <span className="text-slate-900">{shownRef || '?'}</span>{n > 1 ? ` (${n} bp)` : ''}
         </span>
         <button className="ml-auto text-slate-400 hover:text-slate-700" onClick={onClose} title="Close (Esc)">×</button>
