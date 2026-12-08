@@ -62,9 +62,9 @@ export function ProbeSettings({ how = HOW }: { /** the method in the listed pati
         {!isDef(o) && <button className="text-accent-700 hover:underline" onClick={() => edit(SEG_DEFAULTS)}>back to the defaults</button>}
         <span className="inline-flex items-center gap-2"><button type="button" data-cgh-probe-run disabled={!changed} onClick={() => { run(); close(); }}
           className="h-[24px] px-2 rounded border border-accent-300 bg-accent-50 text-accent-800 font-semibold hover:bg-accent-100 disabled:border-slate-200 disabled:bg-white disabled:text-slate-400 disabled:font-normal">Run</button>
-          <span className="text-[11px] text-slate-500">{changed ? 'Not applied yet: Run, or close this panel.' : 'Applied.'}</span></span>
+          {changed && <span className="text-[11px] text-amber-700">not applied</span>}</span>
         {scans.length > 0 && <span className="text-[11px] text-amber-800 leading-4" data-cgh-scan-settings-note>Read-depth scans keep their own minimums, set when scanning ({scans.map(y => `${y.x.name}: bins ≥ ${y.o.minProbes}, |log2| ≥ ${y.o.minLr}`).join('; ')}): <i>probes ≥</i> and <i>|log ratio| ≥</i> here do not change them; the sensitivity and the chrY option do.</span>}
-        <span className="text-[11px] text-slate-500 leading-4" data-cgh-tuned>{TUNED} Probe calls not in a file are exported only once added to the calls (+ calls).</span>
+        <span className="text-[11px] text-slate-500 leading-4" data-cgh-tuned>{TUNED}</span>
       </div>}
     </Popover>
   );
