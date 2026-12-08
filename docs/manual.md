@@ -236,7 +236,7 @@ index also opens a file at once. Its chip says how it is read, its samples and i
 
 **App bar**: logo · **Apps** (the 9-dot button) · the **files**, one pill per kind · **+ Add** · search box with the *GRCh 38 | 37* build
 switch · **Save session** / **Load session** · **Export** (*Export HTML*, *SVG · N views*) · ⌃ folds it to one line.
-Second line: the **Views** tabs, the **Known variants** menu, the reporting reminder.
+Second line: the **Views** tabs, the **Known variants** button (their count; a click lists them), the reporting reminder.
 
 **Apps** opens the page's applications in two sections, **DNA** (structural variants, copy number) and **RNA**
 (splicing, expression: in development, no app yet), each a tile with what it does, a badge when it needs something first
@@ -1158,6 +1158,10 @@ reference CpGs, strands combined, 5hmC not counted as 5mC, primary alignments, a
 confidence** filtered, the threshold estimated per **100 kb block** (a CpG's value never depends on the zoom).
 
 ## Variants of interest and deep links
+
+The app bar shows **Known variants** with their **count** (a red badge), not the variants themselves: a click opens
+their **list** (label, locus and g. name; a filter past 8 of them; a click on one opens its locus; × removes it;
+*clear all*), with the box that adds one under it.
 
 **Known variants** (app bar): a locus, interval, HGVS g. (`chr19:g.54189435G>A`, `NC_000019.10:g.54189435G>A`),
 an HGVS name on a RefSeq transcript (`NM_024298.5:c.-101C>T`, `NM_007294.4(BRCA1):c.68_69del`, `n.` for a

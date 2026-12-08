@@ -683,6 +683,8 @@ function App() {
   /** Sets the variants of interest: the data source serves them for every sample and the viewer fetches them again. */
   const setKnown = useCallback((list: KnownVariant[]) => { ds.knownVariants = list; knownSeq.current++; setKnownVars(list); }, [ds]);
   const [knownBusy, setKnownBusy] = useState(false);
+  /** the filter of the known variants' list (shown past 8 of them) */
+  const [knownFilter, setKnownFilter] = useState('');
   /** the reference bases for the resolver (variantResolve.ts) */
   const refAt = useCallback((chrom: string, start: number, end: number) => ds.getReference(chrom, start, end).catch(() => null), [ds]);
   /**
@@ -897,8 +899,9 @@ function App() {
   /** Shift held on the Enter or the click that submitted the search: a new view even when one shows that gene */
   const forceNewView = useRef(false);
 
-  const open = useCallback(async () => {
-    const q = gene.trim();
+  /** Opens the gene or locus typed in the search box, or `asked` (a known variant's locus from its list) */
+  const open = useCallback(async (asked?: string) => {
+    const q = (asked ?? gene).trim();
     const force = forceNewView.current;
     forceNewView.current = false;
     if (!q) return;
@@ -1701,30 +1704,69 @@ function App() {
               </div>
             )}
             <div className="flex flex-wrap items-center gap-1.5" title="Variants of interest: each is drawn on every view (a panel under the transcript with its label, guide lines through the tracks) and can be jumped to from the viewer's Known variants menu. Saved with the session and the exported page.">
-              <Popover width={420} title="Add a variant of interest, drawn on every view"
+              <Popover width={460} flush title="Variants of interest: the list (click one to open its locus), and a box to add one"
                 buttonClass="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg text-xs font-medium border border-bar-line bg-bar-ctrl text-bar-text hover:bg-bar-line whitespace-nowrap"
-                button={<><Icon name="marker" size={14} />Known variants{knownVars.length ? ` · ${knownVars.length}` : ''}<Icon name="plus" size={12} className="text-bar-muted" /></>}>
-                <form onSubmit={e => { e.preventDefault(); addKnown(); }} className="p-1 space-y-2">
-                  <input value={knownLocus} onChange={e => { setKnownLocus(e.target.value); setKnownError(null); }} placeholder="chr17:43,094,464 · chr19:g.54189435G>A · NM_024298.5:c.-101C>T" spellCheck={false} autoFocus aria-label="Variant locus"
-                    className={`w-full border rounded-lg px-2 py-1.5 text-xs bg-white font-mono outline-none ${knownError ? 'border-red-400' : 'border-slate-200 focus:border-accent-300'}`}
-                    title="Where the variant is: chr:position, chr:start-end, an HGVS genomic name (chr19:g.54189435G>A, NC_000019.10:g.54189435G>A), an HGVS name on a RefSeq transcript (NM_024298.5:c.-101C>T, NM_007294.4(BRCA1):c.68_69del: mapped to the genome by its RefSeq model, else by Ensembl) or a VCF-like line (19-54189435-G-A). Those naming their bases can be sent to SpliceAI and Pangolin from the viewer." />
-                  <div className="flex gap-2">
-                    <input value={knownLabel} onChange={e => setKnownLabel(e.target.value)} placeholder="label, e.g. BRCA1 p.Glu23Asp" aria-label="Variant label"
-                      className="flex-1 border border-slate-200 rounded-lg px-2 py-1.5 text-xs bg-white outline-none focus:border-accent-300"
-                      title="Text drawn next to the variant (gene and change, sample, anything); the locus itself when empty" />
-                    <button type="submit" disabled={!knownLocus.trim() || knownBusy} className="px-3 rounded-lg text-xs font-medium bg-accent-600 text-white hover:bg-accent-700 disabled:opacity-40">{knownBusy ? 'Mapping…' : 'Add'}</button>
-                  </div>
-                  {knownError && <div className="text-[11.5px] text-red-600">{knownError}</div>}
-                  {knownBusy && <div className="text-[11.5px] text-slate-500" role="status">Mapping the transcript name to the genome (RefSeq model from UCSC, else Ensembl Variant Recoder)…</div>}
-                </form>
+                button={<><Icon name="marker" size={14} />Known variants
+                  {knownVars.length > 0
+                    ? <span data-known-count className="ml-0.5 min-w-[20px] px-1.5 rounded-full bg-rose-500 text-white text-[11px] font-bold leading-[18px] text-center">{knownVars.length}</span>
+                    : <Icon name="plus" size={12} className="text-bar-muted" />}
+                  <Icon name="chev" size={12} className="text-bar-muted" /></>}>
+                {close => {
+                  const q = knownFilter.trim().toLowerCase();
+                  const shown = q ? knownVars.filter(v => `${v.label} ${v.text} ${v.chrom}:${v.start + 1} ${v.cdna ?? ''} ${v.hgvsg ?? ''}`.toLowerCase().includes(q)) : knownVars;
+                  return (
+                    <div className="text-xs text-slate-800" data-known-list>
+                      {knownVars.length > 0 && (
+                        <>
+                          <div className="flex items-center gap-2 px-3 pt-2.5 pb-1.5 border-b border-slate-100">
+                            <span className="font-semibold text-slate-900">{knownVars.length} variant{knownVars.length === 1 ? '' : 's'} of interest</span>
+                            {knownVars.length > 8 && (
+                              <input value={knownFilter} onChange={e => setKnownFilter(e.target.value)} placeholder="filter…" aria-label="Filter the known variants"
+                                className="ml-auto w-[150px] border border-slate-200 rounded-md px-2 py-0.5 outline-none focus:border-accent-300" />
+                            )}
+                            <button onClick={() => { if (window.confirm(`Remove the ${knownVars.length} variants of interest?`)) setKnown([]); }}
+                              className={`${knownVars.length > 8 ? '' : 'ml-auto '}text-[11px] text-slate-400 hover:text-red-600`} title="Remove every variant of interest">clear all</button>
+                          </div>
+                          <ul className="max-h-[300px] overflow-y-auto py-1">
+                            {shown.map(v => {
+                              const locus = `${v.chrom || '?'}:${(v.start + 1).toLocaleString('en-US')}${v.end > v.start + 1 ? `-${v.end.toLocaleString('en-US')}` : ''}`;
+                              return (
+                                <li key={v.id} className="group flex items-center gap-2 px-3 py-1 hover:bg-rose-50">
+                                  <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-rose-600" />
+                                  <button className="min-w-0 flex-1 text-left" disabled={!v.chrom}
+                                    title={`${v.text}${v.label !== v.text ? ` · ${v.label}` : ''}\nClick to open its locus`}
+                                    onClick={() => { close(); void open(`${v.chrom}:${Math.max(1, v.start + 1 - 40)}-${v.end + 40}`); }}>
+                                    <div className="truncate font-medium text-slate-900 group-hover:text-rose-800">{v.label}</div>
+                                    <div className="truncate font-mono text-[10.5px] text-slate-500">{locus}{v.hgvsg ? ` · ${v.hgvsg}` : v.text !== v.label ? ` · ${v.text}` : ''}</div>
+                                  </button>
+                                  <button onClick={() => removeKnown(v.id)} className="shrink-0 text-slate-300 hover:text-red-600" title="Remove" aria-label={`Remove ${v.label}`}><Icon name="x" size={12} /></button>
+                                </li>
+                              );
+                            })}
+                            {!shown.length && <li className="px-3 py-2 text-slate-400">no variant matches “{knownFilter}”</li>}
+                          </ul>
+                        </>
+                      )}
+                      <div className={`px-3 pb-2.5 pt-2 ${knownVars.length ? 'border-t border-slate-100 bg-slate-50/60' : ''}`}>
+                        <div className="mb-1.5 font-semibold text-slate-700">Add a variant of interest <span className="font-normal text-slate-400">(drawn on every view)</span></div>
+                        <form onSubmit={e => { e.preventDefault(); addKnown(); }} className="p-1 space-y-2">
+                          <input value={knownLocus} onChange={e => { setKnownLocus(e.target.value); setKnownError(null); }} placeholder="chr17:43,094,464 · chr19:g.54189435G>A · NM_024298.5:c.-101C>T" spellCheck={false} autoFocus aria-label="Variant locus"
+                            className={`w-full border rounded-lg px-2 py-1.5 text-xs bg-white font-mono outline-none ${knownError ? 'border-red-400' : 'border-slate-200 focus:border-accent-300'}`}
+                            title="Where the variant is: chr:position, chr:start-end, an HGVS genomic name (chr19:g.54189435G>A, NC_000019.10:g.54189435G>A), an HGVS name on a RefSeq transcript (NM_024298.5:c.-101C>T, NM_007294.4(BRCA1):c.68_69del: mapped to the genome by its RefSeq model, else by Ensembl) or a VCF-like line (19-54189435-G-A). Those naming their bases can be sent to SpliceAI and Pangolin from the viewer." />
+                          <div className="flex gap-2">
+                            <input value={knownLabel} onChange={e => setKnownLabel(e.target.value)} placeholder="label, e.g. BRCA1 p.Glu23Asp" aria-label="Variant label"
+                              className="flex-1 border border-slate-200 rounded-lg px-2 py-1.5 text-xs bg-white outline-none focus:border-accent-300"
+                              title="Text drawn next to the variant (gene and change, sample, anything); the locus itself when empty" />
+                            <button type="submit" disabled={!knownLocus.trim() || knownBusy} className="px-3 rounded-lg text-xs font-medium bg-accent-600 text-white hover:bg-accent-700 disabled:opacity-40">{knownBusy ? 'Mapping…' : 'Add'}</button>
+                          </div>
+                          {knownError && <div className="text-[11.5px] text-red-600">{knownError}</div>}
+                          {knownBusy && <div className="text-[11.5px] text-slate-500" role="status">Mapping the transcript name to the genome (RefSeq model from UCSC, else Ensembl Variant Recoder)…</div>}
+                        </form>
+                      </div>
+                    </div>
+                  );
+                }}
               </Popover>
-              {knownVars.map(v => (
-                <span key={v.id} className="inline-flex items-center gap-1 h-7 px-2 rounded-lg text-xs border bg-rose-50 border-rose-200 text-rose-900" title={`${v.text}${v.label !== v.text ? ` · ${v.label}` : ''}`}>
-                  <span className="font-medium">{v.label}</span>
-                  <span className="font-mono text-rose-700/80">{v.chrom || '?'}:{(v.start + 1).toLocaleString('en-US')}{v.end > v.start + 1 ? `-${v.end.toLocaleString('en-US')}` : ''}</span>
-                  <button onClick={() => removeKnown(v.id)} className="text-rose-400 hover:text-red-600" title="Remove" aria-label="Remove"><Icon name="x" size={12} /></button>
-                </span>
-              ))}
             </div>
             <p className="ml-auto text-[11px] font-medium text-amber-300" role="note">⚠ Check the HGVS nomenclature, the predicted transcript, amino-acid changes and the NMD verdict before anything from it goes into a clinical report.</p>
           </div>
