@@ -36,7 +36,7 @@ import type { GnomadFreq } from '../components/sashimi/vcfModel';
 import type { SvTranscript, DosageScore, Constraint } from '../components/sashimi/svGenes';
 import { getCommonSnps } from './snps';
 import { getGtexProfile, getGtexTissues } from './gtex';
-import { caddScores } from './cadd';
+import { caddBases, caddScores } from './cadd';
 import { conservation } from './conservation';
 
 export interface LocalSample { id: number; name: string; /** 'bam', 'cram', or a registered file kind (fileKinds.ts) */ kind: SampleKind; /** a file of this computer, or a file at a URL (remote.ts) */ file: SampleFile; index: SampleFile; /** paths relative to the run folder, when the files came from one */ path?: string; indexPath?: string; /** a sample of an exported page: no file, its regions are embedded in the page */ embedded?: boolean; /** RNA-seq or genomic DNA, and how that was decided */ lib?: LibraryEvidence; /** the file is being opened (header and index read) */ pending?: boolean; /** the build it was aligned on, from its header (assembly.ts); null: not told */ asm?: AssemblyCall | null }
@@ -447,6 +447,9 @@ export class LocalDataSource implements SashimiDataSource {
   }
   async getConservation(chrom: string, start: number, end: number, opts?: { signal?: AbortSignal }) {
     return conservation(this.human('Conservation'), chrom, start, end, opts?.signal);
+  }
+  async getCaddBases(chrom: string, start: number, end: number, opts?: { signal?: AbortSignal }) {
+    return caddBases(this.human('CADD track'), chrom, start, end, opts?.signal);
   }
   async getCaddScores(chrom: string, alleles: { pos: number; ref: string; alt: string }[], opts?: { signal?: AbortSignal }) {
     return caddScores(this.human('CADD scores'), chrom, alleles, { signal: opts?.signal, refAt: (c, s, e) => this.getReference(c, s, e).catch(() => null) });

@@ -379,6 +379,16 @@ probability of lying in a conserved element smoothed over neighbouring bases (th
 height). Read in 10-kb tiles (the API answers a value a base: about 1 s for 100 kb), three at a time, kept for the
 page's life.
 
+**CADD** (*Show › CADD*, off by default, human builds; views up to 50 kb): the **CADD 1.7 PHRED** (Schubach et al.,
+*Nucleic Acids Res* 2024) of **every possible substitution** of each base, from UCSC's `cadd1_7_A/C/G/T` tracks through
+its API, the same scores as the variant panel's CADD column. PHRED 10 is the top 10 % of all possible substitutions of
+the genome, 20 the top 1 %, 30 the top 0.1 %; the track is drawn up to **20**, higher scores cut there with a dark
+tick (dashed lines at 10 and 20). Zoomed in to the bases (7 px a base), each base has **three bars, one a
+substitution**, in the colour of the new base and named under the line (on the transcript's strand, as the
+Conservation letters); the tooltip gives the three scores. Wider views draw each base's highest substitution (in its
+base's colour), or a pixel's highest. Read in 10-kb tiles, the four tracks in one request (about 1 s and 3 MB a tile),
+three at a time, kept for the page's life; saved with sessions.
+
 **GTEx** tissue tracks (v10, v8 fallback; hg38 only): the tissue's median junction reads as arcs and the usage (0–1)
 of each exon of **GTEx's own gene model** (its collapsed exons) and of the exons its junctions imply outside it, from
 the junction medians at each exon's two boundaries. Its arcs are classed against the same model: solid when both

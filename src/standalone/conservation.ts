@@ -13,7 +13,7 @@ const API = 'https://api.genome.ucsc.edu/getData/track';
 const TILE = 10_000, PARALLEL = 3;
 export const CONSERVATION_TRACK: Record<GenomeBuild, string> = { GRCh38: 'phyloP100way', GRCh37: 'phyloP100wayAll' };
 
-const tiles = new Map<string, Promise<Float32Array>>();
+const tiles = new Map<string, Promise<Float32Array[]>>();
 let inFlight = 0;
 const waiting: (() => void)[] = [];
 async function turn<T>(f: () => Promise<T>): Promise<T> {
@@ -22,21 +22,23 @@ async function turn<T>(f: () => Promise<T>): Promise<T> {
   try { return await f(); } finally { inFlight--; waiting.shift()?.(); }
 }
 
-/** one tile's values, a base each (NaN where the alignment has none) */
-function tile(build: GenomeBuild, chrom: string, t: number, signal?: AbortSignal): Promise<Float32Array> {
-  const track = CONSERVATION_TRACK[build], key = `${build}|${chrom}|${t}`;
+/** one tile's values of each track (asked in one request), a base each (NaN where the track has none) */
+function tile(build: GenomeBuild, tracks: string[], chrom: string, t: number, signal?: AbortSignal): Promise<Float32Array[]> {
+  const key = `${build}|${tracks.join(',')}|${chrom}|${t}`;
   let p = tiles.get(key);
   if (!p) {
     const ucscChrom = /^chr/i.test(chrom) ? chrom : `chr${chrom}`, start = t * TILE, end = start + TILE;
     p = turn(async () => {
-      const r = await fetch(`${API}?genome=${build === 'GRCh38' ? 'hg38' : 'hg19'};track=${track};chrom=${ucscChrom};start=${start};end=${end}`, { signal });
+      const r = await fetch(`${API}?genome=${build === 'GRCh38' ? 'hg38' : 'hg19'};track=${tracks.join(',')};chrom=${ucscChrom};start=${start};end=${end}`, { signal });
       const body = await r.json().catch(() => null);
-      if (!r.ok || !body) throw new Error(`UCSC conservation: ${body?.error ?? `HTTP ${r.status}`}`);
-      const out = new Float32Array(TILE).fill(NaN);
-      for (const x of (body[track] ?? []) as { start: number; end: number; value: number }[]) {
-        for (let i = Math.max(start, x.start); i < Math.min(end, x.end); i++) out[i - start] = x.value;
-      }
-      return out;
+      if (!r.ok || !body) throw new Error(`UCSC ${tracks[0]}: ${body?.error ?? `HTTP ${r.status}`}`);
+      return tracks.map(track => {
+        const out = new Float32Array(TILE).fill(NaN);
+        for (const x of (body[track] ?? []) as { start: number; end: number; value: number }[]) {
+          for (let i = Math.max(start, x.start); i < Math.min(end, x.end); i++) out[i - start] = x.value;
+        }
+        return out;
+      });
     });
     tiles.set(key, p);
     p.catch(() => tiles.delete(key));
@@ -44,13 +46,22 @@ function tile(build: GenomeBuild, chrom: string, t: number, signal?: AbortSignal
   return p;
 }
 
-/** phyloP of every base of [start, end) (0-based half-open), NaN where there is none */
-export async function conservation(build: GenomeBuild, chrom: string, start: number, end: number, signal?: AbortSignal): Promise<{ start: number; values: Float32Array; track: string }> {
-  const values = new Float32Array(Math.max(0, end - start)).fill(NaN);
+/**
+ * Base-wise values of UCSC bigWig tracks over [start, end) (0-based half-open), one array a track (NaN: none), read in
+ * 10-kb tiles (every track of a tile in one request), cached, three requests at a time.
+ */
+export async function baseValues(build: GenomeBuild, tracks: string[], chrom: string, start: number, end: number, signal?: AbortSignal): Promise<Float32Array[]> {
+  const out = tracks.map(() => new Float32Array(Math.max(0, end - start)).fill(NaN));
   const t0 = Math.floor(start / TILE), t1 = Math.floor((end - 1) / TILE);
   await Promise.all(Array.from({ length: t1 - t0 + 1 }, async (_, k) => {
-    const t = t0 + k, got = await tile(build, chrom, t, signal), base = t * TILE;
-    for (let i = Math.max(start, base); i < Math.min(end, base + TILE); i++) values[i - start] = got[i - base];
+    const t = t0 + k, got = await tile(build, tracks, chrom, t, signal), base = t * TILE;
+    got.forEach((g, j) => { for (let i = Math.max(start, base); i < Math.min(end, base + TILE); i++) out[j][i - start] = g[i - base]; });
   }));
+  return out;
+}
+
+/** phyloP of every base of [start, end) (0-based half-open), NaN where there is none */
+export async function conservation(build: GenomeBuild, chrom: string, start: number, end: number, signal?: AbortSignal): Promise<{ start: number; values: Float32Array; track: string }> {
+  const [values] = await baseValues(build, [CONSERVATION_TRACK[build]], chrom, start, end, signal);
   return { start, values, track: CONSERVATION_TRACK[build] };
 }

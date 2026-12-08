@@ -137,6 +137,8 @@ export interface SashimiDataSource {
    */
   /** base-wise conservation (phyloP, 100 vertebrates) of [start, end), a value a base (NaN: none); the track read */
   getConservation?(chrom: string, start: number, end: number, opts?: { signal?: AbortSignal }): Promise<{ start: number; values: Float32Array; track: string }>;
+  /** the CADD track: PHRED (v1.7) of every substitution of every base of [start, end), an array an alternate base (NaN: none) */
+  getCaddBases?(chrom: string, start: number, end: number, opts?: { signal?: AbortSignal }): Promise<{ start: number; values: Record<'A' | 'C' | 'G' | 'T', Float32Array> }>;
   /** CADD PHRED scores (v1.7) of alleles, by alleleKey (null: CADD has none for it), for those a VCF does not score */
   getCaddScores?(chrom: string, alleles: { pos: number; ref: string; alt: string }[], opts?: { signal?: AbortSignal }): Promise<Map<string, number | null>>;
   getGnomadFrequencies?(chrom: string, alleles: { pos: number; ref: string; alt: string }[], opts?: { signal?: AbortSignal; onPartial?: (done: number, total: number, found: Map<string, import('./vcfModel').GnomadFreq | null>) => void }): Promise<Map<string, import('./vcfModel').GnomadFreq | null>>;

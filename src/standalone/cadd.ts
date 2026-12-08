@@ -17,6 +17,7 @@
  */
 import { alleleKey, alleleOf, parseVcfRecord } from '../components/sashimi/vcfModel';
 import type { GenomeBuild } from './ensembl';
+import { baseValues } from './conservation';
 
 const API = 'https://api.genome.ucsc.edu/getData/track';
 const SPAN = 10000, GAP = 2000;
@@ -119,4 +120,14 @@ export async function caddScores(build: GenomeBuild, chrom: string, alleles: { p
     }
   }));
   return out;
+}
+
+/**
+ * The CADD track: the PHRED of every substitution of every base of [start, end) (0-based half-open), one array an
+ * alternate base (cadd1_7_A … _T, NaN where CADD has none; the reference base's own track holds 0), read as the
+ * conservation track's tiles are (about 1 s and 3 MB a 10-kb tile).
+ */
+export async function caddBases(build: GenomeBuild, chrom: string, start: number, end: number, signal?: AbortSignal): Promise<{ start: number; values: Record<'A' | 'C' | 'G' | 'T', Float32Array> }> {
+  const [A, C, G, T] = await baseValues(build, ['A', 'C', 'G', 'T'].map(b => `cadd1_7_${b}`), chrom, start, end, signal);
+  return { start, values: { A, C, G, T } };
 }
