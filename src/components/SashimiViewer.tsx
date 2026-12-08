@@ -2419,6 +2419,24 @@ export default function SashimiViewer({
     }, 700);
     return () => { window.clearTimeout(timer); ctl.abort(); };
   }, [vcfItems, vcfGnomadApi, gnomadAllowed, viewStart, viewEnd, vcfProtein]); // eslint-disable-line react-hooks/exhaustive-deps
+  // the known variants naming their bases on this chromosome (typed, created on the reference): their gnomAD frequency,
+  // asked once each as soon as they are known (for the variant panel and their tooltips)
+  useEffect(() => {
+    if (!gnomadAllowed) return;
+    const want: { pos: number; ref: string; alt: string }[] = [], seen = new Set<string>();
+    for (const v of primaryKnownHere) {
+      if (!v.vcf || !/^[ACGTN]+$/i.test(v.vcf.ref) || !/^[ACGTN]+$/i.test(v.vcf.alt)) continue;
+      const k = alleleKey(currentChrom, v.vcf.pos, v.vcf.ref, v.vcf.alt);
+      if (gnomadApi.has(k) || seen.has(k)) continue;
+      seen.add(k); want.push(v.vcf);
+    }
+    if (!want.length) return;
+    const ctl = new AbortController();
+    ds.getGnomadFrequencies!(currentChrom, want, { signal: ctl.signal })
+      .then(m => setGnomadApi(prev => { const n = new Map(prev); for (const [k, f] of m) n.set(k, f); return n; }))
+      .catch(e => { if (e?.name !== 'AbortError') console.warn('[sashimi] gnomAD of the known variants:', e?.message || e); });
+    return () => ctl.abort();
+  }, [primaryKnownHere, gnomadAllowed, currentChrom]); // eslint-disable-line react-hooks/exhaustive-deps
   /** alleles in view by consequence class (the filter's counts) */
   const vcfCounts = useMemo(() => {
     const n: Partial<Record<ConsCat, number>> = {};
@@ -8005,7 +8023,11 @@ export default function SashimiViewer({
               {l && <line x1={x} y1={top} x2={x} y2={ly + 2} stroke="#cbd5e1" strokeWidth={0.8} strokeDasharray="1.5 1.5" />}
               {point ? (
                 <g style={{ cursor: 'pointer' }} onMouseDown={e => e.stopPropagation()} onClick={click}>
-                  <title>{`${K.nameOf(v)}\n${knownTip(v)}${(() => { const c = v.vcf ? caddApi.get(alleleKey(currentChrom, v.vcf.pos, v.vcf.ref, v.vcf.alt)) : undefined; return c != null ? `\nCADD ${c.toFixed(1)} (CADD 1.7, UCSC)` : ''; })()}\nclick: ${v.vcf ? 'its details (consequences, NMD test, splicing predictions)' : 'centre the view on it'}`}</title>
+                  <title>{`${K.nameOf(v)}\n${knownTip(v)}${(() => { const c = v.vcf ? caddApi.get(alleleKey(currentChrom, v.vcf.pos, v.vcf.ref, v.vcf.alt)) : undefined; return c != null ? `\nCADD ${c.toFixed(1)} (CADD 1.7, UCSC)` : ''; })()}${(() => {
+                    if (!v.vcf) return '';
+                    const g = gnomadApi.get(alleleKey(currentChrom, v.vcf.pos, v.vcf.ref, v.vcf.alt));
+                    return g === undefined ? '' : g ? `\ngnomAD ${g.version} AF ${g.af < 0.001 && g.af > 0 ? g.af.toExponential(1) : g.af.toFixed(4)} (${g.ac.toLocaleString('en-US')} / ${g.an.toLocaleString('en-US')}${g.hom ? `, ${g.hom} hom` : ''})` : `\nnot in gnomAD ${build === 'GRCh37' ? 'v2.1.1' : 'v4.1'}`;
+                  })()}\nclick: ${v.vcf ? 'its details (consequences, NMD test, splicing predictions)' : 'centre the view on it'}`}</title>
                   <line x1={x} y1={yOff + K.base} x2={x} y2={cy + r} stroke="#94a3b8" strokeWidth={1.2} />
                   {sel && <circle cx={x} cy={cy} r={r + 4} fill={color} opacity={0.18} data-known-picked />}
                   <circle cx={x} cy={cy} r={r} fill={color} stroke={color} strokeWidth={1.6} />

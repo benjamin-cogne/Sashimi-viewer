@@ -84,7 +84,7 @@ are read on the transcript's strand unless the box is unticked. The editor build
 (an indel anchored on the base before it) and names it as the variant panel does, with the same code: the c. and p.
 names and consequence on the transcript shown (3′ rule, dup), the g. name on the chromosome's RefSeq accession, and
 the VCF line. *+ Add to known variants* adds it to the variants of interest and **opens it in the variant panel** at once, labelled by its gene and c. (p.) name:
-drawn in the Known variants track, opened in the variant panel with its CADD score and splicing predictions, saved
+drawn in the Known variants track, opened in the variant panel with its CADD score, its **gnomAD frequency** (gnomAD API: v4.1, v2.1.1 on GRCh37) and splicing predictions, saved
 with the session.
 
 ### Variant files (VCF)
@@ -1165,6 +1165,9 @@ confidence** filtered, the threshold estimated per **100 kb block** (a CpG's val
 The app bar shows **Known variants** with their **count** (a red badge), not the variants themselves: a click opens
 their **list** (label, locus and g. name; a filter past 8 of them; a click on one opens its locus; × removes it;
 *clear all*), with the box that adds one under it.
+Every known variant that names its bases (a substitution or an indel, typed or created on the reference) is looked
+up in **gnomAD** as soon as it is added (gnomAD API, once each: v4.1 exomes and genomes joint, v2.1.1 on GRCh37):
+its allele frequency, count and homozygotes show in its tooltip and in the variant panel, or *Not in gnomAD*.
 
 **Known variants** (app bar): a locus, interval, HGVS g. (`chr19:g.54189435G>A`, `NC_000019.10:g.54189435G>A`),
 an HGVS name on a RefSeq transcript (`NM_024298.5:c.-101C>T`, `NM_007294.4(BRCA1):c.68_69del`, `n.` for a
