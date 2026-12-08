@@ -51,3 +51,32 @@ body {
 ::-webkit-scrollbar-thumb:hover {
   background: #6b7280;
 }
+
+/*
+ * Motion: short, transform/opacity only, none under reduced motion. Popover panels arrive from their button; a disclosure's
+ * marker turns; an app tile's glyph moves once on hover or keyboard focus, as its app does (bars rise, the helix twists,
+ * the depth wave sweeps, the signature bobs).
+ */
+@keyframes pop-in { from { opacity: 0; transform: translateY(var(--pop-dy, -4px)); } }
+.pop-in { animation: pop-in 140ms cubic-bezier(0.16, 1, 0.3, 1); }
+.pop-up { --pop-dy: 4px; }
+
+details > summary:not(.list-none) { list-style: none; }
+details > summary:not(.list-none)::-webkit-details-marker { display: none; }
+details > summary:not(.list-none)::before { content: '▸'; display: inline-block; width: 1em; transition: transform 160ms ease-out; }
+details[open] > summary:not(.list-none)::before { transform: rotate(90deg); }
+
+.app-ink { display: inline-block; }
+[data-app]:is(:hover, :has(:focus-visible)) .app-ink { animation: app-bob 240ms cubic-bezier(0.16, 1, 0.3, 1); }
+[data-app="sv"]:is(:hover, :has(:focus-visible)) .app-ink { animation-name: app-twist; }
+[data-app="cnvs"]:is(:hover, :has(:focus-visible)) .app-ink { animation-name: app-rise; transform-origin: 50% 85%; }
+[data-app="scan"]:is(:hover, :has(:focus-visible)) .app-ink { animation-name: app-sweep; }
+@keyframes app-bob { 40% { transform: translateY(-3px); } }
+@keyframes app-twist { 35% { transform: rotate(-14deg); } 70% { transform: rotate(6deg); } }
+@keyframes app-rise { 0% { transform: scaleY(0.6); } 60% { transform: scaleY(1.1); } }
+@keyframes app-sweep { 0% { transform: translateX(-4px); opacity: 0.6; } 60% { transform: translateX(2px); } }
+
+@media (prefers-reduced-motion: reduce) {
+  .pop-in, .app-ink, [data-app] .app-ink { animation: none !important; }
+  details > summary::before { transition: none !important; }
+}

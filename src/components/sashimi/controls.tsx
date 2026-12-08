@@ -281,7 +281,7 @@ export function Popover({ button, children, width = 320, title, open: openProp, 
         {button}
       </button>
       {open && (
-        <div role="dialog" className={`fixed z-[95] bg-white border border-slate-200 rounded-[11px] ${flush ? 'overflow-hidden' : 'p-2 overflow-y-auto'} shadow-[0_18px_40px_-12px_rgba(15,23,42,.28),0_2px_6px_rgba(15,23,42,.08)] text-left`}
+        <div role="dialog" className={`pop-in ${pos.bottom != null ? 'pop-up' : ''} fixed z-[95] bg-white border border-slate-200 rounded-[11px] ${flush ? 'overflow-hidden' : 'p-2 overflow-y-auto'} shadow-[0_18px_40px_-12px_rgba(15,23,42,.28),0_2px_6px_rgba(15,23,42,.08)] text-left`}
           style={{ width, left: pos.left, top: pos.top, bottom: pos.bottom, maxHeight: flush ? undefined : pos.max }}>
           {typeof children === 'function' ? children(() => set(false)) : children}
         </div>
