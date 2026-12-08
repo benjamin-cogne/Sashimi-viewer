@@ -191,7 +191,7 @@ export interface EmbeddedExport {
    * The apps' data: the SV browser's last search; the CNVs page's patients and all done on them (classes, notes, sexes,
    * groups, annotations, probes and bins as columns: cghSnapshot.ts, gzip, base64), the CNV screen's scans among them.
    */
-  apps?: { sv?: { text: string; build: GenomeBuild }; cnvs?: string; /** the Splicing signature app's scorings (SplicingSignatureDialog.tsx SplicingRun: counts per sample and event) */ splicing?: unknown[] };
+  apps?: { sv?: { text: string; build: GenomeBuild }; cnvs?: string; /** the Splicing signature app's scorings (SplicingSignaturePage.tsx SplicingRun: counts per sample and event) */ splicing?: unknown[] };
 }
 
 export function encodeCoverage(c: SampleCoverage, window: { start: number; end: number }): EncodedCoverage {
