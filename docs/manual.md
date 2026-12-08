@@ -383,10 +383,13 @@ page's life.
 *Nucleic Acids Res* 2024) of **every possible substitution** of each base, from UCSC's `cadd1_7_A/C/G/T` tracks through
 its API, the same scores as the variant panel's CADD column. PHRED 10 is the top 10 % of all possible substitutions of
 the genome, 20 the top 1 %, 30 the top 0.1 %; the track is drawn up to **20**, higher scores cut there with a dark
-tick (dashed lines at 10 and 20). Zoomed in to the bases (7 px a base), each base has **three bars, one a
-substitution**, in the colour of the new base and named under the line (on the transcript's strand, as the
-Conservation letters); the tooltip gives the three scores. Wider views draw each base's highest substitution (in its
-base's colour), or a pixel's highest. Read in 10-kb tiles, the four tracks in one request (about 1 s and 3 MB a tile),
+tick (dashed lines at 10 and 20). Each base is drawn as its **highest-scoring substitution**: how
+sensitive it is to any change. Away from coding sequence its three substitutions score alike (over 10 kb of BRCA1,
+mostly intronic: a median spread of 0.4 PHRED, under 3 at 96 % of the bases), so the highest is the base's score; in
+a CDS they differ more (exon 5: median spread 3.7, a stop gain often on top), and the variant panel gives the exact
+allele's score. Zoomed in to the bases (7 px a base), the bar takes the colour of that substitution's new base, named
+under the line (on the transcript's strand, as the Conservation letters); hover a base for its three scores. Wider
+views draw a bar a base, or a pixel's highest. Read in 10-kb tiles, the four tracks in one request (about 1 s and 3 MB a tile),
 three at a time, kept for the page's life; saved with sessions.
 
 **GTEx** tissue tracks (v10, v8 fallback; hg38 only): the tissue's median junction reads as arcs and the usage (0–1)
