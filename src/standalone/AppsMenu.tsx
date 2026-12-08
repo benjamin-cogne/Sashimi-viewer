@@ -5,6 +5,7 @@
  * opened last is remembered in this browser. An app holding data (a search, patients, scans) has a dot on its tile, and
  * the Apps button one too.
  */
+import type React from 'react';
 import { Popover } from '../components/sashimi/controls';
 
 export interface AppAction {
@@ -30,7 +31,7 @@ export interface AppEntry {
   name: string;
   description: string;
   /** a glyph, and the gradient of its square */
-  glyph: string; colors: [string, string];
+  glyph: React.ReactNode; colors: [string, string];
   /** what it needs first (amber), or news (teal) */
   badge?: { text: string; tone: 'need' | 'new' };
   /** a line of state under the actions (patients loaded, a scan done) */

@@ -171,6 +171,7 @@ export default function SplicingSignaturePage({ ds, counter, samples, build, run
 
   const run = runs[Math.min(shown, runs.length - 1)] ?? null;
   const scored = useMemo(() => (run ? runScores(run) : []), [run]);
+  const colorOf = (name: string) => { const k = run ? run.samples.filter(x => x.role === 'case').findIndex(x => x.name === name) : -1; return k < 0 ? '#94a3b8' : TESTED_COLORS[k % TESTED_COLORS.length]; };
   const selSig = scored.find(r => r.sig.key === sel?.sig) ?? scored[0];
   const selSample = run?.samples.find(s => s.name === sel?.sample) ?? run?.samples.find(s => s.role === 'case') ?? run?.samples[0];
 
@@ -189,7 +190,7 @@ export default function SplicingSignaturePage({ ds, counter, samples, build, run
     <div className="fixed inset-0 z-40 bg-slate-100 overflow-y-auto text-[12.5px] text-slate-800" data-splice-signature>
       <header className="sticky top-0 z-10 flex items-center gap-3 px-5 py-2.5 bg-bar text-bar-text border-b border-bar-line">
         <button onClick={() => { abort.current?.abort(); onClose(); }} className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg border border-bar-line bg-bar-ctrl hover:bg-bar-line text-xs font-semibold" data-sig-back title="Back to the viewer (the scorings stay: the Signature tab and the Apps menu reopen them)">← {back}</button>
-        <span className="w-8 h-8 rounded-lg grid place-items-center text-white text-[16px]" style={{ background: 'linear-gradient(135deg,#7c3aed,#db2777)' }} aria-hidden="true">✂</span>
+        <span className="w-8 h-8 rounded-lg grid place-items-center" style={{ background: 'linear-gradient(135deg,#7c3aed,#db2777)' }} aria-hidden="true"><ClassifierIcon size={20} /></span>
         <div className="min-w-0">
           <div className="flex items-center gap-2"><b className="text-[15px]">Splicing signature</b><span className="text-[10px] font-bold rounded px-1.5 py-px bg-violet-500/20 text-violet-200">BETA</span></div>
           <div className="text-[11px] text-bar-muted truncate">Validated splicing signatures scored in RNA-seq: events counted as rMATS-turbo counts them, centred on controls of the same run, scored by their LASSO models. Research use.</div>
@@ -309,7 +310,14 @@ export default function SplicingSignaturePage({ ds, counter, samples, build, run
               <>
                 <div className="text-[11.5px] text-slate-500 mb-3">{run.source === 'rmats' ? 'Counts from an rMATS file' : `Counted in the alignments${run.options ? ` (anchor ${run.options.anchor}${run.options.allowClipping ? ', clipping allowed' : ''}${run.options.readLength ? `, read length ${run.options.readLength}` : ', any read length'})` : ''}`} · {run.samples.filter(s => s.role === 'case').length} tested, {run.samples.filter(s => s.role === 'control').length} controls · a click on a dot or a cell shows that sample's events</div>
                 <div className="flex flex-wrap gap-4 items-start">
-                  {scored.map((r, i) => <ScoreColumn key={r.sig.key} r={r} color={SIG_COLORS[allSigs.findIndex(s => s.key === r.sig.key) % SIG_COLORS.length] ?? SIG_COLORS[i]} sel={sel} onPick={sample => setSel({ sample, sig: r.sig.key })} />)}
+                  <div className="shrink-0">
+                    <SignaturePlot scored={scored} sel={sel} colorOf={colorOf} onPick={(sample, sig) => setSel({ sample, sig })} />
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mt-1 ml-[46px] text-[11px] text-slate-600" data-sig-legend>
+                      {run.samples.filter(x => x.role === 'case').map(x => <span key={x.name} className="inline-flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-full" style={{ background: colorOf(x.name) }} />{x.name}</span>)}
+                      <span className="inline-flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-slate-400" />controls ({run.samples.filter(x => x.role === 'control').length})</span>
+                      <span className="inline-flex items-center gap-1 text-rose-700"><span className="w-4 border-t border-dashed border-rose-500" />0.5</span>
+                    </div>
+                  </div>
                   <table className="flex-1 min-w-[320px] text-[12px] self-start" data-sig-scores>
                     <thead><tr className="text-left text-[10.5px] uppercase tracking-wide text-slate-500 border-b">
                       <th className="py-1">Sample</th>
@@ -319,6 +327,7 @@ export default function SplicingSignaturePage({ ds, counter, samples, build, run
                       {run.samples.map(s => (
                         <tr key={s.name} className="border-b border-slate-100">
                           <td className="py-1 pr-2">
+                            <span className="inline-block w-2.5 h-2.5 rounded-full mr-1.5 align-middle" style={{ background: colorOf(s.name) }} />
                             <span className={`mr-1.5 text-[10px] rounded px-1 ${s.role === 'case' ? 'bg-rose-50 text-rose-800' : 'bg-slate-100 text-slate-600'}`}>{s.role === 'case' ? 'tested' : 'control'}</span>
                             <span className="font-medium">{s.name}</span>
                           </td>
@@ -402,48 +411,76 @@ export default function SplicingSignaturePage({ ds, counter, samples, build, run
 }
 
 /**
- * A signature's scores on a vertical log-odds axis: the linear predictor (intercept + weighted sum) up the axis, P(case)
- * ticks beside it (0.001 … 0.999), the 0.5 line between the control-like half (below) and the case-like one (above);
- * controls grey on the left, tested samples rose on the right with their names.
+ * The app's mark: a classifier — two groups of samples (filled: cases, hollow: controls) on either side of a dashed
+ * decision boundary. Drawn in `color` (white on the app's tile).
  */
-function ScoreColumn({ r, color, sel, onPick }: { r: SignatureScores & { sig: SplicingSignature }; color: string; sel: { sample: string; sig: string } | null; onPick: (sample: string) => void }) {
-  const W = 230, H = 290, T = 34, B = 18, ax = 58, LIM = 9;
-  const y = (lp: number) => T + 9 + (1 - (Math.max(-LIM, Math.min(LIM, lp)) + LIM) / (2 * LIM)) * (H - T - B - 18);
-  const logit = (p: number) => Math.log(p / (1 - p));
-  const pts = r.samples.filter(s => s.linpred != null);
-  const ctrl = pts.filter(s => s.role === 'control'), cases = pts.filter(s => s.role === 'case');
-  // the tested samples' labels, spread so that they do not overlap
-  const labels = cases.map(s => ({ s, y: y(s.linpred as number) })).sort((a, b) => a.y - b.y);
-  for (let i = 1; i < labels.length; i++) if (labels[i].y - labels[i - 1].y < 12) labels[i].y = labels[i - 1].y + 12;
+export function ClassifierIcon({ size = 20, color = '#fff' }: { size?: number; color?: string }) {
   return (
-    <svg width={W} height={H} className="shrink-0" data-sig-column={r.sig.key} role="img" aria-label={`${r.sig.name} scores`}>
-      <text x={8} y={14} fontSize={11.5} fontWeight={700} fill="#0f172a">{r.sig.name.replace(/^RNU4-2 /, 'RNU4-2 · ')}</text>
-      <rect x={8} y={19} width={30} height={3} rx={1.5} fill={color} />
-      <rect x={ax} y={T} width={W - ax - 8} height={y(0) - T} fill="#fff1f2" />
-      <rect x={ax} y={y(0)} width={W - ax - 8} height={H - B - y(0)} fill="#f8fafc" />
-      <text x={W - 12} y={y(0) - 5} textAnchor="end" fontSize={9} fill="#be123c" opacity={0.8}>case-like ↑</text>
-      <text x={W - 12} y={y(0) + 12} textAnchor="end" fontSize={9} fill="#64748b">control-like ↓</text>
-      <line x1={ax} x2={ax} y1={T} y2={H - B} stroke="#cbd5e1" />
-      {[0.001, 0.01, 0.1, 0.5, 0.9, 0.99, 0.999].map(p => (
+    <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true">
+      <line x1="3" y1="21" x2="21" y2="3" stroke={color} strokeWidth="1.8" strokeDasharray="3 2.4" strokeLinecap="round" opacity="0.85" />
+      {[[6, 7], [11.5, 5], [6.5, 12.5]].map(([x, y]) => <circle key={`h${x}${y}`} cx={x} cy={y} r="2.4" fill="none" stroke={color} strokeWidth="1.6" />)}
+      {[[18, 12], [12.5, 18.5], [18, 18]].map(([x, y]) => <circle key={`f${x}${y}`} cx={x} cy={y} r="2.7" fill={color} />)}
+    </svg>
+  );
+}
+
+/** colours of the tested samples on the plot and in the table (the controls are grey) */
+const TESTED_COLORS = ['#e11d48', '#ea580c', '#7c3aed', '#0891b2', '#16a34a', '#c026d3', '#ca8a04', '#2563eb'];
+
+/**
+ * Every signature on one plot, as methylation episignatures are shown (EpiSign's MVP score plot): the signatures along
+ * the bottom, P(case) up a linear axis from 0 to 1, the 0.5 line; in each signature's column the controls as grey dots
+ * spread across it, each tested sample as a larger dot of its own colour (the legend under the plot names them, no label
+ * on the plot). A click on a dot shows that sample's events for that signature.
+ */
+function SignaturePlot({ scored, sel, onPick, colorOf }: {
+  scored: (SignatureScores & { sig: SplicingSignature })[]; sel: { sample: string; sig: string } | null;
+  onPick: (sample: string, sig: string) => void; colorOf: (sample: string) => string;
+}) {
+  const colW = 150, L = 46, R = 14, T = 14, B = 40, H = 300;
+  const W = L + R + colW * scored.length;
+  // a little room under 0 and over 1, so that dots at the ends are not cut by the axes
+  const y = (p: number) => T + 8 + (1 - p) * (H - T - B - 16);
+  // a control's place across its column: spread evenly, in a fixed pseudo-random order (the same each time)
+  const jitter = (k: number, n: number) => (((k + 0.5) * 0.6180339887) % 1 - 0.5) * Math.min(0.7, 0.2 + n * 0.05);
+  return (
+    <svg width={W} height={H} className="shrink-0 max-w-full" data-sig-plot role="img" aria-label="P(case) of every sample for each signature">
+      {[0, 0.25, 0.5, 0.75, 1].map(p => (
         <g key={p}>
-          <line x1={ax - 4} x2={p === 0.5 ? W - 8 : ax} y1={y(logit(p))} y2={y(logit(p))} stroke={p === 0.5 ? '#e11d48' : '#cbd5e1'} strokeDasharray={p === 0.5 ? '4 3' : undefined} opacity={p === 0.5 ? 0.7 : 1} />
-          <text x={ax - 7} y={y(logit(p)) + 3} textAnchor="end" fontSize={9} fill="#64748b">{p}</text>
+          <line x1={L} x2={W - R} y1={y(p)} y2={y(p)} stroke={p === 0.5 ? '#e11d48' : '#e2e8f0'} strokeDasharray={p === 0.5 ? '5 4' : undefined} opacity={p === 0.5 ? 0.7 : 1} />
+          <text x={L - 6} y={y(p) + 3} textAnchor="end" fontSize={9.5} fill="#64748b">{p.toFixed(p === 0 || p === 1 ? 0 : 2)}</text>
         </g>
       ))}
-      <text x={12} y={(T + H - B) / 2} fontSize={9.5} fill="#475569" transform={`rotate(-90 12 ${(T + H - B) / 2})`} textAnchor="middle">P(case)</text>
-      {ctrl.map((s, i) => (
-        <circle key={s.sample} cx={ax + 16 + (i % 4) * 7} cy={y(s.linpred as number)} r={4.5} fill="#94a3b8" fillOpacity={0.8} stroke={sel?.sample === s.sample ? '#7c3aed' : '#fff'} strokeWidth={sel?.sample === s.sample ? 2 : 1} style={{ cursor: 'pointer' }} onClick={() => onPick(s.sample)}>
-          <title>{`${s.sample} (control) · P(case) ${fmtP(s.probability)} · ${s.used}/${s.expected} events`}</title>
-        </circle>
-      ))}
-      {labels.map(({ s, y: ly }) => {
-        const cy = y(s.linpred as number), cx = ax + 62;
+      <text x={12} y={(T + H - B) / 2} fontSize={10} fill="#475569" transform={`rotate(-90 12 ${(T + H - B) / 2})`} textAnchor="middle">P(case)</text>
+      <line x1={L} x2={L} y1={T} y2={H - B} stroke="#94a3b8" />
+      <line x1={L} x2={W - R} y1={H - B} y2={H - B} stroke="#94a3b8" />
+      {scored.map((r, c) => {
+        const cx = L + colW * c + colW / 2;
+        const ctrl = r.samples.filter(x => x.role === 'control' && x.probability != null);
+        const tested = r.samples.filter(x => x.role === 'case' && x.probability != null);
         return (
-          <g key={s.sample} style={{ cursor: 'pointer' }} onClick={() => onPick(s.sample)}>
-            <title>{`${s.sample} (tested) · P(case) ${fmtP(s.probability)} · linear predictor ${fmt(s.linpred)} · ${s.used}/${s.expected} events`}</title>
-            <circle cx={cx} cy={cy} r={6.5} fill="#e11d48" stroke={sel?.sample === s.sample ? '#7c3aed' : '#fff'} strokeWidth={sel?.sample === s.sample ? 2.5 : 1.3} />
-            <line x1={cx + 7} x2={cx + 16} y1={cy} y2={ly} stroke="#e11d48" opacity={0.5} />
-            <text x={cx + 18} y={ly + 3.5} fontSize={10} fontWeight={600} fill="#9f1239">{s.sample.length > 14 ? `${s.sample.slice(0, 13)}…` : s.sample} <tspan fontWeight={400} fill="#64748b">{fmtP(s.probability)}</tspan></text>
+          <g key={r.sig.key} data-sig-column={r.sig.key}>
+            {c > 0 && <line x1={L + colW * c} x2={L + colW * c} y1={T} y2={H - B} stroke="#f1f5f9" />}
+            <text x={cx} y={H - B + 15} textAnchor="middle" fontSize={10.5} fontWeight={700} fill="#0f172a">{r.sig.name.replace(/^RNU4-2 /, '').replace(/ \(provisional\)/, '')}</text>
+            <text x={cx} y={H - B + 28} textAnchor="middle" fontSize={9} fill="#64748b">{r.sig.name.startsWith('RNU4-2') ? 'RNU4-2' : ''}{r.sig.name.includes('provisional') ? ' · provisional' : ''} · {r.sig.events.length} events</text>
+            {ctrl.map((x, k) => {
+              const on = sel?.sample === x.sample && sel?.sig === r.sig.key;
+              return (
+                <circle key={x.sample} cx={cx + jitter(k, ctrl.length) * colW} cy={y(x.probability as number)} r={4} fill="#94a3b8" fillOpacity={0.7}
+                  stroke={on ? '#0f172a' : '#fff'} strokeWidth={on ? 1.8 : 0.8} style={{ cursor: 'pointer' }} onClick={() => onPick(x.sample, r.sig.key)}>
+                  <title>{`${x.sample} (control) · ${r.sig.name} · P(case) ${fmtP(x.probability)}`}</title>
+                </circle>
+              );
+            })}
+            {tested.map((x, k) => {
+              const on = sel?.sample === x.sample && sel?.sig === r.sig.key;
+              return (
+                <circle key={x.sample} cx={cx + (tested.length > 1 ? (k - (tested.length - 1) / 2) * 9 : 0)} cy={y(x.probability as number)} r={6.5} fill={colorOf(x.sample)}
+                  stroke={on ? '#0f172a' : '#fff'} strokeWidth={on ? 2.2 : 1.3} style={{ cursor: 'pointer' }} onClick={() => onPick(x.sample, r.sig.key)} data-sig-dot={x.sample}>
+                  <title>{`${x.sample} (tested) · ${r.sig.name} · P(case) ${fmtP(x.probability)} · ${x.used}/${x.expected} events`}</title>
+                </circle>
+              );
+            })}
           </g>
         );
       })}

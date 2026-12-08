@@ -250,7 +250,7 @@ tooltips say what (the SV browser's last search, the patients loaded, the scans 
 - **CNV screen**: *Open* opens its panel under the Apps button, where the sample (one, or *All DNA samples*), the
   region and the depth's source are chosen. It is reached from here only.
 - **Splicing signature** (RNA, *beta*): *Open* (*Reopen* once scored) opens its page, full frame as the CNVs page;
-  its last scores in its tooltip; once something is scored, a **✂ Signature** tab after the views reopens it (*case-like*
+  its last scores in its tooltip; once something is scored, a **Signature** tab after the views reopens it (*case-like*
   when a tested sample scores P(case) ≥ 0.5). See [Splicing signature](#splicing-signature).
 
 **The files** are summed up in one pill per kind, however many are loaded: each alignment format (*BAM · 6 samples ·
@@ -415,7 +415,7 @@ qualities, the quality cells, whether it is a common SNP, **Copy** chips (`chr1:
 
 ### Splicing signature
 
-*Apps › RNA › Splicing signature* (beta; GRCh38): a full page (its *← back* returns to the view; the **✂ Signature** tab
+*Apps › RNA › Splicing signature* (beta; GRCh38): a full page (its *← back* returns to the view; the **Signature** tab
 in the Views row reopens it). **Validated splicing signatures** scored in the page's RNA-seq alignments, in three
 steps, each as its authors define it; **every signature ticked is scored in the same pass** (each event counted once:
 *MAP4K4* is in both RNU4-2 signatures). Research use: a biomarker under evaluation, not a
@@ -465,9 +465,11 @@ on the events it has reads for (*partial*), never imputed; *unavailable* without
 tissue, library preparation, read length and aligner as the tested samples, **at least two** (the more, the better):
 the signature's control means are not portable, they are recomputed from yours, as its authors do.
 
-Results: **one vertical column a signature**, the linear predictor (intercept + weighted sum) up a log-odds axis read in
-P(case) (0.001 … 0.999), the 0.5 line between the control-like half and the case-like one, controls grey, tested samples
-rose with their names; beside it the **table of samples × signatures** (P(case), events used). A click on a dot or a
+Results: **one plot for all the signatures**, as methylation episignatures are shown (EpiSign's score plot): the
+signatures along the bottom, **P(case) up a linear axis from 0 to 1** with the 0.5 line, in each signature's column the
+controls as grey dots spread across it and each tested sample as a larger dot of its own colour (a legend under the plot
+names them; no label on the plot); beside it the **table of samples × signatures** (P(case), events used), each tested
+sample with its colour. A click on a dot or a
 cell shows that sample's events for that signature: IJC, SJC, the long form's share, log ratio, control mean,
 contribution and weighted contribution (a bar). **A click on a gene opens the event in the viewer**, in a new view:
 that sample and a control of the scoring picked at random as its two tracks, the event's window, the **long form**

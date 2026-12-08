@@ -8,7 +8,7 @@ import '../plugins';   // registered file kinds (fileKinds.ts), before anything 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import ReactDOM from 'react-dom/client';
 import SvBrowserDialog from '../components/sashimi/SvBrowserDialog';
-import SplicingSignaturePage, { runScores, type SplicingRun } from './SplicingSignaturePage';
+import SplicingSignaturePage, { ClassifierIcon, runScores, type SplicingRun } from './SplicingSignaturePage';
 import { countSignatureSamples } from './signatureWorkers';
 import type { A5ssEvent } from './spliceSignature';
 import { svLoadersFor } from './svLoaders';
@@ -1540,7 +1540,7 @@ function App() {
         const last = sigRuns[sigRuns.length - 1], all = last ? runScores(last) : [];
         const sc = all.length ? { sig: { name: all.map(r => r.sig.name.replace(/^RNU4-2 /, '')).join(' / ') }, samples: all[0].samples.map(x => ({ ...x, probability: Math.max(...all.map(r => r.samples.find(y => y.sample === x.sample)?.probability ?? -1)) })) } : null;
         const tested = sc?.samples.filter(x => x.role === 'case') ?? [];
-        const entry: AppEntry = { id: 'splicing', section: 'rna', name: 'Splicing signature', glyph: '✂', colors: ['#7c3aed', '#db2777'],
+        const entry: AppEntry = { id: 'splicing', section: 'rna', name: 'Splicing signature', glyph: <ClassifierIcon size={28} />, colors: ['#7c3aed', '#db2777'],
           description: 'A validated splicing signature (RNU4-2 / ReNU) scored in RNA-seq',
           badge: build !== 'GRCh38' ? { text: 'GRCh38 only', tone: 'need' } : !rna.length ? { text: 'needs RNA BAM', tone: 'need' } : { text: 'beta', tone: 'new' },
           data: sc ? `${sc.sig.name}: ${tested.map(x => `${x.sample} P(case) ${x.probability < 0 ? '—' : x.probability.toFixed(2)}`).join(', ') || `${sc.samples.length} samples`}` : undefined,
@@ -1568,7 +1568,7 @@ function App() {
     <span key="sig" onClick={() => setSigOpen(true)} data-sig-tab
       className="inline-flex items-center gap-1.5 h-7 pl-2.5 pr-1.5 rounded-lg text-xs font-medium border cursor-pointer whitespace-nowrap bg-bar-ctrl border-violet-400/60 text-bar-text hover:border-violet-300"
       title="The Splicing signature page: its scorings (a click reopens it)">
-      <span aria-hidden="true">✂</span>Signature
+      <ClassifierIcon size={14} color="#c4b5fd" />Signature
       {(() => { const r = runScores(sigRuns[sigRuns.length - 1]); const top = Math.max(-1, ...r.flatMap(x => x.samples.filter(y => y.role === 'case').map(y => y.probability ?? -1))); return top >= 0 ? <span className={`rounded px-1 text-[10px] font-bold ${top >= 0.5 ? 'bg-rose-500 text-white' : 'bg-bar-line text-bar-muted'}`}>{top >= 0.5 ? 'case-like' : 'control-like'}</span> : null; })()}
       <button onClick={e => { e.stopPropagation(); if (window.confirm('Forget the splicing signature scorings?')) setSigRuns([]); }} className="w-4 h-4 grid place-items-center rounded text-bar-muted hover:text-red-400" title="Forget the scorings" aria-label="Forget the scorings"><Icon name="x" size={12} /></button>
     </span>
