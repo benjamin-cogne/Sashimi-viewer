@@ -382,8 +382,8 @@ page's life.
 **CADD** (*Show › CADD*, off by default, human builds; views up to 50 kb): the **CADD 1.7 PHRED** (Schubach et al.,
 *Nucleic Acids Res* 2024) of **every possible substitution** of each base, from UCSC's `cadd1_7_A/C/G/T` tracks through
 its API, the same scores as the variant panel's CADD column. PHRED 10 is the top 10 % of all possible substitutions of
-the genome, 20 the top 1 %, 30 the top 0.1 %; the track is drawn up to **20**, higher scores cut there with a dark
-tick (dashed lines at 10 and 20). Each base is drawn as its **highest-scoring substitution**: how
+the genome, 20 the top 1 %, 30 the top 0.1 %; the track is drawn up to **30**, higher scores cut there with a dark
+tick (dashed lines at 10, 20 and 30). Each base is drawn as its **highest-scoring substitution**: how
 sensitive it is to any change. Away from coding sequence its three substitutions score alike (over 10 kb of BRCA1,
 mostly intronic: a median spread of 0.4 PHRED, under 3 at 96 % of the bases), so the highest is the base's score; in
 a CDS they differ more (exon 5: median spread 3.7, a stop gain often on top), and the variant panel gives the exact

@@ -7689,12 +7689,12 @@ export default function SashimiViewer({
   };
   /**
    * The CADD track's shapes (caddBaseData: the PHRED of each base's three substitutions, CADD 1.7), up from its baseline,
-   * PHRED 20 at the top (higher ones capped there, a dark tick on them): each base's highest substitution, the base's
+   * PHRED 30 at the top (higher ones capped there, a dark tick on them): each base's highest substitution, the base's
    * sensitivity to change (away from coding sequence its three substitutions score within a PHRED or so of each other);
    * zoomed in to the bases (7 px a base), in the new base's colour with its letter under the line (the transcript's
    * strand), the three scores in its tooltip; else a bar a base, or a pixel's highest.
    */
-  const CADD_UP = 48, CADD_CAP = 20;
+  const CADD_UP = 48, CADD_CAP = 30;
   const caddShapes = useMemo(() => {
     const d = caddBaseData && caddBaseData.chrom === currentChrom && 'values' in caddBaseData ? caddBaseData : null;
     if (!showCadd || !d || viewEnd - viewStart > CADD_MAX_BP) return null;
@@ -7750,7 +7750,7 @@ export default function SashimiViewer({
           <tspan fill={err ? UNIQUE_COLOR : INK.muted}>{status}</tspan>
           <title>{`CADD 1.7 (Schubach et al. 2024): the PHRED-scaled deleteriousness of every possible substitution of each base (10: the top 10 % of all possible substitutions of the genome, 20: the top 1 %, 30: the top 0.1 %). Each base is drawn as its highest substitution: how sensitive it is to change (away from coding sequence its three substitutions score within a PHRED or so of each other; in a CDS a stop gain dominates). Drawn up to ${CADD_CAP}; higher scores are cut at ${CADD_CAP} and carry a dark tick. Zoomed in, the bar takes the colour and letter of that substitution's new base (on the transcript's strand); its tooltip gives all three.`}</title>
         </text>
-        {[[CADD_CAP, `≥${CADD_CAP}`], [10, '10']].map(([v, t]) => <g key={t as string}>
+        {[[CADD_CAP, `≥${CADD_CAP}`], [20, '20'], [10, '10']].map(([v, t]) => <g key={t as string}>
           <line x1={PLOT_LEFT} y1={base - ((v as number) / CADD_CAP) * CADD_UP} x2={plotRight} y2={base - ((v as number) / CADD_CAP) * CADD_UP} stroke={INK.grid} strokeDasharray="3 3" />
           <text x={plotRight - 4} y={base - ((v as number) / CADD_CAP) * CADD_UP - 2} fontSize={8.5} textAnchor="end" fill={INK.faint}>{t}</text>
         </g>)}
@@ -8939,7 +8939,7 @@ export default function SashimiViewer({
             {human && !!ds.getConservation && <Pill on={showCons} onChange={setShowCons} label="Conservation" icon="depth"
               title="Track of each base's conservation: phyloP across 100 vertebrates (UCSC, via its API; views up to 100 kb). Zoomed in to the bases, each base is drawn as its letter, as tall as its conservation: conserved bases (phyloP > 0) stand above the line in their colour, accelerated ones (phyloP < 0) hang below it, faded; wider views draw a bar a pixel (the highest above, the lowest below)." />}
             {human && !!ds.getCaddBases && <Pill on={showCadd} onChange={setShowCadd} label="CADD" icon="depth"
-              title="Track of CADD 1.7 PHRED scores (UCSC, via its API; views up to 50 kb): zoomed in to the bases, each base is drawn as its highest-scoring substitution (its sensitivity to change: mostly relevant away from coding sequence, where the three substitutions score alike), in the colour of the new base, capped at PHRED 20 (top 1 % of all substitutions; higher ones carry a dark tick); hover a base for its three scores. Wider views: a bar a base, or a pixel's highest." />}
+              title="Track of CADD 1.7 PHRED scores (UCSC, via its API; views up to 50 kb): zoomed in to the bases, each base is drawn as its highest-scoring substitution (its sensitivity to change: mostly relevant away from coding sequence, where the three substitutions score alike), in the colour of the new base, capped at PHRED 30 (top 0.1 % of all substitutions; higher ones carry a dark tick); hover a base for its three scores. Wider views: a bar a base, or a pixel's highest." />}
             {human && !!ds.getClinvar && <Pill on={showClinvar} onChange={setShowClinvar} label="ClinVar" icon="snp"
               title="Track of ClinVar's pathogenic and likely pathogenic short variants (under 50 bp; UCSC's ClinVar track, via its API), drawn as in the SV browser: loss of function (nonsense, frameshift, splice donor / acceptor, start lost) above the line, in orange when predicted to escape NMD on the transcript shown (50–55-nt rule), missense below it (triangles), the others on it; filled: pathogenic, hollow: likely pathogenic. A mark gathers the variants within 3 px (its tooltip lists them; a click opens the variant's ClinVar page, or zooms in to several). Too many for a mark each (or past 1 Mb): a histogram alone, loss of function above the line, missense below (log heights; a bin's tooltip counts it, a click zooms in). Off by default." />}
             {showClinvar && <Pill size="sm" on={clinvarVus} onChange={setClinvarVus} label="VUS" icon="snp"
