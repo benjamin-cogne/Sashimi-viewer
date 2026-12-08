@@ -5,6 +5,7 @@
  * on no chromosome struck out as lost, then the copy number each segment should have against the read depth. Pure SVG
  * on requestAnimationFrame, as the splicing cartoon.
  */
+import { useInertBelow } from './controls';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { CoverageRun } from './types';
 import type { TxModel } from './geometry';
@@ -97,6 +98,7 @@ export interface SvCartoonProps {
 }
 
 export default function SvCartoon({ chrom, window: win, candidates, initialSelected, sample, controls, models, build, geneLoaders, loadJoint, onClose }: SvCartoonProps) {
+  const pageRef = useInertBelow<HTMLDivElement>();
   /** the browser below as everywhere else: its known CNV region tracks, PanelApp Australia and ClinGen (GRCh37 or GRCh38) */
   const humanCnvTracks = useCnvRegionTracks(build === 'GRCh37' ? 'GRCh37' : 'GRCh38');
   // the known CNV regions (PanelApp, ClinGen) are of the human genome: none on a custom one
@@ -256,7 +258,7 @@ export default function SvCartoon({ chrom, window: win, candidates, initialSelec
   const ders = rec.ders.filter(d => d.rearranged || rec.ders.length === 1);
   const toGenes = () => genesRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   return (
-    <div className="fixed inset-0 z-[70] bg-page overflow-y-auto text-slate-900" style={{ fontFamily: FONT }} onCopy={plainCopy}>
+    <div ref={pageRef} className="fixed inset-0 z-[70] bg-page overflow-y-auto text-slate-900" style={{ fontFamily: FONT, scrollPaddingTop: 56 }} onCopy={plainCopy}>
       <div className="w-full min-h-full pb-4">
         {/* the SV browser's full-screen page, with the reconstruction from the reads added: back to the viewer from its bar (or Esc) */}
         {/* the Sashimi viewer's app bar */}

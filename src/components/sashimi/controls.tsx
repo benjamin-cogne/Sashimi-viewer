@@ -57,6 +57,22 @@ const ICON_PATHS: Record<string, string> = {
 };
 
 /** A 24-unit line icon (lucide style), drawn in the current text colour. */
+/**
+ * A full-screen page over the app: what lies under it (the app, the page it was opened from) is made `inert` while it is
+ * shown, so Tab and screen readers stay on it; given back as it was when the page goes. The ref goes on the page's root.
+ */
+export function useInertBelow<T extends HTMLElement>(on = true) {
+  const ref = useRef<T>(null);
+  useEffect(() => {
+    const set: Element[] = [];
+    if (!on) return;
+    for (let el: Element | null = ref.current; el && el !== document.body; el = el.parentElement)
+      for (const sib of Array.from(el.parentElement?.children ?? [])) if (sib !== el && !sib.hasAttribute('inert') && sib.tagName !== 'SCRIPT') { sib.setAttribute('inert', ''); set.push(sib); }
+    return () => { for (const e of set) e.removeAttribute('inert'); };
+  }, [on]);
+  return ref;
+}
+
 export function Icon({ name, size = 16, className = '' }: { name: keyof typeof ICON_PATHS | string; size?: number; className?: string }) {
   return (
     <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round"
@@ -220,19 +236,29 @@ export function Sep() {
  * A button and the panel it opens under itself. The panel closes on a click outside or Escape; it opens towards the
  * side that keeps it inside the window.
  */
-export function Popover({ button, children, width = 320, title, open: openProp, onOpenChange, buttonClass, label, flush }: {
+export function Popover({ button, children, width = 320, title, open: openProp, onOpenChange, buttonClass, label, flush, disabled }: {
   button: React.ReactNode; children: React.ReactNode | ((close: () => void) => React.ReactNode); width?: number; title: string;
   open?: boolean; onOpenChange?: (v: boolean) => void; buttonClass?: string; label?: string;
   /** no padding: the panel holds a search box and a list edge to edge */
   flush?: boolean;
+  /** the button is disabled (greyed, out of the Tab order) */
+  disabled?: boolean;
 }) {
   const [own, setOwn] = useState(false);
   const open = openProp ?? own;
   const set = (v: boolean) => { setOwn(v); onOpenChange?.(v); };
   const ref = useRef<HTMLSpanElement>(null);
-  const [right, setRight] = useState(false);
-  /** the room the panel has in the window: under the button, or over it when there is more there; it scrolls inside past it */
-  const [room, setRoom] = useState<{ up: boolean; max: number }>({ up: false, max: 10000 });
+  const btn = useRef<HTMLButtonElement>(null);
+  /** where the panel stands in the window (fixed, so a card with overflow hidden does not cut it): under the button, or over
+   * it when the room under it is short and there is more over it; it scrolls inside past the window's edge */
+  const [pos, setPos] = useState<{ left: number; top?: number; bottom?: number; max: number }>({ left: 0, top: 0, max: 10000 });
+  const place = () => {
+    const b = btn.current; if (!b) return;
+    const r = b.getBoundingClientRect(), H = window.innerHeight, W = window.innerWidth;
+    const below = H - r.bottom - 16, above = r.top - 16, up = below < 320 && above > below;
+    const left = Math.max(8, Math.min(r.left + width + 16 > W ? r.right - width : r.left, W - width - 8));
+    setPos(up ? { left, bottom: H - r.top + 8, max: Math.max(160, above - 8) } : { left, top: r.bottom + 8, max: Math.max(160, below - 8) });
+  };
   useEffect(() => {
     if (!open) return;
     const down = (e: MouseEvent) => { if (ref.current && !ref.current.contains(e.target as Node)) set(false); };
@@ -240,29 +266,23 @@ export function Popover({ button, children, width = 320, title, open: openProp, 
     document.addEventListener('mousedown', down); document.addEventListener('keydown', key);
     return () => { document.removeEventListener('mousedown', down); document.removeEventListener('keydown', key); };
   }); // eslint-disable-line react-hooks/exhaustive-deps
+  // the page scrolled or resized under an open panel: it follows its button
+  useEffect(() => {
+    if (!open) return;
+    place();
+    window.addEventListener('scroll', place, true); window.addEventListener('resize', place);
+    return () => { window.removeEventListener('scroll', place, true); window.removeEventListener('resize', place); };
+  }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <span ref={ref} className="relative inline-flex">
-      <button type="button" title={title} aria-haspopup="true" aria-expanded={open} aria-label={label}
-        onClick={e => {
-          const r = e.currentTarget.getBoundingClientRect();
-          // the room ends at the window's edge, or sooner at the edge of an ancestor that clips what passes it (a card with overflow hidden): a panel taller than that would be cut, its last rows and buttons out of reach
-          let top = 0, bottom = window.innerHeight;
-          for (let p = e.currentTarget.parentElement; p && p !== document.body; p = p.parentElement) {
-            const o = getComputedStyle(p).overflowY;
-            if (o !== 'visible') { const b = p.getBoundingClientRect(); top = Math.max(top, b.top); bottom = Math.min(bottom, b.bottom); }
-          }
-          const below = bottom - r.bottom - 16, above = r.top - top - 16;
-          setRight(r.left + width + 16 > window.innerWidth);
-          // over the button only when the room under it is short and there is more over it
-          setRoom(below < 320 && above > below ? { up: true, max: Math.max(160, above - 8) } : { up: false, max: Math.max(160, below - 8) });
-          set(!open);
-        }}
+      <button ref={btn} type="button" title={title} aria-haspopup="true" aria-expanded={open} aria-label={label} disabled={disabled}
+        onClick={() => { place(); set(!open); }}
         className={buttonClass ?? `inline-flex items-center gap-1.5 h-[30px] px-2.5 rounded-[6px] border text-[12.5px] font-medium whitespace-nowrap transition-colors ${open ? 'bg-accent-50 border-accent-200 text-accent-600' : 'bg-white border-slate-200 text-slate-700 hover:border-slate-300 hover:bg-slate-50'}`}>
         {button}
       </button>
       {open && (
-        <div role="dialog" className={`absolute ${room.up ? 'bottom-full mb-2' : 'top-full mt-2'} ${right ? 'right-0' : 'left-0'} z-30 bg-white border border-slate-200 rounded-[11px] ${flush ? 'overflow-hidden' : 'p-2 overflow-y-auto'} shadow-[0_18px_40px_-12px_rgba(15,23,42,.28),0_2px_6px_rgba(15,23,42,.08)] text-left`}
-          style={{ width, maxHeight: flush ? undefined : room.max }}>
+        <div role="dialog" className={`fixed z-[95] bg-white border border-slate-200 rounded-[11px] ${flush ? 'overflow-hidden' : 'p-2 overflow-y-auto'} shadow-[0_18px_40px_-12px_rgba(15,23,42,.28),0_2px_6px_rgba(15,23,42,.08)] text-left`}
+          style={{ width, left: pos.left, top: pos.top, bottom: pos.bottom, maxHeight: flush ? undefined : pos.max }}>
           {typeof children === 'function' ? children(() => set(false)) : children}
         </div>
       )}

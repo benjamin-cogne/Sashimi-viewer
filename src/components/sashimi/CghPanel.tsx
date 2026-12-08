@@ -70,10 +70,11 @@ export function CghExamplesMenu({ compact }: { compact?: boolean }) {
         {CGH_EXAMPLES.map(x => <button key={x.id} data-cgh-example={x.id} onClick={() => pick(x.id)} className="block w-full text-left px-1.5 py-1 rounded hover:bg-slate-50">
           <span className="text-accent-700 font-medium">{x.name}</span> <span className="text-slate-700">{x.label}</span>
           <span className="block text-[10.5px] text-slate-500">{x.hint}</span></button>)}
+        {/* the arrays together, right under them; the sequencing example stays apart */}
+        <button data-cgh-example="all" onClick={() => pick('all')} className="block w-full text-left px-1.5 py-1 rounded hover:bg-slate-50 text-accent-700 font-semibold">All {CGH_EXAMPLES.length} arrays</button>
         <button data-cgh-example={WGS_EXAMPLE.id} onClick={() => pick(WGS_EXAMPLE.id)} className="block w-full text-left px-1.5 py-1 rounded hover:bg-slate-50 border-t border-slate-100 mt-0.5">
           <span className="text-accent-700 font-medium">{WGS_EXAMPLE.name}</span> <span className="text-slate-700">{WGS_EXAMPLE.label}</span>
           <span className="block text-[10.5px] text-slate-500">{WGS_EXAMPLE.hint}</span></button>
-        <button data-cgh-example="all" onClick={() => pick('all')} className="block w-full text-left px-1.5 py-1 rounded hover:bg-slate-50 text-accent-700 font-semibold border-t border-slate-100 mt-0.5">All (five)</button>
       </div>
     </Popover>
   );
@@ -459,13 +460,13 @@ export function CghFrame({ onShow, dropping, loadersFor }: { onShow: (c: CghCnv,
         <div className="text-base font-bold mr-2 self-center">CNVs</div>
         <div className="flex flex-wrap items-end gap-1" role="tablist" aria-label="Patients">
         {samples.length > 1 && <button role="tab" aria-selected={!s.sample} className={tab(!s.sample)} onClick={() => cgh.setSample(null)}
-          title="Every patient in one table, the sample as a column">All patients <span className="text-slate-400 font-normal tabular-nums">{samples.reduce((n, e) => n + e.x.cnvs.filter(c => passes(s, c)).length, 0)}</span></button>}
+          title="Every patient in one table, the sample as a column">All patients <span className="text-slate-500 font-normal tabular-nums">· {samples.reduce((n, e) => n + e.x.cnvs.filter(c => passes(s, c)).length, 0)} calls</span></button>}
         {samples.map(({ x, f: fl }) => {
           const n = x.cnvs.filter(c => passes(s, c)).length, on = s.sample === x.key || samples.length === 1;
           return <span key={x.key} role="tab" aria-selected={on} className={tab(on)}>
             <button onClick={() => cgh.setSample(x.key)} title={`${fl.name}${fl.wcx ? (cgh.hasProbes(x.key) && cgh.probes(x.key) ? `\nBin noise: ${cgh.binStats(x.key)?.noise?.toFixed(3) ?? 'N/A'}` : '') : cgh.hasProbes(x.key) && cgh.probes(x.key) ? `\nDLRS: ${dlrsNum(cgh.probes(x.key)!.dlrs)}${cgh.probes(x.key)!.dlrs != null ? ` (${dlrsWord(cgh.probes(x.key)!.dlrs!)})` : ''}` : ''}${fl.meta.length ? `\n${fl.meta.map(([k, v]) => `${k}: ${v}`).join('\n')}` : ''}`}>{x.name}{s.sex[x.key] ? <span className="ml-0.5 text-slate-500" title={s.sex[x.key]}>{SEX_MARK[s.sex[x.key]]}</span> : null}{isScan(fl) ? (fl.scan!.bin ? <span data-cgh-scan-bins title={`Read-depth scan of an alignment: bins of ${fl.scan!.bin.toLocaleString('en-US')} bp (not an array)`} className={`ml-1 px-1 rounded border text-[9.5px] font-bold align-[1px] whitespace-nowrap ${CHIP_STYLE.other}`}>{binsText(fl.scan!.bin)}</span> : null) : fl.wcx ? <WcxChip f={fl} /> : <ArrayChipTag info={arrayOfSample(x, fl)} />}{isProbeOnly(fl) && (isScan(fl)
               ? <span className="ml-1 px-1 rounded bg-amber-100 text-amber-800 text-[9.5px] font-semibold align-[1px]" title={SCAN_WARNING} data-cgh-scan-tag>depth scan</span>
-              : <span className="ml-1 px-1 rounded bg-amber-100 text-amber-800 text-[9.5px] font-semibold align-[1px]" title={PROBE_ONLY_WARNING} data-cgh-probeonly-tag>probes only</span>)} <span className="text-slate-400 font-normal tabular-nums">{n}/{x.cnvs.length}</span></button>
+              : <span className="ml-1 px-1 rounded bg-amber-100 text-amber-800 text-[9.5px] font-semibold align-[1px]" title={PROBE_ONLY_WARNING} data-cgh-probeonly-tag>probes only</span>)} <span className="text-slate-500 font-normal tabular-nums">{n}/{x.cnvs.length}</span></button>
             <button className="text-slate-400 hover:text-red-600 leading-none text-sm px-0.5" title="Take this patient off the list"
               onClick={() => { if (!s.dirtyKeys[x.key] || confirm(`${x.name}: the classes and notes given here are not exported yet and will be lost.`)) cgh.remove(x.key); }}>×</button>
           </span>;
@@ -660,7 +661,7 @@ function FileWarnings({ list }: { list: string[] }) {
 }
 
 // ---- the columns of the genes' evidence ----
-const MoiBadge = ({ m }: { m: MoiClass }) => <span className="inline-flex items-center rounded-full px-1 text-[9px] font-bold border leading-[13px]" style={{ color: MOI[m].color, borderColor: `${MOI[m].color}88`, background: `${MOI[m].color}1a` }} title={MOI[m].label}>{MOI[m].short}</span>;
+const MoiBadge = ({ m }: { m: MoiClass }) => <span className="inline-flex items-center rounded-full px-1 text-[10px] font-bold border leading-[13px]" style={{ color: MOI[m].color, borderColor: `${MOI[m].color}88`, background: `${MOI[m].color}1a` }} title={MOI[m].label}>{MOI[m].short}</span>;
  /** a listed call never asked (past the automatic set, or under the minimums): grey, annotated on demand */
 const NotAnnCell = () => <td className="px-1.5 py-0.5 text-slate-400 whitespace-nowrap" data-cgh-notann-cell>not annotated</td>;
 /** the subtle mark of a call under the minimums, shown on demand: what it lacks */
@@ -752,13 +753,14 @@ function GenesCell({ c, v }: { c: CghCnv; v: View }) {
   return (
     <td className="px-1.5 py-0.5 max-w-[120px] truncate" title={`${file ? `From the file (RefSeq not read): ${c.genes.join(', ')}` : `${gs.length} RefSeq gene${gs.length > 1 ? 's' : ''}: ${gs.map(g => `${g.symbol}${g.whole ? '' : ' (cut)'}`).join(', ')}`}`}>
       {file && <span className="text-amber-700 font-semibold mr-1">file</span>}
-      {gs.length ? <><span className="tabular-nums text-slate-500 mr-1">{gs.length}</span><i>{gs.slice(0, 4).map(g => g.symbol).join(', ')}</i>{gs.length > 4 ? <span className="text-slate-400"> +{gs.length - 4}</span> : null}</>
+      {gs.length ? <><span className="tabular-nums text-slate-500 mr-1">{gs.length}</span><i>{gs.slice(0, 4).map(g => g.symbol).join(', ')}</i>{gs.length > 4 ? <span className="text-slate-500"> +{gs.length - 4}</span> : null}</>
         : <span className="text-slate-400">{file ? '—' : 'no gene'}</span>}
     </td>
   );
 }
 /** PanelApp's genes of the call, green first, then amber, then red (each with the modes of its best-rated entries) */
-const RATING = { 3: { word: 'green', color: '#16a34a' }, 2: { word: 'amber', color: '#d97706' }, 1: { word: 'red', color: '#dc2626' } } as const;
+// text colours, dark enough to read at 10 px on the table's white (green-700, amber-700, red-700)
+const RATING = { 3: { word: 'green', color: '#15803d' }, 2: { word: 'amber', color: '#b45309' }, 1: { word: 'red', color: '#b91c1c' } } as const;
 const modesAt = (x: GeneView) => (x.pa!.best === 3 ? x.pa!.green : x.pa!.best === 2 ? x.pa!.amber : []).filter(m => m !== '?');
 function PanelCell({ v }: { v: View }) {
   if (!v.ann || v.ann.state === 'loading') return <td className="px-1.5 py-0.5 text-slate-400">…</td>;
@@ -766,8 +768,9 @@ function PanelCell({ v }: { v: View }) {
   const green = by(3), amber = by(2), red = by(1);
   const title = ([3, 2, 1] as const).flatMap(r => by(r).map(x => `${RATING[r].word}: ${x.g.symbol}${modesAt(x).length ? ` (${modesAt(x).map(m => MOI[m].short).join(', ')})` : ''}${x.pa!.diseases.length ? ` · ${x.pa!.diseases.slice(0, 2).join('; ')}` : ''}`)).join('\n');
   return (
-    <td className="px-1.5 py-0.5 max-w-[150px] overflow-hidden" title={title || undefined}>
-      <span className="flex items-center gap-x-1.5 whitespace-nowrap">
+    <td className="px-1.5 py-0.5 max-w-[150px]" title={title || undefined}>
+      {/* the genes, then the counts: on a second line when they do not fit (never cut) */}
+      <span className="flex flex-wrap items-center gap-x-1.5 leading-tight [&>*]:whitespace-nowrap">
         {green.slice(0, 2).map(x => <span key={x.g.symbol} className="inline-flex items-center gap-0.5"><i>{x.g.symbol}</i>{modesAt(x).map(m => <MoiBadge key={m} m={m} />)}</span>)}
         {green.length > 2 && <span className="text-[10px] font-semibold" style={{ color: RATING[3].color }} title={`${green.length - 2} more green genes`}>+{green.length - 2}</span>}
         {amber.length > 0 && <span className="text-[10px] font-semibold" style={{ color: RATING[2].color }}>{green.length ? '' : <i className="font-normal">{amber[0].g.symbol} </i>}{amber.length} amber</span>}
@@ -969,7 +972,7 @@ function DgvMedal({ v }: { v: View }) {
   const title = rels.map(({ rel, hs }) => `${DGV_REL[rel].word} (${rel === 'contains' ? 'whatever its share of the call' : `≥ ${Math.round(DGV_COVER * 100)} % of the call shared`}): ${hs.length}\n${hs.slice(0, 12).map(x => `  ${x.id} (${x.type}): ${pctText(x.cover)} of the call${x.freq ? `, frequency ${x.freq}` : ''}${x.samples != null ? `, ${x.samples} samples` : ''}`).join('\n')}${hs.length > 12 ? `\n  +${hs.length - 12} more` : ''}`).join('\n');
   // one pill: each way they lie, with its best share
   return <span className="ml-1 whitespace-nowrap inline-flex items-center gap-1 rounded-full px-1.5 text-[9.5px] font-bold border border-slate-300 bg-slate-50 text-slate-600 leading-[15px] align-middle" title={`DGV Gold, same type:\n${title}`}>
-    {rels.map(({ rel, hs }) => <span key={rel} className="inline-flex items-center gap-0.5"><DgvIcon rel={rel} />{pctText(Math.max(...hs.map(x => x.cover)))}</span>)}
+    DGV {rels.map(({ rel, hs }) => <span key={rel} className="inline-flex items-center gap-0.5"><DgvIcon rel={rel} />{pctText(Math.max(...hs.map(x => x.cover)))}</span>)}
   </span>;
 }
 
@@ -990,7 +993,7 @@ function InCall({ g }: { g: CnvGene }) {
  * border is dragged; then every column fixed at its width (the others measured at that moment); double-click: automatic again */
 const COLS_KEY = 'sashimi.cghColumns', COL_MIN = 36;
 /** the Priority cell kept in view with Classification and Links when the table scrolls sideways */
-const STICKY_PRIO = 'sticky z-[1] bg-inherit shadow-[-6px_0_6px_-6px_rgba(15,23,42,0.18)]';
+const STICKY_PRIO = 'sticky z-[1] bg-inherit shadow-[-8px_0_8px_-6px_rgba(15,23,42,0.3)]';
 /** the least each column may take (its header or content badge stays readable); Genes keeps room so the row does not reflow when the genes arrive */
 const COL_MINS: Record<string, number> = { sample: 70, band: 56, pos: 150, size: 56, type: 70, probes: 52, logr: 52, series: 52, genes: 130, panelapp: 70, dosage: 70, priority: 64, class: 150, links: 72, zscore: 56, source: 178 };
 const minOf = (id: string) => COL_MINS[id] ?? COL_MIN;

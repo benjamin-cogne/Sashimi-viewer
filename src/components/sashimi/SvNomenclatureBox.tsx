@@ -55,10 +55,11 @@ export default function SvNomenclatureBox({ rec, build, bands, zygosity = 'het',
     navigator.clipboard?.writeText(text).then(() => { setRowCopied(text); setTimeout(() => setRowCopied(c => (c === text ? null : c)), 1500); }).catch(() => { /* clipboard blocked */ });
   };
   const row = (label: string, text: string, title: string) => (
-    <div className="mt-0.5" title={title}>
-      <span className="text-[10px] font-semibold text-slate-500 uppercase tracking-wide mr-1">{label}</span>
-      <span className="font-mono text-[11px] bg-accent-50 text-accent-900 rounded px-1.5 py-0.5 select-all break-all">{text}</span>
-      <button type="button" onClick={() => copyRow(text)} className="ml-1 text-[10px] text-accent-700 hover:underline align-middle" title="Copy this field alone, as plain text">{rowCopied === text ? '✓' : 'copy'}</button>
+    <div className="mt-0.5 flex items-baseline gap-1.5" title={title}>
+      <span className="shrink-0 text-[10px] font-semibold text-slate-500 uppercase tracking-wide">{label}</span>
+      <button type="button" onClick={() => copyRow(text)} className="shrink-0 w-7 text-left text-[10px] text-accent-700 hover:underline" title="Copy this field alone, as plain text">{rowCopied === text ? '✓' : 'copy'}</button>
+      {/* a line breaks only after : _ ; , (a long token alone breaks where it must) */}
+      <span className="min-w-0 font-mono text-[11px] bg-accent-50 text-accent-900 rounded px-1.5 py-0.5 select-all [overflow-wrap:anywhere]">{text.split(/(?<=[:_;,])/).map((x, i) => <span key={i}>{i ? <wbr /> : null}{x}</span>)}</span>
     </div>
   );
   return (

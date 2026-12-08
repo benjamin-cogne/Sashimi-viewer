@@ -12,7 +12,8 @@
  * A click on an event of a sample opens it in the viewer, with that sample and a control, its two forms drawn out.
  * The counts are kept (SplicingRun) and saved with the exported page; the scores are computed from them.
  */
-import { useMemo, useRef, useState } from 'react';
+import { useInertBelow } from '../components/sashimi/controls';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { SashimiDataSource } from '../components/sashimi/datasource';
 import type { LibraryStrand } from '../components/sashimi/types';
 import {
@@ -91,6 +92,18 @@ export default function SplicingSignaturePage({ ds, counter, samples, build, run
   back: string;
   onClose: () => void;
 }) {
+  const pageRef = useInertBelow<HTMLDivElement>();
+  // Esc: back to the viewer, as from the SV and CNVs pages (a field typed in is only left)
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented) return;
+      const t = e.target as HTMLElement | null;
+      if (t && (t.tagName === 'TEXTAREA' || (t.tagName === 'INPUT' && !/^(checkbox|radio|file|range|button)$/i.test((t as HTMLInputElement).type)))) { t.blur(); return; }
+      abort.current?.abort(); onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  });
   const human38 = build === 'GRCh38';
   const [fileSigs, setFileSigs] = useState<SplicingSignature[]>([]);
   const allSigs = [...SIGNATURES, ...fileSigs];
@@ -187,9 +200,9 @@ export default function SplicingSignaturePage({ ds, counter, samples, build, run
   };
 
   return (
-    <div className="fixed inset-0 z-40 bg-slate-100 overflow-y-auto text-[12.5px] text-slate-800" data-splice-signature>
+    <div ref={pageRef} className="fixed inset-0 z-40 bg-page overflow-y-auto text-[12.5px] text-slate-800 accent-accent-600" data-splice-signature>
       <header className="sticky top-0 z-10 flex items-center gap-3 px-5 py-2.5 bg-bar text-bar-text border-b border-bar-line">
-        <button onClick={() => { abort.current?.abort(); onClose(); }} className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg border border-bar-line bg-bar-ctrl hover:bg-bar-line text-xs font-semibold" data-sig-back title="Back to the viewer (the scorings stay: the Signature tab and the Apps menu reopen them)">← {back}</button>
+        <button onClick={() => { abort.current?.abort(); onClose(); }} className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg border border-bar-line bg-bar-ctrl hover:bg-bar-line text-xs font-semibold" data-sig-back title="Back to the viewer, Esc (the scorings stay: the Signature tab and the Apps menu reopen them)">← {back}</button>
         <span className="w-8 h-8 rounded-lg grid place-items-center" style={{ background: 'linear-gradient(135deg,#7c3aed,#db2777)' }} aria-hidden="true"><ClassifierIcon size={20} /></span>
         <div className="min-w-0">
           <div className="flex items-center gap-2"><b className="text-[15px]">Splicing signature</b><span className="text-[10px] font-bold rounded px-1.5 py-px bg-violet-500/20 text-violet-200">BETA</span></div>
@@ -201,18 +214,18 @@ export default function SplicingSignaturePage({ ds, counter, samples, build, run
         {/* setup */}
         <div className="space-y-4">
           <section className="bg-white rounded-xl border border-slate-200 p-3.5">
-            <h3 className="text-[11px] font-extrabold tracking-[.08em] uppercase text-violet-700 mb-2">1 · Signatures</h3>
+            <h3 className="text-[11px] font-extrabold tracking-[.08em] uppercase text-slate-500 mb-2">1 · Signatures</h3>
             <div className="space-y-1.5">
               {allSigs.map((s, i) => (
-                <label key={s.key} className={`flex gap-2 rounded-lg border px-2.5 py-1.5 cursor-pointer ${picked.includes(s.key) ? 'border-violet-400 bg-violet-50/60' : 'border-slate-200 hover:bg-slate-50'}`} data-sig-pick={s.key}>
+                <label key={s.key} className={`flex gap-2 rounded-lg border px-2.5 py-1.5 cursor-pointer ${picked.includes(s.key) ? 'border-accent-400 bg-accent-50/60' : 'border-slate-200 hover:bg-slate-50'}`} data-sig-pick={s.key}>
                   <input type="checkbox" checked={picked.includes(s.key)} onChange={e => setPicked(p => (e.target.checked ? [...p, s.key] : p.filter(k => k !== s.key)))} className="mt-0.5" />
                   <span className="w-2 h-2 rounded-full mt-1.5 shrink-0" style={{ background: SIG_COLORS[i % SIG_COLORS.length] }} />
                   <span><b className="text-slate-900">{s.name}</b><br /><span className="text-[11px] text-slate-500">{s.summary}</span></span>
                 </label>
               ))}
               <div className="flex items-center gap-3 text-[11.5px]">
-                <button className="text-violet-700 hover:underline" onClick={() => setPicked(allSigs.map(s => s.key))}>all</button>
-                <button className="text-violet-700 hover:underline" onClick={() => sigFile.current?.click()} title="A signature file of renu-score's form (schema_version 1: name, reference_genome, intercept, [[events]] with id, strand, direction, weight)">+ load a signature file (.toml)</button>
+                <button className="text-accent-700 hover:underline" onClick={() => setPicked(allSigs.map(s => s.key))}>all</button>
+                <button className="text-accent-700 hover:underline" onClick={() => sigFile.current?.click()} title="A signature file of renu-score's form (schema_version 1: name, reference_genome, intercept, [[events]] with id, strand, direction, weight)">+ load a signature file (.toml)</button>
               </div>
               <input ref={sigFile} type="file" accept=".toml,text/plain" hidden onChange={e => { const f = e.target.files?.[0]; if (f) void loadSignature(f); e.target.value = ''; }} />
             </div>
@@ -221,7 +234,7 @@ export default function SplicingSignaturePage({ ds, counter, samples, build, run
               {sigs.map(sig => (
                 <div key={sig.key} className="mt-1.5 space-y-1">
                   <b className="text-slate-800">{sig.name}</b> · intercept {sig.intercept}
-                  <div>{sig.source.citation}{sig.source.doi && <> · <a className="underline text-violet-700" href={`https://doi.org/${sig.source.doi}`} target="_blank" rel="noreferrer">doi:{sig.source.doi}</a></>}{sig.source.url && <> · <a className="underline text-violet-700" href={sig.source.url} target="_blank" rel="noreferrer">{sig.source.file}</a></>}</div>
+                  <div>{sig.source.citation}{sig.source.doi && <> · <a className="underline text-accent-700" href={`https://doi.org/${sig.source.doi}`} target="_blank" rel="noreferrer">doi:{sig.source.doi}</a></>}{sig.source.url && <> · <a className="underline text-accent-700" href={sig.source.url} target="_blank" rel="noreferrer">{sig.source.file}</a></>}</div>
                   <table className="w-full font-mono text-[10.5px]"><tbody>
                     {sig.events.map(e => <tr key={e.id}><td className="pr-1 font-sans font-semibold">{e.gene}</td><td>{e.strand}</td><td title="in cases: ↑ more long-form use, ↓ less">{e.direction > 0 ? '↑' : '↓'}</td><td className="text-right">weight {e.weight.toFixed(3)}</td></tr>)}
                   </tbody></table>
@@ -233,12 +246,12 @@ export default function SplicingSignaturePage({ ds, counter, samples, build, run
           </section>
 
           <section className="bg-white rounded-xl border border-slate-200 p-3.5">
-            <h3 className="text-[11px] font-extrabold tracking-[.08em] uppercase text-violet-700 mb-2">2 · Samples and counts</h3>
+            <h3 className="text-[11px] font-extrabold tracking-[.08em] uppercase text-slate-500 mb-2">2 · Samples and counts</h3>
             {!samples.length && <div className="text-slate-500">Add RNA-seq BAM or CRAM files to the page (with their index).</div>}
             <div className="space-y-1">
               {samples.map(s => (
                 <div key={s.id} className="flex items-center gap-1.5" data-sig-sample={s.name}>
-                  <span className={`text-[9.5px] font-bold rounded px-1 ${s.rna ? 'bg-violet-100 text-violet-800' : 'bg-slate-100 text-slate-500'}`}>{s.rna ? 'RNA' : 'DNA?'}</span>
+                  <span className={`text-[9.5px] font-bold rounded px-1 ${s.rna ? 'bg-accent-100 text-accent-800' : 'bg-slate-100 text-slate-500'}`}>{s.rna ? 'RNA' : 'DNA?'}</span>
                   <span className="flex-1 min-w-0 truncate" title={s.name}>{s.name}</span>
                   <select value={roles[s.id]} onChange={e => setRoles(r => ({ ...r, [s.id]: e.target.value as SampleRole | 'skip' }))} aria-label={`Role of ${s.name}`}
                     className={`rounded border px-1 py-0.5 text-[11.5px] ${roles[s.id] === 'case' ? 'border-rose-300 bg-rose-50' : roles[s.id] === 'control' ? 'border-slate-300 bg-slate-50' : 'border-slate-200 text-slate-400'}`}>
@@ -264,20 +277,20 @@ export default function SplicingSignaturePage({ ds, counter, samples, build, run
             </details>
             <div className="mt-2.5 flex items-center gap-2">
               <button disabled={!!busy || !chosen.length || !sigs.length || !human38} onClick={() => void count()} data-sig-run
-                className="rounded-lg bg-violet-600 px-3 py-1.5 font-semibold text-white hover:bg-violet-700 disabled:opacity-40">{busy ? 'Counting…' : `Score ${chosen.length} sample${chosen.length === 1 ? '' : 's'} · ${sigs.length} signature${sigs.length === 1 ? '' : 's'}`}</button>
+                className="rounded-lg bg-accent-600 px-3 py-1.5 font-semibold text-white hover:bg-accent-700 disabled:opacity-40">{busy ? 'Counting…' : `Score ${chosen.length} sample${chosen.length === 1 ? '' : 's'} · ${sigs.length} signature${sigs.length === 1 ? '' : 's'}`}</button>
               {busy && <button className="text-slate-500 hover:text-red-600" onClick={() => abort.current?.abort()}>stop</button>}
               {!busy && <span className="text-[11px] text-slate-500" data-sig-took>{events.length} events{took != null ? ` · last run ${took.toFixed(1)} s` : ''}</span>}
             </div>
             {busy && (
               <div className="mt-1.5">
-                <div className="h-1.5 rounded bg-slate-100 overflow-hidden"><div className="h-full bg-violet-500" style={{ width: `${(busy.done / Math.max(1, busy.total)) * 100}%` }} /></div>
+                <div className="h-1.5 rounded bg-slate-100 overflow-hidden"><div className="h-full bg-accent-500" style={{ width: `${(busy.done / Math.max(1, busy.total)) * 100}%` }} /></div>
                 <div className="text-[11px] text-slate-500 mt-0.5">{busy.done}/{busy.total} · {busy.what}</div>
               </div>
             )}
             <div className="mt-3 pt-2 border-t border-slate-100 text-[11.5px] text-slate-600">
               Or score rMATS's own counts: its unfiltered <span className="font-mono">A5SS.MATS.JC.txt</span>, controls in group
               <select value={rmatsControls} onChange={e => setRmatsControls(Number(e.target.value) as 1 | 2)} className="mx-1 border rounded px-0.5" aria-label="Control group"><option value={1}>1</option><option value={2}>2</option></select>
-              <button className="text-violet-700 hover:underline" onClick={() => rmatsFile.current?.click()}>choose the file…</button>
+              <button className="text-accent-700 hover:underline" onClick={() => rmatsFile.current?.click()}>choose the file…</button>
               <input ref={rmatsFile} type="file" accept=".txt,.tsv,text/plain" hidden data-sig-rmats onChange={e => { const f = e.target.files?.[0]; if (f) void loadRmats(f); e.target.value = ''; }} />
             </div>
             {error && <div className="mt-2 rounded bg-red-50 text-red-700 px-2 py-1" role="alert">{error}</div>}
@@ -288,7 +301,7 @@ export default function SplicingSignaturePage({ ds, counter, samples, build, run
         <div className="min-w-0 space-y-4">
           <section className="bg-white rounded-xl border border-slate-200 p-3.5">
             <div className="flex items-center gap-2 mb-2">
-              <h3 className="text-[11px] font-extrabold tracking-[.08em] uppercase text-violet-700">3 · Scores</h3>
+              <h3 className="text-[11px] font-extrabold tracking-[.08em] uppercase text-slate-500">3 · Scores</h3>
               {runs.length > 1 && (
                 <select value={Math.min(shown, runs.length - 1)} onChange={e => setShown(Number(e.target.value))} className="border rounded px-1 text-[11.5px]" aria-label="Scoring shown">
                   {runs.map((r, i) => <option key={i} value={i}>{`${runSignatures(r).map(s => s.name).join(' + ')} · ${r.samples.length} samples · ${r.source === 'rmats' ? 'rMATS file' : 'counted here'} · ${r.date.slice(0, 16).replace('T', ' ')}`}</option>)}
@@ -296,8 +309,8 @@ export default function SplicingSignaturePage({ ds, counter, samples, build, run
               )}
               {run && (
                 <span className="ml-auto flex gap-2 text-[11.5px]">
-                  <button className="text-violet-700 hover:underline" onClick={() => download('signature-scores.tsv', tsv(run, 'scores'))} title="renu-score's columns, a signature column first">scores.tsv</button>
-                  <button className="text-violet-700 hover:underline" onClick={() => download('signature-events.tsv', tsv(run, 'details'))} title="renu-score's --details columns, a signature column first">events.tsv</button>
+                  <button className="text-accent-700 hover:underline" onClick={() => download('signature-scores.tsv', tsv(run, 'scores'))} title="renu-score's columns, a signature column first">scores.tsv</button>
+                  <button className="text-accent-700 hover:underline" onClick={() => download('signature-events.tsv', tsv(run, 'details'))} title="renu-score's --details columns, a signature column first">events.tsv</button>
                   <button className="text-slate-400 hover:text-red-600" onClick={() => { const next = runs.filter((_, i) => i !== shown); onRuns(next); setShown(next.length - 1); }}>remove</button>
                 </span>
               )}
@@ -336,7 +349,7 @@ export default function SplicingSignaturePage({ ds, counter, samples, build, run
                             return (
                               <td key={r.sig.key} className="text-center px-1 py-1" data-sig-cell={`${r.sig.key}:${s.name}`}>
                                 <button onClick={() => setSel({ sample: s.name, sig: r.sig.key })} title={`${r.sig.name} · ${s.name}\nP(case) ${p ?? '—'} · linear predictor ${fmt(x.linpred)} · uniform sum ${fmt(x.uniformSum)} · ${x.used}/${x.expected} events (${x.status})`}
-                                  className={`inline-flex flex-col items-center min-w-[78px] rounded-lg px-2 py-0.5 border ${on ? 'ring-2 ring-violet-400' : ''} ${p == null ? 'border-slate-200 text-slate-400' : p >= 0.5 ? 'border-rose-300 bg-rose-50 text-rose-800' : 'border-slate-200 bg-slate-50 text-slate-700'}`}>
+                                  className={`inline-flex flex-col items-center min-w-[78px] rounded-lg px-2 py-0.5 border ${on ? 'ring-2 ring-accent-400' : ''} ${p == null ? 'border-slate-200 text-slate-400' : p >= 0.5 ? 'border-rose-300 bg-rose-50 text-rose-800' : 'border-slate-200 bg-slate-50 text-slate-700'}`}>
                                   <b className="font-mono text-[12.5px]">{fmtP(p)}</b>
                                   <span className={`text-[9.5px] ${x.status === 'complete' ? 'text-slate-400' : 'text-amber-700'}`}>{x.used}/{x.expected}{x.status !== 'complete' ? ` ${x.status}` : ''}</span>
                                 </button>
@@ -373,8 +386,8 @@ export default function SplicingSignaturePage({ ds, counter, samples, build, run
                     {rows.map(d => {
                       const e = d.event, c = selSample.counts[e.id], w = d.weighted;
                       return (
-                        <tr key={e.id} className="border-b border-slate-50 hover:bg-violet-50/40">
-                          <td className="py-0.5"><button className="font-semibold text-violet-800 hover:underline" data-sig-gene={e.gene} title={`${e.id}\nOpen in the viewer: ${selSample.name} and a control, the long and short forms drawn out`} onClick={() => openEvent(e)}>{e.gene} ↗</button></td>
+                        <tr key={e.id} className="border-b border-slate-50 hover:bg-accent-50/40">
+                          <td className="py-0.5"><button className="font-semibold text-accent-800 hover:underline" data-sig-gene={e.gene} title={`${e.id}\nOpen in the viewer: ${selSample.name} and a control, the long and short forms drawn out`} onClick={() => openEvent(e)}>{e.gene} ↗</button></td>
                           <td>{e.direction > 0 ? '↑' : '↓'}</td>
                           <td className="text-right font-mono">{e.weight.toFixed(2)}</td>
                           <td className="text-right font-mono" title={c?.longToFlanking != null ? `${c.longToFlanking} spliced long → flanking, ${c.acrossShort} unspliced across the short donor` : undefined}>{d.ijc ?? '—'}</td>

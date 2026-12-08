@@ -16,7 +16,7 @@ import { buildOfNc } from './knownVariants';
 import { chromLength } from '../../standalone/assembly';
 import type { GenomeBuild } from '../../standalone/ensembl';
 import { GeneSuggest } from './GeneSuggest';
-import { Segmented } from './controls';
+import { useInertBelow, Segmented } from './controls';
 import { rememberGene } from '../../standalone/geneSuggest';
 import { svLinkHref } from '../../standalone/link';
 import { parseSmallGenomic, TRANSCRIPT_HGVS_RE, SMALL_KIND_WORD, SMALL_MAX, type SmallVariant } from './smallVariant';
@@ -72,11 +72,14 @@ export default function SvBrowserDialog({ build: sessionBuild, loaders: sessionL
   /** each search shown (its text as typed and its build): the page keeps the last, for its Apps menu and an exported page */
   onSearch?: (text: string, build: GenomeBuild) => void;
 }) {
+  const pageRef = useInertBelow<HTMLDivElement>();
   // each opening starts from the default settings (the gene panel aside), before the view below reads them
   useState(() => { resetSvBrowserSettings(); save(BUILD_KEY, ''); return 0; });
   const [build, setBuild] = useState<GenomeBuild>(() => (loadersFor ? (initial?.build ?? 'GRCh38') : (sessionBuild as GenomeBuild)));
   const loaders = useMemo(() => (loadersFor ? loadersFor(build) : sessionLoaders), [build, loadersFor, sessionLoaders]);
   const [text, setText] = useState(() => initial?.text ?? load(KEY));
+  const [legendOpen, setLegendOpen] = useState(false);
+  const legendFold = useMemo(() => ({ open: legendOpen, onToggle: setLegendOpen }), [legendOpen]);
   /** the interval asked for, highlighted in the view (coordinates typed) */
   const [mark, setMark] = useState<{ start: number; end: number; key: number } | null>(null);
   const [linkCopied, setLinkCopied] = useState(false);
@@ -200,13 +203,14 @@ export default function SvBrowserDialog({ build: sessionBuild, loaders: sessionL
 
   useEffect(() => {
     // whether a menu of the array-CGH page was open when Esc was pressed (seen before the menu closes itself), or a field typed in
-    let cghMenu = false, cghField: HTMLElement | null = null;
+    let cghMenu = false, cghField: HTMLElement | null = null, field: HTMLElement | null = null;
     const onCapture = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
       cghMenu = !!document.querySelector('[data-cgh-page] [aria-haspopup][aria-expanded="true"]');
       const t = e.target as HTMLElement | null;
-      cghField = t?.closest?.('[data-cgh-page]') && (t.tagName === 'TEXTAREA' || t.isContentEditable
+      field = t && (t.tagName === 'TEXTAREA' || t.isContentEditable
         || (t.tagName === 'INPUT' && !/^(checkbox|radio|file|range|button|submit|reset|color)$/i.test((t as HTMLInputElement).type))) ? t : null;
+      cghField = field?.closest('[data-cgh-page]') ? field : null;
       // left here: some fields (the note, the minimum size) keep their keys from the page
       const g = cgh.get();
       if (cghField && g.open && !g.pending && !g.toMap.length && !g.help && !g.leaving) cghField.blur();
@@ -222,6 +226,8 @@ export default function SvBrowserDialog({ build: sessionBuild, loaders: sessionL
       if (g.open && cghField) return;
       // the page: its view cleared first (no call, the whole genome folded), then the question to leave it
       if (g.open) { cgh.escape(); return; }
+      // a field of this page (the search, its suggestions): Esc leaves the field, the page stays
+      if (field) { field.blur(); return; }
       close();
     };
     window.addEventListener('keydown', onCapture, true); window.addEventListener('keydown', onKey);
@@ -239,7 +245,7 @@ export default function SvBrowserDialog({ build: sessionBuild, loaders: sessionL
   /** the array-CGH page reads GRCh37 (its files' build) whatever the SV browser shows */
   const cghLoaders = useMemo(() => (loadersFor ?? ((b: GenomeBuild) => (b === sessionBuild ? sessionLoaders : {}))), [loadersFor, sessionBuild, sessionLoaders]);
   return (
-    <div className="fixed inset-0 z-[70] bg-page overflow-y-auto text-slate-900" style={{ fontFamily: FONT }} onCopy={plainCopy}>
+    <div ref={pageRef} className="fixed inset-0 z-[70] bg-page overflow-y-auto text-slate-900" style={{ fontFamily: FONT, scrollPaddingTop: 56 }} onCopy={plainCopy}>
       <div className="w-full min-h-full pb-4">
         {/* a full-screen page: back to the Sashimi viewer from its bar (or Esc) */}
         {/* the Sashimi viewer's app bar */}
@@ -262,7 +268,10 @@ export default function SvBrowserDialog({ build: sessionBuild, loaders: sessionL
                 : <span className="font-normal text-slate-500">· {build}</span>}
               <CghOpenButton />
             </div>
-            <div className="text-xs text-slate-500">a rearrangement typed as HGVS (NC_… or chrN:g., del, dup, inv, ins, delins, allele form […;…]) or as the ISCN sequence form (chrN:g.…::chrN:g.…); or DEL / DUP / INV before coordinates (DEL 20:399240-599326); a small variant (under {SMALL_MAX} bp: chr2:g.60461323del, or on a transcript: NM_022893.4:c.1592del, placed by VariantValidator, else Ensembl), marked on the reference; or a place to go to: coordinates (chr20:10.3-11 Mb, opened with some flank and highlighted), a whole chromosome (chr3 or 3) or a gene name (suggested as you type, as in the Sashimi viewer)</div>
+            <details className="text-xs text-slate-500 group">
+              <summary className="cursor-pointer list-none hover:text-slate-700">A rearrangement, a small variant, coordinates, a chromosome or a gene <span className="text-accent-700 group-open:hidden">▸ what it reads</span></summary>
+              <div className="mt-0.5 max-w-[760px]">A rearrangement typed as HGVS (NC_… or chrN:g., del, dup, inv, ins, delins, allele form […;…]) or as the ISCN sequence form (chrN:g.…::chrN:g.…); or DEL / DUP / INV before coordinates (DEL 20:399240-599326); a small variant (under {SMALL_MAX} bp: chr2:g.60461323del, or on a transcript: NM_022893.4:c.1592del, placed by VariantValidator, else Ensembl), marked on the reference; or a place to go to: coordinates (chr20:10.3-11 Mb, opened with some flank and highlighted), a whole chromosome (chr3 or 3) or a gene name (suggested as you type, as in the Sashimi viewer).</div>
+            </details>
           </div>
         </div>
         <div className="px-5 pb-3">
@@ -278,7 +287,7 @@ export default function SvBrowserDialog({ build: sessionBuild, loaders: sessionL
             examples: {EXAMPLES.map((x, i) => <span key={x.label}>{i ? ' · ' : ''}<button className="text-accent-700 hover:underline" onClick={() => { setText(x.text); void draw(x.text); }}>{x.label}</button></span>)}
             {' '}· band-level ISCN has no positions and is not drawn; one chromosome at a time (no translocation yet)
           </div>
-          {error && <div className="text-[12px] text-red-700 mt-2">{error}</div>}
+          {error && <div className="text-[12px] text-red-700 mt-2">{error}{shown && <span className="block text-slate-600" data-sv-stale>Still drawn below: the previous search, {shown.kind === 'region' ? `${shown.chrom}:${shown.start + 1}-${shown.end}` : shown.text}.</span>}</div>}
           {note && <div className="text-[11.5px] text-accent-800 mt-1">{note}</div>}
           {sv && rec && (
             <div className="mt-2 grid grid-cols-1 lg:grid-cols-[minmax(0,0.8fr)_minmax(0,1fr)_minmax(0,1.2fr)] gap-4 text-xs">
@@ -300,7 +309,7 @@ export default function SvBrowserDialog({ build: sessionBuild, loaders: sessionL
           <div className="mx-4 mt-3 bg-white border border-slate-200 rounded-xl shadow-sm pb-2 overflow-hidden [&>div:first-child]:border-t-0 [&>div:first-child]:mt-0">
           <SvGenomeBrowser key={`${build}|${shown.kind === 'sv' ? shown.text : shown.kind === 'variant' ? `variant:${shown.text}` : `region:${shown.chrom}`}`} rec={rec ?? null} chrom={chrom}
             window={sv ? sv.window : { start: (shown as { start: number }).start, end: (shown as { end: number }).end }}
-            segColors={colors} flankCopies={2} zygosity="het" build={build} loaders={full} rebuild={sv?.rebuild} focus={focus} highlight={mark} onGeneSummary={setGeneSum} strongEvent extraTracks={cnvTracks}
+            segColors={colors} flankCopies={2} zygosity="het" build={build} loaders={full} rebuild={sv?.rebuild} focus={focus} highlight={mark} onGeneSummary={setGeneSum} strongEvent extraTracks={cnvTracks} legendFold={legendFold}
             variant={variant ? {
               start: variant.v.start, end: variant.v.end, key: variant.text,
               label: variant.hgvsg ? variant.typed.replace(/\(([^)]*)\)/, '') : variant.v.hgvs,

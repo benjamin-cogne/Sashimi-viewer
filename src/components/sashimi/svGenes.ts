@@ -72,7 +72,7 @@ export const LOEUF_CLASS: Record<LoeufClass, { color: string; label: (v: string)
   intolerant: { color: '#b91c1c', label: v => `LOEUF < ${LOEUF_INTOLERANT[v] ?? LOEUF_INTOLERANT.v4}: LoF-intolerant` },
   constrained: { color: '#ea580c', label: v => `LOEUF ${LOEUF_INTOLERANT[v] ?? LOEUF_INTOLERANT.v4}–${LOEUF_CONSTRAINED[v] ?? LOEUF_CONSTRAINED.v4}: constrained` },
   tolerant: { color: '#475569', label: v => `LOEUF ≥ ${LOEUF_CONSTRAINED[v] ?? LOEUF_CONSTRAINED.v4}: not constrained` },
-  unknown: { color: '#9aa6b5', label: () => 'no gnomAD constraint' },
+  unknown: { color: '#7c8899', label: () => 'no gnomAD constraint' },
 };
 /** pLI at or above which a gene is called LoF-intolerant (the convention gnomAD and UCSC cite). */
 export const PLI_INTOLERANT = 0.9;

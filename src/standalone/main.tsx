@@ -58,8 +58,9 @@ import '../index.css';
 
 /** Unreleased build (branch dev published under /dev/): banner, tab title and a red favicon, so it is never mistaken for the stable page. */
 const VERSION = __APP_VERSION__;
-/** short version for the badge: v1.2 */
-const VERSION_SHORT = `v${VERSION.split('.').slice(0, 2).join('.')}`;
+const REPORT_WARN = 'Check the HGVS nomenclature, the predicted transcript, amino-acid changes and the NMD verdict before anything from it goes into a clinical report.';
+/** the version as the badge and the footer show it: v1.4.1 */
+const VERSION_SHORT = `v${VERSION}`;
 const DEV = import.meta.env.VITE_DEV_MODE === '1'
   ? { branch: import.meta.env.VITE_DEV_BRANCH || 'dev', sha: (import.meta.env.VITE_DEV_SHA || '').slice(0, 7), date: import.meta.env.VITE_DEV_DATE || '', stable: import.meta.env.VITE_STABLE_URL || '../' }
   : null;
@@ -1608,6 +1609,8 @@ function App() {
   const devKey = DEV ? `sashimi.devBanner.hidden.${DEV.sha || DEV.date || DEV.branch}` : '';
   const [devHidden, setDevHidden] = useState(() => { try { return !!DEV && localStorage.getItem(devKey) === '1'; } catch { return false; } });
   const hideDevBanner = () => { setDevHidden(true); try { localStorage.setItem(devKey, '1'); } catch { /* private mode: hidden for this visit only */ } };
+  // the report warning in full once per tab session, then a small 'i' holding it
+  const [warnFull] = useState(() => { try { const seen = sessionStorage.getItem('sashimi.reportWarnSeen'); sessionStorage.setItem('sashimi.reportWarnSeen', '1'); return !seen; } catch { return true; } });
   const versionPill = (
     <span className="px-1.5 py-0.5 rounded-full text-[10.5px] font-semibold leading-none bg-bar-ctrl text-accent-300" title={`Sashimi viewer ${VERSION}${DEV ? ' · development build' : ''}`}>{VERSION_SHORT}{DEV ? ' · dev' : ''}</span>
   );
@@ -1701,7 +1704,7 @@ function App() {
               {/* a session file (JSON) records the files by name, the samples, the FASTA, the views and every option: saved and loaded with one button each */}
               <Popover width={340} label="Save session"
                 title="Download the session as a JSON file: the alignment files by name (and path in the run folder), the sample names and order, the FASTA, every view with its gene, window and options, the groups and the known variants. Load it later and add the same files again."
-                buttonClass={`inline-flex items-center gap-1.5 h-8 px-3 rounded-[6px] border text-[12.5px] font-medium whitespace-nowrap bg-bar-ctrl border-bar-line text-bar-text hover:bg-bar-line ${!samples.length && !opened ? 'opacity-40 pointer-events-none' : ''}`}
+                buttonClass={`inline-flex items-center gap-1.5 h-8 px-3 rounded-[6px] border text-[12.5px] font-medium whitespace-nowrap bg-bar-ctrl border-bar-line text-bar-text hover:bg-bar-line disabled:opacity-40 disabled:pointer-events-none`} disabled={!samples.length && !opened}
                 button={<><Icon name="download" size={15} />Save session</>}>
                 {close => (
                   <form className="p-1 space-y-2" onSubmit={e => { e.preventDefault(); close(); saveSession(); }}>
@@ -1713,14 +1716,14 @@ function App() {
                   </form>
                 )}
               </Popover>
-              <label className="inline-flex items-center gap-1.5 h-8 px-3 rounded-[6px] border border-bar-line bg-bar-ctrl text-bar-text text-[12.5px] font-medium whitespace-nowrap hover:bg-bar-line cursor-pointer"
+              <button type="button" onClick={e => (e.currentTarget.nextElementSibling as HTMLInputElement | null)?.click()}
+                className="inline-flex items-center gap-1.5 h-8 px-3 rounded-[6px] border border-bar-line bg-bar-ctrl text-bar-text text-[12.5px] font-medium whitespace-nowrap hover:bg-bar-line"
                 title="Load a session JSON file, then add the alignment files it names (or let the page reopen them from the remembered run folder)">
-                <Icon name="upload" size={15} />Load session
-                <input type="file" accept=".json,application/json" className="hidden" onChange={e => { const f = e.target.files?.[0]; if (f) loadSession(f); e.target.value = ''; }} />
-              </label>
+                <Icon name="upload" size={15} />Load session</button>
+              <input type="file" accept=".json,application/json" className="hidden" onChange={e => { const f = e.target.files?.[0]; if (f) loadSession(f); e.target.value = ''; }} />
               <Popover width={320} title="Export the views: a self-contained HTML page with the data embedded, or every view on one SVG page"
-                buttonClass="inline-flex items-center gap-1.5 h-8 px-3 rounded-[6px] text-[12.5px] font-semibold bg-accent-600 text-white shadow-[0_1px_2px_rgba(0,0,0,.3)] hover:bg-accent-500"
-                button={<><Icon name="download" size={15} />Export<Icon name="chev" size={13} className="text-accent-100" /></>}>
+                buttonClass="inline-flex items-center gap-1.5 h-8 px-3 rounded-[6px] border border-bar-line bg-bar-ctrl text-bar-text text-[12.5px] font-medium whitespace-nowrap hover:bg-bar-line"
+                button={<><Icon name="download" size={15} />Export<Icon name="chev" size={13} className="text-bar-muted" /></>}>
                 {close => (
                   <>
                     <MenuItem icon="file" label={busy ? 'Export HTML…' : 'Export HTML'} disabled={busy || !opened || pageIsUnbuilt()} onClick={() => { close(); setExportDialog({ window: 'margin', readsCap: 'shown' }); }}
@@ -1819,7 +1822,9 @@ function App() {
                 }}
               </Popover>
             </div>
-            <p className="ml-auto text-[11px] font-medium text-amber-300" role="note">⚠ Check the HGVS nomenclature, the predicted transcript, amino-acid changes and the NMD verdict before anything from it goes into a clinical report.</p>
+            {warnFull
+              ? <p className="ml-auto text-[11px] font-medium text-amber-300" role="note">⚠ {REPORT_WARN}</p>
+              : <span className="ml-auto w-5 h-5 grid place-items-center rounded-full border border-amber-300/60 text-amber-300 text-[11px] font-bold cursor-help" role="note" tabIndex={0} title={REPORT_WARN} aria-label={REPORT_WARN}>i</span>}
           </div>
         )}
       </header>
@@ -1920,7 +1925,7 @@ function App() {
         return v ? <FileDetailsDialog onClose={() => setDetails(null)} target={{ kind: 'vcf', vcf: v, onRemove: () => removeVcf(v.info.name) }} /> : null;
       })()}
       {sigOpen && <SplicingSignaturePage ds={ds} counter={(tasks, events, o) => countSignatureSamples(ds, tasks, events, o)} build={build} runs={sigRuns} onRuns={setSigRuns} onClose={() => setSigOpen(false)}
-        back={views.find(v => v.id === activeId)?.label ?? 'viewer'}
+        back={views.find(v => v.id === activeId)?.label ?? 'Sashimi viewer'}
         samples={samples.filter(x => !x.embedded && !x.pending && x.kind !== 'vcf').map(x => ({ id: x.id, name: x.name, kind: x.kind, rna: x.lib?.type !== 'dna', strand: x.lib?.strand?.call }))}
         onOpenEvent={(smp, ctl, e, note) => void openSignatureEvent(smp, ctl, e, note)} />}
       {svBrowser && <SvBrowserDialog key={svInit?.key ?? 'sv'} build={build} loaders={svLoaders} loadersFor={svLoadersFor} initial={svInit ?? undefined} initialPage={PAGE_LINK === 'cgh' && !svInit?.fromCall ? 'cgh' : undefined} onSearch={(text, b) => setSvLast({ text, build: b })} onClose={() => { setSvBrowser(false); setSvInit(null); }} />}
@@ -2015,8 +2020,8 @@ function App() {
           </div>
         </div>
       )}
-      <footer className="px-5 py-3 text-[11px] text-gray-500 flex flex-wrap gap-x-3 gap-y-1">
-        <span>Sashimi viewer {VERSION}</span>
+      <footer className="px-5 py-3 text-[11px] text-slate-600 flex flex-wrap gap-x-3 gap-y-1">
+        <span>Sashimi viewer {VERSION_SHORT}</span>
         <span>·</span>
         <span>Benjamin Cogné (CHU Nantes, 2026)</span>
         <span>·</span>

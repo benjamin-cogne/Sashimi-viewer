@@ -3775,7 +3775,9 @@ export default function SashimiViewer({
       setGeneSearch('');
     } catch (e: any) {
       // not found: keep the current view, say why
-      setSearchError(String(e?.message || e || 'not found').replace(/^Error:\s*/, ''));
+      const m = String(e?.message || e || 'not found').replace(/^Error:\s*/, '');
+      // a network failure says nothing about the term: say what could not be reached and what still works
+      setSearchError(/failed to fetch|networkerror|load failed/i.test(m) ? `"${query}": the gene lookup could not be reached (network). A position works without it: chr17:43044295-43125483` : m);
     }
     setGeneSearchLoading(false);
   }, [geneSearch, equalIntrons, intronWidth, defaultView, goToLocus]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -9947,11 +9949,13 @@ export default function SashimiViewer({
       </div>
       {showGroupsDialog && (
         <div className="fixed inset-0 z-50 bg-black/40 flex items-start justify-center p-6 overflow-y-auto" onMouseDown={() => setShowGroupsDialog(false)}>
-          <div className="bg-white rounded-xl shadow-2xl border border-gray-200 w-full max-w-2xl text-gray-900" onMouseDown={e => e.stopPropagation()}>
+          <div className="bg-white rounded-xl shadow-2xl border border-gray-200 w-full max-w-2xl text-gray-900 outline-none" onMouseDown={e => e.stopPropagation()} role="dialog" aria-modal="true" aria-label="Sample groups"
+            tabIndex={-1} ref={el => { if (el && !el.contains(document.activeElement)) el.focus(); }}
+            onKeyDown={e => { if (e.key === 'Escape') { e.stopPropagation(); setShowGroupsDialog(false); } }}>
             <div className="flex items-start justify-between gap-4 px-4 py-3 border-b border-gray-200">
               <div>
                 <div className="font-bold text-sm">Sample groups</div>
-                <div className="text-[11px] text-gray-500">Each group becomes one pooled track in the Groups view: coverage and junction reads summed over its samples, every arc labelled with a percentage instead of a read count. At each intron of the reference model the events using its donor or acceptor compete, and every arc shows its share of their reads, so the labels of one intron add up to 100 %: canonical C, alternative site n, pseudo-exon (A + B) / 2 on both arcs, exon skipping S, intron retention (R5 + R3) / 2 from the unspliced reads through both boundaries. A skipping arc shows 2·S over the totals of the two introns it spans, the rMATS value 2·S / (I₁ + I₂ + 2·S) when nothing else competes there. Tooltips also give each event against the canonical junction alone.</div>
+                <details className="text-[11px] text-gray-500 group"><summary className="cursor-pointer list-none hover:text-gray-700">Each group becomes one pooled track in the Groups view: coverage and junction reads summed over its samples, every arc labelled with a percentage instead of a read count. <span className="text-accent-700 group-open:hidden">▸ how the percentages are made</span></summary><div className="mt-0.5">At each intron of the reference model the events using its donor or acceptor compete, and every arc shows its share of their reads, so the labels of one intron add up to 100 %: canonical C, alternative site n, pseudo-exon (A + B) / 2 on both arcs, exon skipping S, intron retention (R5 + R3) / 2 from the unspliced reads through both boundaries. A skipping arc shows 2·S over the totals of the two introns it spans, the rMATS value 2·S / (I₁ + I₂ + 2·S) when nothing else competes there. Tooltips also give each event against the canonical junction alone.</div></details>
               </div>
               <button onClick={() => setShowGroupsDialog(false)} className="text-gray-400 hover:text-gray-700 text-lg leading-none px-1" title="Close">×</button>
             </div>

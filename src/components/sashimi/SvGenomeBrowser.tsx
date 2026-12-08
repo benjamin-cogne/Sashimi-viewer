@@ -78,7 +78,7 @@ const snvR = (n: number) => Math.min(13, 6.6 + 1.5 * Math.sqrt(n));
 /** the missense ▼: half-width by count, flat enough (height 1.3 × half-width) for its number to sit in its wide part */
 const snvTri = (n: number) => Math.min(15, 10 + 1.3 * Math.sqrt(n));
 const CLIN_EFFECT_WORD = { lof: 'loss of function', missense: 'missense', inframe: 'in frame', other: 'other' } as const;
-const C = { text: '#1f2937', muted: '#5b6b7e', faint: '#8796a8', grid: '#e3e8ee', line: '#d3dbe5', lost: '#dc2626', accent: '#0f766e', fusion5: '#7c3aed', fusion3: '#a855f7' };
+const C = { text: '#1f2937', muted: '#5b6b7e', faint: '#64748b', grid: '#e3e8ee', line: '#d3dbe5', lost: '#dc2626', accent: '#0f766e', fusion5: '#7c3aed', fusion3: '#a855f7' };
 const CONF = { 3: { label: 'Green', color: '#16a34a', bg: '#dcfce7' }, 2: { label: 'Amber', color: '#d97706', bg: '#fef3c7' }, 1: { label: 'Red', color: '#dc2626', bg: '#fee2e2' } } as const;
 /** cytogenetic band stains (UCSC gieStain) */
 export const STAIN: Record<string, string> = { gneg: '#f8fafc', gpos25: '#d6dde6', gpos33: '#cbd3de', gpos50: '#a9b5c4', gpos66: '#8f9db0', gpos75: '#768699', gpos100: '#4b5869', gvar: '#c7d0f0', stalk: '#e2e8f0', acen: '#f08080' };
@@ -1452,9 +1452,9 @@ export default function SvGenomeBrowser({ rec: eventRec, chrom, window: eventWin
             ? `Only the ClinVar SVs that are the same event as a loss or gain of the rebuilt chromosome: same type (a loss for a loss, a gain for a gain) and a reciprocal overlap of ${Math.round(RO_MATCH * 100)} % or more (the shared part is at least ${Math.round(RO_MATCH * 100)} % of each). Click to show every pathogenic / likely pathogenic ClinVar SV of the view.`
             : `Every ClinVar SV of the view. Click to keep only those of the same type with a reciprocal overlap of ${Math.round(RO_MATCH * 100)} % or more with a loss or gain of the event.`}</title></text>}
         {yClinSnv >= 0 && <g fontSize={9} pointerEvents="none">
-          <text x={14} y={yClinSnv + 8}><tspan fill={CLIN_EFFECT_COLOR.lof}>● LoF</tspan><tspan fill={C.faint}> · </tspan><tspan fill={CLIN_LOF_ESC}>● NMD escape</tspan></text>
+          <text x={14} y={yClinSnv + 21}><tspan fill={CLIN_EFFECT_COLOR.lof}>● LoF</tspan><tspan fill={C.faint}> · </tspan><tspan fill={CLIN_LOF_ESC}>● NMD esc.</tspan></text>
           <text x={14} y={yClinSnv + snvH - 2} fill={CLIN_EFFECT_COLOR.missense}>▼ missense</text></g>}
-        {yClinSnv >= 0 && <text x={14} y={yClinSnv + snvH / 2 - 2} fontWeight={600} fill={C.text}>ClinVar SNV<title>ClinVar variants under 50 bp (SNVs, short indels) classified pathogenic or likely pathogenic (UCSC track clinvarMain)</title></text>}
+        {yClinSnv >= 0 && <text x={14} y={yClinSnv + 8} fontWeight={600} fill={C.text}>ClinVar SNV<title>ClinVar variants under 50 bp (SNVs, short indels) classified pathogenic or likely pathogenic (UCSC track clinvarMain)</title></text>}
         {yClinSnv >= 0 && clinSnvMode === 'gene' && <text x={14} y={yClinSnv + snvH / 2 + 11} fontSize={9.5} fill={C.accent} style={{ cursor: 'pointer' }}
           onClick={e => { e.stopPropagation(); setPinned(null); setTip(null); setClinSnvMode('each'); store.set('sashimi.svClinvarSnvMode', 'each'); }}>▸ each variant<title>Each variant at its place instead of the counts per gene</title></text>}
         {yClinSnv >= 0 && clinSnvMode === 'each' && <text x={14} y={yClinSnv + snvH / 2 + 11} fontSize={9.5} fill={C.accent} style={{ cursor: 'pointer' }}
@@ -1540,7 +1540,7 @@ export default function SvGenomeBrowser({ rec: eventRec, chrom, window: eventWin
               <path d={path(clinAgg.gain, -1)} fill={CLIN_KIND_COLOR.gain} fillOpacity={0.55} />
               <line x1={X0} x2={X1} y1={mid} y2={mid} stroke={C.line} strokeWidth={0.8} />
               {others}
-              <text x={X1 - 3} y={yClinSv + 8} fontSize={8.5} textAnchor="end" fill={C.faint} pointerEvents="none">{`up to ${clinSvStack} SVs over a point · axis ${clinAgg.max} per side`}</text>
+              <text x={X1 - 3} y={yClinSv + 9} fontSize={9.5} textAnchor="end" fill={C.muted} stroke="#fff" strokeWidth={3} strokeLinejoin="round" paintOrder="stroke" pointerEvents="none">{`up to ${clinSvStack} SVs over a point · axis ${clinAgg.max} per side`}</text>
             </g>
           );
         })()}
@@ -1604,9 +1604,11 @@ export default function SvGenomeBrowser({ rec: eventRec, chrom, window: eventWin
           const order = (v: ClinvarVariant) => (v.effect === 'lof' ? (isEsc(v) ? 1 : 0) : v.effect === 'missense' ? 2 : 3) * 2 + (v.code === 'PG' ? 0 : 1);
           const vs = [...gp.vs].sort((a, b) => order(a) - order(b));
           const info = { names, tx, s: gp.s, e: gp.e };
-          const rN = snvR(gp.nmd), rE = snvR(gp.esc), both = gp.nmd > 0 && gp.esc > 0;
-          const cxN = both ? gp.x - rN - 1 : gp.x, cxE = both ? gp.x + rE + 1 : gp.x;
-          const t = snvTri(gp.mis), th = t * 1.3, triFs = gp.mis > 99 ? 7.5 : 9;
+          const rN = snvR(gp.nmd), rE = snvR(gp.esc), both = gp.nmd > 0 && gp.esc > 0, tri = snvTri(gp.mis);
+          // a gene at the view's edge: its marks kept whole inside the plot, off the label column
+          const half = Math.max(both ? rN + rE + 1 : Math.max(rN, rE), tri) + 2, gpx = Math.min(X1 - half, Math.max(X0 + half, gp.x));
+          const cxN = both ? gpx - rN - 1 : gpx, cxE = both ? gpx + rE + 1 : gpx;
+          const t = tri, th = t * 1.3, triFs = gp.mis > 99 ? 7.5 : 9;
           const num = (n: number, x: number, yy: number, big: number) => <text x={x} y={yy} fontSize={n > 99 ? 7.5 : big > 9 ? 9.5 : 8.5} fontWeight={700} textAnchor="middle" fill="#fff" pointerEvents="none">{n}</text>;
           const gx0 = Math.max(X0, refX(gp.s)), gx1 = Math.min(X1, refX(gp.e));
           const lw = Math.max(gp.w * 2, 10);
@@ -1615,11 +1617,11 @@ export default function SvGenomeBrowser({ rec: eventRec, chrom, window: eventWin
               onClick={e => { e.stopPropagation(); if (suppressClick.current) return; const pt = boxPos(e); setPinned(cur => (cur?.gene === key ? null : { ...pt, gene: key, clin: vs, clinGenes: info })); }}>
               {/* the gene's stretch on the line */}
               {gx1 > gx0 && <rect x={gx0} y={midY - 1.5} width={Math.max(gx1 - gx0, 1)} height={3} rx={1.5} fill={C.faint} fillOpacity={0.35} />}
-              <rect x={gp.x - lw / 2} y={yClinSnv} width={lw} height={snvH} fill="transparent" />
+              <rect x={gpx - lw / 2} y={yClinSnv} width={lw} height={snvH} fill="transparent" />
               {gp.nmd > 0 && <><circle cx={cxN} cy={midY - 4 - rN} r={rN} fill={CLIN_EFFECT_COLOR.lof} stroke="#fff" strokeWidth={1} />{num(gp.nmd, cxN, midY - 4 - rN + 3.3, rN)}</>}
               {gp.esc > 0 && <><circle cx={cxE} cy={midY - 4 - rE} r={rE} fill={CLIN_LOF_ESC} stroke="#fff" strokeWidth={1} />{num(gp.esc, cxE, midY - 4 - rE + 3.3, rE)}</>}
-              {gp.mis > 0 && <><path d={`M${gp.x - t},${midY + 4}L${gp.x + t},${midY + 4}L${gp.x},${midY + 4 + th}Z`} fill={CLIN_EFFECT_COLOR.missense} stroke="#fff" strokeWidth={1} strokeLinejoin="round" /><text x={gp.x} y={midY + 4 + 1.5 + triFs * 0.74} fontSize={triFs} fontWeight={700} textAnchor="middle" fill="#fff" stroke={CLIN_EFFECT_COLOR.missense} strokeWidth={2} paintOrder="stroke" pointerEvents="none">{gp.mis}</text></>}
-              {!gp.nmd && !gp.esc && !gp.mis && <path d={`M${gp.x},${midY - 3.5}L${gp.x + 3.5},${midY}L${gp.x},${midY + 3.5}L${gp.x - 3.5},${midY}Z`} fill={CLIN_EFFECT_COLOR.inframe} />}
+              {gp.mis > 0 && <><path d={`M${gpx - t},${midY + 4}L${gpx + t},${midY + 4}L${gpx},${midY + 4 + th}Z`} fill={CLIN_EFFECT_COLOR.missense} stroke="#fff" strokeWidth={1} strokeLinejoin="round" /><text x={gpx} y={midY + 4 + 1.5 + triFs * 0.74} fontSize={triFs} fontWeight={700} textAnchor="middle" fill="#fff" stroke={CLIN_EFFECT_COLOR.missense} strokeWidth={2} paintOrder="stroke" pointerEvents="none">{gp.mis}</text></>}
+              {!gp.nmd && !gp.esc && !gp.mis && <path d={`M${gpx},${midY - 3.5}L${gpx + 3.5},${midY}L${gpx},${midY + 3.5}L${gpx - 3.5},${midY}Z`} fill={CLIN_EFFECT_COLOR.inframe} />}
               {gp.genes.length > 1 && <text x={gp.x + gp.w - 1} y={midY + 3} fontSize={8} textAnchor="end" fill={C.faint} pointerEvents="none">{`×${gp.genes.length}`}</text>}
             </g>
           );
@@ -1729,13 +1731,14 @@ export default function SvGenomeBrowser({ rec: eventRec, chrom, window: eventWin
                 const gi = impactOf.get(b.genes[0]);
                 const isFusion = b.genes.length > 1;
                 const head = isFusion && colorBy === 'impact' ? C.fusion5 : geneColor(b.genes[0], gi);
-                const lx = Math.max(X0 + 2, b.x0);
+                // the label kept inside the plot at its right edge too
+                const lx = Math.max(X0 + 2, Math.min(b.x0, X1 - textWidth(b.label) - (isFusion ? 0 : 10) - 2));
                 const dot = !isFusion ? panelDot(b.genes[0]) : null;
                 const yl = yy + LABEL_H + 6;
                 return (
                   <g key={`dg${b.flank ? `f${b.genes[0]}` : bi}`} onMouseEnter={hoverOn(b.genes[0])} onMouseMove={hoverOn(b.genes[0])} onMouseLeave={hoverOff} style={{ cursor: 'pointer' }} onClick={pinOn(b.genes[0])}>
                     {dot && <circle cx={lx + 3.5} cy={yy + 6.5} r={3.5} fill={dot} />}
-                    {b.labeled && <text x={lx + (dot ? 10 : 0)} y={yy + 10} fontSize={11} fontWeight={700} fontStyle="italic" fill={head}>{b.label}</text>}
+                    {b.labeled && <text x={lx + (dot ? 10 : 0)} y={yy + 10} fontSize={11} fontWeight={700} fontStyle="italic" fill={head} stroke="#fff" strokeWidth={3} strokeLinejoin="round" paintOrder="stroke">{b.label}</text>}
                     {b.labeled && !isFusion && badge(b.genes[0], lx + (dot ? 10 : 0) + textWidth(b.label) + 4, yy + 9.5)}
                     {b.labeled && isFusion && b.fusion && <g>
                       <rect x={lx + labelW(b.label) - 4} y={yy + 1} width={b.fusion.kind === 'in-frame' ? 52 : b.fusion.kind === 'promoter-swap' ? 74 : 66} height={12} rx={6} fill={b.fusion.kind === 'in-frame' ? '#7c3aed' : '#ede9fe'} />
@@ -1962,14 +1965,14 @@ export default function SvGenomeBrowser({ rec: eventRec, chrom, window: eventWin
       <div className={`px-5 flex flex-wrap items-center text-xs ${compactBar ? 'gap-x-1 gap-y-1.5' : 'gap-2'}`} data-svb-bar={compactBar ? '' : undefined}>
         <div className={`font-bold text-slate-900 mr-1 ${compactBar ? 'text-[13px]' : 'text-sm'}`}>{rec ? 'Genes on the rebuilt chromosome' : 'Genes'}</div>
         <Segmented size="sm" label="Transcripts" title="The transcripts drawn" value={mode} onChange={setMode}
-          options={(['mane', 'all'] as const).map(m => ({ value: m, label: m === 'mane' ? (compactBar ? 'MANE' : 'MANE Select') : compactBar ? 'all NM_' : 'all NM_ transcripts', hint: m === 'mane' ? 'One model per gene: MANE Select (else RefSeq Select, else the longest coding sequence)' : `Every RefSeq NM_ model of each gene (no XM_ prediction, no NR_ non-coding): the consequence can differ between isoforms. Drawn below ${kb(LOD_FULL)} in view.` }))} />
-        <Segmented size="sm" label="Gene colour" title="What the genes are coloured by" prefix={compactBar ? 'colour' : undefined} value={colorBy} onChange={m => { setColorBy(m); store.set('sashimi.svColorBy', m); }}
-          options={(['loeuf', 'impact', 'moi'] as const).map(m => ({ value: m, label: compactBar ? (m === 'loeuf' ? 'LOEUF' : m === 'moi' ? 'inheritance' : 'impact') : m === 'loeuf' ? 'colour: LOEUF' : m === 'moi' ? 'colour: inheritance' : 'colour: impact', hint: m === 'loeuf' ? `Genes coloured by their gnomAD LoF constraint (LOEUF): below ${LOEUF_INTOLERANT.v4} red (Mendelian threshold), ${LOEUF_INTOLERANT.v4}–${LOEUF_CONSTRAINED.v4} orange (gnomAD v4 general cut-off), above grey; v2.1.1 scores: below ${LOEUF_INTOLERANT['v2.1.1']} red` : m === 'moi' ? `Genes coloured by their mode of inheritance in PanelApp (${moiSrc.label}): the loaded panel's own value, else the commonest among the gene's panels, green ratings first` : 'Genes coloured by what the rearrangement does to them' }))} />
+          options={(['mane', 'all'] as const).map(m => ({ value: m, label: m === 'mane' ? 'MANE Select' : 'all NM_', hint: m === 'mane' ? 'One model per gene: MANE Select (else RefSeq Select, else the longest coding sequence)' : `Every RefSeq NM_ model of each gene (no XM_ prediction, no NR_ non-coding): the consequence can differ between isoforms. Drawn below ${kb(LOD_FULL)} in view.` }))} />
+        <Segmented size="sm" label="Gene colour" title="What the genes are coloured by" prefix="colour" value={colorBy} onChange={m => { setColorBy(m); store.set('sashimi.svColorBy', m); }}
+          options={(['loeuf', 'impact', 'moi'] as const).map(m => ({ value: m, label: m === 'loeuf' ? 'LOEUF' : m === 'moi' ? 'inheritance' : 'impact', hint: m === 'loeuf' ? `Genes coloured by their gnomAD LoF constraint (LOEUF): below ${LOEUF_INTOLERANT.v4} red (Mendelian threshold), ${LOEUF_INTOLERANT.v4}–${LOEUF_CONSTRAINED.v4} orange (gnomAD v4 general cut-off), above grey; v2.1.1 scores: below ${LOEUF_INTOLERANT['v2.1.1']} red` : m === 'moi' ? `Genes coloured by their mode of inheritance in PanelApp (${moiSrc.label}): the loaded panel's own value, else the commonest among the gene's panels, green ratings first` : 'Genes coloured by what the rearrangement does to them' }))} />
         <PanelPicker panel={panelData} onPanel={p => { setPanelData(p); store.set('sashimi.svPanel', p); }} compact={compactBar} />
         <GeneFilterControl filter={geneFilter} onChange={setGeneFilter} hasPanel={!!panel} panelName={panel?.name ?? null} hasEvent={!!rec} compact={compactBar}
           counts={(() => { const inV = visGenes.filter(g => g.end > vp.s && g.start < ve); const shownN = filtering ? inV.filter(g => passes(g.symbol)).length : inV.length; const waiting = geneFilter.moi.length ? inV.filter(g => { const m = modes.current.get(g.symbol); return m === undefined || m === 'loading'; }).length : 0; return { shown: shownN, total: inV.length, waiting }; })()} />
         {loaders.getPopulationSvs && (
-          <TrackPill size="sm" icon="users" label={compactBar ? 'DGV' : 'DGV Gold'} on={showDgv} onChange={v => { setShowDgv(v); store.set('sashimi.svDgv', v); }}
+          <TrackPill size="sm" icon="users" label="DGV Gold" on={showDgv} onChange={v => { setShowDgv(v); store.set('sashimi.svDgv', v); }}
             title="DGV Gold Standard (UCSC track dgvGold): curated copy-number variants of the general population, each found in two studies and two samples at least; drawn under the genes and compared with the event's losses and gains" />
         )}
         {loaders.getClinvar && <TrackPill size="sm" icon="star" label="ClinVar SV" on={showClinSv} onChange={v => { setShowClinSv(v); store.set('sashimi.svClinvarSv', v); }}
@@ -1978,14 +1981,14 @@ export default function SvGenomeBrowser({ rec: eventRec, chrom, window: eventWin
           title={`ClinVar SNVs and short indels (under 50 bp) classified pathogenic or likely pathogenic, UCSC track clinvarMain: counted per gene (loss of function by predicted NMD, missense) or each at its place; shown below ${kb(CLIN_SNV_MAX_SPAN)} in view`} />}
         <TrackPill size="sm" icon="grid" label="AChro-Puce" on={showAchro} onChange={v => { setShowAchro(v); store.set('sashimi.svAchro', v); }}
           title={`${ACHRO_SOURCE.title} (${ACHRO_SOURCE.version}): the recurrent CNVs the French network classifies, each with its class for the deletion and the duplication`} />
-        {extraTracks.map(t => <TrackPill key={t.id} size="sm" icon="layers" label={compactBar ? t.label.replace(/ regions$/, '') : t.label} on={extraOn(t)} onChange={v => setExtraOn(t, v)} title={compactBar ? `${t.label}. ${t.title}` : t.title} />)}
+        {extraTracks.map(t => <TrackPill key={t.id} size="sm" icon="layers" label={t.label.replace(/ regions$/, '')} on={extraOn(t)} onChange={v => setExtraOn(t, v)} title={`${t.label}. ${t.title}`} />)}
         {rec && <label className={`inline-flex items-center border font-medium cursor-pointer whitespace-nowrap ${compactBar ? 'gap-1 h-[24px] px-1.5 rounded-md text-[11px]' : 'gap-1.5 h-[26px] px-2 rounded-lg text-xs'} ${domainsFile ? 'bg-accent-50 border-accent-200 text-accent-600' : 'bg-white border-slate-200 text-slate-700 hover:border-slate-300 hover:bg-slate-50'}`} title="Chromatin domains (TADs) as a BED file (chrom, start, end, name; 0-based, the same genome build), e.g. from Hi-C of a relevant tissue. They show which genes change domain: an intact gene joined to another domain may be misregulated (position effect).">
-          {!compactBar && <Icon name="upload" size={13} />}{compactBar ? <span className="truncate max-w-[150px]">{domainsFile ? `TADs: ${domainsFile.name} (${domains.length})` : 'TADs…'}</span> : domainsFile ? `TADs: ${domainsFile.name} (${domains.length})` : 'Add chromatin domains (BED)…'}
+          {!compactBar && <Icon name="upload" size={13} />}{compactBar ? <span className="truncate max-w-[150px]">{domainsFile ? `TADs: ${domainsFile.name} (${domains.length})` : 'TADs (BED)…'}</span> : domainsFile ? `TADs: ${domainsFile.name} (${domains.length})` : 'TADs (BED)…'}
           <input type="file" accept=".bed,.txt,.tsv" className="hidden" onChange={async e => { const f = e.target.files?.[0]; if (f) { const v = { name: f.name, text: await f.text() }; setDomainsFile(v); store.set('sashimi.svDomains', v.text.length < 3e6 ? v : null); } e.target.value = ''; }} />
         </label>}
         {rec && domainsFile && <button onClick={() => { setDomainsFile(null); store.set('sashimi.svDomains', null); }} className="text-slate-400 hover:text-red-600" title="Remove the domains">×</button>}
-        {rec && <label className={`inline-flex items-center gap-1 border border-slate-200 bg-white text-slate-500 ${compactBar ? 'h-[24px] pl-1.5 pr-0.5 rounded-md text-[11px]' : 'h-[26px] pl-2 pr-1 rounded-lg text-xs'}`} title={`${compactBar ? 'Near a breakpoint. ' : ''}Without chromatin domains, an intact gene within this distance of a breakpoint is reported as a possible position effect. TADs average about 1 Mb; position effects have been documented 1.3 Mb from a breakpoint (SOX9) and further.${domains.length ? ' With domains loaded, the domains are used instead.' : ''}`}>
-          {compactBar ? 'near ≤' : 'near a breakpoint ≤'}
+        {rec && <label className={`inline-flex items-center gap-1 border border-slate-200 bg-white text-slate-500 ${compactBar ? 'h-[24px] pl-1.5 pr-0.5 rounded-md text-[11px]' : 'h-[26px] pl-2 pr-1 rounded-lg text-xs'}`} title={`Near a breakpoint. Without chromatin domains, an intact gene within this distance of a breakpoint is reported as a possible position effect. TADs average about 1 Mb; position effects have been documented 1.3 Mb from a breakpoint (SOX9) and further.${domains.length ? ' With domains loaded, the domains are used instead.' : ''}`}>
+          near ≤
           <select value={near} onChange={e => { const v = Number(e.target.value); setNear(v); store.set('sashimi.svNear', v); }} className="bg-transparent font-medium text-slate-800 outline-none cursor-pointer">
             {[0, 250e3, 500e3, 1e6, 2e6, 3e6].map(v => <option key={v} value={v}>{v === 0 ? 'off' : v >= 1e6 ? `${v / 1e6} Mb` : `${v / 1e3} kb`}</option>)}
           </select>
@@ -2053,12 +2056,12 @@ export default function SvGenomeBrowser({ rec: eventRec, chrom, window: eventWin
         {rec && <span className="inline-flex items-center gap-1"><svg width="10" height="14"><path d="M6,1 l-3,3 l3,3 l-3,3 l3,3" fill="none" stroke={C.lost} strokeWidth="1.4" /></svg>cut by a breakpoint</span>}
         {showAchro && <span className="inline-flex items-center gap-1">AChro-Puce: <span className="inline-block w-4 h-2.5 rounded-sm" style={{ background: ACHRO_TYPE_COLOR.del }} /> deletion <span className="inline-block w-4 h-2.5 rounded-sm" style={{ background: ACHRO_TYPE_COLOR.dup }} /> duplication, the network's class after each bar (click a bar for its sheet); dashed: placed approximately</span>}
         {extraLaid.map(({ t }) => <span key={t.id} className="contents">{t.legend}</span>)}
-        {(showClinSv || showClinSnv) && loaders.getClinvar && <span className="inline-flex items-center gap-1">ClinVar (pathogenic / likely pathogenic):
+        {(showClinSv || showClinSnv) && loaders.getClinvar && <span>ClinVar (pathogenic / likely pathogenic):
           {showClinSv && !clinSvAll && <> SVs summed up (more than {CLIN_SV_STACK_MAX} overlap here): how many cover each point, <span style={{ color: CLIN_KIND_COLOR.loss }}>losses</span> above the line, <span style={{ color: CLIN_KIND_COLOR.gain }}>gains</span> below, <span style={{ color: CLIN_KIND_COLOR.inv }}>inversions and complex</span> on it{rec ? ', the ones matching a loss or gain of the event as outlined bars under it' : ''} (“▸ all SVs” lists them);</>}
           {showClinSv && clinSvAll && <><span className="inline-block w-4 h-2 rounded-sm" style={{ background: CLIN_KIND_COLOR.loss }} /> loss <span className="inline-block w-4 h-2 rounded-sm" style={{ background: CLIN_KIND_COLOR.gain }} /> gain <span className="inline-block w-4 h-2 rounded-sm" style={{ background: CLIN_KIND_COLOR.inv }} /> inversion, complex (pale: likely pathogenic){rec ? '; outlined when it matches a loss or gain of the event' : ''};</>}
           {showClinSnv && <span> SNV{clinSnvMode === 'gene' ? ' counted per gene (neighbours merged when crowded, ×n genes)' : clinSnvSum ? ` (summed per ${kb(CLIN_SNV_BIN * bppRef.current)}, zoom in below ${kb(CLIN_SNV_SUM_SPAN)} for each)` : ''}: <span style={{ color: CLIN_EFFECT_COLOR.lof }}>● loss of function predicted to trigger NMD</span> and <span style={{ color: CLIN_LOF_ESC }}>● predicted to escape it</span> above the line (nonsense, frameshift, canonical splice site, start lost; on the MANE Select transcript, a stop more than {NMD_BOUNDARY_NT} nt before the last exon junction triggers NMD, a splice site is assumed to skip its exon), <span style={{ color: CLIN_EFFECT_COLOR.missense }}>▼ missense</span> below{clinSnvMode === 'gene' ? '; pathogenic and likely pathogenic counted together' : <>, <span style={{ color: CLIN_EFFECT_COLOR.inframe }}>◆ in frame</span> and <span style={{ color: CLIN_EFFECT_COLOR.other }}>other</span> on it; filled pathogenic, hollow likely pathogenic</>}</span>}</span>}
         {showDgv && loaders.getPopulationSvs && <span className="inline-flex items-center gap-1"><svg width="26" height="10"><line x1="1" x2="25" y1="5" y2="5" stroke={DGV_COLOR.loss} /><line x1="1" x2="1" y1="2" y2="8" stroke={DGV_COLOR.loss} /><line x1="25" x2="25" y1="2" y2="8" stroke={DGV_COLOR.loss} /><rect x="8" y="2.5" width="10" height="5" fill={DGV_COLOR.loss} /></svg>DGV Gold CNV: outer extent (line), inner (bar); <span style={{ color: DGV_COLOR.loss }}>loss</span> <span style={{ color: DGV_COLOR.gain }}>gain</span> <span style={{ color: DGV_COLOR.both }}>both</span>{rec ? '; solid and outlined when it matches a loss or gain of the event' : ''}</span>}
-        <span className="inline-flex items-center gap-1">badge after a name: mode of inheritance (PanelApp) — {(['AD', 'AR', 'AD+AR', 'XLR', 'XLD', 'MT'] as MoiClass[]).map(k2 => <span key={k2} className="inline-flex items-center rounded-full px-1 text-[9px] font-bold border" style={{ color: MOI[k2].color, borderColor: `${MOI[k2].color}88`, background: `${MOI[k2].color}21` }} title={MOI[k2].label}>{MOI[k2].short}</span>)}</span>
+        <span className="inline-flex items-center gap-1">badge after a name: mode of inheritance (PanelApp) — {(['AD', 'AR', 'AD+AR', 'XLR', 'XLD', 'MT'] as MoiClass[]).map(k2 => <span key={k2} className="inline-flex items-center rounded-full px-1 text-[10px] font-bold border" style={{ color: MOI[k2].color, borderColor: `${MOI[k2].color}88`, background: `${MOI[k2].color}21` }} title={MOI[k2].label}>{MOI[k2].short}</span>)}</span>
         {panel && <span className="inline-flex items-center gap-1">● panel rating: <span style={{ color: CONF[3].color }}>green</span> <span style={{ color: CONF[2].color }}>amber</span> <span style={{ color: CONF[1].color }}>red</span></span>}
         <span>· drag to pan (it glides on), Ctrl / ⌘ + scroll or pinch to zoom (over a rebuilt chromosome, about its own point under the pointer: a fusion stays), two-finger swipe or Shift + scroll to pan, double-click to zoom in (Shift: out), Ctrl / ⌘ + drag to highlight an interval (then zoom to it; over a rebuilt chromosome, in its own coordinates, with the reference stretches it is made of), drag along the ruler to zoom on a stretch{hideNavigation ? '' : ', click the ideogram to go there'}; ← → + − {rec ? 'E ' : ''}on the keyboard; hover a gene for its card, click to keep it open</span>
       </div>}

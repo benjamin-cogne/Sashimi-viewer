@@ -4,6 +4,7 @@
  * GRCh37), with its tracks. Esc folds what is open (back to the list, the whole genome folded); on that base view, Esc or
  * the bar's ← SV browser asks before going back to the SV browser.
  */
+import { useInertBelow } from './controls';
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import SvGenomeBrowser, { SV_PLOT_BOX, type SvGeneLoaders, type SvViewApi } from './SvGenomeBrowser';
 import { parseSv, type ParsedSv } from './svNomenclature';
@@ -105,6 +106,7 @@ export function CghPageSlot({ loadersFor }: { loadersFor: (b: GenomeBuild) => Lo
 }
 
 export default function CghPage({ loadersFor, onBack }: { loadersFor: (b: GenomeBuild) => Loaders; onBack: () => void }) {
+  const pageRef = useInertBelow<HTMLDivElement>();
   const s = useCgh();
   /** the call drawn: the one clicked, or, the page opened again, the one clicked before */
   const [drawn, setDrawn] = useState<Drawn | null>(() => {
@@ -173,7 +175,7 @@ export default function CghPage({ loadersFor, onBack }: { loadersFor: (b: Genome
     reset0.current = s.viewReset; setGenome(false); setDrawn(null); setError(null); last.current.clear();
   }, [s.viewReset]);
   return (
-    <div className="fixed inset-0 z-[72] bg-page overflow-y-auto text-slate-900" style={{ fontFamily: FONT }} data-cgh-page
+    <div ref={pageRef} className="fixed inset-0 z-[72] bg-page overflow-y-auto text-slate-900" style={{ fontFamily: FONT, scrollPaddingTop: 56 }} data-cgh-page
       onDragOver={e => { e.preventDefault(); e.stopPropagation(); if (!over) setOver(true); }}
       onDragLeave={e => { if (e.currentTarget === e.target) setOver(false); }}
       onDrop={e => { e.preventDefault(); e.stopPropagation(); setOver(false); if (e.dataTransfer.files.length) void cgh.add(e.dataTransfer.files); }}>
