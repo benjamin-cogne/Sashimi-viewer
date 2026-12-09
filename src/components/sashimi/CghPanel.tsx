@@ -460,8 +460,13 @@ export function CghFrame({ onShow, dropping, loadersFor }: { onShow: (c: CghCnv,
       <div className="px-5 pt-2 flex flex-wrap items-end gap-1 border-b border-slate-200">
         <div className="text-base font-bold mr-2 self-center">CNVs</div>
         <div className="flex flex-wrap items-end gap-1" role="tablist" aria-label="Patients">
-        {samples.length > 1 && <button role="tab" aria-selected={!s.sample} className={tab(!s.sample)} onClick={() => cgh.setSample(null)}
-          title="Every patient in one table, the sample as a column">All patients <span className="text-slate-500 font-normal tabular-nums">· {samples.reduce((n, e) => n + e.x.cnvs.filter(c => passes(s, c)).length, 0)} calls</span></button>}
+        {samples.length > 1 && <span role="tab" aria-selected={!s.sample} className={tab(!s.sample)}>
+          <button onClick={() => cgh.setSample(null)}
+            title="Every patient in one table, the sample as a column">All patients <span className="text-slate-500 font-normal tabular-nums">· {samples.reduce((n, e) => n + e.x.cnvs.filter(c => passes(s, c)).length, 0)} calls</span></button>
+          <button className="text-slate-400 hover:text-red-600 leading-none text-sm px-0.5" title="Take every patient off the list" aria-label="Close all patients" data-cgh-close-all
+            onClick={() => { const dirty = samples.filter(e => s.dirtyKeys[e.x.key]).map(e => e.x.name);
+              if (confirm(`Close all ${samples.length} patients?${dirty.length ? `\n${dirty.join(', ')}: the classes and notes given here are not exported yet and will be lost.` : ''}`)) for (const e of samples) cgh.remove(e.x.key); }}>×</button>
+        </span>}
         {samples.map(({ x, f: fl }) => {
           const n = x.cnvs.filter(c => passes(s, c)).length, on = s.sample === x.key || samples.length === 1;
           return <span key={x.key} role="tab" aria-selected={on} className={tab(on)}>
