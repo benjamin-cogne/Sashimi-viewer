@@ -1255,14 +1255,15 @@ genome; when UCSC lacks that version, for an Ensembl transcript (`ENST…:c.`) o
 Ensembl's Variant Recoder (rest.ensembl.org, slower). Its genomic name follows HGVS: the indel at its most 3′ position
 on the + strand, a duplication named `dup` (`NM_007294.4:c.68_69del` → `NC_000017.11:g.43124030_43124031del`, as
 Ensembl), and the variant is drawn there, whichever way it was typed (a left-aligned VCF line, a c. name on a minus
-strand gene). Each is drawn on every view; *go to…* (Show) centres on one. In the **Known variants** panel the variants are drawn as the VCF
-tracks' alleles: **lollipops** on a line (larger zoomed in, stacked without overlap), red as their guide lines through
-the tracks (the consequence in the tooltip and the panel), intervals as bands under the line; each variant naming its
-bases is named as a VCF allele is, by its **c. name on the transcript shown** (the 3′ rule, dup: `c.68_69del` whether
-typed as `17-43124027-ACT-A` or `NM_007294.4:c.68_69del`), its label, text and genomic name in the tooltip; the others
-by their label. The names (with *predict splicing*) sit in a band above the marks, laid out as the VCF tracks' names (horizontal when they fit,
-else slanted), the marks stacked only where they overlap, the ones off-screen as edge arrows under them; the panel
-grows with them, no name cut. A click on a variant naming its bases
+strand gene). Each is drawn on every view; *go to…* (Show) centres on one. In the **Known variants** panel each variant is a **red
+diamond with its name in a tag** beside it (on the left where it would leave the plot), *predict splicing* after it; the
+variants are on rows under the title, a row holding the diamonds and tags that do not touch (in screen order, a
+minus-strand gene's flipped axis included), a dashed line from each diamond down to the tracks, where its guide line
+continues; intervals are bands on rows of their own with their tag after them, the ones off-screen edge arrows. A
+variant naming its bases is named as a VCF allele is, by its **c. name on the transcript shown** (the 3′ rule, dup:
+`c.68_69del` whether typed as `17-43124027-ACT-A` or `NM_007294.4:c.68_69del`), its label, text, genomic name, CADD and
+gnomAD frequency in the tooltip; the others by their label. The variant open in the panel has a filled tag. The panel
+grows with the rows, no name cut. A click on a variant naming its bases
 opens it in the variant panel on the right, as a VCF or ClinVar variant: its names (as typed, its label, on the
 transcript, on the genome, as VCF) instead of the call, then its c. and p. names and consequence on each transcript,
 the NMD test and the splicing predictions (the marker picked is ringed; one off-screen is brought into view); a
