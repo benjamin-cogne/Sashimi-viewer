@@ -16,7 +16,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { SashimiDataSource } from '../components/sashimi/datasource';
 import type { LibraryStrand } from '../components/sashimi/types';
 import {
-  SIGNATURES, RENU_RMATS_OPTIONS, countSampleEvents, eventWindow, libraryOfReads, parseSignatureToml, readRmatsJc, scoreSignature,
+  SIGNATURES, RENU_RMATS_OPTIONS, countSampleEvents, emptyOutcome, eventWindow, libraryOfReads, parseSignatureToml, readRmatsJc, scoreSignature,
   type A5ssEvent, type AlignmentRecord, type CountOutcome, type EventCounts, type RmatsLibType, type RmatsOptions, type SampleRole, type SignatureSampleInput, type SignatureScores, type SplicingSignature,
 } from './spliceSignature';
 
@@ -78,8 +78,8 @@ function download(name: string, text: string) {
 
 /** counts several samples' events at once (signatureWorkers.ts SignaturePool, kept while the page is open); the progress in events counted */
 export interface SignatureCounter {
-  count(tasks: { sampleId: number; opts: RmatsOptions }[], events: A5ssEvent[],
-    opt: { signal?: AbortSignal; onProgress?: (eventsDone: number, label: string) => void }): Promise<Map<number, { counts: Record<string, EventCounts>; outcome: CountOutcome }>>;
+  count(tasks: { sampleId: number; opts: RmatsOptions; events?: A5ssEvent[] }[], events: A5ssEvent[],
+    opt: { signal?: AbortSignal; onProgress?: (eventsDone: number, label: string) => void }): Promise<Map<number, { counts: Record<string, EventCounts>; outcome: CountOutcome; outcomes: Record<string, CountOutcome> }>>;
   /** the samples' files opened ahead of the counting */
   warm(sampleIds: number[], chrom: string): void;
   dispose(): void;
@@ -166,26 +166,44 @@ export default function SplicingSignaturePage({ ds, makeCounter, samples, build,
     if (!sigs.length) { setError('pick at least one signature'); return; }
     setError(null);
     const ctl = new AbortController(); abort.current = ctl;
-    const total = chosen.length * events.length;
     const out: SplicingRun['samples'] = [];
     const started = performance.now();
     try {
       const optsOf = (id: number): RmatsOptions => ({ libType: libs[id], anchor: RENU_RMATS_OPTIONS.anchor, allowClipping, readLength });
-      setBusy({ done: 0, total, what: 'starting' });
-      let got: Map<number, { counts: Record<string, EventCounts>; outcome: CountOutcome }>;
-      if (counter.current) got = await counter.current.count(chosen.map(s => ({ sampleId: s.id, opts: optsOf(s.id) })), events, { signal: ctl.signal, onProgress: (done, what) => setBusy({ done, total, what }) });
+      // what each sample's file has been counted for already (same events, same options) is not counted again: a change
+      // of roles or of signatures, a sample added, cost only what is new
+      const keyOf = (id: number, e: A5ssEvent) => { const o = optsOf(id); return `${o.libType}|${o.anchor}|${o.allowClipping}|${o.readLength}|${e.id}`; };
+      const cacheOf = (id: number) => {
+        const file = (ds as { sampleFiles?: (id: number) => { file?: unknown } | undefined }).sampleFiles?.(id)?.file ?? id;
+        let m = COUNTED.get(file);
+        if (!m) COUNTED.set(file, m = new Map());
+        return m;
+      };
+      const tasks = chosen.map(s => ({ sampleId: s.id, opts: optsOf(s.id), events: events.filter(e => !cacheOf(s.id).has(keyOf(s.id, e))) })).filter(t => t.events.length);
+      const total = tasks.reduce((n, t) => n + t.events.length, 0);
+      setBusy({ done: 0, total, what: total ? 'starting' : 'known counts' });
+      let got: Map<number, { counts: Record<string, EventCounts>; outcome: CountOutcome; outcomes: Record<string, CountOutcome> }> = new Map();
+      if (!tasks.length) { /* everything counted before */ }
+      else if (counter.current) got = await counter.current.count(tasks, events, { signal: ctl.signal, onProgress: (done, what) => setBusy({ done, total, what }) });
       else {
-        got = new Map();
         let before = 0;
-        for (const s of chosen) {
-          got.set(s.id, await countSampleEvents((chrom, a, b) => ds.getAlignmentRecords!(s.id, chrom, a, b, { signal: ctl.signal }), events, optsOf(s.id),
-            (n, gene) => setBusy({ done: before + n, total, what: `${s.name} · ${gene}` })));
-          before += events.length;
+        for (const t of tasks) {
+          const name = samples.find(x => x.id === t.sampleId)?.name ?? '';
+          got.set(t.sampleId, await countSampleEvents((chrom, a, b) => ds.getAlignmentRecords!(t.sampleId, chrom, a, b, { signal: ctl.signal }), t.events, t.opts,
+            (n, gene) => setBusy({ done: before + n, total, what: `${name} · ${gene}` }),
+            ds.visitBamRecords ? (chrom, a, b, each) => ds.visitBamRecords!(t.sampleId, chrom, a, b, each, { signal: ctl.signal }) : undefined));
+          before += t.events.length;
         }
       }
+      for (const [id, r] of got) for (const e of events) if (r.counts[e.id]) cacheOf(id).set(keyOf(id, e), { c: r.counts[e.id], o: r.outcomes[e.id] });
       for (const s of chosen) {
-        const r = got.get(s.id)!;
-        out.push({ id: s.id, name: s.name, role: roles[s.id] as SampleRole, libType: libs[s.id], counts: r.counts, outcome: r.outcome });
+        const counts: Record<string, EventCounts> = {}, outcome = emptyOutcome();
+        for (const e of events) {
+          const k = cacheOf(s.id).get(keyOf(s.id, e))!;
+          counts[e.id] = k.c;
+          for (const f of Object.keys(outcome) as (keyof CountOutcome)[]) outcome[f] += k.o[f];
+        }
+        out.push({ id: s.id, name: s.name, role: roles[s.id] as SampleRole, libType: libs[s.id], counts, outcome });
       }
       setTook((performance.now() - started) / 1000);
       addRun({ ...sigFields(), date: new Date().toISOString(), source: 'alignments', options: { anchor: RENU_RMATS_OPTIONS.anchor, allowClipping, readLength }, samples: out });
@@ -488,6 +506,12 @@ export function ClassifierIcon({ size = 20, color = '#fff' }: { size?: number; c
     </svg>
   );
 }
+
+/**
+ * The counts already made, by sample file (its File object, or its id): each event's counts and read outcome under a set
+ * of options. Kept for the page's life, the Splicing signature page closed and opened again included.
+ */
+const COUNTED = new Map<unknown, Map<string, { c: EventCounts; o: CountOutcome }>>();
 
 /** colours of the tested samples on the plot and in the table (the controls are grey) */
 const TESTED_COLORS = ['#e11d48', '#ea580c', '#7c3aed', '#0891b2', '#16a34a', '#c026d3', '#ca8a04', '#2563eb'];

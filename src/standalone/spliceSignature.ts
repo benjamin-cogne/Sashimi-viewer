@@ -443,8 +443,8 @@ export async function countSampleEvents(
   events: A5ssEvent[], o: RmatsOptions, onEvent?: (done: number, gene: string) => void,
   /** the records handed one at a time, straight from the file (a BAM); false when it cannot: `records` is read instead */
   visit?: (chrom: string, start: number, end: number, each: (start: number, flags: number, nh: number | null, ops: Uint32Array, n: number) => void) => Promise<boolean>,
-): Promise<{ counts: Record<string, EventCounts>; outcome: CountOutcome }> {
-  const counts: Record<string, EventCounts> = {}, outcome = emptyOutcome();
+): Promise<{ counts: Record<string, EventCounts>; outcome: CountOutcome; outcomes: Record<string, CountOutcome> }> {
+  const counts: Record<string, EventCounts> = {}, outcome = emptyOutcome(), outcomes: Record<string, CountOutcome> = {};
   let done = 0;
   for (const e of events) {
     const w = eventWindow(e);
@@ -457,10 +457,11 @@ export async function countSampleEvents(
       c = countA5ss(recs, e, o);
     }
     counts[e.id] = { ijc: c.ijc, sjc: c.sjc, longToFlanking: c.longToFlanking, acrossShort: c.acrossShort };
+    outcomes[e.id] = { ...c.outcome };
     for (const k of Object.keys(outcome) as (keyof CountOutcome)[]) outcome[k] += c.outcome[k];
     onEvent?.(++done, e.gene);
   }
-  return { counts, outcome };
+  return { counts, outcome, outcomes };
 }
 
 // ---------------------------------------------------------------- scoring (renu-score's) ----------------

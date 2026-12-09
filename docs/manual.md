@@ -464,10 +464,14 @@ them** (its own code ported, rule by rule):
   kept while it is open; each sample has its workers, which open its file (header, index) as soon as it is marked
   tested or control; with fewer samples than workers, a sample's events are split between several; only the counts
   come back;
+- **nothing counted twice**: the counts are kept by sample file, event and options for the page's life; changing
+  roles or signatures re-scores at once (no read read again), a sample added counts only that sample; changing the
+  library orientation, the clipping or the read length counts again;
+- one worker a core (the page only waits while they count);
 - the library orientation is detected from the BAM's bytes too.
 
 On 6 synthetic samples (16 events, 14,000 reads a window, random bases and qualities, 4 cores): 2.4–3.0 s at first,
-1.4 s with workers, **0.45 s** now (0.18 s for one sample); the time of the last run shows next to the button.
+1.4 s with workers, **0.45 s** now (0.16 s for one sample), **0 s** to score again after a change of roles; the time of the last run shows next to the button.
 
 The one difference from rMATS: it knows every exon of the gene from its GTF, the page only the event's three exons, so a
 read whose rMATS encoding depends on another exon of the gene may count differently. Under the details table, the

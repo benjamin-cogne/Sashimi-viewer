@@ -2,7 +2,7 @@
  * The splicing signatures' counting spread over a pool of workers (the variant worker, variantWorker.ts, messages
  * `signature` and `warm`), kept for the life of the Splicing signature page:
  *
- * - each sample has its own worker (round-robin), which opens its file (header, index) as soon as the page does — in the
+ * - one worker a core (the page only waits while they count); each sample has its own worker (round-robin), which opens its file (header, index) as soon as the page does — in the
  *   background, while the roles are set — and keeps it: a second scoring reads nothing but the reads;
  * - with fewer samples than workers, a sample's events are split between several workers, so that one sample alone is
  *   counted on several cores too;
@@ -15,11 +15,12 @@ import VariantWorker from './variantWorker?worker&inline';
 import type { LocalDataSource } from './localSource';
 import { countSampleEvents, emptyOutcome, type A5ssEvent, type CountOutcome, type EventCounts, type RmatsOptions } from './spliceSignature';
 
-export interface SampleTask { sampleId: number; opts: RmatsOptions }
-export type SampleCounts = { counts: Record<string, EventCounts>; outcome: CountOutcome };
+/** a sample to count: its options, and its events when only some of them are wanted (the others are known) */
+export interface SampleTask { sampleId: number; opts: RmatsOptions; events?: A5ssEvent[] }
+export type SampleCounts = { counts: Record<string, EventCounts>; outcome: CountOutcome; outcomes: Record<string, CountOutcome> };
 
-/** the workers: one a core but one (the page's), at most 6 */
-export const signatureParallelism = () => Math.max(1, Math.min(6, ((typeof navigator !== 'undefined' && navigator.hardwareConcurrency) || 2) - 1));
+/** the workers: one a core (the page waits while they count), at most 8 */
+export const signatureParallelism = () => Math.max(1, Math.min(8, (typeof navigator !== 'undefined' && navigator.hardwareConcurrency) || 2));
 
 type Slot = { w: Worker | null; sent: Set<number>; queue: Promise<unknown> };
 
@@ -104,14 +105,14 @@ export class SignaturePool {
       // on the page: three samples at a time
       const queue = [...tasks];
       await Promise.all(Array.from({ length: Math.min(3, tasks.length) }, async () => {
-        for (let t = queue.shift(); t; t = queue.shift()) out.set(t.sampleId, await onPage(t, events, String(t.sampleId)));
+        for (let t = queue.shift(); t; t = queue.shift()) out.set(t.sampleId, await onPage(t, t.events ?? events, String(t.sampleId)));
       }));
       return out;
     }
     const parts = this.parts(tasks.length);
-    const size = Math.ceil(events.length / parts);
-    const groups = Array.from({ length: parts }, (_, k) => events.slice(k * size, (k + 1) * size)).filter(g => g.length);
     await Promise.all(tasks.map(async (t, i) => {
+      const evs = t.events ?? events, size = Math.ceil(evs.length / parts);
+      const groups = Array.from({ length: parts }, (_, k) => evs.slice(k * size, (k + 1) * size)).filter(g => g.length);
       const got = await Promise.all(groups.map(async (g, k) => {
         const key = `${t.sampleId}:${k}`, slot = this.slotOf(i, k, groups.length);
         try { return await this.run(slot, t.sampleId, g, t.opts, opt.signal, n => progress(key, n, name(t.sampleId))); }
@@ -125,9 +126,9 @@ export class SignaturePool {
         }
       }));
       // the parts put back together: the counts of each part's events, the read outcomes summed
-      const merged: SampleCounts = { counts: {}, outcome: emptyOutcome() };
+      const merged: SampleCounts = { counts: {}, outcome: emptyOutcome(), outcomes: {} };
       for (const r of got) {
-        Object.assign(merged.counts, r.counts);
+        Object.assign(merged.counts, r.counts); Object.assign(merged.outcomes, r.outcomes);
         for (const k of Object.keys(merged.outcome) as (keyof CountOutcome)[]) merged.outcome[k] += r.outcome[k];
       }
       out.set(t.sampleId, merged);
