@@ -13,7 +13,7 @@
 import type { GenomeBuild } from '../../standalone/ensembl';
 import { chromLength } from '../../standalone/assembly';
 import { decodeText } from './cghFormats';
-import { cghBuild, cghChrom, leafOf, nextFileId, type CghCnv, type CghFile } from './cghIntervals';
+import { CBS_WORDS, cghBuild, cghChrom, leafOf, nextFileId, type CghCnv, type CghFile } from './cghIntervals';
 import type { CghProbeChrom, ProbeSpec } from './cghProbes';
 import type { ProbeSeg } from './cghSegment';
 import { MASKED_STAINS, type Band } from './depthScan';
@@ -65,8 +65,7 @@ const num = (t: string | undefined) => { const v = (t ?? '').trim(); if (!v || /
 const pos = (t: string | undefined) => { const v = (t ?? '').trim(); return /^\d+$/.test(v) ? Number(v) : NaN; };
 /** a call's id by its place: a class or a note stays on it when its file is read again */
 const callId = (key: string, chrom: string, start: number, end: number) => `wx|${key}|${chrom}:${start}-${end}`;
-/** how a call added from the page's segmentation is named (table, export) */
-export const CBS_WORDS = 'from CBS';
+export { CBS_WORDS };
 /** an event of the page's segmentation of a WisecondorX patient's bins, made one of its calls by the reader (`fromCbs`) */
 export const wcxCbsCall = (key: string, sample: string, line: number, e: { chrom: string; start: number; end: number; kind: 'gain' | 'loss'; mean: number; n: number; noEst?: boolean }): CghCnv =>
   ({ ...wcxCall(key, sample, line, { chrom: e.chrom, start: e.start, end: e.end, kind: e.kind, ratio: Math.round(e.mean * 1e4) / 1e4, z: null, probes: e.n, cbs: true }), ...(e.noEst ? { noEst: true } : {}) });

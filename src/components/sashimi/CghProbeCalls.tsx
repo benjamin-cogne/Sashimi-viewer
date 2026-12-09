@@ -3,15 +3,19 @@
  * call, a second opinion listed per patient on demand, drawn like a call when clicked, never exported. Their settings
  * (fewest probes, |mean log ratio|, sensitivity) in one popover.
  */
+import { useState } from 'react';
 import { cgh, useCgh, probeCnv, probeOptsOf } from './cghStore';
-import { agrees, coverageText, SENSITIVITY, SEG_DEFAULTS, INCLUDE_Y_LABEL, type ProbeCalls, type Sensitivity } from './cghSegment';
+import { agrees, coverageText, SENSITIVITY, SEG_DEFAULTS, INCLUDE_Y_LABEL, type ProbeCalls, type Sensitivity, type SegOpts } from './cghSegment';
 import { estCopies, estTip, estWhyNot } from './cghMosaic';
 import { Stepper, Popover } from './controls';
 import { fmtBp as fmt, sizeText, type CghCnv, type CghFile, type CghSample } from './cghIntervals';
 import type { GenomeBuild } from '../../standalone/ensembl';
 import { isProbeOnly, isScan, unitWords } from './cghProbeOnly';
+import { DLRS_TIP, dlrsNum, dlrsWord } from './cghProbes';
 import { Info, Warn } from './CghInfo';
 import { wcxSegText, wcxSegUnder } from './cghWisecondor';
+
+const DLRS_CHIP: Record<string, string> = { excellent: 'border-emerald-300 bg-emerald-50 text-emerald-800', good: 'border-amber-300 bg-amber-50 text-amber-800 font-semibold', poor: 'border-red-300 bg-red-50 text-red-700 font-semibold', '': 'border-slate-200 bg-white text-slate-700' };
 
 const sensOf = (t: number): Sensitivity => (t <= SENSITIVITY.high ? 'high' : t >= SENSITIVITY.low ? 'low' : 'normal');
 const TUNED = 'The defaults (probes, |log ratio|, sensitivity) were tuned on Agilent 60K arrays; denser formats (180K, 400K, 1M) may need others.';
@@ -35,26 +39,33 @@ export const segProblem = (key: string): string | null => { const r = cgh.probeC
 
 
 export function ProbeSettings({ how = HOW }: { /** the method in the listed patients' words (a scan's bins) */ how?: string }) {
-  const st = useCgh(), o = st.probeOpts, sens = sensOf(o.t);
+  // the settings are edited as a draft: the calls are computed again only on Run, or when the panel closes (each run is costly)
+  const st = useCgh(), saved = st.probeOpts, [draft, setDraft] = useState<SegOpts | null>(null), o = draft ?? saved, sens = sensOf(o.t);
+  const edit = (p: Partial<SegOpts>) => setDraft({ ...o, ...p });
+  const changed = !!draft && (Object.keys(draft) as (keyof SegOpts)[]).some(k => draft[k] !== saved[k]);
+  const run = () => { if (changed) cgh.setProbeOpts(draft!); setDraft(null); };
   // read-depth scans keep their own bins and log2 (cghStore optsOver): said here, where the page's values are set
   const scans = st.files.filter(isScan).flatMap(f => f.samples.map(x => ({ x, o: probeOptsOf(x.key) })));
-  const def = o.minProbes === SEG_DEFAULTS.minProbes && o.minLr === SEG_DEFAULTS.minLr && o.t === SEG_DEFAULTS.t && !o.includeY;
+  const isDef = (x: SegOpts) => x.minProbes === SEG_DEFAULTS.minProbes && x.minLr === SEG_DEFAULTS.minLr && x.t === SEG_DEFAULTS.t && !x.includeY, def = isDef(saved);
   return (
-    <Popover width={300} title={how} label="Probe calls settings"
+    <Popover width={300} title={how} label="Probe calls settings" onOpenChange={v => { if (!v) run(); }}
       buttonClass="inline-flex items-center gap-1 h-[22px] px-1.5 rounded border border-slate-200 bg-white text-[11px] text-slate-700 hover:border-slate-300"
       button={<>settings{def ? '' : ' •'} ▾</>}>
-      <div className="flex flex-col items-start gap-2 p-1 text-xs" data-cgh-probe-settings>
-        <span className="[&>span]:!h-[24px]"><Stepper value={o.minProbes} onChange={v => cgh.setProbeOpts({ minProbes: v })} min={1} max={100} label="probes ≥" title="Fewest probes of an event (3 by default: events of 1-2 probes are mostly noise)" /></span>
-        <span className="[&>span]:!h-[24px]"><Stepper value={o.minLr} onChange={v => cgh.setProbeOpts({ minLr: v })} min={0.1} max={2} step={0.05} width={44} label="|log ratio| ≥" title="Smallest |mean log ratio| of an event (0.25 by default: a one-copy change in about 35 % of cells). A laboratory-adjustable setting, not a published value: chosen locally on Agilent 60K arrays (0.2 added small low-amplitude extras)" /></span>
+      {close => <div className="flex flex-col items-start gap-2 p-1 text-xs" data-cgh-probe-settings>
+        <span className="[&>span]:!h-[24px]"><Stepper value={o.minProbes} onChange={v => edit({ minProbes: v })} min={1} max={100} label="probes ≥" title="Fewest probes of an event (3 by default: events of 1-2 probes are mostly noise)" /></span>
+        <span className="[&>span]:!h-[24px]"><Stepper value={o.minLr} onChange={v => edit({ minLr: v })} min={0.1} max={2} step={0.05} width={44} label="|log ratio| ≥" title="Smallest |mean log ratio| of an event (0.25 by default: a one-copy change in about 35 % of cells). A laboratory-adjustable setting, not a published value: chosen locally on Agilent 60K arrays (0.2 added small low-amplitude extras)" /></span>
         <label className="inline-flex items-center gap-1 text-slate-600" title="How easily a run of probes is cut off from its neighbours (the threshold on the segmentation statistic: high 6, normal 8, low 10). The defaults were tuned on Agilent 60K arrays: denser arrays (180K, 400K, 1M) may want other values">sensitivity
-          <select value={sens} onChange={e => cgh.setProbeOpts({ t: SENSITIVITY[e.target.value as Sensitivity] })} className="h-[22px] rounded border border-slate-200 bg-white text-[11px] outline-none cursor-pointer">
+          <select value={sens} onChange={e => edit({ t: SENSITIVITY[e.target.value as Sensitivity] })} className="h-[22px] rounded border border-slate-200 bg-white text-[11px] outline-none cursor-pointer">
             {(Object.keys(SENSITIVITY) as Sensitivity[]).map(k => <option key={k} value={k}>{k}</option>)}</select></label>
         <label className="inline-flex items-start gap-1.5 text-slate-600 cursor-pointer" data-cgh-include-y title="Off by default: chrY is read only for a patient declared male (elsewhere its probes give many false events). On: chrY is also segmented for a patient not declared male, by the same path, to see Y material in an atypical constitution; its events are listed with no copy number and no mosaic estimate (no Y baseline is assumed for the declared sex).">
-          <input type="checkbox" className="mt-0.5" checked={!!o.includeY} onChange={e => cgh.setProbeOpts({ includeY: e.target.checked })} />{INCLUDE_Y_LABEL}</label>
-        {!def && <button className="text-accent-700 hover:underline" onClick={() => cgh.setProbeOpts(SEG_DEFAULTS)}>back to the defaults</button>}
+          <input type="checkbox" className="mt-0.5" checked={!!o.includeY} onChange={e => edit({ includeY: e.target.checked })} />{INCLUDE_Y_LABEL}</label>
+        {!isDef(o) && <button className="text-accent-700 hover:underline" onClick={() => edit(SEG_DEFAULTS)}>back to the defaults</button>}
+        <span className="inline-flex items-center gap-2"><button type="button" data-cgh-probe-run disabled={!changed} onClick={() => { run(); close(); }}
+          className="h-[24px] px-2 rounded border border-accent-300 bg-accent-50 text-accent-800 font-semibold hover:bg-accent-100 disabled:border-slate-200 disabled:bg-white disabled:text-slate-400 disabled:font-normal">Run</button>
+          {changed && <span className="text-[11px] text-amber-700">not applied</span>}</span>
         {scans.length > 0 && <span className="text-[11px] text-amber-800 leading-4" data-cgh-scan-settings-note>Read-depth scans keep their own minimums, set when scanning ({scans.map(y => `${y.x.name}: bins ≥ ${y.o.minProbes}, |log2| ≥ ${y.o.minLr}`).join('; ')}): <i>probes ≥</i> and <i>|log ratio| ≥</i> here do not change them; the sensitivity and the chrY option do.</span>}
-        <span className="text-[11px] text-slate-500 leading-4" data-cgh-tuned>{TUNED} Probe calls not in a file are never exported.</span>
-      </div>
+        <span className="text-[11px] text-slate-500 leading-4" data-cgh-tuned>{TUNED}</span>
+      </div>}
     </Popover>
   );
 }
@@ -99,7 +110,12 @@ export function ProbeCallsBar({ listed, shown, onShow }: { listed: { x: CghSampl
             {open ? '▾' : '▸'} {many ? `${x.name}: ` : ''}{n == null ? 'computing…' : !r!.events.length && r!.status === 'completed' ? NO_CNV : `${n} not in the file`}</button>{f.wcx && <button onClick={() => cgh.setBinCalls(x.key, false)} data-cgh-bin-calls-off={x.key} className="h-[22px] px-1.5 rounded border border-slate-200 bg-white text-[11px] text-slate-500 hover:border-slate-300" title="Switch off the page's own segmentation of this patient's bins (WisecondorX's calls, and those added from CBS, stay)">off</button>}</span>;
         })}
         <ProbeSettings how={how} />
-        <Info label={Calls} section="probe-calls"><div>{how}</div>{(!scan || wx) && <div><b>n not in the file</b> lists the events the file does not call; a click draws one below. They are never exported{wx ? <>, except for a WisecondorX patient's event added to the calls with <b>+ calls</b> (marked <i>from CBS</i>)</> : ''}.</div>}{(!scan || wx) && <div>{TUNED}</div>}</Info>
+        <Info label={Calls} section="probe-calls"><div>{how}</div>{(!scan || wx) && <div><b>n not in the file</b> lists the events the file does not call; a click draws one below. They are not exported unless added to the calls with <b>+ calls</b> (marked <i>from CBS</i>).</div>}{(!scan || wx) && <div>{TUNED}</div>}</Info>
+        {withProbes.some(({ f }) => !f.wcx) && <span className="mx-auto inline-flex items-center gap-1.5" data-cgh-dlrs-line>{withProbes.filter(({ f }) => !f.wcx).map(({ x }) => {
+          const d = cgh.probes(x.key)?.dlrs;
+          return <span key={x.key} data-cgh-dlrs-chip={x.key} title={`${DLRS_TIP}${d != null ? `\n${x.name}: ${dlrsNum(d)} (${dlrsWord(d)})` : ''}`}
+            className={`h-[20px] inline-flex items-center px-1.5 rounded border text-[11px] tabular-nums ${DLRS_CHIP[d != null ? dlrsWord(d) : '']}`}>{many ? `${x.name}: ` : ''}DLRS {dlrsNum(d)}{d != null ? ` · ${dlrsWord(d)}` : ''}</span>;
+        })}</span>}
       </div>
       {withProbes.filter(({ x, f }) => s.probeOpen[x.key] && !isProbeOnly(f)).map(({ x, f }) => {
         const r = cgh.probeCallsOf(x.key); if (!r) return null;
@@ -115,7 +131,7 @@ export function ProbeCallsBar({ listed, shown, onShow }: { listed: { x: CghSampl
             <tbody>
               {ev.map(e => {
                 const c = probeCnv(e, x.key, x.name), est = estCopies(c, s.sex[x.key], f.build), na = est ? null : estWhyNot(c, s.sex[x.key], f.build), on = shown === c.id;
-                return <tr key={c.id} data-cgh-probe-row onClick={() => { cgh.setShown(c.id); onShow(c, f); }} title={f.wcx ? 'From the bins (CBS), not in the aberrations file. Click: draw it below. + calls: add it to the calls (from CBS), to classify and export it.' : 'From the probes, not in the file. Click: draw it below. Not exported.'}
+                return <tr key={c.id} data-cgh-probe-row onClick={() => { cgh.setShown(c.id); onShow(c, f); }} title={`From the ${f.wcx ? 'bins' : 'probes'} (CBS), not in the file. Click: draw it below. + calls: add it to the calls (from CBS), to classify and export it.`}
                   className={`border-b border-slate-100 cursor-pointer ${on ? 'bg-accent-50 text-slate-700' : 'hover:bg-slate-50'}`}>
                   {many && <td className="px-1.5 py-0.5 whitespace-nowrap">{x.name}</td>}
                   <td className="px-1.5 py-0.5 font-mono text-[10.5px] whitespace-nowrap">{c.chrom}:{fmt(c.start)}-{fmt(c.end)}</td>
@@ -125,8 +141,8 @@ export function ProbeCallsBar({ listed, shown, onShow }: { listed: { x: CghSampl
                   <td className="px-1.5 py-0.5 text-right tabular-nums">{e.mean.toFixed(2)}</td>
                   <td className="px-1.5 py-0.5 whitespace-nowrap" title={est ? estTip(est, e.mean) : na ?? undefined}>{est?.text ?? (na ? 'N/A' : '')}</td>
                   {f.wcx?.segs && <td className="px-1.5 py-0.5 whitespace-nowrap not-italic tabular-nums" data-cgh-wcx-seg>{wcxSegText(wcxSegUnder(f.wcx.segs.get(c.chrom), c.start, c.end))}</td>}
-                  <td className="px-1.5 py-0.5 whitespace-nowrap">{f.wcx && <button type="button" data-cgh-cbs-add onClick={ev => { ev.stopPropagation(); const n = cgh.addCbsCall(e, x.key); if (n) { cgh.setShown(n.id); onShow(n, cgh.get().files.find(g => g.samples.some(y => y.key === x.key)) ?? f); } }}
-                    className="mr-1.5 not-italic px-1 rounded border border-accent-300 bg-white text-accent-800 text-[10.5px] font-semibold hover:bg-accent-50" title="Add this event to the patient's calls, marked from CBS: listed in the calls table, annotated, classified and exported like WisecondorX's calls">+ calls</button>}from {U.many}{e.noEst ? <span title="Not interpretable with the standard model (no Y expected for the declared sex): no copy number, no mosaic estimate"> · no estimate (chrY)</span> : ''}</td>
+                  <td className="px-1.5 py-0.5 whitespace-nowrap"><button type="button" data-cgh-cbs-add onClick={ev => { ev.stopPropagation(); const n = cgh.addCbsCall(e, x.key); if (n) { cgh.setShown(n.id); onShow(n, cgh.get().files.find(g => g.samples.some(y => y.key === x.key)) ?? f); } }}
+                    className="mr-1.5 not-italic px-1 rounded border border-accent-300 bg-white text-accent-800 text-[10.5px] font-semibold hover:bg-accent-50" title="Add this event to the patient's calls, marked from CBS: listed in the calls table, annotated, classified and exported like the file's calls">+ calls</button>from {U.many}{e.noEst ? <span title="Not interpretable with the standard model (no Y expected for the declared sex): no copy number, no mosaic estimate"> · no estimate (chrY)</span> : ''}</td>
                 </tr>;
               })}
               {!ev.length && <tr><td colSpan={9} className="px-2 py-1">{r.status !== 'completed' ? 'No event not in the file in the chromosomes analysed.' : r.events.length ? `Every event found in the ${U.many} is in the file.` : `${NO_CNV}.`}</td></tr>}

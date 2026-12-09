@@ -2,7 +2,9 @@
 // header-less export's ISCN column, PARs per build, log-ratio column guessing, a report without a Genome line.
 // Run: npx esbuild scripts/cgh-fixes-check.ts --bundle --platform=node --outfile=/tmp/cgh-fixes-check.cjs && node /tmp/cgh-fixes-check.cjs
 import { detect, segmentChrom, agrees, chrYPart, EXACT_MAX } from '../src/components/sashimi/cghSegment';
-import { parseCghFile, exportCghFile } from '../src/components/sashimi/cghIntervals';
+import { parseCghFile, exportCghFile, type CghFile } from '../src/components/sashimi/cghIntervals';
+import { parseVcf } from '../src/components/sashimi/cghVcf';
+import { wcxCbsCall } from '../src/components/sashimi/cghWisecondor';
 import { estCopies, mosaicOf, parOf } from '../src/components/sashimi/cghMosaic';
 import { guessLrMore, guessCols, OWN_ISCN_HEADER } from '../src/components/sashimi/cghMapping';
 import { hiddenBySex } from '../src/components/sashimi/cghSeries';
@@ -122,6 +124,29 @@ const chromOf = (n: number, ev: [number, number, number][]): CghProbeChrom => {
   const fx = { ...f, samples: [{ ...f.samples[0], cnvs: [c('chr1', 'p36.33'), c('chr2', '')] }] };
   const out = exportProbeCalls(fx, SEG_DEFAULTS, new Date(), { band: x => x.cytoband, copies: () => '', iscn: () => '', cls: () => '', note: () => '' }).split('\n');
   eq('no-band rows counted', out.filter(l => l.startsWith('# Rows without a cytoband')), ['# Rows without a cytoband (UCSC cytobands not read): 1']);
+}
+// an array's probe event added to its calls (from CBS); a BED and an interval-based report read no class back (their own calls neither)
+{
+  const add = (f: CghFile) => { const x = f.samples[0], c = wcxCbsCall(x.key, x.name, -1, { chrom: 'chr7', start: 5000001, end: 6000000, kind: 'loss', mean: -0.81234, n: 42 }); return { ...f, samples: [{ ...x, cnvs: [...x.cnvs, c] }, ...f.samples.slice(1)] }; };
+  const back = (name: string, f: CghFile, read: (t: string) => CghFile, cls = true) => {
+    const t = exportCghFile(add(f), c => (c.fromCbs ? 'VUS' : ''), c => (c.fromCbs ? 'added' : ''), undefined), g = read(t), cs = g.samples.flatMap(x => x.cnvs);
+    const c = cs.find(y => y.fromCbs);
+    eq(`${name}: added call read back`, [cs.length, c && [c.chrom, c.start, c.end, c.kind, c.classification, c.note, c.typeText.includes('from CBS')]], [f.samples.flatMap(x => x.cnvs).length + 1, ['chr7', 5000001, 6000000, 'loss', cls ? 'VUS' : '', cls ? 'added' : '', true]]);
+    eq(`${name}: no count warning`, g.warnings.filter(w => /announces/.test(w)), []);
+    return { t, g };
+  };
+  const tab = ['Genome: hg19', 'Chromosome\tStart\tStop\tType\t#Probes\tLog Ratio(log2)', '7\t100000\t200000\tLoss\t10\t-0.9', '8\t100000\t300000\tGain\t12\t0.6', 'P1=2', ''].join('\n');
+  const cols = { chrom: 0, start: 1, stop: 2, pos: -1, type: 3, copies: -1, iscn: -1, lr: 5, probes: 4, size: -1, band: -1, genes: -1, cls: -1, note: -1, sample: -1, sup: -1 }, opts = { delim: '\t', headerRow: 1, zeroBased: false, sizeUnit: 'kb' as const, build: null, typeMap: {} };
+  const { t: tt, g: tg } = back('mapped table', parseCghFile(tab, 'P1.txt', 'P1', { cols, opts }), t => parseCghFile(t, 'P1.classified.txt', 'P1', { cols: { ...cols, cls: 6, note: 7 }, opts }));
+  eq('mapped table: row in the file\'s form, before the trailing blank line', tt.split('\n').slice(-3), ['P1=2', '7\t5000001\t6000000\tLoss (from CBS)\t42\t-0.8123\tVUS\tadded', '']);
+  eq('mapped table: its probes and log ratio', [tg.samples[0].cnvs.at(-1)!.probes, tg.samples[0].cnvs.at(-1)!.logRatio], [42, -0.8123]);
+  back('BED', parseCghFile('chr1\t1000\t5000\tdel\n', 'b.bed', 'P2'), t => parseCghFile(t, 'b.classified.bed', 'P2'), false);
+  const rep = ['Genome: hg19', 'AberrationNo\tChr\tCytoband\tStart\tStop\t#Probes\tAmplification\tGain\tLoss\tDeletion', 'S1', '1\tchr2\tp1\t100000\t200000\t5\t0\t0\t-0.7\t0', 'S2', '1\tchr3\tq1\t100000\t200000\t6\t0\t0.5\t0\t0', ''].join('\n');
+  const { t: rt } = back('interval-based report', parseCghFile(rep, 'R.xls'), t => parseCghFile(t, 'R.classified.xls'), false);
+  eq('report: under its sample', rt.split('\n').filter(l => /from CBS|^S1$/.test(l)).map(l => l.split('\t').slice(0, 2)), [['S1'], ['S1'], ['from CBS', 'chr7']]);
+  const vcf = ['##fileformat=VCFv4.2', '##reference=GRCh37', '#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS3', '1\t1000\t.\tN\t<DEL>\t.\t.\tSVTYPE=DEL;END=50000\tGT\t0/1', ''].join('\n');
+  const { t: vt } = back('VCF', parseVcf(vcf, 'v.vcf'), t => parseVcf(t, 'v.classified.vcf'));
+  eq('VCF: chromosome as the file writes it', vt.split('\n').at(-2)!.split('\t').slice(0, 2), ['7', '5000000']);
 }
 console.log(bad ? `${bad} FAILED` : 'all ok');
 process.exit(bad ? 1 : 0);

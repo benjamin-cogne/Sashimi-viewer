@@ -514,10 +514,12 @@ export const cgh = {
     set({ binOff, probeCalls, probeOpen });
     if (on) cgh.runProbeCalls([key]);
   },
-  /** an event of the page's segmentation of a WisecondorX patient's bins made one of its calls (`fromCbs`): listed, annotated, classified, exported; returned to be drawn */
+  /** an event of the page's segmentation (a WisecondorX patient's bins, an array's probes) made one of the patient's calls (`fromCbs`):
+   * listed, annotated, classified, exported; returned to be drawn. Not for a probes-only patient (its calls are those events). */
   addCbsCall(e: { chrom: string; start: number; end: number; kind: 'gain' | 'loss'; mean: number; n: number; noEst?: boolean }, key: string): CghCnv | null {
-    const f = fileOfKey(key); if (!f?.wcx) return null;
-    const x = f.samples.find(y => y.key === key)!, c = wcxCbsCall(key, x.name, x.cnvs.length, e);
+    const f = fileOfKey(key); if (!f || isProbeOnly(f)) return null;
+    // an array's added call has no line in its file until the export writes one (cbsRows)
+    const x = f.samples.find(y => y.key === key)!, c = wcxCbsCall(key, x.name, f.wcx ? x.cnvs.length : -1, e);
     if (x.cnvs.some(y => y.id === c.id)) return x.cnvs.find(y => y.id === c.id)!;
     set({ files: state.files.map(g => (g !== f ? g : { ...g, samples: g.samples.map(y => (y.key !== key ? y : { ...y, cnvs: [...y.cnvs, c] })) })), ...touched(key) });
     return fileOfKey(key)!.samples.find(y => y.key === key)!.cnvs.find(y => y.id === c.id) ?? c;
@@ -526,7 +528,8 @@ export const cgh = {
   removeCbsCall(c: CghCnv) {
     if (!c.fromCbs) return;
     const classes = { ...state.classes }; delete classes[c.id];
-    set({ files: state.files.map(g => (!g.samples.some(y => y.key === c.sampleKey) ? g : { ...g, samples: g.samples.map(y => (y.key !== c.sampleKey ? y : { ...y, cnvs: y.cnvs.filter(z => z.id !== c.id) })) })), classes, shown: state.shown === c.id ? null : state.shown, ...touched(c.sampleKey) });
+    // a call read back from an export has its row in the file: blanked, so the next export leaves it out
+    set({ files: state.files.map(g => (!g.samples.some(y => y.key === c.sampleKey) ? g : { ...g, ...(!g.wcx && c.line >= 0 ? { lines: g.lines.map((l, i) => (i === c.line ? '' : l)) } : {}), samples: g.samples.map(y => (y.key !== c.sampleKey ? y : { ...y, cnvs: y.cnvs.filter(z => z.id !== c.id) })) })), classes, shown: state.shown === c.id ? null : state.shown, ...touched(c.sampleKey) });
   },
   /** a WisecondorX patient's bins pooled in fixed blocks of `width` bp, per chromosome, for the drawings (null: no bins read yet, or no bin size) */
   pooled(key: string, width: number): Map<string, PooledChrom> | null {
