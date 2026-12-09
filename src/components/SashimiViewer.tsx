@@ -8759,7 +8759,7 @@ export default function SashimiViewer({
       arcs: `${showUsage ? 'usage' : 'reads'} · min ${showUsage ? `${minUsagePct} %` : minJunctionCount}${showUsage && includeRetention ? ' · IR' : ''}`,
       structure: `min ${firstDna ? svMinReads(firstDna.sampleId) : minJunctionCount} reads${showClipMarks ? ' · marks' : ''}`,
       show: list([alignView && !anyDna && showReads && 'Reads', alignView && anyRna && showStrands && 'Strands', alignView && anyRna && rnaVariants && !!ds.getVariantSites && `Variants ≥ ${minVafPct} %`, showAllTx && 'All transcripts', equalIntrons && 'Equal introns']),
-      tracks: list([showSnps && 'dbSNP', showCons && 'phyloP', showCadd && 'CADD', showClinvar && (clinvarVus ? 'ClinVar + VUS' : 'ClinVar'), gtexTracks.length > 0 && `GTEx ${gtexTracks.length}`, knownOn && 'Known']),
+      tracks: list([showSnps && 'dbSNP', showCons && 'phyloP', showCadd && 'CADD', showClinvar && (clinvarVus ? 'ClinVar + VUS' : 'ClinVar'), showClinvar && !vcfFiles.length && vcfProtein && 'on the protein', gtexTracks.length > 0 && `GTEx ${gtexTracks.length}`, knownOn && 'Known']),
       layers: [showCoverage && 'C', coverageVariants && 'V', showMethyl && !!ds.getMethylation && 'M', showReads && 'R'].filter(Boolean).join(' ') || 'none',
       vcf: list([vcfProtein ? 'protein' : 'genome', vcfOff.length > 0 && `${CONS_CATS.length - vcfOff.length}/${CONS_CATS.length} classes`, vcfMinVaf > 0 && `VAF ≥ ${vcfMinVaf} %`, vcfMaxAf != null && `AF ≤ ${vcfMaxAf * 100} %`, vcfMinCadd != null && `CADD ≥ ${vcfMinCadd}`]),
       depth: `${depthAxis === 'relative' ? '% max' : depthAxis} · ${coverageAuto ? 'auto' : `${coverageH} px`}`,
@@ -8767,6 +8767,18 @@ export default function SashimiViewer({
     };
   })();
 
+  /** where the variants (VCF tracks, ClinVar) are drawn: the genome, or the transcript's protein axis; in the VCF category, else under ClinVar in Tracks */
+  const variantAxis = (
+    <>
+      <Segmented value={vcfProtein ? 'protein' : 'genome'} onChange={v => { setVcfProtein(v === 'protein'); setJunctionOffsets({}); }} size="sm" label="Variants drawn on"
+        title="Genome: the usual genomic axis. Protein: the same view on the transcript's own axis (exons at full width, introns short or removed), with the protein and its domains drawn under the ClinVar track and above the samples' tracks, each residue at its codon. Every track (variants, coverage, reads, junctions) stays aligned, and zoom, pan and clicks work as on the genome."
+        options={[{ value: 'genome', label: 'Genome', hint: 'The genomic axis' }, { value: 'protein', label: 'Protein', hint: "The transcript's coding axis, the protein and its domains under the variants; zoom and pan as on the genome" }]} />
+      {vcfProtein && (
+        <Pill size="sm" on={protNoIntrons} onChange={v => { setProtNoIntrons(v); setJunctionOffsets({}); }} label="No introns" icon="equal" disabled={!onProtein}
+          title={`Protein view: remove the introns altogether (each keeps the width of one base, so that every position still has a place and can be zoomed in to) instead of drawing them short (${PROT_INTRON_V} exon-base units each). Intronic variants then gather at the exon joins.`} />
+      )}
+    </>
+  );
   const content = (
     <div className={embedded ? `${t.bg} ${t.text} w-full` : `${t.bg} ${t.text} rounded-xl shadow-2xl w-full max-w-[95vw] border ${t.border}`} onCopy={plainCopy}>
       {/* Header: the title row (gene, locus, zoom, search; samples on the right), the sectioned toolbar, and the reads strip when the reads track is on */}
@@ -8931,6 +8943,22 @@ export default function SashimiViewer({
                   <Icon name="eyeOff" size={14} />{hiddenHere} hidden · show
                 </button>
               )}</>}>
+          {alignView && (
+          <Category k="depth" label="Depth" tone="depth" order={-1} summary={catSummary.depth} title="Depth axis. Shared: one axis for all samples (heights comparable). Own: each sample scales to its own maximum, rounded to a round number. % max: each sample drawn as a percentage of its own maximum in view, axis 0–100 %, so profiles are comparable whatever their depth.">
+            <Segmented value={depthAxis} onChange={setDepthAxis} size="sm" label="Depth axis"
+              title="Depth axis. Shared: one axis for all samples (heights comparable). Own: each sample scales to its own maximum, rounded to a round number. % max: each sample drawn as a percentage of its own maximum in view, axis 0–100 %, so profiles are comparable whatever their depth."
+              options={[
+                { value: 'shared', label: 'shared', hint: 'One axis for all samples: heights comparable' },
+                { value: 'own', label: 'own', hint: 'Each sample on its own axis, up to a round number above its maximum' },
+                { value: 'relative', label: '% max', hint: 'Each sample as a percentage of its own maximum in view' },
+              ]} />
+            <Stepper label="height" unit="px" value={coverageH} onChange={setCoverageByHand} min={COVERAGE_H_MIN} max={COVERAGE_H_MAX} step={30} width={38} ariaLabel="Coverage height"
+              title={`Height of each track's coverage area (${COVERAGE_H_MIN}–${COVERAGE_H_MAX} px, ${COVERAGE_H_DEFAULT} by default): taller when the SV arcs take much of the track. Dragging a coverage's lower edge does the same.${coverageAuto ? ' Set by Autoscale now: a height set here turns it off.' : ''}`}
+              after={!coverageAuto && coverageH !== COVERAGE_H_DEFAULT ? <button type="button" className="pr-1.5 text-[10.5px] text-accent-600 hover:underline" title={`Back to ${COVERAGE_H_DEFAULT} px`} onClick={() => setCoverageByHand(COVERAGE_H_DEFAULT)}>reset</button> : undefined} />
+            <Pill on={coverageAuto} onChange={toggleCoverageAuto} label="Autoscale" size="sm"
+              title={`Autoscale: the coverage height follows the window, so that the sample tracks (arcs, coverage and their strips) fit in it with a margin (a tenth of the window), never taller than the default ${COVERAGE_H_DEFAULT} px; the gene model and the other annotations stay above them, the reads tracks below. It follows the window's size, the samples shown and the arcs in view, a moment after the view stops moving. When the tracks do not fit over ${COVERAGE_H_MIN} px, each sample's name goes inside its track (its reads and make-primary chips are then left out: untick Autoscale to get them back), then the arcs are lowered with the coverage. Changing the height by hand turns it off; unticking it brings back the height from before (${coverageAuto ? manualCoverageH.current : coverageH} px).`} />
+          </Category>
+          )}
           {anyRna && alignView && (
             <Category k="arcs" label="Arcs" tone="arcs" order={0} summary={catSummary.arcs} title="Junction arcs: what their pills say, and which are drawn">
               <Segmented value={showUsage ? 'usage' : 'reads'} onChange={setArcLabel} disabled={viewMode === 'groups'} label="Arc labels"
@@ -9029,6 +9057,7 @@ export default function SashimiViewer({
               title="Track of ClinVar's pathogenic and likely pathogenic short variants (under 50 bp; UCSC's ClinVar track, via its API), drawn as in the SV browser: loss of function (nonsense, frameshift, splice donor / acceptor, start lost) above the line, in orange when predicted to escape NMD on the transcript shown (50–55-nt rule), missense below it (triangles), the others on it; filled: pathogenic, hollow: likely pathogenic. A mark gathers the variants within 3 px (its tooltip lists them; a click opens the variant's ClinVar page, or zooms in to several). Too many for a mark each (or past 1 Mb): a histogram alone, loss of function above the line, missense below (log heights; a bin's tooltip counts it, a click zooms in). Off by default." />}
             {human && !!ds.getClinvar && <Pill on={clinvarVus} onChange={setClinvarVus} disabled={!showClinvar} label="ClinVar VUS" icon="snp" hint="uncertain significance too, in grey"
               title="Show ClinVar's variants of uncertain significance too: grey, smaller, on a shorter stem, at the same place as the pathogenic ones of their kind (loss of function above the line, missense below). Conflicting, benign and likely benign classifications are not shown. Off by default." />}
+            {showClinvar && !vcfFiles.length && variantAxis}
             {human && (
             <div data-card-row className="w-full [&>span]:flex">
             <Popover width={288} open={showGtexPicker} onOpenChange={setShowGtexPicker} flush label="Add a GTEx tissue"
@@ -9120,16 +9149,10 @@ export default function SashimiViewer({
                 )}
               </Category>
           )}
-          {(vcfFiles.length > 0 || showClinvar) && (
-            <Category k="vcf" label={vcfFiles.length > 0 ? 'VCF' : 'ClinVar'} tone="variants" order={4} width={340} summary={catSummary.vcf} title="The variant tracks (the VCF files' samples, ClinVar): where they are drawn; the VCF tracks' consequences and filters">
-              <Segmented value={vcfProtein ? 'protein' : 'genome'} onChange={v => { setVcfProtein(v === 'protein'); setJunctionOffsets({}); }} size="sm" label="Variants drawn on"
-                title="Genome: the usual genomic axis. Protein: the same view on the transcript's own axis (exons at full width, introns short or removed), with the protein and its domains drawn under the ClinVar track and above the samples' tracks, each residue at its codon. Every track (variants, coverage, reads, junctions) stays aligned, and zoom, pan and clicks work as on the genome."
-                options={[{ value: 'genome', label: 'Genome', hint: 'The genomic axis' }, { value: 'protein', label: 'Protein', hint: "The transcript's coding axis, the protein and its domains under the variants; zoom and pan as on the genome" }]} />
-              {vcfProtein && (
-                <Pill size="sm" on={protNoIntrons} onChange={v => { setProtNoIntrons(v); setJunctionOffsets({}); }} label="No introns" icon="equal" disabled={!onProtein}
-                  title={`Protein view: remove the introns altogether (each keeps the width of one base, so that every position still has a place and can be zoomed in to) instead of drawing them short (${PROT_INTRON_V} exon-base units each). Intronic variants then gather at the exon joins.`} />
-              )}
-              {vcfFiles.length > 0 && <>
+          {vcfFiles.length > 0 && (
+            <Category k="vcf" label="VCF" tone="variants" order={4} width={340} summary={catSummary.vcf} title="The variant tracks (the VCF files' samples, ClinVar): where they are drawn; the VCF tracks' consequences and filters">
+              {variantAxis}
+              {<>
               <Popover width={300} label="Consequences" title="Consequence classes drawn in the VCF tracks (on the transcript shown: from the file's VEP / SnpEff annotation when it has one, else computed)"
                 button={<span className="inline-flex items-center gap-1.5">Consequences <span className="text-[11px] text-slate-500">{CONS_CATS.length - vcfOff.length}/{CONS_CATS.length}</span></span>}>
                 <div className="flex flex-col gap-0.5" data-vcf-filters>
@@ -9192,20 +9215,6 @@ export default function SashimiViewer({
             </Category>
           )}
           {alignView && <>
-          <Category k="depth" label="Depth" tone="depth" order={5} summary={catSummary.depth} title="Depth axis. Shared: one axis for all samples (heights comparable). Own: each sample scales to its own maximum, rounded to a round number. % max: each sample drawn as a percentage of its own maximum in view, axis 0–100 %, so profiles are comparable whatever their depth.">
-            <Segmented value={depthAxis} onChange={setDepthAxis} size="sm" label="Depth axis"
-              title="Depth axis. Shared: one axis for all samples (heights comparable). Own: each sample scales to its own maximum, rounded to a round number. % max: each sample drawn as a percentage of its own maximum in view, axis 0–100 %, so profiles are comparable whatever their depth."
-              options={[
-                { value: 'shared', label: 'shared', hint: 'One axis for all samples: heights comparable' },
-                { value: 'own', label: 'own', hint: 'Each sample on its own axis, up to a round number above its maximum' },
-                { value: 'relative', label: '% max', hint: 'Each sample as a percentage of its own maximum in view' },
-              ]} />
-            <Stepper label="height" unit="px" value={coverageH} onChange={setCoverageByHand} min={COVERAGE_H_MIN} max={COVERAGE_H_MAX} step={30} width={38} ariaLabel="Coverage height"
-              title={`Height of each track's coverage area (${COVERAGE_H_MIN}–${COVERAGE_H_MAX} px, ${COVERAGE_H_DEFAULT} by default): taller when the SV arcs take much of the track. Dragging a coverage's lower edge does the same.${coverageAuto ? ' Set by Autoscale now: a height set here turns it off.' : ''}`}
-              after={!coverageAuto && coverageH !== COVERAGE_H_DEFAULT ? <button type="button" className="pr-1.5 text-[10.5px] text-accent-600 hover:underline" title={`Back to ${COVERAGE_H_DEFAULT} px`} onClick={() => setCoverageByHand(COVERAGE_H_DEFAULT)}>reset</button> : undefined} />
-            <Pill on={coverageAuto} onChange={toggleCoverageAuto} label="Autoscale" size="sm"
-              title={`Autoscale: the coverage height follows the window, so that the sample tracks (arcs, coverage and their strips) fit in it with a margin (a tenth of the window), never taller than the default ${COVERAGE_H_DEFAULT} px; the gene model and the other annotations stay above them, the reads tracks below. It follows the window's size, the samples shown and the arcs in view, a moment after the view stops moving. When the tracks do not fit over ${COVERAGE_H_MIN} px, each sample's name goes inside its track (its reads and make-primary chips are then left out: untick Autoscale to get them back), then the arcs are lowered with the coverage. Changing the height by hand turns it off; unticking it brings back the height from before (${coverageAuto ? manualCoverageH.current : coverageH} px).`} />
-          </Category>
           <Category k="filters" label="Filters" tone="filters" order={6} width={340} summary={catSummary.filters} title="Which alignments are counted, in coverage, arcs and the reads track">
             <div className="px-2.5 py-2">
               <span className="block text-[12.5px] font-semibold text-slate-900">Minimum MAPQ</span>

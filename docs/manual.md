@@ -290,16 +290,16 @@ title, the pin again unpins it. The pinned categories are remembered by the brow
 
 | Category | Controls |
 |---|---|
+| **Depth** | *shared* (heights comparable) · *own* · *% max* (default: shapes comparable) · *height* · *Autoscale* |
 | **Arcs** (RNA) | *Reads \| Usage* labels · *min* reads (3) or *min* % (1 %) · *Retention* |
 | **Structure** (all DNA) | *min* reads for a structural hint: 3, or 20 on tracks deeper than 200× (*auto*) · *Read marks* |
 | **Show** | *Reads* · *Strands* · *Variants* + *min VAF* (RNA) · *All transcripts* · *Equal introns* (on DNA: *All transcripts*, *Equal introns*; the reads are a layer) |
-| **Tracks** | *dbSNP* + *AF ≥* · *phyloP 100 vert.* · *CADD* · *ClinVar* · *ClinVar VUS* · *GTEx tissues* (the tissues added named under it) · *Known variants* + *go to…* |
+| **Tracks** | *dbSNP* + *AF ≥* · *phyloP 100 vert.* · *CADD* · *ClinVar* · *ClinVar VUS* · *Genome \| Protein* (with ClinVar and no VCF; with a VCF, in the VCF category) · *GTEx tissues* (the tissues added named under it) · *Known variants* + *go to…* |
 | **Layers** (DNA) | **C** Coverage · **V** Variants · **M** Methylation · **R** Reads, for all DNA samples; *CpG islands only*; *min VAF* |
 | **VCF** | *Genome \| Protein* · *Consequences* · *min VAF* · *gnomAD AF* · *CADD ≥* · *gnomAD API* |
-| **Depth** | *shared* (heights comparable) · *own* · *% max* (default: shapes comparable) · *height* · *Autoscale* |
 | **Filters** | *Minimum MAPQ*, *Secondary alignments*, *Minimum read length* |
 
-Each category has its colour (Arcs / Structure indigo, Show blue, Tracks green, Layers amber, VCF violet, Depth grey,
+The chips run Depth first, then Arcs / Structure, Show, Tracks, Layers, VCF, Filters. Each category has its colour (Arcs / Structure indigo, Show blue, Tracks green, Layers amber, VCF violet, Depth grey,
 Filters orange). With no sample track (a VCF or known variants alone), what only reads use is put away: *Arcs*,
 *Structure*, *Layers*, *Depth*, *Filters*, and *Reads*, *Strands* and *Variants* from *Show*. Arcs hidden by their ×
 (*n hidden · show*) and a picked structural event stay at the end of the bar, outside the cards. **Samples | Groups**
