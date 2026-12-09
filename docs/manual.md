@@ -286,10 +286,15 @@ A track's *reads* chip shows its reads; *★ make primary* promotes it. **⋯** 
 |---|---|
 | **Arcs** (RNA) | *Reads \| Usage* labels · *min* reads (3) or *min* % (1 %) · *Retention* · *n hidden · show* |
 | **Structure** (all DNA) | *min* reads for a structural hint: 3, or 20 on tracks deeper than 200× (*auto*) |
-| **Show** | *Reads* (RNA) · *Strands* · *Variants* + *min VAF* (RNA) · *All transcripts* · *SNPs* + *AF ≥* · *ClinVar* + *VUS* · *Equal introns* · *Known variants* + *go to…* |
+| **Show** | *Reads* · *Strands* · *Variants* + *min VAF* (RNA) · *All transcripts* · *Equal introns* (on DNA: *All transcripts*, *Equal introns*; the reads are a layer) |
+| **Tracks** | *dbSNP* + *AF ≥* · *phyloP 100 vert.* · *CADD* · *ClinVar* with its *+ VUS* half (a filled dot pathogenic, a hollow one likely pathogenic, the grey one VUS) · *GTEx* (a badge counts the tissues added) · *Known variants* + *go to…* |
 | **Layers** (DNA) | **C** Coverage · **V** Variants · **M** Methylation · **R** Reads, for all DNA samples; *CpG islands only*; *min VAF* |
 | **Depth** | *shared* (heights comparable) · *own* · *% max* (default: shapes comparable) |
 | **Filters** | *Minimum MAPQ*, *Secondary alignments* (a badge counts those on) |
+
+Each category has its own colour (Arcs / Structure indigo, Show blue, Tracks green, Layers amber, VCF violet, Depth
+grey). With no sample track (a VCF or known variants alone), what only reads use is put away: *Arcs*, *Structure*,
+*Layers*, *Depth*, *Filters*, and *Reads*, *Strands* and *Variants* from *Show*.
 
 Layers are drawn in the order C, V, M, R under each DNA track; a layer switched off is no longer read.
 
@@ -373,7 +378,7 @@ usage** (median exon depth over the gene's other coding exons) against the other
 opposite strand in violet below. An opposite-strand arc's panel names the gene it joins, or says *likely the gene's
 reads on the wrong strand* under 5 % of an intron with ≥ 20 reads (stranded kits leave about 0.5–3 % there).
 
-**Conservation** (*Show › Conservation*, off by default, human builds; views up to 100 kb): **phyloP across 100
+**Conservation** (*Tracks › phyloP 100 vert.*, off by default, human builds; views up to 100 kb): **phyloP across 100
 vertebrates** (Pollard et al. 2010; UCSC's `phyloP100way` on hg38, `phyloP100wayAll` on hg19, through its API), each
 base's own score: positive where it changed less than neutral evolution would (conserved), negative where it changed
 more (accelerated). Zoomed in to the bases (7 px a base), each base is drawn as its **letter, as tall as its
@@ -384,7 +389,7 @@ probability of lying in a conserved element smoothed over neighbouring bases (th
 height). Read in 10-kb tiles (the API answers a value a base: about 1 s for 100 kb), three at a time, kept for the
 page's life.
 
-**CADD** (*Show › CADD*, off by default, human builds; views up to 50 kb): the **CADD 1.7 PHRED** (Schubach et al.,
+**CADD** (*Tracks › CADD*, off by default, human builds; views up to 50 kb): the **CADD 1.7 PHRED** (Schubach et al.,
 *Nucleic Acids Res* 2024) of **every possible substitution** of each base, from UCSC's `cadd1_7_A/C/G/T` tracks through
 its API, the same scores as the variant panel's CADD column. PHRED 10 is the top 10 % of all possible substitutions of
 the genome, 20 the top 1 %, 30 the top 0.1 %; the track is drawn up to **30**, higher scores cut there with a dark
@@ -537,7 +542,7 @@ both carry it at ≥ 70 %. **Dashed red circle**: *to check* (mosaic, artefact, 
 set is a band in its own hue; a red **⫽** means no read linked two sets. **HP 1 / HP 2 are the tool's labels, not a
 parental origin**, arbitrary within each set, and need not match the `0|1` order of the pipeline's VCF.
 
-**ClinVar track** (*Show › ClinVar*, off by default, human builds). ClinVar's pathogenic and likely pathogenic
+**ClinVar track** (*Tracks › ClinVar*; *+ VUS* adds the variants of uncertain significance; off by default, human builds). ClinVar's pathogenic and likely pathogenic
 short variants (under 50 bp; UCSC's ClinVar track through its API), drawn as the SV browser draws them: loss of
 function (nonsense, frameshift, splice donor / acceptor, start lost) above the line, in orange when predicted to
 escape NMD on the transcript shown (50–55-nt rule; red otherwise), missense below it (triangles), the others on it

@@ -217,10 +217,26 @@ export function Select({ label, value, onChange, children, title, ariaLabel, dot
  * A group of the toolbar: its uppercase label (in the accent) and its controls on a light panel, all groups alike so
  * that colour stays for the data. A section that is not boxed (Filters) stands apart on the right of its line.
  */
-export function Section({ label, title, boxed, children }: { label?: string; title?: string; boxed?: boolean; children: React.ReactNode }) {
+/**
+ * The colour of a toolbar category: a tinted background, its border and the label's ink, so that the categories (arcs,
+ * show, tracks, layers, variants, depth) read apart at a glance.
+ */
+export type SectionTone = 'arcs' | 'show' | 'tracks' | 'layers' | 'variants' | 'depth';
+const TONES: Record<SectionTone, { bg: string; border: string; ink: string }> = {
+  arcs: { bg: '#eef2ff', border: '#c7d2fe', ink: '#4338ca' },
+  show: { bg: '#e0f2fe', border: '#bae6fd', ink: '#0369a1' },
+  tracks: { bg: '#dcfce7', border: '#a7f3d0', ink: '#047857' },
+  layers: { bg: '#fef3c7', border: '#fde68a', ink: '#b45309' },
+  variants: { bg: '#f3e8ff', border: '#ddd6fe', ink: '#6d28d9' },
+  depth: { bg: '#e2e8f0', border: '#cbd5e1', ink: '#334155' },
+};
+
+export function Section({ label, title, boxed, tone, children }: { label?: string; title?: string; boxed?: boolean; tone?: SectionTone; children: React.ReactNode }) {
+  const t = tone ? TONES[tone] : null;
   return (
-    <div className={`flex flex-wrap items-center gap-1.5 ${boxed ? 'rounded-xl border px-2 py-1 bg-[#f1f4f8] border-slate-200' : 'ml-auto'}`} role="group" aria-label={label}>
-      {label && <span className={`text-[10px] font-bold tracking-[.08em] uppercase mr-0.5 pl-0.5 select-none ${boxed ? 'text-accent-600' : 'text-slate-400'}`} title={title}>{label}</span>}
+    <div className={`flex flex-wrap items-center gap-1.5 ${boxed ? `rounded-xl border px-2 py-1 ${t ? '' : 'bg-[#f1f4f8] border-slate-200'}` : 'ml-auto'}`} role="group" aria-label={label}
+      data-section={tone} style={boxed && t ? { background: t.bg, borderColor: t.border, boxShadow: `inset 3px 0 0 ${t.ink}` } : undefined}>
+      {label && <span className={`text-[10px] font-bold tracking-[.08em] uppercase mr-0.5 pl-1 select-none ${boxed ? (t ? '' : 'text-accent-600') : 'text-slate-400'}`} style={boxed && t ? { color: t.ink } : undefined} title={title}>{label}</span>}
       {children}
     </div>
   );
