@@ -247,8 +247,9 @@ tooltips say what (the SV browser's last search, the patients loaded, the scans 
   (`chrX:g.147907998_147955046del`), its genes lost or gained, the CNV's nomenclature and tracks.
 - **CNVs** (array-CGH, shallow WGS, read-depth scans): *Open* (its back control returns to the viewer); *Last scan* (the patient of the last CNV screen); the
   patients loaded.
-- **CNV screen**: *Open* opens its panel under the Apps button, where the sample (one, or *All DNA samples*), the
-  region and the depth's source are chosen. It is reached from here only.
+- The **CNV screen** has no tile: it is launched from the CNVs page's bar (*CNV screen*, greyed out with *needs BAM*
+  until a BAM or CRAM is loaded), which opens its panel, where the sample (one, or *All DNA samples*), the
+  region and the depth's source are chosen.
 - **Splicing signature** (RNA, *beta*): *Open* (*Reopen* once scored) opens its page, full frame as the CNVs page;
   its last scores in its tooltip; once something is scored, a **Signature** tab after the views reopens it (*case-like*
   when a tested sample scores P(case) ≥ 0.5). See [Splicing signature](#splicing-signature).
@@ -571,11 +572,11 @@ or stutter, not decided). Categories: FMR1 by ACMG (≤ 44, 45–54, 55–200, >
 36–39, ≥ 40), others by STRchive. Under 20 spanning reads an amber banner warns and reads stopping inside count as
 **lower bounds**: long alleles are spanned less often. Evidence, not a diagnostic call.
 
-**CNVs (array-CGH).** (Implemented by Wallid Deb, CHU Nantes: [wallid.deb@chu-nantes.fr](mailto:wallid.deb@chu-nantes.fr).) The SV browser's **CNVs ▸** button opens a page of its own, one level down. Esc
+**CNVs (array-CGH).** (Implemented by Wallid Deb, CHU Nantes: [wallid.deb@chu-nantes.fr](mailto:wallid.deb@chu-nantes.fr).) The **CNVs** tile of the Apps menu opens a page of its own, over the viewer. Esc
 first clears the view (no call selected, its detail and call window closed, the whole genome folded back to its strip;
 filters, tab, sort and the table's scroll kept). The call window follows the tab: a patient's tab shows that patient's
-last call clicked, or none; *All patients* keeps the call clicked; Esc again, or **← SV browser**, asks *Leave CNVs and go back to the
-SV browser?* (**Cancel** focused, Esc = Cancel; it counts the patients with unexported changes). The samples, classes and
+last call clicked, or none; *All patients* keeps the call clicked; Esc again, or the bar's **← back** control, asks *Leave CNVs and go back to the
+view …?* (**Cancel** focused, Esc = Cancel; it counts the patients with unexported changes). The samples, classes and
 notes stay while the tab is open; export to keep them in a file. An open menu, the quick guide and the import / column
 questions take Esc first; in a search or note field Esc only leaves the field. **Reading the page.** Data stay in view, explanations come on demand: a small round **i** button beside a line or a
 plot (Tab, then Enter; Esc or a click elsewhere closes it) opens the few lines that explain it, with a **Methods ›** link
@@ -796,12 +797,11 @@ ISCN, Classification, Comment; the UCSC bands are read for every call before wri
 patient when its question is accepted: the question says so, and that the classes and notes given to the probe calls are
 not carried over (Cancel to export them first).
 
-**CNV screen** (in the **Apps** menu: *Scan* on its tile, GRCh38 / GRCh37). The read depth of a BAM or CRAM
+**CNV screen** (on the CNVs page's bar: *CNV screen*, GRCh38 / GRCh37). The read depth of a BAM or CRAM
 sample along the chromosome of the view, or along chr1–22, X and Y, made into an array: one "probe" per bin, its log
 ratio log2 of the sample's depth over the expected depth. The scan is a probes-only patient of the CNVs page,
 `<sample> · depth` (above), and that page is the only place it is shown: once the scan is done the **CNVs page opens
-on the patient's tab** (not the SV browser first). **All DNA samples** (the *Sample* list's last choice, or *Scan all*
-on the tile; with two DNA samples or more; samples marked RNA left out, every non-RNA one when none says DNA) scans
+on the patient's tab** (not the SV browser first). **All DNA samples** (the *Sample* list's last choice; with two DNA samples or more; samples marked RNA left out, every non-RNA one when none says DNA) scans
 them in turn with the same settings, each a patient of its own, the normalisation each one's: its own median, the
 median of the others, or one sample (itself on its own median); the progress names the sample (*HG002 (2/3): …*), a
 sample that fails is named and the others still scanned, and the CNVs page opens on the last. From top to bottom: the patient's tab and its **scan strip**
@@ -810,8 +810,7 @@ sample that fails is named and the others still scanned, and the CNVs page opens
 once a call is clicked (its row, or its bar in a plot), the **call view**: the bins around the call and, under them on
 the same window and x-axis, the **reads at the call** (below), then the page's call window.
 - *Getting there and back.* The page's back control reads *← <view>* and returns to the view the scan was made from, as
-  it was left, without a question (Esc on the page's base view still asks, naming the view); opened from the SV
-  browser (*CNVs ▸*) the page goes back to the SV browser as before. A shortcut stays in the views bar,
+  it was left, without a question (Esc on the page's base view still asks, naming the view). A shortcut stays in the views bar,
   **CNV screen ›** (no sample's name: they are in its tooltip): a click opens the page on the patient again, without scanning; × removes the shortcut
   (the patient stays on the page). *Open in the viewer* (in the call view) closes the page and moves that view to the
   call.

@@ -20,8 +20,6 @@ import { useInertBelow, isTextField, Segmented } from './controls';
 import { rememberGene } from '../../standalone/geneSuggest';
 import { svLinkHref } from '../../standalone/link';
 import { parseSmallGenomic, TRANSCRIPT_HGVS_RE, SMALL_KIND_WORD, SMALL_MAX, type SmallVariant } from './smallVariant';
-import { CghOpenButton, CghPageSlot } from './CghPage';
-import { cgh, useCgh } from './cghStore';
 
 const FONT = '"Inter Viewer", Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
 const EXAMPLES = [
@@ -60,15 +58,13 @@ type ShownVariant = { kind: 'variant'; chrom: string; start: number; end: number
 type Shown = { kind: 'sv'; parsed: ParsedSv; text: string } | { kind: 'region'; chrom: string; start: number; end: number } | ShownVariant;
 type Loaders = Omit<SvGeneLoaders, 'fallback'>;
 
-export default function SvBrowserDialog({ build: sessionBuild, loaders: sessionLoaders, loadersFor, onClose, initial, initialPage, onSearch }: {
+export default function SvBrowserDialog({ build: sessionBuild, loaders: sessionLoaders, loadersFor, onClose, initial, onSearch }: {
   build: string; loaders: Loaders;
   /** loaders for another build (the SV browser's own switch); without it, the session's build only */
   loadersFor?: (build: GenomeBuild) => Loaders;
   onClose: () => void;
   /** a search to run at once (a link: #sv=…), in its build when it gives one */
   initial?: { text: string; build?: GenomeBuild };
-  /** a link to the array-CGH page (#cgh): it opens at once */
-  initialPage?: 'cgh';
   /** each search shown (its text as typed and its build): the page keeps the last, for its Apps menu and an exported page */
   onSearch?: (text: string, build: GenomeBuild) => void;
 }) {
@@ -84,19 +80,11 @@ export default function SvBrowserDialog({ build: sessionBuild, loaders: sessionL
   const [mark, setMark] = useState<{ start: number; end: number; key: number } | null>(null);
   const [linkCopied, setLinkCopied] = useState(false);
   /** the address bar follows the search, so the page's address is a link to it */
-  /** the search in the address (its last), to put back when the array-CGH page closes */
-  const linkText = useRef<string | null>(null);
-  const setLink = (t: string | null, b: GenomeBuild) => { linkText.current = t; if (t !== null) onSearch?.(t, b); try { history.replaceState(history.state, '', svLinkHref(t, b, cgh.get().open ? 'cgh' : t !== null || !closing.current ? 'sv' : null)); } catch { /* a sandboxed frame */ } setLinkCopied(false); };
+  const setLink = (t: string | null, b: GenomeBuild) => { if (t !== null) onSearch?.(t, b); try { history.replaceState(history.state, '', svLinkHref(t, b, t !== null || !closing.current ? 'sv' : null)); } catch { /* a sandboxed frame */ } setLinkCopied(false); };
   const closing = useRef(false);
   const close = () => { closing.current = true; setLink(null, build); onClose(); };
-  // the address follows the page shown: #sv (with its search) for this page, #cgh for the array-CGH page, so that it can
-  // be copied or bookmarked; a link to the array-CGH page opens it
-  const cghOpen = useCgh().open;
-  useEffect(() => { if (initialPage === 'cgh' && !cgh.get().open) cgh.setOpen(true); }, []); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => {
-    if (closing.current) return;
-    try { history.replaceState(history.state, '', svLinkHref(cghOpen ? null : linkText.current, build, cghOpen ? 'cgh' : 'sv')); } catch { /* a sandboxed frame */ }
-  }, [cghOpen]); // eslint-disable-line react-hooks/exhaustive-deps
+  // the address follows the page shown: #sv (with its search), so that it can be copied or bookmarked
+  useEffect(() => { try { history.replaceState(history.state, '', svLinkHref(null, build, 'sv')); } catch { /* a sandboxed frame */ } }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const [shown, setShown] = useState<Shown | null>(null);
   const [focus, setFocus] = useState<{ start: number; end: number; key: number } | null>(null);
   /** the genes the event changes, as the browser reads them (next to the nomenclature) */
@@ -202,29 +190,15 @@ export default function SvBrowserDialog({ build: sessionBuild, loaders: sessionL
   };
 
   useEffect(() => {
-    // whether a menu of the array-CGH page was open when Esc was pressed (seen before the menu closes itself), or a field typed in
-    let cghMenu = false, cghField: HTMLElement | null = null, field: HTMLElement | null = null;
+    // whether a field was typed in when Esc was pressed
+    let field: HTMLElement | null = null;
     const onCapture = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
-      cghMenu = !!document.querySelector('[data-cgh-page] [aria-haspopup][aria-expanded="true"]');
       const t = e.target as HTMLElement | null;
       field = isTextField(t) ? t : null;
-      cghField = field?.closest('[data-cgh-page]') ? field : null;
-      // left here: some fields (the note, the minimum size) keep their keys from the page
-      const g = cgh.get();
-      if (cghField && g.open && !g.pending && !g.toMap.length && !g.help && !g.leaving) cghField.blur();
     };
     const onKey = (e: KeyboardEvent) => {
-      // Esc goes up one level: the array-CGH questions (they answer it themselves), the array-CGH page, then this page
       if (e.key !== 'Escape') return;
-      const g = cgh.get();
-      if (g.pending || g.toMap.length || g.help || g.leaving) return;
-      // a menu open on the array-CGH page closes itself first (its own Esc), the page stays
-      if (g.open && cghMenu) return;
-      // a field typed in on the page (search, note): Esc leaves the field only
-      if (g.open && cghField) return;
-      // the page: its view cleared first (no call, the whole genome folded), then the question to leave it
-      if (g.open) { cgh.escape(); return; }
       // a field of this page (the search, its suggestions): Esc leaves the field, the page stays
       if (field) { field.blur(); return; }
       close();
@@ -241,8 +215,6 @@ export default function SvBrowserDialog({ build: sessionBuild, loaders: sessionL
   const colors = useMemo(() => (sv ? segmentColors(sv.rec) : new Map<number, string>()), [sv]);
   const full = useMemo<SvGeneLoaders>(() => ({ ...loaders, fallback: [] }), [loaders]);
   const rec = sv?.rec;
-  /** the array-CGH page reads GRCh37 (its files' build) whatever the SV browser shows */
-  const cghLoaders = useMemo(() => (loadersFor ?? ((b: GenomeBuild) => (b === sessionBuild ? sessionLoaders : {}))), [loadersFor, sessionBuild, sessionLoaders]);
   return (
     <div ref={pageRef} className="fixed inset-0 z-[70] bg-page overflow-y-auto text-slate-900" style={{ fontFamily: FONT, scrollPaddingTop: 56 }} onCopy={plainCopy}>
       <div className="w-full min-h-full pb-4">
@@ -265,7 +237,6 @@ export default function SvBrowserDialog({ build: sessionBuild, loaders: sessionL
                 ? <Segmented size="sm" label="Genome build" title="The genome build of the positions" value={build} onChange={switchBuild}
                     options={[{ value: 'GRCh38', label: 'GRCh38', hint: 'GRCh38 / hg38 (default)' }, { value: 'GRCh37', label: 'GRCh37', hint: 'GRCh37 / hg19: positions differ from GRCh38 (no liftover: type them in GRCh37)' }]} />
                 : <span className="font-normal text-slate-500">· {build}</span>}
-              <CghOpenButton />
             </div>
             <details className="text-xs text-slate-500 group">
               <summary className="cursor-pointer list-none hover:text-slate-700">A rearrangement, a small variant, coordinates, a chromosome or a gene <span className="text-accent-700 group-open:hidden">▸ what it reads</span></summary>
@@ -321,7 +292,6 @@ export default function SvBrowserDialog({ build: sessionBuild, loaders: sessionL
           </div>
         )}
       </div>
-      <CghPageSlot loadersFor={cghLoaders} />
     </div>
   );
 }

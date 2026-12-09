@@ -1,10 +1,10 @@
 /**
- * The array-CGH page, one level under the SV browser: the calls of the samples added (interval tables, BED, zips), one
+ * The CNVs page (array-CGH), a page of its own opened from the Apps menu: the calls of the samples added (interval tables, BED, zips), one
  * tab per patient, and under them the SV browser's own browser drawing the call clicked (DEL / DUP on the file's build,
  * GRCh37), with its tracks. Esc folds what is open (back to the list, the whole genome folded); on that base view, Esc or
- * the bar's ← SV browser asks before going back to the SV browser.
+ * the bar's ← back asks before going back to where the page was opened from (the viewer).
  */
-import { useInertBelow } from './controls';
+import { useInertBelow, isTextField } from './controls';
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import SvGenomeBrowser, { SV_PLOT_BOX, type SvGeneLoaders, type SvViewApi } from './SvGenomeBrowser';
 import { parseSv, type ParsedSv } from './svNomenclature';
@@ -89,25 +89,55 @@ function CghCallView({ c, plots, chromLen, segs, browser }: { c: CghCnv; plots: 
   );
 }
 
-/** The SV browser's way in: the button (with the number of samples) and the page over it. Each listens to the array-CGH
- * state by itself, so that the SV browser is not redrawn when the calls are annotated. */
-export function CghOpenButton() {
-  const s = useCgh();
-  const n = s.files.reduce((k, f) => k + f.samples.length, 0);
+/** the CNV screen's launcher (its Apps tile's icon): `need` greys it out (no BAM / CRAM), `panel` is the screen's own panel */
+export type CnvScreenLaunch = { need?: string; title: string; run: () => void; panel: React.ReactNode };
+function ScanLauncher({ scan }: { scan: CnvScreenLaunch }) {
+  const on = !scan.need;
   return (
-    <button onClick={() => cgh.setOpen(true)} className="ml-auto inline-flex items-center gap-1.5 h-[28px] px-2.5 rounded-[6px] border text-[12px] font-medium bg-white border-slate-200 text-slate-700 hover:border-accent-300 hover:bg-accent-50"
-      title="CNVs: the calls of your patients (array-CGH: CytoGenomics interval tables, other tables, .xlsx, BED, VCF or zip; shallow WGS: WisecondorX files; a read-depth scan from the CNV screen), each call classified and drawn in this browser (GRCh37)">
-      CNVs{n ? <span className="text-[10.5px] font-bold leading-4 px-1.5 rounded-full bg-accent-600 text-white">{n}</span> : null} ▸</button>
+    <span className="relative inline-flex" data-app={on ? 'scan' : undefined}>
+      <button type="button" onClick={() => { if (on) scan.run(); }} aria-disabled={on ? undefined : true} title={scan.title} data-cgh-scan-launch
+        className={`inline-flex items-center gap-2 h-8 pl-0.5 pr-2 rounded-lg text-xs font-medium ${on ? 'text-bar-text hover:bg-bar-ctrl' : 'text-bar-muted cursor-default'}`}>
+        <span aria-hidden="true" className={`w-7 h-7 rounded-lg grid place-items-center text-[15px] text-white shadow-sm ${on ? '' : 'grayscale opacity-40'}`} style={{ background: 'linear-gradient(135deg, #f97316, #c2410c)' }}>
+          <span className={on ? 'app-ink' : undefined}>≋</span></span>
+        CNV screen
+        {scan.need && <span className="text-[9.5px] font-bold rounded px-1.5 py-px bg-amber-50 text-amber-700">{scan.need}</span>}
+      </button>
+      <span className="absolute left-0 top-full">{scan.panel}</span>
+    </span>
   );
 }
-export function CghPageSlot({ loadersFor }: { loadersFor: (b: GenomeBuild) => Loaders }) {
+/** the page while the store says it is open: it listens to the array-CGH state by itself, so that its host is not redrawn when the calls are annotated */
+export function CghPageSlot({ loadersFor, screen }: { loadersFor: (b: GenomeBuild) => Loaders; screen?: CnvScreenLaunch }) {
   const open = useCgh().open;
-  return open ? <CghPage loadersFor={loadersFor} onBack={() => cgh.askLeave()} /> : null;
+  return open ? <CghPage loadersFor={loadersFor} onBack={() => cgh.askLeave()} screen={screen} /> : null;
 }
 
-export default function CghPage({ loadersFor, onBack }: { loadersFor: (b: GenomeBuild) => Loaders; onBack: () => void }) {
+export default function CghPage({ loadersFor, onBack, screen }: { loadersFor: (b: GenomeBuild) => Loaders; onBack: () => void; screen?: CnvScreenLaunch }) {
   const pageRef = useInertBelow<HTMLDivElement>();
+  useEffect(() => {
+    // Esc goes up one level: the questions (they answer it themselves), an open menu, a field typed in, then the view, then the question to leave
+    let menu = false, field: HTMLElement | null = null;
+    const onCapture = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      // seen before the menu closes itself
+      menu = !!document.querySelector('[data-cgh-page] [aria-haspopup][aria-expanded="true"]');
+      const t = e.target as HTMLElement | null;
+      field = isTextField(t) && t?.closest('[data-cgh-page]') ? t : null;
+      // left here: some fields (the note, the minimum size) keep their keys from the page
+      const g = cgh.get();
+      if (field && !g.pending && !g.toMap.length && !g.help && !g.leaving) field.blur();
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      const g = cgh.get();
+      if (g.pending || g.toMap.length || g.help || g.leaving || menu || field) return;
+      cgh.escape();
+    };
+    window.addEventListener('keydown', onCapture, true); window.addEventListener('keydown', onKey);
+    return () => { window.removeEventListener('keydown', onCapture, true); window.removeEventListener('keydown', onKey); };
+  }, []);
   const s = useCgh();
+  const backTo = s.back?.label === 'Sashimi viewer' ? 'the Sashimi viewer' : `the view ${s.back?.label}`;
   /** the call drawn: the one clicked, or, the page opened again, the one clicked before */
   const [drawn, setDrawn] = useState<Drawn | null>(() => {
     const id = cgh.get().shown, f = id ? s.files.find(fl => fl.samples.some(x => x.cnvs.some(c => c.id === id))) : undefined;
@@ -180,19 +210,19 @@ export default function CghPage({ loadersFor, onBack }: { loadersFor: (b: Genome
       onDragLeave={e => { if (e.currentTarget === e.target) setOver(false); }}
       onDrop={e => { e.preventDefault(); e.stopPropagation(); setOver(false); if (e.dataTransfer.files.length) void cgh.add(e.dataTransfer.files); }}>
       <div className="w-full min-h-full pb-4">
-        {/* the SV browser's bar, one level down */}
+        {/* the app bar */}
         <div className="sticky top-0 z-30 flex items-center gap-3 px-4 h-12 bg-bar border-b border-bar-line">
           {s.back
-            ? <button onClick={() => cgh.leave()} className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg text-xs font-medium border bg-bar-ctrl border-bar-line text-bar-text hover:border-accent-300 max-w-[260px]" data-cgh-back title={`Back to the view ${s.back.label}, as it was left (the patients stay in this tab: their shortcut in the views bar brings this page back)`}><span className="truncate">← {s.back.label}</span></button>
-            : <button onClick={onBack} className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg text-xs font-medium border bg-bar-ctrl border-bar-line text-bar-text hover:border-accent-300" title="Back to the SV browser (asks first; the patients stay in this tab)">← SV browser</button>}
+            ? <button onClick={() => cgh.leave()} className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg text-xs font-medium border bg-bar-ctrl border-bar-line text-bar-text hover:border-accent-300 max-w-[260px]" data-cgh-back title={`Back to ${backTo}, as it was left (the patients stay in this tab: their shortcut in the views bar brings this page back)`}><span className="truncate">← {s.back.label}</span></button>
+            : <button onClick={onBack} className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg text-xs font-medium border bg-bar-ctrl border-bar-line text-bar-text hover:border-accent-300" title="Back to the Sashimi viewer (asks first; the patients stay in this tab)">← Sashimi viewer</button>}
           <span className="text-bar-muted">/</span>
           <span className="text-sm font-semibold text-bar-text">CNVs</span>
-          <CghGuideButton />
+          <span className="ml-auto flex items-center gap-3">{screen && <ScanLauncher scan={screen} />}<CghGuideButton /></span>
           <span className="text-[11px] text-bar-muted">
             CNVs module implemented by Wallid Deb (CHU Nantes) · <ContactLink email="wallid.deb@chu-nantes.fr" subject="Sashimi viewer — CNVs" className="hover:text-bar-text" />
           </span>
           <span className="text-[11px] text-bar-muted">·</span>
-          <span className="text-[11px] text-bar-muted whitespace-nowrap" data-cgh-esc-hint title={`Esc folds what is open (the call, its detail, the whole genome) back to the list; Esc again asks to go back to ${s.back ? `the view ${s.back.label}` : 'the SV browser'}`}>Esc: clear, then go back</span>
+          <span className="text-[11px] text-bar-muted whitespace-nowrap" data-cgh-esc-hint title={`Esc folds what is open (the call, its detail, the whole genome) back to the list; Esc again asks to go back to ${s.back ? `${backTo}` : 'the viewer'}`}>Esc: clear, then go back</span>
         </div>
         {!s.files.length && (
           <div className={`mx-4 mt-3 rounded-xl border-2 border-dashed ${over ? 'border-accent-400 bg-accent-50' : 'border-slate-300 bg-white'} px-6 py-10 text-center`}>
@@ -258,6 +288,7 @@ export default function CghPage({ loadersFor, onBack }: { loadersFor: (b: Genome
 /** "Leave CNVs?": Cancel focused (Esc = Cancel, Enter = the focused button); the patients stay in the store */
 function LeaveDialog() {
   const s = useCgh();
+  const backTo = s.back?.label === 'Sashimi viewer' ? 'the Sashimi viewer' : `the view ${s.back?.label}`;
   const cancelBtn = useRef<HTMLButtonElement>(null);
   const n = Object.keys(s.dirtyKeys).length;
   const cancel = () => cgh.setLeaving(false);
@@ -272,9 +303,9 @@ function LeaveDialog() {
   return (
     <div className="fixed inset-0 z-[90] bg-slate-900/30 flex items-center justify-center p-4" onClick={e => { if (e.target === e.currentTarget) cancel(); }} data-cgh-leave>
       <div role="alertdialog" aria-modal="true" aria-labelledby="cgh-leave-title" aria-describedby="cgh-leave-note" className="w-full max-w-[420px] bg-white rounded-xl shadow-xl border border-slate-200 px-5 py-4">
-        <div id="cgh-leave-title" className="text-[14px] font-bold text-slate-900">Leave CNVs and go back to {s.back ? `the view ${s.back.label}` : 'the SV browser'}?</div>
+        <div id="cgh-leave-title" className="text-[14px] font-bold text-slate-900">Leave CNVs and go back to {s.back ? `${backTo}` : 'the viewer'}?</div>
         <div id="cgh-leave-note" className="mt-1.5 text-[12px] text-slate-600 leading-5">
-          The loaded patients, their classes and notes stay in this tab ({s.back ? 'CNVs ▸ of the SV browser, or the scan\'s shortcut in the views bar, brings them back' : 'CNVs ▸ brings them back'}) until the tab is closed or reloaded; export first to keep them in a file.
+          The loaded patients, their classes and notes stay in this tab (the CNVs app of the Apps menu, or the scan's shortcut in the views bar, brings them back) until the tab is closed or reloaded; export first to keep them in a file.
           {n > 0 && <div className="mt-1 font-semibold text-amber-700" data-cgh-leave-dirty>{n} patient{n > 1 ? 's' : ''} with unexported changes.</div>}
         </div>
         <div className="mt-4 flex justify-end gap-2">

@@ -64,7 +64,7 @@ export interface CghState {
   dirty: boolean;
   /** the patients (sample keys) with classes or notes not exported yet */
   dirtyKeys: Record<string, true>;
-  /** the array-CGH page is open (over the SV browser) */
+  /** the array-CGH page is open (its own page, over the viewer) */
   open: boolean;
   /** what each call holds (genes, dosage, constraint, AChro-Puce), by call id; PanelApp's entries by gene */
   ann: Record<string, CnvAnn>;
@@ -79,7 +79,7 @@ export interface CghState {
   revealed: Record<string, true>;
   /** the quick guide is open (Esc closes it, not the page) */
   help: boolean;
-  /** the question "Leave Array-CGH?" is open (the bar's ← SV browser, or Esc on the page's base view) */
+  /** the question "Leave Array-CGH?" is open (the bar's ← back, or Esc on the page's base view) */
   leaving: boolean;
   /** where the page was opened from when not from the SV browser (a view of the reads viewer, after a CNV screen): its back control goes there */
   back: { label: string; go: () => void } | null;
@@ -455,7 +455,7 @@ export const cgh = {
   setOpen(open: boolean) { set({ open, leaving: false, back: null }); },
   /** the page opened on a patient from elsewhere than the SV browser: its back control is `← label` and runs `go` (no question: the patients stay) */
   openFrom(key: string | null, back: { label: string; go: () => void }) { set({ open: true, leaving: false, back, ...(key && state.files.some(f => f.samples.some(x => x.key === key)) ? { sample: key } : {}) }); },
-  /** the page left: back to where it was opened from, else to the SV browser under it */
+  /** the page left: back to where it was opened from, else to the viewer under it */
   leave() { const b = state.back; set({ open: false, leaving: false, back: null }); b?.go(); },
   setViewBusy(f: (() => boolean) | null) { viewBusy = f ?? (() => false); },
   /** Esc on the page: back to its base view (the list, no call selected, the whole genome folded, no call window); there, the question to leave */

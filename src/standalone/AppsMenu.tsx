@@ -1,6 +1,6 @@
 /**
  * The Apps launcher of the app bar: a 9-dot button opening a grid of the page's applications (the SV browser, the CNVs
- * page, the CNV screen; the Splicing signature for RNA). Each tile has its icon, name and one line of what it does, a badge when it needs something
+ * page, its CNV screen launched from that page; the Splicing signature for RNA). Each tile has its icon, name and one line of what it does, a badge when it needs something
  * first, and actions that use what is open (the view, the samples). A click on the tile runs its first action; the app
  * opened last is remembered in this browser. An app holding data (a search, patients, scans) has a dot on its tile, and
  * the Apps button one too.
@@ -56,7 +56,7 @@ function Dots() {
 export function AppsMenu({ apps }: { apps: AppEntry[] }) {
   const held = apps.filter(a => a.data);
   return (
-    <Popover width={560} title={`Apps: the SV browser, the CNVs page, the CNV screen, the Splicing signature${held.length ? `\nWith data: ${held.map(a => `${a.name} (${a.data})`).join('; ')}` : ''}`} label="Apps"
+    <Popover width={560} title={`Apps: the SV browser, the CNVs page (and its CNV screen), the Splicing signature${held.length ? `\nWith data: ${held.map(a => `${a.name} (${a.data})`).join('; ')}` : ''}`} label="Apps"
       buttonClass="inline-flex items-center justify-center w-8 h-8 rounded-lg border border-bar-line bg-bar-ctrl hover:bg-bar-line"
       button={<span className="relative"><Dots />{held.length > 0 && <span className="absolute -top-2 -right-2 w-2.5 h-2.5 rounded-full bg-orange-500 ring-2 ring-bar" data-apps-held aria-label="Apps with data" />}</span>}>
       {close => {

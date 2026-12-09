@@ -67,7 +67,7 @@ const STEPS: Step[] = [
 
 /** "? Quick guide" in the page's bar: starts the tour */
 export function CghGuideButton() {
-  return <button onClick={() => cgh.setHelp(true)} className="ml-auto inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg text-xs font-medium border bg-bar-ctrl border-bar-line text-bar-text hover:border-accent-300" title={'A short tour of this page\'s blocks, on the patients loaded (an invented example when none is).\nEsc on the page: first clears the view (call, detail, whole genome), then asks to go back to the SV browser.'}>? Quick guide</button>;
+  return <button onClick={() => cgh.setHelp(true)} className="ml-auto inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg text-xs font-medium border bg-bar-ctrl border-bar-line text-bar-text hover:border-accent-300" title={'A short tour of this page\'s blocks, on the patients loaded (an invented example when none is).\nEsc on the page: first clears the view (call, detail, whole genome), then asks to go back to where it was opened from.'}>? Quick guide</button>;
 }
 
 type Box = { x: number; y: number; w: number; h: number };
