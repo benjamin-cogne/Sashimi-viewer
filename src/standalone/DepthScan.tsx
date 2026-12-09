@@ -16,7 +16,12 @@ import { isRemote } from './remote';
 
 const MAIN = /^chr([1-9]|1\d|2[0-2]|X|Y)$/;
 /** bins asked for: about 100 kb over the genome (30,000 "probes", a 60k array's spacing), 16 kb on one chromosome */
-const BIN_GENOME = 6 * 16384, BIN_CHROM = 16384;
+/**
+ * Bins of a scan from the index: 32 kb over the genome (two BAI tiles), 16 kb on one chromosome. Tiles measured to the
+ * byte inside their BGZF blocks (localSource.ts indexDepth): on GIAB HG002 (60×), 32 kb bins are less noisy than the
+ * 98 kb bins of whole blocks were (0.033 against 0.037 log2 on its own median).
+ */
+const BIN_GENOME = 2 * 16384, BIN_CHROM = 16384;
 const canon = (c: string) => { const b = c.replace(/^chr/i, '').toUpperCase(); return `chr${b === 'MT' ? 'M' : b}`; };
 const AUTO_KEY = 'sashimi.cnvAutoCheck', MIN_BINS_KEY = 'sashimi.cnvMinBins', GC_KEY = 'sashimi.cnvGc';
 /** the reads scan: past this many bytes of reads to decode it is not shallow sequencing (the index scan reads a 30× genome in seconds) */

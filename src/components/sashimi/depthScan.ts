@@ -12,7 +12,7 @@ import type { GenomeBuild } from '../../standalone/ensembl';
 import { parOf } from './cghMosaic';
 import { GC_CLASS, GC_MIN_CLASS, GC_MIN_POINTS, gcAt, gcFit, type GcCurve } from './gcContent';
 
-/** a sample's depth per bin: bytes per bp (any unit: only ratios are used) */
+/** a sample's depth per bin: reads, compressed bytes or CRAM slices per bp (any unit: only ratios are used) */
 export interface DepthBins { bin: number; chroms: { chrom: string; v: Float64Array }[] }
 export type ScanSex = 'male' | 'female';
 /** a band left out: centromeres, variable heterochromatin, acrocentric stalks (their depth is satellite pile-ups or none) */

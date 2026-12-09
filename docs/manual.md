@@ -1030,16 +1030,29 @@ them (its popover says so); its sensitivity and the sex do, and the calls are th
     the trisomy (+0.55); chr22 alone in 20 kb bins: the deletion (−1.18). 4–5 s for both genomes.
 - **From the index alone**, no read decoded, the method of indexcov (Pedersen BS et al., *GigaScience* 2017;6:1-6): a
   BAI's linear index gives the file offset of the first read of each 16 kb window, so the compressed bytes of each
-  window's reads; a CRAI lists the slices, which hold a fixed number of reads (10,000 by default), so the slices per bp
+  window's reads. That offset is a BGZF block and a place inside it once inflated: both are used, the place inside at the
+  file's compressed bytes per inflated byte (from 24 of its blocks' headers), so a window is measured to the byte rather
+  than rounded to whole blocks (≈ 20 of them a 16 kb window at 30×: rounding added 2.7 % of error per window on a
+  simulated 30× genome, 0.2 % now, as noisy as the exact read count). The bytes become **reads** with the number of mapped
+  reads the BAI keeps for each chromosome (indexcov's normalisation: the same whatever the reads' length, qualities or
+  compression), when every chromosome has it. A CRAI lists the slices, which hold a fixed number of reads (10,000 by default), so the slices per bp
   are the depth (their bytes follow how well the bases and qualities compress: on a 30× CRAM, a noise of 0.16 log2 per
   98 kb bin by bytes against 0.02 by slices). A 30× or 60× genome takes about 2 s, from disk or from a URL. A CSI index
   has no linear index: index the BAM as `.bai` (`samtools index -b`).
-- **Bins**: 16 kb on one chromosome, 98 kb over the genome (about 31,000), for a BAM; a CRAM's are at least twice its median
+- **Bins**: 16 kb on one chromosome, **33 kb** over the genome (two windows, 32,768 bp: about 94,000 bins), for a BAM; a CRAM's are at least twice its median
   slice span (about 100 kb at 30×), as a bin smaller than a slice shares its reads with the next one.
 - **Normalise**: by the sample's own autosomal median, or by another loaded sample at the same bins, or the median of
   all the others. Samples of the same protocol cancel the waves of GC content and mappability and the segmental
   duplications, as the reference of a CNV caller does (CNVkit, Talevich E et al. *PLoS Comput Biol* 2016). On GIAB
-  HG002 (60×) against HG001: 21 calls, against 76 on its own median.
+  HG002 (60×) against HG001: 21 calls, against 76 on its own median. (measured with the former 98 kb bins of whole blocks). On the same pair, the noise
+  per bin (log2): 0.037 at 98 kb by whole blocks, 0.025 at 98 kb and 0.033 at 33 kb to the byte on its own median;
+  against HG001, 0.016 at 98 kb by whole blocks, 0.023 at 33 kb to the byte — far under the calls' 0.3. A call of 5 bins
+  is ≈ 160 kb, against ≈ 490 kb before. HG002 against HG001 with today's calling, default settings: 1 call at 98 kb (the
+  22q11.22 immunoglobulin lambda locus, a rearrangement of the cell line), 5 at 33 kb — the same, the 14q32.33
+  immunoglobulin heavy-chain locus (393 kb, the same kind), an 8p11.22 duplication (164 kb, a common polymorphism in DGV),
+  a mosaic loss in Yq11.223 (AZFc, segmental duplications) and an 18q23 loss (262 kb, 2 % in DGV). A chromosome whose first
+  windows hold no read (chrY, the acrocentrics' short arms) has offset 0 in them, not a place in the file: they count no
+  bytes.
 - **Sex**: from the depth of chrX against the autosomes (under 0.75: one X), or chosen. A male's X and Y outside the PARs
   are doubled, so that a normal male X lies at 0 as with a sex-matched array reference, and the copies read one copy as
   normal. chrY is compared with male references only (none: the sample's own median), and left out for a female.

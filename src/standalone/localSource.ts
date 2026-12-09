@@ -49,6 +49,10 @@ export interface IndexDepth {
   windowBytes: number;
   /** the compressed bytes of each chromosome's reads, by the index (what reading them all costs: the shallow-sequencing scan) */
   bytes: Map<string, number>;
+  /** what `v` counts per bp: reads (a BAI with each chromosome's mapped reads), else compressed bytes; slices for a CRAM */
+  unit?: 'reads' | 'bytes' | 'slices';
+  /** a BAI's tiles measured to the byte inside their BGZF blocks (not rounded to whole blocks) */
+  subBlock?: boolean;
 }
 
 type Opened =
@@ -680,6 +684,30 @@ export class LocalDataSource implements SashimiDataSource {
    * 16,384 bp; a CRAM's are at least twice its median slice span (a bin of a smaller slice would share its bytes with
    * the next one, and the noise taken from consecutive bins would be underestimated). CSI has no linear index: null.
    */
+  /**
+   * The file's compressed bytes per inflated byte: from up to 24 of its BGZF blocks spread along it (the starts the index
+   * names), each one's compressed size in its header (BSIZE) and inflated size in its trailer (ISIZE). 0 when they cannot
+   * be read.
+   */
+  private async bgzfRatio(bam: BamFile, starts: number[], signal?: AbortSignal): Promise<number> {
+    const uniq = [...new Set(starts)].sort((a, b) => a - b);
+    if (!uniq.length) return 0;
+    const fh = (bam as unknown as { bam: { read: (n: number, pos: number, o?: { signal?: AbortSignal }) => Promise<Uint8Array> } }).bam;
+    const n = Math.min(24, uniq.length), pick = Array.from({ length: n }, (_, i) => uniq[Math.floor(((i + 0.5) * uniq.length) / n)]);
+    let c = 0, u = 0;
+    try {
+      await Promise.all(pick.map(async pos => {
+        const h = await fh.read(18, pos, { signal });
+        if (h.length < 18 || h[0] !== 0x1f || h[1] !== 0x8b || h[12] !== 0x42 || h[13] !== 0x43) return;
+        const bsize = (h[16] | (h[17] << 8)) + 1;
+        const t = await fh.read(4, pos + bsize - 4, { signal });
+        if (t.length < 4) return;
+        const isize = (t[0] | (t[1] << 8) | (t[2] << 16) | (t[3] << 24)) >>> 0;
+        if (isize > 0) { c += bsize; u += isize; }
+      }));
+    } catch (e: any) { if (e?.name === 'AbortError') throw e; return 0; }
+    return u > 0 ? c / u : 0;
+  }
   async indexDepth(id: number, bin: number, signal?: AbortSignal): Promise<IndexDepth | null> {
     const s = this.samples.get(id);
     if (!s || (s.kind !== 'bam' && s.kind !== 'cram')) return null;
@@ -691,20 +719,46 @@ export class LocalDataSource implements SashimiDataSource {
     if (o.kind === 'bam') {
       const idx = o.bam.index;
       if (!idx) return null;
-      // the linear index itself (BAI only): indexCov would scale it by the read count of the pseudo-bin, absent from some indexes
-      const parsed = (await idx.parse({ signal })) as { indices: (r: number) => { linearBlockPositions?: Float64Array } | undefined };
-      for (const chrom of mains) {
-        const name = resolveName(o.refNames, chrom); if (!name) continue;
-        const lin = parsed.indices(o.refNames.indexOf(name))?.linearBlockPositions;
-        if (!lin || lin.length < 2) continue;
-        const n = lin.length - 1, k = out.bin / W, v = new Float64Array(Math.ceil(n / k));
-        for (let i = 0; i < n; i++) v[Math.floor(i / k)] += Math.max(0, lin[i + 1] - lin[i]);
+      type Lin = { linearBlockPositions?: Float64Array; linearDataPositions?: Float64Array; stats?: { lineCount: number } };
+      const parsed = (await idx.parse({ signal })) as { indices: (r: number) => Lin | undefined };
+      const per = mains.map(chrom => { const name = resolveName(o.refNames, chrom); const x = name ? parsed.indices(o.refNames.indexOf(name)) : undefined; return { chrom, x: x && { ...x } }; })
+        .filter((c): c is { chrom: string; x: Lin & { linearBlockPositions: Float64Array } } => !!c.x?.linearBlockPositions && c.x.linearBlockPositions.length >= 2);
+      // A tile's start is a virtual offset: the compressed position of its BGZF block and a position inside the block once
+      // inflated. Counting whole blocks only rounds each tile's bytes to blocks (about ±1 of the ~20 a 16-kb tile holds at
+      // 30×); the position inside, at the file's compressed bytes per inflated byte, takes that rounding out.
+      const ratio = await this.bgzfRatio(o.bam, per.flatMap(c => Array.from(c.x.linearBlockPositions)), signal);
+      // the tiles before a chromosome's first read hold offset 0, not a place in the file (chrY, the acrocentrics' short
+      // arms): each takes the next real offset, so that they count no bytes — read as offsets, they made the first tile with
+      // reads hold every byte from the start of the file, and a chromosome's total the file's size
+      // (on copies: the library's own index is left as it is)
+      for (const c of per) {
+        const lin = c.x.linearBlockPositions = Float64Array.from(c.x.linearBlockPositions);
+        const dp = c.x.linearDataPositions = c.x.linearDataPositions ? Float64Array.from(c.x.linearDataPositions) : undefined;
+        let next = -1;
+        for (let i = lin.length - 1; i >= 0; i--) {
+          if (lin[i] > 0 || (dp?.[i] ?? 0) > 0) next = i;
+          else if (next >= 0) { lin[i] = lin[next]; if (dp) dp[i] = dp[next]; }
+        }
+      }
+      const at = (x: Lin & { linearBlockPositions: Float64Array }, i: number) => x.linearBlockPositions[i] + (ratio ? (x.linearDataPositions?.[i] ?? 0) * ratio : 0);
+      // each chromosome's mapped reads, from the index's pseudo-bin (indexcov's normalisation): bytes become reads, whatever
+      // the reads' length, qualities or compression; only when every chromosome has the count
+      const counted = per.every(c => (c.x.stats?.lineCount ?? 0) > 0);
+      let bytesMedian: number[] = [];
+      for (const { chrom, x } of per) {
+        const lin = x.linearBlockPositions, n = lin.length - 1, k = out.bin / W, v = new Float64Array(Math.ceil(n / k));
+        for (let i = 0; i < n; i++) v[Math.floor(i / k)] += Math.max(0, at(x, i + 1) - at(x, i));
+        const total = Math.max(0, at(x, n) - at(x, 0));
         out.bytes.set(chrom, Math.max(0, lin[n] - lin[0]));
         for (let b = 0; b < v.length; b++) v[b] /= Math.min(out.bin, n * W - b * out.bin);
+        bytesMedian = bytesMedian.concat(Array.from(v));
+        if (counted && total > 0) { const perByte = x.stats!.lineCount / total; for (let b = 0; b < v.length; b++) v[b] *= perByte; }
         out.chroms.push({ chrom, v });
       }
+      out.unit = counted ? 'reads' : 'bytes';
+      out.subBlock = ratio > 0;
       // a read starts at its 16 kb tile's first block and ends a block past the window
-      out.windowBytes = median(out.chroms.flatMap(c => Array.from(c.v))) * W + 65536;
+      out.windowBytes = median(bytesMedian) * W + 65536;
       // every chromosome empty: a CSI index (no linear index), or a file without reads
       return out.chroms.length ? out : null;
     }
@@ -725,6 +779,7 @@ export class LocalDataSource implements SashimiDataSource {
       for (let b = 0; b < v.length; b++) v[b] /= Math.min(out.bin, endAt - b * out.bin);
       out.chroms.push({ chrom, v });
     }
+    out.unit = 'slices';
     // a window of 2 kb decodes its slice whole (now and then two)
     out.windowBytes = median(ids.flatMap(x => x.sl.map(z => z.sliceBytes))) * 1.2;
     return out.chroms.length ? out : null;
