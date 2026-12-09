@@ -9,7 +9,7 @@ import { BamFile } from '@gmod/bam';
 import { IndexedCramFile, CraiIndex } from '@gmod/cram';
 import { IndexedFasta, BgzipIndexedFasta } from '@gmod/indexedfasta';
 import { forgetRemote, handleOf, readBytes, sameSource, type SampleFile } from './remote';
-import { unzip } from '@gmod/bgzf-filehandle';
+import { unzip, unzipChunkSlice } from '@gmod/bgzf-filehandle';
 import type { AlignedRead, AllTranscripts, BoundarySpanning, ExonUsageResponse, GeneModel, GtexProfile, GtexTissue, KnownVariant, LibraryEvidence, ProteinDomain, ProteinModelRef, ReadsResponse, RegionHint, SampleCoverage, BoundaryHint, SampleExonDepths, TranscriptData, VariantSite } from '../components/sashimi/types';
 import { READS_REGION_MAX_BP, type CoverageOptions, type ReadsOptions, type SashimiDataSource, type SampleRef, type VariantScan, type VariantScanOptions } from '../components/sashimi/datasource';
 import type { Breakpoint, RescuedClips } from '../components/sashimi/types';
@@ -302,6 +302,8 @@ interface ScanOptions {
 }
 
 /** Rejects with the standard AbortError once the caller has given up on the request. */
+/** BGZF blocks inflated at a time when a splicing signature reads its windows (visitBamRecords): a batch past the window is the most inflated for nothing */
+const SIGNATURE_INFLATE_BLOCKS = 4;
 function throwIfAborted(signal?: AbortSignal): void {
   if (signal?.aborted) throw new DOMException('Request aborted', 'AbortError');
 }
@@ -944,6 +946,104 @@ export class LocalDataSource implements SashimiDataSource {
     const seq = await this.getReferenceSeq(chrom, lo, hi);
     const found = rescueClipEnds(clipped, breakpoints, seq ? { start: lo, seq } : null);
     return [...found].map(([k, n]) => { const [kind, span] = k.split(':'); const [a, b] = span.split('-').map(Number); return { start: a, end: b, kind: kind as Breakpoint['kind'], count: n.count, hard: n.hard, own: false }; });
+  }
+  /**
+   * Every mapped record of a BAM overlapping [start, end), read straight from its bytes and handed to `visit` one at a
+   * time: its 0-based start, flags, NH tag (null: none) and packed CIGAR (`ops`, the first `n` entries; the array is
+   * reused from one record to the next). The same records getAlignmentRecords gives — the index's chunks, inflated by
+   * the BGZF library, the records starting before `end` and ending after `start` — without a record object, a CIGAR
+   * text or a tag table built for each (the reads' names, bases and qualities are skipped over). False when the sample
+   * is not a plain BAM (a CRAM, a file kind of a plugin): the caller reads its records instead.
+   */
+  async visitBamRecords(sampleId: number, chrom: string, start: number, end: number,
+    visit: (start: number, flags: number, nh: number | null, ops: Uint32Array, n: number) => void, opts?: { signal?: AbortSignal }): Promise<boolean> {
+    if (this.providerOf(sampleId)) return false;
+    const loc = await this.locate(sampleId, chrom);
+    if (!loc) return true;
+    if (loc.o.kind !== 'bam') return false;
+    const bam = loc.o.bam as any;
+    if (!bam.index) return false;
+    const chunks = await bam.index.blocksForRange(loc.seqId, start - 1, end, opts);
+    let ops = new Uint32Array(256);
+    /** the records of [p, data.length) handed over; the offset of the first record not whole yet, or −1 once past the window */
+    const parse = (data: Uint8Array, dv: DataView, p: number): number => {
+      while (p + 4 <= data.length) {
+        const size = dv.getInt32(p, true), recEnd = p + 4 + size;   // the record is [p + 4, recEnd)
+        if (recEnd > data.length) return p;
+        const ref = dv.getInt32(p + 4, true);
+        if (ref > loc.seqId) return -1;
+        if (ref === loc.seqId) {
+          const pos = dv.getInt32(p + 8, true);
+          if (pos >= end) return -1;   // sorted: nothing further on this sequence can overlap
+          const nameLen = data[p + 12], nOps = dv.getUint16(p + 16, true), flags = dv.getUint16(p + 18, true), seqLen = dv.getInt32(p + 20, true);
+          const c0 = p + 36 + nameLen;
+          if (ops.length < nOps) ops = new Uint32Array(nOps * 2);
+          let refLen = 0;
+          for (let k = 0; k < nOps; k++) {
+            const v = dv.getUint32(c0 + 4 * k, true); ops[k] = v;
+            const t = v & 15;
+            if (t === 0 || t === 2 || t === 3 || t === 7 || t === 8) refLen += v >>> 4;
+          }
+          // the library's overlap test (appendInRange: end > start, an end of at least start + 1)
+          if (Math.max(pos + refLen, pos + 1) > start) {
+            // the NH tag among the aux fields, after the bases and qualities
+            let q = c0 + 4 * nOps + ((seqLen + 1) >> 1) + seqLen, nh: number | null = null;
+            while (q + 3 <= recEnd) {
+              const t0 = data[q], t1 = data[q + 1], ty = data[q + 2]; q += 3;
+              let v = 0, len = 0;
+              switch (ty) {
+                case 65: case 99: case 67: len = 1; v = ty === 99 ? dv.getInt8(q) : data[q]; break;   // A c C
+                case 115: len = 2; v = dv.getInt16(q, true); break;                                  // s
+                case 83: len = 2; v = dv.getUint16(q, true); break;                                  // S
+                case 105: len = 4; v = dv.getInt32(q, true); break;                                  // i
+                case 73: len = 4; v = dv.getUint32(q, true); break;                                  // I
+                case 102: len = 4; v = dv.getFloat32(q, true); break;                                // f
+                case 90: case 72: { let z = q; while (z < recEnd && data[z] !== 0) z++; len = z - q + 1; v = NaN; break; }   // Z H
+                case 66: { const sub = data[q], cnt = dv.getInt32(q + 1, true); const w = sub === 99 || sub === 67 ? 1 : sub === 115 || sub === 83 ? 2 : 4; len = 5 + cnt * w; v = NaN; break; }   // B
+                default: len = recEnd - q;
+              }
+              if (t0 === 78 && t1 === 72 && ty !== 90 && ty !== 72 && ty !== 66) { nh = v; break; }   // NH
+              q += len;
+            }
+            visit(pos, flags, nh, ops, nOps);
+          }
+        }
+        p = recEnd;
+      }
+      return p;
+    };
+    for (const chunk of chunks) {
+      throwIfAborted(opts?.signal);
+      const buf: Uint8Array = await bam.bam.read(chunk.fetchedSize(), chunk.minv.blockPosition, { signal: opts?.signal });
+      // the chunk's BGZF blocks (header: BSIZE; trailer: the inflated size), inflated a few at a time: the reads past the
+      // window are not inflated (a chunk runs to its bin's end, often well past it)
+      const blocks: { at: number; size: number; isize: number; last: boolean }[] = [];
+      for (let at = 0; at + 18 <= buf.length;) {
+        if (buf[at] !== 0x1f || buf[at + 1] !== 0x8b) break;
+        const size = (buf[at + 16] | (buf[at + 17] << 8)) + 1;
+        if (at + size > buf.length) break;
+        const t = at + size - 4, isize = (buf[t] | (buf[t + 1] << 8) | (buf[t + 2] << 16) | (buf[t + 3] << 24)) >>> 0;
+        const last = chunk.minv.blockPosition + at >= chunk.maxv.blockPosition;
+        blocks.push({ at, size, isize, last });
+        at += size;
+        if (last) break;
+      }
+      let rest = new Uint8Array(0), first = true, past = false;
+      for (let b = 0; b < blocks.length && !past; b += SIGNATURE_INFLATE_BLOCKS) {
+        throwIfAborted(opts?.signal);
+        const group = blocks.slice(b, b + SIGNATURE_INFLATE_BLOCKS), g0 = group[0], gl = group[group.length - 1];
+        let data: Uint8Array = await unzip(buf.subarray(g0.at, gl.at + gl.size));
+        // the chunk's own bytes: from minv in its first block, up to maxv in its last (as the library slices it)
+        if (gl.last) data = data.subarray(0, data.length - gl.isize + Math.min(chunk.maxv.dataPosition + 1, gl.isize));
+        if (first) { data = data.subarray(chunk.minv.dataPosition); first = false; }
+        if (rest.length) { const joined = new Uint8Array(rest.length + data.length); joined.set(rest); joined.set(data, rest.length); data = joined; }
+        const at = parse(data, new DataView(data.buffer, data.byteOffset, data.byteLength), 0);
+        if (at < 0) { past = true; break; }
+        rest = data.slice(at);
+      }
+      if (past) return true;
+    }
+    return true;
   }
   async getAlignmentRecords(sampleId: number, chrom: string, start: number, end: number, opts?: { signal?: AbortSignal }): Promise<{ start: number; ops: ArrayLike<number>; flags: number; nh: number | null }[] | null> {
     const k = this.providerOf(sampleId);

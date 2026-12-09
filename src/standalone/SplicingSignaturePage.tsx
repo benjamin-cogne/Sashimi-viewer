@@ -17,7 +17,7 @@ import type { SashimiDataSource } from '../components/sashimi/datasource';
 import type { LibraryStrand } from '../components/sashimi/types';
 import {
   SIGNATURES, RENU_RMATS_OPTIONS, countSampleEvents, eventWindow, libraryOfReads, parseSignatureToml, readRmatsJc, scoreSignature,
-  type A5ssEvent, type CountOutcome, type EventCounts, type RmatsLibType, type RmatsOptions, type SampleRole, type SignatureSampleInput, type SignatureScores, type SplicingSignature,
+  type A5ssEvent, type AlignmentRecord, type CountOutcome, type EventCounts, type RmatsLibType, type RmatsOptions, type SampleRole, type SignatureSampleInput, type SignatureScores, type SplicingSignature,
 } from './spliceSignature';
 
 /** One scoring: the signatures, the samples with their roles and their counts. Everything else is computed from it. */
@@ -76,14 +76,19 @@ function download(name: string, text: string) {
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 
-/** counts several samples' events at once (signatureWorkers.ts: a worker a sample); the progress in events counted */
-export type SignatureCounter = (tasks: { sampleId: number; opts: RmatsOptions }[], events: A5ssEvent[],
-  opt: { signal?: AbortSignal; onProgress?: (eventsDone: number, label: string) => void }) => Promise<Map<number, { counts: Record<string, EventCounts>; outcome: CountOutcome }>>;
+/** counts several samples' events at once (signatureWorkers.ts SignaturePool, kept while the page is open); the progress in events counted */
+export interface SignatureCounter {
+  count(tasks: { sampleId: number; opts: RmatsOptions }[], events: A5ssEvent[],
+    opt: { signal?: AbortSignal; onProgress?: (eventsDone: number, label: string) => void }): Promise<Map<number, { counts: Record<string, EventCounts>; outcome: CountOutcome }>>;
+  /** the samples' files opened ahead of the counting */
+  warm(sampleIds: number[], chrom: string): void;
+  dispose(): void;
+}
 
-export default function SplicingSignaturePage({ ds, counter, samples, build, runs, onRuns, onOpenEvent, back, onClose }: {
+export default function SplicingSignaturePage({ ds, makeCounter, samples, build, runs, onRuns, onOpenEvent, back, onClose }: {
   ds: SashimiDataSource; samples: SignatureSample[]; build: string;
-  /** the samples counted in parallel; without it, one after the other on the page */
-  counter?: SignatureCounter;
+  /** the samples counted in parallel (a pool of workers, made when the page opens, closed with it); without it, one after the other on the page */
+  makeCounter?: () => SignatureCounter;
   runs: SplicingRun[]; onRuns: (runs: SplicingRun[]) => void;
   /** an event of a sample opened in the viewer, with a control of the same scoring */
   onOpenEvent: (sample: { id?: number; name: string }, control: { id?: number; name: string } | null, e: A5ssEvent, note: string) => void;
@@ -111,7 +116,12 @@ export default function SplicingSignaturePage({ ds, counter, samples, build, run
       const windows = [];
       for (const e of evs) {
         const w = eventWindow(e);
-        const records = await ds.getAlignmentRecords(s.id, e.chrom, w.start, w.end);
+        // straight from the BAM's bytes when it is one (the spliced reads kept only), else its records
+        const spliced: AlignmentRecord[] = [];
+        const direct = ds.visitBamRecords && await ds.visitBamRecords(s.id, e.chrom, w.start, w.end, (start, flags, nh, ops, n) => {
+          for (let k = 0; k < n; k++) if ((ops[k] & 15) === 3) { spliced.push({ start, flags, nh, ops: ops.slice(0, n) }); break; }
+        });
+        const records = direct ? spliced : await ds.getAlignmentRecords(s.id, e.chrom, w.start, w.end);
         if (records) windows.push({ strand: e.strand, records });
       }
       const r = libraryOfReads(windows);
@@ -135,6 +145,11 @@ export default function SplicingSignaturePage({ ds, counter, samples, build, run
   const [rmatsControls, setRmatsControls] = useState<1 | 2>(2);
 
   const chosen = samples.filter(s => roles[s.id] === 'case' || roles[s.id] === 'control');
+  // the pool of workers, for the page's life: the chosen samples' files opened in it as soon as they are chosen
+  const counter = useRef<SignatureCounter | null>(null);
+  useEffect(() => { counter.current = makeCounter?.() ?? null; return () => { counter.current?.dispose(); counter.current = null; }; }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const chosenKey = chosen.map(s => s.id).join(',');
+  useEffect(() => { if (chosen.length && human38) counter.current?.warm(chosen.map(s => s.id), SIGNATURES[0].events[0].chrom); }, [chosenKey]); // eslint-disable-line react-hooks/exhaustive-deps
   const nCtrl = chosen.filter(s => roles[s.id] === 'control').length;
   /** the events of the signatures picked, each once (MAP4K4 is in both RNU4-2 signatures) */
   const events = useMemo(() => { const m = new Map<string, A5ssEvent>(); for (const s of sigs) for (const e of s.events) if (!m.has(e.id)) m.set(e.id, e); return [...m.values()]; }, [sigs]);
@@ -158,7 +173,7 @@ export default function SplicingSignaturePage({ ds, counter, samples, build, run
       const optsOf = (id: number): RmatsOptions => ({ libType: libs[id], anchor: RENU_RMATS_OPTIONS.anchor, allowClipping, readLength });
       setBusy({ done: 0, total, what: 'starting' });
       let got: Map<number, { counts: Record<string, EventCounts>; outcome: CountOutcome }>;
-      if (counter) got = await counter(chosen.map(s => ({ sampleId: s.id, opts: optsOf(s.id) })), events, { signal: ctl.signal, onProgress: (done, what) => setBusy({ done, total, what }) });
+      if (counter.current) got = await counter.current.count(chosen.map(s => ({ sampleId: s.id, opts: optsOf(s.id) })), events, { signal: ctl.signal, onProgress: (done, what) => setBusy({ done, total, what }) });
       else {
         got = new Map();
         let before = 0;

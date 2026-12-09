@@ -142,6 +142,11 @@ export interface SashimiDataSource {
    * give records. The CIGAR is packed as BAM stores it (length << 4 | op).
    */
   getAlignmentRecords?(sampleId: number, chrom: string, start: number, end: number, opts?: { signal?: AbortSignal }): Promise<{ start: number; ops: ArrayLike<number>; flags: number; nh: number | null }[] | null>;
+  /**
+   * The same records handed one at a time, read straight from a BAM's bytes (no record object built): start, flags, NH,
+   * packed CIGAR (its first `n` entries; the array is reused). False when the sample is not a plain BAM.
+   */
+  visitBamRecords?(sampleId: number, chrom: string, start: number, end: number, visit: (start: number, flags: number, nh: number | null, ops: Uint32Array, n: number) => void, opts?: { signal?: AbortSignal }): Promise<boolean>;
   /** base-wise conservation (phyloP, 100 vertebrates) of [start, end), a value a base (NaN: none); the track read */
   getConservation?(chrom: string, start: number, end: number, opts?: { signal?: AbortSignal }): Promise<{ start: number; values: Float32Array; track: string }>;
   /** the CADD track: PHRED (v1.7) of every substitution of every base of [start, end), an array an alternate base (NaN: none) */

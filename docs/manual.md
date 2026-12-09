@@ -453,10 +453,21 @@ them** (its own code ported, rule by rule):
   (`--variable-read-length`; a fixed length can be set); each mate counts on its own; duplicates are kept (rMATS does not
   remove them); MAPQ is not read.
 
-**Speed**: the samples are counted **in parallel**, each in a Web Worker of its own (up to one a core but one, at most six):
-the inflating and decoding of their BAM / CRAM blocks run at the same time and off the page, only the counts come
-back; the time of the last run shows next to the button. Without workers, a few samples at a time on the page. The
-counting is the same function wherever it runs: the counts are identical.
+**Speed**, the counts unchanged (each step checked to give byte-identical counts):
+- **only the reads that can count are read**: every read rMATS counts for an A5SS event overlaps its long exon form
+  (a junction to the flanking exon leaves or reaches it, a read across the short donor crosses it), so only that
+  window is read, not the intron and the flanking exon (often as deep); checked on random reads of every shape;
+- **a BAM is read straight from its bytes**: the index's chunks inflated a few BGZF blocks at a time, and no further
+  than the window (a chunk runs to its bin's end); each record's start, flags, CIGAR and NH tag read in place, without a
+  record object, and counted at once with no allocation per read (a CRAM, a plugin's file kind: their records);
+- **in parallel, ahead of time**: a pool of Web Workers (one a core but one, at most six) is made when the page opens and
+  kept while it is open; each sample has its workers, which open its file (header, index) as soon as it is marked
+  tested or control; with fewer samples than workers, a sample's events are split between several; only the counts
+  come back;
+- the library orientation is detected from the BAM's bytes too.
+
+On 6 synthetic samples (16 events, 14,000 reads a window, random bases and qualities, 4 cores): 2.4–3.0 s at first,
+1.4 s with workers, **0.45 s** now (0.18 s for one sample); the time of the last run shows next to the button.
 
 The one difference from rMATS: it knows every exon of the gene from its GTF, the page only the event's three exons, so a
 read whose rMATS encoding depends on another exon of the gene may count differently. Under the details table, the

@@ -230,8 +230,8 @@ type Tetrad = { first: number; second: number; third: number; fourth: number };
  * locate_exon, line for line: where an unspliced read [mc, mec] (1-based, inclusive) starts and ends relative to the
  * gene's exons `exons` ([1-based start, 1-based end], sorted), with the anchor `a` (rl_jl).
  */
-function locateExon(mc: number, mec: number, a: number, exons: [number, number][]): Tetrad {
-  const t: Tetrad = { first: -1, second: -1, third: -1, fourth: -1 };
+function locateExon(mc: number, mec: number, a: number, exons: [number, number][], t: Tetrad = { first: -1, second: -1, third: -1, fourth: -1 }): Tetrad {
+  t.first = -1; t.second = -1; t.third = -1; t.fourth = -1;
   for (const [s1, e1] of exons) {
     const idxi = s1 - 1;
     if (mec > idxi) {
@@ -292,79 +292,112 @@ function connected(jS: number, jE: number, exons: [number, number][], mil = 50):
   return (left && right) || ((left || right) && jE - jS >= mil);
 }
 
+// BAM CIGAR operation codes (length << 4 | op)
+const OP_M = 0, OP_N = 3, OP_S = 4, OP_H = 5;
+/** scratch for one read's junctions (donor end 1-based, acceptor start 0-based; −1 when rMATS cannot place it) */
+let jDon = new Int32Array(64), jAcc = new Int32Array(64);
+const tetrad: Tetrad = { first: -1, second: -1, third: -1, fourth: -1 };
+
 /**
- * The IJC and SJC (JC) of an A5SS event in a sample's records over its window, as rMATS-turbo counts them with
- * --novelSS. `records` are every alignment overlapping the event (none filtered beforehand).
+ * An A5SS event's counter, fed one alignment record at a time (`add`), with no allocation per read: its CIGAR packed as
+ * BAM stores it (length << 4 | op). The rules are countA5ss's (rMATS-turbo's, see there), which runs on this counter.
  */
-export function countA5ss(records: Iterable<AlignmentRecord>, e: A5ssEvent, o: RmatsOptions): A5ssCounts {
-  const a = o.anchor;
-  const exons = ([[e.ls + 1, e.le], [e.ss + 1, e.se], [e.fs + 1, e.fe]] as [number, number][])
-    .filter((x, i, all) => all.findIndex(y => y[0] === x[0] && y[1] === x[1]) === i)
-    .sort((x, y) => x[0] - y[0] || x[1] - y[1]);
-  const right = e.fs > e.le;   // the flanking exon downstream: A5SS on the + strand
-  const out: A5ssCounts = { ijc: 0, sjc: 0, longToFlanking: 0, shortToFlanking: 0, acrossShort: 0,
-    outcome: { used: 0, notPaired: 0, notNh1: 0, noNh: 0, clipped: 0, badCigar: 0, wrongLength: 0, wrongStrand: 0 } };
-  const oc = out.outcome;
-  const inc = (k: 'longToFlanking' | 'acrossShort') => { out[k]++; out.ijc++; };
-  for (const r of records) {
-    if (r.flags & 0x4) continue;
-    const c = dropClipping(r.ops ? unpackOps(r.ops) : parseOps(r.cigar ?? ''));
-    if (c.invalid) { oc.badCigar++; continue; }
-    if (c.wasClipped && !o.allowClipping) { oc.clipped++; continue; }
-    const paired = (r.flags & F_PAIRED) !== 0;
-    if (paired && !(r.flags & F_PROPER)) { oc.notPaired++; continue; }
-    if (r.nh == null) { oc.noNh++; continue; }
-    if (r.nh !== 1) { oc.notNh1++; continue; }
-    const strand = readStrand(r.flags, paired, o.libType);
-    if (o.libType !== 'fr-unstranded' && (strand === '.' || strand !== e.strand)) { oc.wrongStrand++; continue; }
-    const ops = c.ops;
-    const exonRead = ops.length === 1 && ops[0].t === 'M';
-    const juncRead = ops.length >= 3 && ops.length % 2 === 1 && ops.every((x, i) => x.t === (i % 2 ? 'N' : 'M'));
-    if (!exonRead && !juncRead) { oc.badCigar++; continue; }
+export class A5ssCounter {
+  readonly counts: A5ssCounts;
+  private readonly exons: [number, number][];
+  private readonly right: boolean;
+  constructor(private readonly e: A5ssEvent, private readonly o: RmatsOptions) {
+    this.exons = ([[e.ls + 1, e.le], [e.ss + 1, e.se], [e.fs + 1, e.fe]] as [number, number][])
+      .filter((x, i, all) => all.findIndex(y => y[0] === x[0] && y[1] === x[1]) === i)
+      .sort((x, y) => x[0] - y[0] || x[1] - y[1]);
+    this.right = e.fs > e.le;   // the flanking exon downstream: A5SS on the + strand
+    this.counts = { ijc: 0, sjc: 0, longToFlanking: 0, shortToFlanking: 0, acrossShort: 0, outcome: emptyOutcome() };
+  }
+  /** one record: its 0-based start, flags, NH tag (null: none) and its `n` CIGAR operations, packed */
+  add(start: number, flags: number, nh: number | null, ops: ArrayLike<number>, n: number): void {
+    const e = this.e, o = this.o, a = o.anchor, out = this.counts, oc = out.outcome;
+    if (flags & 0x4) return;
+    // drop_clipping_info: clipping at the ends dropped, clipping inside the read invalid
+    let i0 = 0, clipped = 0;
+    while (i0 < n && ((ops[i0] & 15) === OP_S || (ops[i0] & 15) === OP_H)) clipped += ops[i0++] >>> 4;
+    let i1 = i0;
+    while (i1 < n && (ops[i1] & 15) !== OP_S && (ops[i1] & 15) !== OP_H) i1++;
+    for (let k = i1; k < n; k++) {
+      if ((ops[k] & 15) === OP_S || (ops[k] & 15) === OP_H) clipped += ops[k] >>> 4;
+      else { oc.badCigar++; return; }
+    }
+    if (i1 - i0 !== n && !o.allowClipping) { oc.clipped++; return; }
+    const paired = (flags & F_PAIRED) !== 0;
+    if (paired && !(flags & F_PROPER)) { oc.notPaired++; return; }
+    if (nh == null) { oc.noNh++; return; }
+    if (nh !== 1) { oc.notNh1++; return; }
+    const strand = readStrand(flags, paired, o.libType);
+    if (o.libType !== 'fr-unstranded' && (strand === '.' || strand !== e.strand)) { oc.wrongStrand++; return; }
+    const m = i1 - i0;
+    const exonRead = m === 1 && (ops[i0] & 15) === OP_M;
+    let juncRead = m >= 3 && m % 2 === 1;
+    if (juncRead) for (let k = 0; k < m; k++) if ((ops[i0 + k] & 15) !== (k % 2 ? OP_N : OP_M)) { juncRead = false; break; }
+    if (!exonRead && !juncRead) { oc.badCigar++; return; }
     if (o.readLength != null) {
-      const len = c.clipped + ops.reduce((t, x) => t + (x.t === 'M' ? x.len : 0), 0);
-      if (len !== o.readLength) { oc.wrongLength++; continue; }
+      let len = clipped;
+      for (let k = i0; k < i1; k++) if ((ops[k] & 15) === OP_M) len += ops[k] >>> 4;
+      if (len !== o.readLength) { oc.wrongLength++; return; }
     }
     if (exonRead) {
       // is_bam_exonread → locate_exon (1-based, inclusive) → count_alt35_*_flank_exon (JC part)
-      const mc = r.start + 1, mec = mc + ops[0].len - 1;
-      const t = locateExon(mc, mec, a, exons);
-      if (!((t.first !== -1 && t.second !== -1) || (t.third !== -1 && t.fourth !== -1))) continue;
+      const mc = start + 1, mec = mc + (ops[i0] >>> 4) - 1;
+      const t = locateExon(mc, mec, a, this.exons, tetrad);
+      if (!((t.first !== -1 && t.second !== -1) || (t.third !== -1 && t.fourth !== -1))) return;
       oc.used++;
-      if (right) {
-        if (t.second <= e.se - a + 1 && t.second !== -1 && t.fourth !== -1 && t.fourth <= e.le && t.third >= e.se + a) inc('acrossShort');
-      } else if (t.first > e.ls && t.second !== -1 && t.second <= e.ss - a + 1 && t.third >= e.ss + a) inc('acrossShort');
-      continue;
+      if (this.right) {
+        if (t.second <= e.se - a + 1 && t.second !== -1 && t.fourth !== -1 && t.fourth <= e.le && t.third >= e.se + a) { out.acrossShort++; out.ijc++; }
+      } else if (t.first > e.ls && t.second !== -1 && t.second <= e.ss - a + 1 && t.third >= e.ss + a) { out.acrossShort++; out.ijc++; }
+      return;
     }
-    // is_bam_multijunc → locate_multi with --novelSS: [(start, start), (donor end 1-based, acceptor start 0-based) | (-1, -1)…, (end, end)]
-    if (Math.min(ops[0].len, ops[ops.length - 1].len) < a) continue;   // valid = minAnchor >= rl_jl, else nothing stored
-    const jr: [number, number][] = [[r.start, r.start]];
-    let pos = r.start, any = false;
-    for (let i = 0; i < ops.length; i += 2) {
-      const end = pos + ops[i].len;
-      if (i + 1 < ops.length) {
-        const next = end + ops[i + 1].len;
-        if (connected(end, next, exons)) { jr.push([end, next]); any = true; } else jr.push([-1, -1]);
-        pos = next;
-      } else jr.push([end, end]);
+    // is_bam_multijunc → locate_multi with --novelSS: (start, start), (donor end, acceptor start) | (−1, −1)…, (end, end)
+    if (Math.min(ops[i0] >>> 4, ops[i1 - 1] >>> 4) < a) return;   // valid = minAnchor >= rl_jl, else nothing stored
+    const nj = (m - 1) / 2;
+    if (jDon.length < nj) { jDon = new Int32Array(nj * 2); jAcc = new Int32Array(nj * 2); }
+    let pos = start, any = false;
+    for (let j = 0; j < nj; j++) {
+      const end = pos + (ops[i0 + 2 * j] >>> 4), next = end + (ops[i0 + 2 * j + 1] >>> 4);
+      if (connected(end, next, this.exons)) { jDon[j] = end; jAcc[j] = next; any = true; } else { jDon[j] = -1; jAcc[j] = -1; }
+      pos = next;
     }
-    if (!any) continue;   // no junction rMATS can place: the read is not stored
+    const readEnd = pos + (ops[i1 - 1] >>> 4);
+    if (!any) return;   // no junction rMATS can place: the read is not stored
     oc.used++;
-    const last = jr.length - 2;
-    for (let i = 1; i <= last; i++) {
-      const [d, acc] = jr[i];
-      if (right) {
-        if (d === e.le && acc === e.fs) { inc('longToFlanking'); break; }
-        if (d === e.se && acc === e.fs) { out.shortToFlanking++; out.sjc++; break; }
-        if (i === last && acc !== -1 && acc <= e.se - a && jr[i + 1][0] >= e.se + a && jr[i + 1][0] <= e.le) { inc('acrossShort'); break; }
+    // jr[i] for i = 1…nj is junction i − 1; jr[0] = (start, start); jr[nj + 1] = (readEnd, readEnd)
+    for (let i = 1; i <= nj; i++) {
+      const d = jDon[i - 1], acc = jAcc[i - 1];
+      if (this.right) {
+        if (d === e.le && acc === e.fs) { out.longToFlanking++; out.ijc++; return; }
+        if (d === e.se && acc === e.fs) { out.shortToFlanking++; out.sjc++; return; }
+        if (i === nj && acc !== -1 && acc <= e.se - a && readEnd >= e.se + a && readEnd <= e.le) { out.acrossShort++; out.ijc++; return; }
       } else {
-        if (d === e.fe && acc === e.ls) { inc('longToFlanking'); break; }
-        if (d === e.fe && acc === e.ss) { out.shortToFlanking++; out.sjc++; break; }
-        if (i === 1 && jr[0][1] >= e.ls && jr[0][1] <= e.ss - a && jr[1][0] >= e.ss + a) { inc('acrossShort'); break; }
+        if (d === e.fe && acc === e.ls) { out.longToFlanking++; out.ijc++; return; }
+        if (d === e.fe && acc === e.ss) { out.shortToFlanking++; out.sjc++; return; }
+        if (i === 1 && start >= e.ls && start <= e.ss - a && jDon[0] >= e.ss + a) { out.acrossShort++; out.ijc++; return; }
       }
     }
   }
+}
+
+/** a CIGAR as text, packed as BAM stores it */
+function packText(cigar: string): number[] {
+  const out: number[] = [];
+  for (const x of parseOps(cigar)) out.push(x.len * 16 + Math.max(0, OP_CHARS.indexOf(x.t)));
   return out;
+}
+
+/**
+ * The IJC and SJC (JC) of an A5SS event in a sample's records over its window, as rMATS-turbo counts them with
+ * --novelSS (A5ssCounter, record by record). `records` are every alignment overlapping the event (none filtered beforehand).
+ */
+export function countA5ss(records: Iterable<AlignmentRecord>, e: A5ssEvent, o: RmatsOptions): A5ssCounts {
+  const c = new A5ssCounter(e, o);
+  for (const r of records) { const ops = r.ops ?? packText(r.cigar ?? ''); c.add(r.start, r.flags, r.nh, ops, ops.length); }
+  return c.counts;
 }
 
 /**
@@ -388,8 +421,16 @@ export function libraryOfReads(windows: { strand: '+' | '-'; records: AlignmentR
   return { call, fraction, reads: n };
 }
 
-/** The window holding every read that can count toward an event (0-based half-open). */
-export const eventWindow = (e: A5ssEvent): { start: number; end: number } => ({ start: Math.min(e.ls, e.fs), end: Math.max(e.le, e.fe) });
+/**
+ * The window holding every read that can count toward an event (0-based half-open): the long exon form. Each read
+ * rMATS counts overlaps it — a junction to the flanking exon leaves (+ strand) or reaches (− strand) the long or the
+ * short form, both inside it; a read across the short form's donor (or start) crosses a point inside it; so does the
+ * crossing block of an "across" junction read — whereas reads lying only in the intron or the flanking exon never
+ * count: reading them was work for nothing (the flanking exon is often as deep as the event's).
+ */
+export const eventWindow = (e: A5ssEvent): { start: number; end: number } => ({ start: Math.min(e.ls, e.ss), end: Math.max(e.le, e.se) });
+/** The event's whole span, flanking exon included (the region to show it in). */
+export const eventSpan = (e: A5ssEvent): { start: number; end: number } => ({ start: Math.min(e.ls, e.fs), end: Math.max(e.le, e.fe) });
 
 export type EventCounts = { ijc: number; sjc: number; longToFlanking: number; acrossShort: number };
 export const emptyOutcome = (): CountOutcome => ({ used: 0, notPaired: 0, notNh1: 0, noNh: 0, clipped: 0, badCigar: 0, wrongLength: 0, wrongStrand: 0 });
@@ -400,14 +441,21 @@ export const emptyOutcome = (): CountOutcome => ({ used: 0, notPaired: 0, notNh1
 export async function countSampleEvents(
   records: (chrom: string, start: number, end: number) => Promise<AlignmentRecord[] | null>,
   events: A5ssEvent[], o: RmatsOptions, onEvent?: (done: number, gene: string) => void,
+  /** the records handed one at a time, straight from the file (a BAM); false when it cannot: `records` is read instead */
+  visit?: (chrom: string, start: number, end: number, each: (start: number, flags: number, nh: number | null, ops: Uint32Array, n: number) => void) => Promise<boolean>,
 ): Promise<{ counts: Record<string, EventCounts>; outcome: CountOutcome }> {
   const counts: Record<string, EventCounts> = {}, outcome = emptyOutcome();
   let done = 0;
   for (const e of events) {
     const w = eventWindow(e);
-    const recs = await records(e.chrom, w.start, w.end);
-    if (recs == null) throw new Error('its file kind gives no alignment records');
-    const c = countA5ss(recs, e, o);
+    let c: A5ssCounts;
+    const counter = new A5ssCounter(e, o);
+    if (visit && await visit(e.chrom, w.start, w.end, (s, f, nh, ops, n) => counter.add(s, f, nh, ops, n))) c = counter.counts;
+    else {
+      const recs = await records(e.chrom, w.start, w.end);
+      if (recs == null) throw new Error('its file kind gives no alignment records');
+      c = countA5ss(recs, e, o);
+    }
     counts[e.id] = { ijc: c.ijc, sjc: c.sjc, longToFlanking: c.longToFlanking, acrossShort: c.acrossShort };
     for (const k of Object.keys(outcome) as (keyof CountOutcome)[]) outcome[k] += c.outcome[k];
     onEvent?.(++done, e.gene);
