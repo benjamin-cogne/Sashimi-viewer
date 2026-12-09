@@ -2302,32 +2302,47 @@ export default function SashimiViewer({
     const inView: KnownVariant[] = [], leftOff: KnownVariant[] = [], rightOff: KnownVariant[] = [];
     for (const v of sorted) { const { l, r } = ext(v), cx = (l + r) / 2; if (r >= PLOT_LEFT && l <= right && (cx >= PLOT_LEFT && cx <= right || !isPointVariant(v))) inView.push(v); else (cx < PLOT_LEFT ? leftOff : rightOff).push(v); }
     const xOf = (v: KnownVariant) => { const { l, r } = ext(v); return Math.min(right, Math.max(PLOT_LEFT, (l + r) / 2)); };
-    // point variants as the VCF tracks' lollipops (stacked, larger zoomed in), red, named as VCF alleles when they name
-    // their bases (their c. name on the transcript shown), else by their label
+    // each variant a red diamond with its name in a tag beside it: its c. name on the transcript shown when it names its
+    // bases (hgvsC: the 3′ rule, dup), else its label; point variants on rows under the title (a row holds the
+    // diamonds and tags that do not touch), intervals (CNVs, SVs) as bands with their tag after them, on rows of their own
     const points = inView.filter(isPointVariant), spans = inView.filter(v => !isPointVariant(v));
-    const zf = markZoom, r0 = 5 * zf, step = 9 * zf, gap = 13 * zf;
-    const levels = stackLevels(points.map(xOf), r0), level = new Map(points.map((v, i) => [v, levels[i]]));
-    const cName = new Map(inView.map(v => [v, v.vcf ? alleleName(v.chrom, v.vcf) : null]));
-    // red discs, as the known variants' guide lines through the tracks (their consequence in the tooltip and the panel)
+    const cName = new Map(sorted.map(v => [v, v.vcf ? alleleName(v.chrom, v.vcf) : null]));
     const color = (_v: KnownVariant) => KNOWN_RED;
     const ink = (_v: KnownVariant) => '#b91c1c';
     const nameOf = (v: KnownVariant) => cName.get(v) || v.label;
-    // intervals (CNVs, SVs) as bands under the lollipops' line, each on the first row where it touches no other
-    const rowEnds: number[] = [], spanRow = new Map<KnownVariant, number>();
-    for (const v of spans) { const { l, r } = ext(v), a = Math.max(PLOT_LEFT, l) - 6; let k = rowEnds.findIndex(e => a > e); if (k < 0) k = rowEnds.length; rowEnds[k] = Math.min(right, r) + 6; spanRow.set(v, k); }
     const linked = (v: KnownVariant) => !!(v.vcf && ds.getSplicePredictions);
-    const pk = packNames(inView.map(v => ({ x: xOf(v), text: nameOf(v), prio: vcfSel?.known?.id === v.id ? 1 : 0, extra: linked(v) ? 96 : 0 })), PLOT_LEFT, right);
-    const names = new Map(pk.labels.map(l => [inView[l.i], l]));
+    const LINK_W = 92, D = 6;
+    /** a variant's tag: its text, width, and side of the diamond (right, or left where it would leave the plot) */
+    const tags = new Map<KnownVariant, { text: string; w: number; side: 1 | -1; lx: number }>();
+    const place = (rowsEnd: number[], list: KnownVariant[], from: (v: KnownVariant) => number, rowOf: Map<KnownVariant, number>) => {
+      // left to right on screen (a minus-strand gene's axis runs backwards): each on the first row it fits
+      for (const v of [...list].sort((a, b) => from(a) - from(b))) {
+        const text = nameOf(v), w = Math.min(260, text.length * 6.1 + 14), x = from(v);
+        const extra = linked(v) ? LINK_W : 0;
+        const side: 1 | -1 = x + D + 4 + w + extra > right && x - D - 4 - w - extra > PLOT_LEFT ? -1 : 1;
+        const lx = side > 0 ? x + D + 4 : x - D - 4 - w;
+        const a = Math.min(x - D, side > 0 ? x - D : lx - extra), b = Math.max(x + D, side > 0 ? lx + w + extra : x + D);
+        let k = rowsEnd.findIndex(e => a > e + 4);
+        if (k < 0) k = rowsEnd.length;
+        rowsEnd[k] = b; rowOf.set(v, k); tags.set(v, { text, w, side, lx });
+      }
+    };
+    const pointRow = new Map<KnownVariant, number>(), pointEnds: number[] = [];
+    place(pointEnds, points, xOf, pointRow);
+    const spanRow = new Map<KnownVariant, number>(), spanEnds: number[] = [];
+    // an interval's tag after its band (clamped to the plot)
+    place(spanEnds, spans, v => Math.min(right, ext(v).r) + 2, spanRow);
+    const ROW = 19;
     const edgeRows = Array.from({ length: Math.max(leftOff.length, rightOff.length) }, (_, i) => [leftOff[i], rightOff[i]].filter((v): v is KnownVariant => !!v));
-    // from the top: the title, the names, the discs (as high as their stack), their line, the bands, the edge arrows
-    const bandBottom = KNOWN_PAD + KNOWN_ROW_H + pk.band;
-    const discs = points.length ? gap + Math.max(0, ...levels) * step + r0 + 6 : 0;
-    const base = bandBottom + discs;
-    const spanMid = (k: number) => base + 4 + k * KNOWN_ROW_H + KNOWN_ROW_H / 2;
-    const edgeTop = base + 4 + rowEnds.length * KNOWN_ROW_H;
+    // from the top: the title, the point rows, the interval rows, the edge arrows
+    const pointsTop = KNOWN_PAD + KNOWN_ROW_H + 2;
+    const pointMid = (k: number) => pointsTop + k * ROW + ROW / 2;
+    const spansTop = pointsTop + pointEnds.length * ROW;
+    const spanMid = (k: number) => spansTop + k * ROW + ROW / 2;
+    const edgeTop = spansTop + spanEnds.length * ROW;
     const edgeMid = (k: number) => edgeTop + k * KNOWN_ROW_H + KNOWN_ROW_H / 2;
-    const h = edgeTop + edgeRows.length * KNOWN_ROW_H + KNOWN_PAD;
-    return { inView, points, spans, level, spanRow, names, color, ink, nameOf, xOf, r0, step, gap, base, edgeRows, h, spanMid, edgeMid, titleMid: KNOWN_PAD + KNOWN_ROW_H / 2, bandBottom };
+    const h = edgeTop + edgeRows.length * KNOWN_ROW_H + KNOWN_PAD + 2;
+    return { inView, points, spans, pointRow, spanRow, tags, color, ink, nameOf, xOf, pointMid, spanMid, edgeRows, h, edgeMid, titleMid: KNOWN_PAD + KNOWN_ROW_H / 2, D, ext };
   }, [showKnown, primaryKnown.length, primaryKnownHere, scale, plotWidth, vcfSel, ds, tx, vcfTxSeq, currentChrom, markZoom]); // eslint-disable-line react-hooks/exhaustive-deps
   const knownPanelH = knownLayout?.h ?? 0;
   /** the protein's domains, for the protein view */
@@ -7975,7 +7990,7 @@ export default function SashimiViewer({
   };
 
   /** A known variant as a mark: a diamond for point variants, a band for CNVs / SVs; clamped to the plot edges. */
-  const knownMark = (v: KnownVariant, mid: number, small: boolean, withLabel: boolean): JSX.Element | null => {
+  const knownMark = (v: KnownVariant, mid: number, small: boolean, withLabel: boolean, name = v.label): JSX.Element | null => {
     const color = KNOWN_VARIANT_COLORS[v.kind];
     const xa = scale.x(v.start), xb = scale.x(v.end);
     const left = Math.min(xa, xb), right = Math.max(xa, xb);
@@ -7997,7 +8012,7 @@ export default function SashimiViewer({
       // distance from the window edge, in genomic bp (reverse-strand genes flip which end is which)
       const edgePos = scale.invert(off === 'left' ? PLOT_LEFT : plotRight);
       const dist = off === 'left' ? Math.abs(Math.round(edgePos - (reverse ? v.start : v.end))) : Math.abs(Math.round((reverse ? v.end : v.start) - edgePos));
-      const lab = `${v.label} · ${formatBp(dist)} ${(off === 'left') !== reverse ? 'upstream' : 'downstream'}`;
+      const lab = `${name} · ${formatBp(dist)} ${(off === 'left') !== reverse ? 'upstream' : 'downstream'}`;
       return (
         <g key={v.id} style={{ cursor: 'pointer' }} onMouseDown={stop} onClick={onClick}>
           <path d={`M${x},${mid - 5} L${x + dir * 7},${mid} L${x},${mid + 5} Z`} fill={color} />
@@ -8032,7 +8047,7 @@ export default function SashimiViewer({
     );
   };
 
-  /** Known-variant panel (knownLayout): the names in their band, the marks under them, the ones off-screen as edge arrows. */
+  /** Known-variant panel (knownLayout): each variant a red diamond and its c. name in a tag, on rows; the ones off-screen as edge arrows. */
   /** a known variant as typed, its label and its genomic name, for its name's tooltip */
   const knownTip = (v: KnownVariant) => [v.label, v.text !== v.label ? v.text : null, v.hgvsg && v.hgvsg !== v.text ? v.hgvsg : null].filter(Boolean).join('\n');
   const renderKnown = (yOff: number) => {
@@ -8045,37 +8060,35 @@ export default function SashimiViewer({
           <tspan fill={INK.text} fontWeight={700}>Known variants</tspan>
           <tspan fill={INK.muted}>{'  '}{knownStatus}</tspan>
         </text>
-        {/* the lollipops' line, as the VCF tracks' floor */}
-        {K.points.length > 0 && <line x1={PLOT_LEFT} y1={yOff + K.base} x2={plotRight} y2={yOff + K.base} stroke={INK.grid} />}
         {K.inView.map(v => {
-          const l = K.names.get(v), x = K.xOf(v), color = K.color(v), sel = vcfSel?.known?.id === v.id, weight = sel ? 700 : 600;
-          const point = isPointVariant(v), r = sel ? K.r0 * 1.4 : K.r0;
-          const cy = point ? yOff + K.base - K.gap - (K.level.get(v) ?? 0) * K.step : yOff + K.spanMid(K.spanRow.get(v) ?? 0);
-          const top = point ? cy - r : cy - 5, ly = yOff + K.bandBottom - (l && !l.slant ? 4 + l.row * 13 : 2);
+          const t = K.tags.get(v)!, sel = vcfSel?.known?.id === v.id, color = K.color(v), point = isPointVariant(v);
+          const x = point ? K.xOf(v) : Math.min(plotRight, K.ext(v).r) + 2;
+          const cy = yOff + (point ? K.pointMid(K.pointRow.get(v) ?? 0) : K.spanMid(K.spanRow.get(v) ?? 0));
           const click = (e: React.MouseEvent) => { e.stopPropagation(); if (v.vcf) openKnown(v); else jumpToVariant(v); };
+          const tip = `${K.nameOf(v)}\n${knownTip(v)}${(() => { const c = v.vcf ? caddApi.get(alleleKey(currentChrom, v.vcf.pos, v.vcf.ref, v.vcf.alt)) : undefined; return c != null ? `\nCADD ${c.toFixed(1)} (CADD 1.7, UCSC)` : ''; })()}${(() => {
+            if (!v.vcf) return '';
+            const g = gnomadApi.get(alleleKey(currentChrom, v.vcf.pos, v.vcf.ref, v.vcf.alt));
+            return g === undefined ? '' : g ? `\ngnomAD ${g.version} AF ${g.af < 0.001 && g.af > 0 ? g.af.toExponential(1) : g.af.toFixed(4)} (${g.ac.toLocaleString('en-US')} / ${g.an.toLocaleString('en-US')}${g.hom ? `, ${g.hom} hom` : ''})` : `\nnot in gnomAD ${build === 'GRCh37' ? 'v2.1.1' : 'v4.1'}`;
+          })()}\nclick: ${v.vcf ? 'its details (consequences, NMD test, splicing predictions)' : 'centre the view on it'}`;
+          const r = sel ? K.D + 1.5 : K.D;
+          const linkX = t.side > 0 ? t.lx + t.w + 6 : t.lx - 6;
           return (
             <g key={v.id} data-known-mark={v.id}>
-              {l && <line x1={x} y1={top} x2={x} y2={ly + 2} stroke="#cbd5e1" strokeWidth={0.8} strokeDasharray="1.5 1.5" />}
-              {point ? (
-                <g style={{ cursor: 'pointer' }} onMouseDown={e => e.stopPropagation()} onClick={click}>
-                  <title>{`${K.nameOf(v)}\n${knownTip(v)}${(() => { const c = v.vcf ? caddApi.get(alleleKey(currentChrom, v.vcf.pos, v.vcf.ref, v.vcf.alt)) : undefined; return c != null ? `\nCADD ${c.toFixed(1)} (CADD 1.7, UCSC)` : ''; })()}${(() => {
-                    if (!v.vcf) return '';
-                    const g = gnomadApi.get(alleleKey(currentChrom, v.vcf.pos, v.vcf.ref, v.vcf.alt));
-                    return g === undefined ? '' : g ? `\ngnomAD ${g.version} AF ${g.af < 0.001 && g.af > 0 ? g.af.toExponential(1) : g.af.toFixed(4)} (${g.ac.toLocaleString('en-US')} / ${g.an.toLocaleString('en-US')}${g.hom ? `, ${g.hom} hom` : ''})` : `\nnot in gnomAD ${build === 'GRCh37' ? 'v2.1.1' : 'v4.1'}`;
-                  })()}\nclick: ${v.vcf ? 'its details (consequences, NMD test, splicing predictions)' : 'centre the view on it'}`}</title>
-                  <line x1={x} y1={yOff + K.base} x2={x} y2={cy + r} stroke="#94a3b8" strokeWidth={1.2} />
-                  {sel && <circle cx={x} cy={cy} r={r + 4} fill={color} opacity={0.18} data-known-picked />}
-                  <circle cx={x} cy={cy} r={r} fill={color} stroke={color} strokeWidth={1.6} />
-                  <rect x={x - Math.max(7, r + 2)} y={cy - r - 4} width={2 * Math.max(7, r + 2)} height={yOff + K.base - cy + r + 4} fill="transparent" />
-                </g>
-              ) : knownMark(v, cy, false, false)}
-              {l && (!l.slant
-                ? <text x={l.lx + l.w / 2} y={ly} textAnchor="middle" fontSize={10.5} fontWeight={weight} fill={sel ? INK.text : K.ink(v)} data-known-name="h">{l.text}<title>{knownTip(v)}</title>{knownSpliceLink(v)}</text>
-                : <text x={x} y={ly} fontSize={10.5} fontWeight={weight} fill={sel ? INK.text : K.ink(v)} textAnchor={l.slant === 'back' ? 'end' : 'start'} transform={`rotate(${l.slant === 'back' ? 35 : -35} ${x} ${ly})`} data-known-name="slant">{l.text}<title>{knownTip(v)}</title>{knownSpliceLink(v)}</text>)}
+              {/* the variant's place, down to the panel's bottom (the guide line continues through the tracks) */}
+              {point && <line x1={x} y1={cy + r} x2={x} y2={yOff + knownPanelH} stroke={color} strokeWidth={0.9} strokeDasharray="3 3" opacity={0.55} pointerEvents="none" />}
+              <g style={{ cursor: 'pointer' }} onMouseDown={e => e.stopPropagation()} onClick={click}>
+                <title>{tip}</title>
+                {point
+                  ? <>{sel && <circle cx={x} cy={cy} r={r + 4} fill={color} opacity={0.18} data-known-picked />}<path d={`M${x},${cy - r} L${x + r},${cy} L${x},${cy + r} L${x - r},${cy} Z`} fill={color} stroke={INK.bg} strokeWidth={0.8} /></>
+                  : knownMark(v, cy, false, false)}
+                <rect x={t.lx} y={cy - 8} width={t.w} height={16} rx={8} fill={sel ? color : '#fef2f2'} stroke={sel ? color : '#fca5a5'} strokeWidth={0.9} data-known-tag={t.text} />
+                <text x={t.lx + t.w / 2} y={cy + 3.6} textAnchor="middle" fontSize={10.5} fontWeight={sel ? 700 : 600} fill={sel ? '#ffffff' : K.ink(v)} data-known-name="tag">{t.text}</text>
+              </g>
+              {!!(v.vcf && ds.getSplicePredictions) && <text x={linkX} y={cy + 3.5} textAnchor={t.side > 0 ? 'start' : 'end'} fontSize={10}>{knownSpliceLink(v)}</text>}
             </g>
           );
         })}
-        {K.edgeRows.map((row, i) => row.map(v => knownMark(v, yOff + K.edgeMid(i), false, true)))}
+        {K.edgeRows.map((row, i) => row.map(v => knownMark(v, yOff + K.edgeMid(i), false, true, K.nameOf(v))))}
       </g>
     );
   };

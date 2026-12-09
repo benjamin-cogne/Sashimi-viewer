@@ -17,8 +17,8 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { SashimiDataSource } from '../components/sashimi/datasource';
 import type { LibraryStrand } from '../components/sashimi/types';
 import {
-  SIGNATURES, RENU_RMATS_OPTIONS, countSampleEvents, parseSignatureToml, readRmatsJc, scoreSignature,
-  type A5ssEvent, type CountOutcome, type EventCounts, type RmatsLibType, type RmatsOptions, type SampleRole, type SignatureSampleInput, type SignatureScores, type SplicingSignature,
+  SIGNATURES, RENU_RMATS_OPTIONS, countSampleEvents, emptyOutcome, eventWindow, libraryOfReads, parseSignatureToml, readRmatsJc, scoreSignature,
+  type A5ssEvent, type AlignmentRecord, type CountOutcome, type EventCounts, type RmatsLibType, type RmatsOptions, type SampleRole, type SignatureSampleInput, type SignatureScores, type SplicingSignature,
 } from './spliceSignature';
 
 /** One scoring: the signatures, the samples with their roles and their counts. Everything else is computed from it. */
@@ -77,14 +77,19 @@ function download(name: string, text: string) {
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 
-/** counts several samples' events at once (signatureWorkers.ts: a worker a sample); the progress in events counted */
-export type SignatureCounter = (tasks: { sampleId: number; opts: RmatsOptions }[], events: A5ssEvent[],
-  opt: { signal?: AbortSignal; onProgress?: (eventsDone: number, label: string) => void }) => Promise<Map<number, { counts: Record<string, EventCounts>; outcome: CountOutcome }>>;
+/** counts several samples' events at once (signatureWorkers.ts SignaturePool, kept while the page is open); the progress in events counted */
+export interface SignatureCounter {
+  count(tasks: { sampleId: number; opts: RmatsOptions; events?: A5ssEvent[] }[], events: A5ssEvent[],
+    opt: { signal?: AbortSignal; onProgress?: (eventsDone: number, label: string) => void }): Promise<Map<number, { counts: Record<string, EventCounts>; outcome: CountOutcome; outcomes: Record<string, CountOutcome> }>>;
+  /** the samples' files opened ahead of the counting */
+  warm(sampleIds: number[], chrom: string): void;
+  dispose(): void;
+}
 
-export default function SplicingSignaturePage({ ds, counter, samples, build, runs, onRuns, onOpenEvent, back, onClose, onAddFiles }: {
+export default function SplicingSignaturePage({ ds, makeCounter, samples, build, runs, onRuns, onOpenEvent, back, onClose, onAddFiles }: {
   ds: SashimiDataSource; samples: SignatureSample[]; build: string;
-  /** the samples counted in parallel; without it, one after the other on the page */
-  counter?: SignatureCounter;
+  /** the samples counted in parallel (a pool of workers, made when the page opens, closed with it); without it, one after the other on the page */
+  makeCounter?: () => SignatureCounter;
   runs: SplicingRun[]; onRuns: (runs: SplicingRun[]) => void;
   /** an event of a sample opened in the viewer, with a control of the same scoring */
   onOpenEvent: (sample: { id?: number; name: string }, control: { id?: number; name: string } | null, e: A5ssEvent, note: string) => void;
@@ -112,7 +117,36 @@ export default function SplicingSignaturePage({ ds, counter, samples, build, run
   const [picked, setPicked] = useState<string[]>(() => SIGNATURES.map(s => s.key));
   const sigs = allSigs.filter(s => picked.includes(s.key));
   const [roles, setRoles] = useState<Record<number, SampleRole | 'skip'>>(() => Object.fromEntries(samples.map((s, i) => [s.id, !s.rna ? 'skip' : i === samples.findIndex(x => x.rna) ? 'case' : 'control'])));
-  const [libs, setLibs] = useState<Record<number, RmatsLibType>>(() => Object.fromEntries(samples.map(s => [s.id, libOf(s.strand) ?? 'fr-firststrand'])));
+  /** the library orientation (rMATS --libType), one for every sample: set from one sample's reads, or by hand */
+  const [lib, setLib] = useState<RmatsLibType>(() => samples.map(s => libOf(s.strand)).find(Boolean) ?? 'fr-firststrand');
+  const libs = useMemo(() => Object.fromEntries(samples.map(s => [s.id, lib])) as Record<number, RmatsLibType>, [samples, lib]);
+  const [libFrom, setLibFrom] = useState<{ sample: string; fraction: number; reads: number; call: RmatsLibType | null } | 'reading' | null>(null);
+  /** the orientation read in one sample: its spliced reads over the signatures' events (genes of known strand) */
+  const detectLibrary = async (sampleId?: number) => {
+    const s = samples.find(x => x.id === sampleId) ?? samples.find(x => x.rna && roles[x.id] !== 'skip') ?? samples[0];
+    if (!s || !ds.getAlignmentRecords) return;
+    setLibFrom('reading');
+    try {
+      const evs = [...new Map(SIGNATURES.flatMap(g => g.events).map(e => [e.id, e])).values()];
+      const windows = [];
+      for (const e of evs) {
+        const w = eventWindow(e);
+        // straight from the BAM's bytes when it is one (the spliced reads kept only), else its records
+        const spliced: AlignmentRecord[] = [];
+        const direct = ds.visitBamRecords && await ds.visitBamRecords(s.id, e.chrom, w.start, w.end, (start, flags, nh, ops, n) => {
+          for (let k = 0; k < n; k++) if ((ops[k] & 15) === 3) { spliced.push({ start, flags, nh, ops: ops.slice(0, n) }); break; }
+        });
+        const records = direct ? spliced : await ds.getAlignmentRecords(s.id, e.chrom, w.start, w.end);
+        if (records) windows.push({ strand: e.strand, records });
+      }
+      const r = libraryOfReads(windows);
+      setLibFrom({ sample: s.name, ...r });
+      if (r.call) setLib(r.call);
+    } catch { setLibFrom(null); }
+  };
+  useEffect(() => { if (samples.length && human38) void detectLibrary(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  /** every sample's role at once: all tested, all controls, the first tested and the others controls */
+  const setAllRoles = (how: SampleRole | 'first') => setRoles(Object.fromEntries(samples.map((s, i) => [s.id, !s.rna ? 'skip' : how === 'first' ? (i === samples.findIndex(x => x.rna) ? 'case' : 'control') : how])));
   const [allowClipping, setAllowClipping] = useState(RENU_RMATS_OPTIONS.allowClipping);
   const [readLength, setReadLength] = useState<number | null>(RENU_RMATS_OPTIONS.readLength);
   const [busy, setBusy] = useState<{ done: number; total: number; what: string } | null>(null);
@@ -126,6 +160,11 @@ export default function SplicingSignaturePage({ ds, counter, samples, build, run
   const [rmatsControls, setRmatsControls] = useState<1 | 2>(2);
 
   const chosen = samples.filter(s => roles[s.id] === 'case' || roles[s.id] === 'control');
+  // the pool of workers, for the page's life: the chosen samples' files opened in it as soon as they are chosen
+  const counter = useRef<SignatureCounter | null>(null);
+  useEffect(() => { counter.current = makeCounter?.() ?? null; return () => { counter.current?.dispose(); counter.current = null; }; }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const chosenKey = chosen.map(s => s.id).join(',');
+  useEffect(() => { if (chosen.length && human38) counter.current?.warm(chosen.map(s => s.id), SIGNATURES[0].events[0].chrom); }, [chosenKey]); // eslint-disable-line react-hooks/exhaustive-deps
   const nCtrl = chosen.filter(s => roles[s.id] === 'control').length;
   /** the events of the signatures picked, each once (MAP4K4 is in both RNU4-2 signatures) */
   const events = useMemo(() => { const m = new Map<string, A5ssEvent>(); for (const s of sigs) for (const e of s.events) if (!m.has(e.id)) m.set(e.id, e); return [...m.values()]; }, [sigs]);
@@ -142,26 +181,44 @@ export default function SplicingSignaturePage({ ds, counter, samples, build, run
     if (!sigs.length) { setError('pick at least one signature'); return; }
     setError(null);
     const ctl = new AbortController(); abort.current = ctl;
-    const total = chosen.length * events.length;
     const out: SplicingRun['samples'] = [];
     const started = performance.now();
     try {
       const optsOf = (id: number): RmatsOptions => ({ libType: libs[id], anchor: RENU_RMATS_OPTIONS.anchor, allowClipping, readLength });
-      setBusy({ done: 0, total, what: 'starting' });
-      let got: Map<number, { counts: Record<string, EventCounts>; outcome: CountOutcome }>;
-      if (counter) got = await counter(chosen.map(s => ({ sampleId: s.id, opts: optsOf(s.id) })), events, { signal: ctl.signal, onProgress: (done, what) => setBusy({ done, total, what }) });
+      // what each sample's file has been counted for already (same events, same options) is not counted again: a change
+      // of roles or of signatures, a sample added, cost only what is new
+      const keyOf = (id: number, e: A5ssEvent) => { const o = optsOf(id); return `${o.libType}|${o.anchor}|${o.allowClipping}|${o.readLength}|${e.id}`; };
+      const cacheOf = (id: number) => {
+        const file = (ds as { sampleFiles?: (id: number) => { file?: unknown } | undefined }).sampleFiles?.(id)?.file ?? id;
+        let m = COUNTED.get(file);
+        if (!m) COUNTED.set(file, m = new Map());
+        return m;
+      };
+      const tasks = chosen.map(s => ({ sampleId: s.id, opts: optsOf(s.id), events: events.filter(e => !cacheOf(s.id).has(keyOf(s.id, e))) })).filter(t => t.events.length);
+      const total = tasks.reduce((n, t) => n + t.events.length, 0);
+      setBusy({ done: 0, total, what: total ? 'starting' : 'known counts' });
+      let got: Map<number, { counts: Record<string, EventCounts>; outcome: CountOutcome; outcomes: Record<string, CountOutcome> }> = new Map();
+      if (!tasks.length) { /* everything counted before */ }
+      else if (counter.current) got = await counter.current.count(tasks, events, { signal: ctl.signal, onProgress: (done, what) => setBusy({ done, total, what }) });
       else {
-        got = new Map();
         let before = 0;
-        for (const s of chosen) {
-          got.set(s.id, await countSampleEvents((chrom, a, b) => ds.getAlignmentRecords!(s.id, chrom, a, b, { signal: ctl.signal }), events, optsOf(s.id),
-            (n, gene) => setBusy({ done: before + n, total, what: `${s.name} · ${gene}` })));
-          before += events.length;
+        for (const t of tasks) {
+          const name = samples.find(x => x.id === t.sampleId)?.name ?? '';
+          got.set(t.sampleId, await countSampleEvents((chrom, a, b) => ds.getAlignmentRecords!(t.sampleId, chrom, a, b, { signal: ctl.signal }), t.events, t.opts,
+            (n, gene) => setBusy({ done: before + n, total, what: `${name} · ${gene}` }),
+            ds.visitBamRecords ? (chrom, a, b, each) => ds.visitBamRecords!(t.sampleId, chrom, a, b, each, { signal: ctl.signal }) : undefined));
+          before += t.events.length;
         }
       }
+      for (const [id, r] of got) for (const e of events) if (r.counts[e.id]) cacheOf(id).set(keyOf(id, e), { c: r.counts[e.id], o: r.outcomes[e.id] });
       for (const s of chosen) {
-        const r = got.get(s.id)!;
-        out.push({ id: s.id, name: s.name, role: roles[s.id] as SampleRole, libType: libs[s.id], counts: r.counts, outcome: r.outcome });
+        const counts: Record<string, EventCounts> = {}, outcome = emptyOutcome();
+        for (const e of events) {
+          const k = cacheOf(s.id).get(keyOf(s.id, e))!;
+          counts[e.id] = k.c;
+          for (const f of Object.keys(outcome) as (keyof CountOutcome)[]) outcome[f] += k.o[f];
+        }
+        out.push({ id: s.id, name: s.name, role: roles[s.id] as SampleRole, libType: libs[s.id], counts, outcome });
       }
       setTook((performance.now() - started) / 1000);
       addRun({ ...sigFields(), date: new Date().toISOString(), source: 'alignments', options: { anchor: RENU_RMATS_OPTIONS.anchor, allowClipping, readLength }, samples: out });
@@ -250,20 +307,46 @@ export default function SplicingSignaturePage({ ds, counter, samples, build, run
           <section className="bg-white rounded-xl border border-slate-200 p-3.5">
             <h3 className="text-[11px] font-extrabold tracking-[.08em] uppercase text-slate-500 mb-2">2 · Samples and counts</h3>
             {!samples.length && <div className="text-slate-500">Add RNA-seq BAM or CRAM files to the page (with their index).{onAddFiles && <> <button type="button" className="text-accent-700 hover:underline" onClick={onAddFiles} data-sig-add>Add files…</button></>}</div>}
+            {samples.length > 0 && (
+              <div className="mb-2 rounded-lg bg-slate-50 border border-slate-200 px-2 py-1.5 text-[11.5px]" data-sig-library>
+                <div className="flex items-center gap-1.5">
+                  <span className="text-slate-600 whitespace-nowrap">Library (all samples)</span>
+                  <select value={lib} onChange={e => setLib(e.target.value as RmatsLibType)} aria-label="Library orientation of all samples"
+                    title="rMATS --libType, the same for every sample (they come from one pipeline): detected from one sample's reads, or set here"
+                    className="rounded border border-slate-300 bg-white px-1 py-0.5 text-[11px]">
+                    <option value="fr-firststrand">fr-firststrand (dUTP, reverse)</option><option value="fr-secondstrand">fr-secondstrand (forward)</option><option value="fr-unstranded">unstranded</option>
+                  </select>
+                  <button className="ml-auto text-[11px] text-accent-700 hover:underline disabled:text-slate-400" disabled={libFrom === 'reading'} onClick={() => void detectLibrary()} title="Read it again from the first RNA sample's spliced reads">detect</button>
+                </div>
+                <div className="text-[10.5px] text-slate-500 mt-0.5" data-sig-library-note>
+                  {libFrom === 'reading' ? 'reading the spliced reads of one sample over the signatures\' genes…'
+                    : libFrom ? (libFrom.call
+                      ? `from ${libFrom.sample}: ${(libFrom.fraction * 100).toFixed(1)} % of ${libFrom.reads.toLocaleString('en-US')} spliced reads on the gene's strand under the dUTP rule → ${libFrom.call}`
+                      : `from ${libFrom.sample}: too few spliced reads over the signatures' genes (${libFrom.reads}) to tell; set it by hand`)
+                    : 'not detected: set it by hand, or detect it'}
+                </div>
+              </div>
+            )}
+            {samples.length > 1 && (
+              <div className="flex flex-wrap items-center gap-1.5 mb-1.5 text-[11px]" data-sig-batch>
+                <span className="text-slate-500">All samples:</span>
+                <button className="rounded border border-rose-200 bg-rose-50 px-1.5 py-0.5 text-rose-800 hover:bg-rose-100" onClick={() => setAllRoles('case')}>tested</button>
+                <button className="rounded border border-slate-300 bg-slate-50 px-1.5 py-0.5 text-slate-700 hover:bg-slate-100" onClick={() => setAllRoles('control')}>controls</button>
+                <button className="rounded border border-slate-200 px-1.5 py-0.5 text-slate-600 hover:bg-slate-50" onClick={() => setAllRoles('first')} title="The first RNA sample tested, the other RNA samples controls">first tested, rest controls</button>
+              </div>
+            )}
             <div className="space-y-1">
               {samples.map(s => (
                 <div key={s.id} className="flex items-center gap-1.5" data-sig-sample={s.name}>
                   <span className={`text-[9.5px] font-bold rounded px-1 ${s.rna ? 'bg-accent-100 text-accent-800' : 'bg-slate-100 text-slate-500'}`}>{s.rna ? 'RNA' : 'DNA?'}</span>
                   <span className="flex-1 min-w-0 truncate" title={s.name}>{s.name}</span>
-                  <select value={roles[s.id]} onChange={e => setRoles(r => ({ ...r, [s.id]: e.target.value as SampleRole | 'skip' }))} aria-label={`Role of ${s.name}`}
-                    className={`rounded border px-1 py-0.5 text-[11.5px] ${roles[s.id] === 'case' ? 'border-rose-300 bg-rose-50' : roles[s.id] === 'control' ? 'border-slate-300 bg-slate-50' : 'border-slate-200 text-slate-400'}`}>
-                    <option value="case">tested</option><option value="control">control</option><option value="skip">left out</option>
-                  </select>
-                  <select value={libs[s.id]} onChange={e => setLibs(l => ({ ...l, [s.id]: e.target.value as RmatsLibType }))} aria-label={`Library of ${s.name}`}
-                    title={`rMATS --libType${s.strand ? ` (the reads say: ${s.strand})` : ' (not determined from the reads yet: open a gene with this sample, or set it)'}`}
-                    className="rounded border border-slate-200 px-1 py-0.5 text-[11px] w-[112px]">
-                    <option value="fr-firststrand">fr-firststrand</option><option value="fr-secondstrand">fr-secondstrand</option><option value="fr-unstranded">unstranded</option>
-                  </select>
+                  <span className="inline-flex rounded-md border border-slate-200 overflow-hidden text-[11px]" role="radiogroup" aria-label={`Role of ${s.name}`}>
+                    {([['case', 'tested', 'bg-rose-500 text-white'], ['control', 'control', 'bg-slate-600 text-white'], ['skip', '—', 'bg-slate-200 text-slate-600']] as const).map(([v, label, on]) => (
+                      <button key={v} role="radio" aria-checked={roles[s.id] === v} data-sig-role={v} onClick={() => setRoles(r => ({ ...r, [s.id]: v }))}
+                        title={v === 'skip' ? 'left out' : v === 'case' ? 'tested' : 'control'}
+                        className={`px-1.5 py-0.5 ${roles[s.id] === v ? on : 'bg-white text-slate-500 hover:bg-slate-50'}`}>{label}</button>
+                    ))}
+                  </span>
                 </div>
               ))}
             </div>
@@ -438,6 +521,12 @@ export function ClassifierIcon({ size = 20, color = '#fff' }: { size?: number; c
     </svg>
   );
 }
+
+/**
+ * The counts already made, by sample file (its File object, or its id): each event's counts and read outcome under a set
+ * of options. Kept for the page's life, the Splicing signature page closed and opened again included.
+ */
+const COUNTED = new Map<unknown, Map<string, { c: EventCounts; o: CountOutcome }>>();
 
 /** colours of the tested samples on the plot and in the table (the controls are grey) */
 const TESTED_COLORS = ['#e11d48', '#ea580c', '#7c3aed', '#0891b2', '#16a34a', '#c026d3', '#ca8a04', '#2563eb'];

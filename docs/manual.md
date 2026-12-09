@@ -437,9 +437,13 @@ counts), by significance and the same direction in both cohorts, then a LASSO lo
 leave-one-case-out, λ 1-SE). *Load a signature file* reads another one in renu-score's form (TOML, `schema_version = 1`).
 *Its events, source and limits* lists them.
 
-**2 · The counts.** Mark each RNA sample **tested**, **control** or *left out*, and its library orientation (rMATS's
-`--libType`: *fr-firststrand* for dUTP / TruSeq Stranded, set from the reads once a gene has been opened with the
-sample). *Count and score* reads each event's window (a few kilobases) in every sample and counts, **as rMATS-turbo counts
+**2 · The counts.** Each RNA sample is **tested**, **control** or *left out* (—), one click on its three-way switch;
+*All samples:* sets them at once (*tested*, *controls*, *first tested, rest controls*). The **library orientation**
+(rMATS's `--libType`) is one setting for all the samples, which come from one pipeline: it is **detected when the page
+opens** from the first RNA sample's spliced reads over the signatures' genes (whose strand is known) — the share standing
+for the gene's strand under the dUTP rule: ≥ 80 % *fr-firststrand* (dUTP / TruSeq Stranded), ≤ 20 % *fr-secondstrand*,
+in between *unstranded*; at least 30 spliced reads, else it is left to be set by hand. The line under it says from which
+sample and on how many reads; *detect* reads it again. *Count and score* reads each event's window (a few kilobases) in every sample and counts, **as rMATS-turbo counts
 them** (its own code ported, rule by rule):
 - **IJC** (inclusion, the long form): reads spliced from the long exon form to the flanking exon, plus unspliced reads
   across the short form's donor (at least one base on each side, ending within the long exon), the *junction counts*
@@ -450,10 +454,25 @@ them** (its own code ported, rule by rule):
   (`--variable-read-length`; a fixed length can be set); each mate counts on its own; duplicates are kept (rMATS does not
   remove them); MAPQ is not read.
 
-**Speed**: the samples are counted **in parallel**, each in a Web Worker of its own (up to one a core but one, at most six):
-the inflating and decoding of their BAM / CRAM blocks run at the same time and off the page, only the counts come
-back; the time of the last run shows next to the button. Without workers, a few samples at a time on the page. The
-counting is the same function wherever it runs: the counts are identical.
+**Speed**, the counts unchanged (each step checked to give byte-identical counts):
+- **only the reads that can count are read**: every read rMATS counts for an A5SS event overlaps its long exon form
+  (a junction to the flanking exon leaves or reaches it, a read across the short donor crosses it), so only that
+  window is read, not the intron and the flanking exon (often as deep); checked on random reads of every shape;
+- **a BAM is read straight from its bytes**: the index's chunks inflated a few BGZF blocks at a time, and no further
+  than the window (a chunk runs to its bin's end); each record's start, flags, CIGAR and NH tag read in place, without a
+  record object, and counted at once with no allocation per read (a CRAM, a plugin's file kind: their records);
+- **in parallel, ahead of time**: a pool of Web Workers (one a core but one, at most six) is made when the page opens and
+  kept while it is open; each sample has its workers, which open its file (header, index) as soon as it is marked
+  tested or control; with fewer samples than workers, a sample's events are split between several; only the counts
+  come back;
+- **nothing counted twice**: the counts are kept by sample file, event and options for the page's life; changing
+  roles or signatures re-scores at once (no read read again), a sample added counts only that sample; changing the
+  library orientation, the clipping or the read length counts again;
+- one worker a core (the page only waits while they count);
+- the library orientation is detected from the BAM's bytes too.
+
+On 6 synthetic samples (16 events, 14,000 reads a window, random bases and qualities, 4 cores): 2.4–3.0 s at first,
+1.4 s with workers, **0.45 s** now (0.16 s for one sample), **0 s** to score again after a change of roles; the time of the last run shows next to the button.
 
 The one difference from rMATS: it knows every exon of the gene from its GTF, the page only the event's three exons, so a
 read whose rMATS encoding depends on another exon of the gene may count differently. Under the details table, the
@@ -1254,14 +1273,15 @@ genome; when UCSC lacks that version, for an Ensembl transcript (`ENST…:c.`) o
 Ensembl's Variant Recoder (rest.ensembl.org, slower). Its genomic name follows HGVS: the indel at its most 3′ position
 on the + strand, a duplication named `dup` (`NM_007294.4:c.68_69del` → `NC_000017.11:g.43124030_43124031del`, as
 Ensembl), and the variant is drawn there, whichever way it was typed (a left-aligned VCF line, a c. name on a minus
-strand gene). Each is drawn on every view; *go to…* (Show) centres on one. In the **Known variants** panel the variants are drawn as the VCF
-tracks' alleles: **lollipops** on a line (larger zoomed in, stacked without overlap), red as their guide lines through
-the tracks (the consequence in the tooltip and the panel), intervals as bands under the line; each variant naming its
-bases is named as a VCF allele is, by its **c. name on the transcript shown** (the 3′ rule, dup: `c.68_69del` whether
-typed as `17-43124027-ACT-A` or `NM_007294.4:c.68_69del`), its label, text and genomic name in the tooltip; the others
-by their label. The names (with *predict splicing*) sit in a band above the marks, laid out as the VCF tracks' names (horizontal when they fit,
-else slanted), the marks stacked only where they overlap, the ones off-screen as edge arrows under them; the panel
-grows with them, no name cut. A click on a variant naming its bases
+strand gene). Each is drawn on every view; *go to…* (Show) centres on one. In the **Known variants** panel each variant is a **red
+diamond with its name in a tag** beside it (on the left where it would leave the plot), *predict splicing* after it; the
+variants are on rows under the title, a row holding the diamonds and tags that do not touch (in screen order, a
+minus-strand gene's flipped axis included), a dashed line from each diamond down to the tracks, where its guide line
+continues; intervals are bands on rows of their own with their tag after them, the ones off-screen edge arrows. A
+variant naming its bases is named as a VCF allele is, by its **c. name on the transcript shown** (the 3′ rule, dup:
+`c.68_69del` whether typed as `17-43124027-ACT-A` or `NM_007294.4:c.68_69del`), its label, text, genomic name, CADD and
+gnomAD frequency in the tooltip; the others by their label. The variant open in the panel has a filled tag. The panel
+grows with the rows, no name cut. A click on a variant naming its bases
 opens it in the variant panel on the right, as a VCF or ClinVar variant: its names (as typed, its label, on the
 transcript, on the genome, as VCF) instead of the call, then its c. and p. names and consequence on each transcript,
 the NMD test and the splicing predictions (the marker picked is ringed; one off-screen is brought into view); a
