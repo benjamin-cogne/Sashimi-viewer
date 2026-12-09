@@ -15,7 +15,8 @@ import { CghMapDialog } from './CghMapDialog';
 import { decodeText } from './cghFormats';
 import { Icon, Stepper, Segmented, Pill, Popover } from './controls';
 import { CGH_EXAMPLES, WGS_EXAMPLE, loadExamples } from './cghExamples';
-import { cgh, useCgh, probeOptsOf, passes, classOf, noteOf, isAnalysed, activeGroups, groupsOf, refMismatch, largestFirst, CGH_ACCEPT, CGH_FILES_TEXT, CGH_MIN_PROBES_DEFAULT, CGH_MAX_ANNOTATED, SERIES_OPS, type SeriesOp, type CghState } from './cghStore';
+import { PILL_TONES } from '../../standalone/FileGroups';
+import { cgh, useCgh, displayed, entriesOf, CGH_TECHS, type CghTech, type CghEntry, probeOptsOf, passes, classOf, noteOf, isAnalysed, activeGroups, groupsOf, refMismatch, largestFirst, CGH_ACCEPT, CGH_FILES_TEXT, CGH_MIN_PROBES_DEFAULT, CGH_MAX_ANNOTATED, SERIES_OPS, type SeriesOp, type CghState } from './cghStore';
 import { fmtBp as fmt, sizeText, CGH_CLASSES, classColor, cnvHubUrl, copyText, exportCghFile, type CghCnv, type CghFile, type CghSample, type CghSex } from './cghIntervals';
 import { annotate, retry, viewOf, CGH_SOURCES, type CghSource, bandOfCall, PANEL_SOURCE, PANELAPP_MAX_GENES, DGV_COVER, type DgvRelation } from './cghAnnotate';
 import { LEVEL_RANK, LEVEL_STYLE, type CnvGene, type GeneView, type Level, type RegionHit } from './cghScore';
@@ -45,22 +46,65 @@ const GRP_TOP = `${GRP_SIDE} [&>td]:border-t-2 [&>td]:border-t-violet-500`;
 const GRP_BOTTOM = '[&>td]:border-b-2 [&>td]:border-b-violet-500';
 const KIND = { loss: { color: '#dc2626', bg: '#fee2e2', word: 'del' }, gain: { color: '#2563eb', bg: '#dbeafe', word: 'dup' } } as const;
 
-/** "＋ Add samples": the files picked (several at once), read in the page. */
-function CghAddButton({ compact }: { compact?: boolean }) {
+/** the CNV screen's launcher (its Apps tile's icon): `need` greys it out and stills it (no BAM / CRAM), `panel` is the screen's own panel */
+export type CnvScreenLaunch = { need?: string; title: string; run: () => void; panel: React.ReactNode };
+export const SCAN_WHAT = 'Read-depth scan for deletions and duplications, added here as a patient.';
+export const SCAN_NEEDS = 'Needs a BAM or CRAM with its index, loaded in the viewer (human build).';
+export const CGH_FORMATS = '.txt, .csv, .xlsx, .bed, .vcf, .zip';
+export function ScanLauncher({ scan, big, onRun }: { scan: CnvScreenLaunch; big?: boolean; onRun?: () => void }) {
+  const on = !scan.need;
   return (
-    <label className={`inline-flex items-center gap-1.5 h-[30px] px-2.5 rounded-[6px] border text-[12.5px] font-medium cursor-pointer whitespace-nowrap bg-white border-slate-200 text-slate-700 hover:border-accent-300 hover:bg-accent-50 ${compact ? 'h-[26px] px-2 text-xs rounded-lg' : ''}`}
-      title={`CNV calls of one or more patients (array-CGH or shallow WGS files): ${CGH_FILES_TEXT}.\nRead in this page, never sent anywhere. Files can also be dropped on the page.`}>
-      <Icon name="upload" size={compact ? 13 : 15} />Add samples
-      <input data-cgh-input type="file" multiple accept={CGH_ACCEPT} className="hidden"
+    <span className="inline-flex" data-app={on ? 'scan' : undefined}>
+      <button type="button" onClick={() => { if (on) { onRun?.(); scan.run(); } }} aria-disabled={on ? undefined : true} title={scan.title} data-cgh-scan-launch
+        className={`inline-flex items-center rounded-xl border border-transparent font-semibold focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-400 ${big ? 'flex-col gap-1.5 px-5 pt-2.5 pb-2 text-[14px]' : 'gap-2 h-10 pl-1 pr-2.5 text-[12.5px]'} ${on ? 'text-slate-900 hover:bg-slate-50 hover:border-slate-200' : 'text-slate-400 cursor-default'}`}>
+        <span aria-hidden="true" className={`grid place-items-center text-white shadow-sm ${big ? 'w-12 h-12 rounded-xl text-[23px]' : 'w-8 h-8 rounded-lg text-[16px]'} ${on ? '' : 'grayscale opacity-40'}`} style={{ background: 'linear-gradient(135deg, #f97316, #c2410c)' }}>
+          <span className={on ? 'app-ink' : undefined}>≋</span></span>
+        <span className="inline-flex items-center gap-1.5">CNV screen
+          {scan.need && <span className="text-[9.5px] font-bold rounded px-1.5 py-px bg-amber-50 text-amber-700">{scan.need}</span>}</span>
+      </button>
+    </span>
+  );
+}
+
+/** "Add samples ▾": the two ways in, as on the empty page: a CNV screen of a loaded BAM / CRAM, or files (picked, or dropped on the page) and the examples */
+function CghAddMenu({ scan }: { scan?: CnvScreenLaunch }) {
+  const input = useRef<HTMLInputElement>(null);
+  const note = 'text-[11px] leading-4 text-slate-600';
+  return (
+    <>
+      <input ref={input} data-cgh-input type="file" multiple accept={CGH_ACCEPT} className="hidden"
         onChange={e => { const fs = e.target.files; if (fs?.length) void cgh.add(fs); e.target.value = ''; }} />
-    </label>
+      <Popover width={Math.min(scan ? 620 : 300, (typeof window !== 'undefined' ? window.innerWidth : 1200) - 16)} label="Add samples" title="Add patients: a CNV screen of a loaded BAM / CRAM, or files of CNV calls (files can also be dropped on the page)"
+        buttonClass="inline-flex items-center gap-1.5 h-[26px] px-2 rounded-lg border text-xs font-medium whitespace-nowrap bg-white border-slate-200 text-slate-700 hover:border-accent-300 hover:bg-accent-50"
+        button={<><Icon name="upload" size={13} />Add samples ▾</>}>
+        {close => <div className={`grid gap-2 ${scan ? 'sm:grid-cols-2' : ''}`} data-cgh-add-menu>
+          {scan && <section className="rounded-lg border border-slate-200 px-3 py-2.5 flex flex-col items-center text-center gap-1" data-cgh-add-scan>
+            <ScanLauncher scan={scan} onRun={close} />
+            <p className={note}>{SCAN_WHAT}</p>
+            <p className="text-[11px] leading-4 text-slate-500">{SCAN_NEEDS}</p>
+          </section>}
+          <section className="rounded-lg border border-slate-200 px-3 py-2.5 flex flex-col items-center text-center gap-1" data-cgh-add-files>
+            <div className="text-[12.5px] font-semibold text-slate-900 leading-10">CNV samples</div>
+            <p className={note}><b className="font-semibold text-slate-800">Array-CGH</b>: CytoGenomics tables and probe files</p>
+            <p className={note}><b className="font-semibold text-slate-800">Shallow WGS</b>: WisecondorX bins and aberrations</p>
+            <span className="mt-1.5 flex flex-wrap justify-center gap-1.5">
+              <button type="button" onClick={() => { close(); input.current?.click(); }} data-cgh-add-files-btn title={`${CGH_FILES_TEXT[0].toUpperCase() + CGH_FILES_TEXT.slice(1)}.`}
+                className="inline-flex items-center gap-1.5 h-[26px] px-2.5 rounded-lg bg-accent-600 text-white text-xs font-semibold hover:bg-accent-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-400 focus-visible:ring-offset-1">
+                <Icon name="upload" size={13} />Add files…</button>
+              <CghExamplesMenu compact onPick={close} />
+            </span>
+            <p className="text-[10.5px] text-slate-500">{CGH_FORMATS} · or drop on the page</p>
+          </section>
+        </div>}
+      </Popover>
+    </>
   );
 }
 
 /** "Examples ▾": invented patients (cghExamples.ts) added through the import question, as the SV browser offers its examples */
-export function CghExamplesMenu({ compact }: { compact?: boolean }) {
+export function CghExamplesMenu({ compact, onPick }: { compact?: boolean; onPick?: () => void }) {
   const [open, setOpen] = useState(false);
-  const pick = (id: string) => { setOpen(false); void loadExamples(id); };
+  const pick = (id: string) => { setOpen(false); onPick?.(); void loadExamples(id); };
   return (
     <Popover width={330} open={open} onOpenChange={setOpen} label="Examples" title="Invented patients (GRCh37) to try the page: added beside any patient loaded, × on a tab takes one off"
       buttonClass={`inline-flex items-center gap-1.5 rounded-[6px] border font-medium whitespace-nowrap bg-white border-slate-200 text-slate-700 hover:border-accent-300 hover:bg-accent-50 ${compact ? 'h-[26px] px-2 text-xs rounded-lg' : 'h-[34px] px-3 text-[12.5px]'}`}
@@ -242,11 +286,73 @@ function ProbeQuestion({ p, init, initKb, loaded }: { p: NonNullable<CghState['p
  * band), each call a row: clicked, it is drawn in the browser below; its class is chosen in the row; its CNV-Hub page
  * opens from it. ↑ ↓ go from one call to the next.
  */
-type Tech = 'all' | 'cgh' | 'wgs' | 'scan';
-const TECHS: [Tech, string][] = [['all', 'All'], ['cgh', 'Array-CGH'], ['wgs', 'Shallow WGS'], ['scan', 'CNV screen']];
-const techOf = (f: CghFile): Tech => f.wcx ? 'wgs' : isScan(f) ? 'scan' : 'cgh';
+/** a patient as the tabs and the pills' menus show it: its name and tags (`who`), its file's details (`tip`), its × (asks first when not exported); the calls listed of several */
+function patientBits(s: CghState) {
+  const callsOf = (es: CghEntry[]) => es.reduce((n, e) => n + e.x.cnvs.filter(c => passes(s, c)).length, 0);
+  const drop = (x: CghSample) => { if (!s.dirtyKeys[x.key] || confirm(`${x.name}: the classes and notes given here are not exported yet and will be lost.`)) cgh.remove(x.key); };
+  const tip = (x: CghSample, fl: CghFile) => `${fl.name}${fl.wcx ? (cgh.hasProbes(x.key) && cgh.probes(x.key) ? `\nBin noise: ${cgh.binStats(x.key)?.noise?.toFixed(3) ?? 'N/A'}` : '') : cgh.hasProbes(x.key) && cgh.probes(x.key) ? `\nDLRS: ${dlrsNum(cgh.probes(x.key)!.dlrs)}${cgh.probes(x.key)!.dlrs != null ? ` (${dlrsWord(cgh.probes(x.key)!.dlrs!)})` : ''}` : ''}${fl.meta.length ? `\n${fl.meta.map(([k, v]) => `${k}: ${v}`).join('\n')}` : ''}`;
+  /** a patient's name, sex, chip, probes-only tag and calls listed / in all */
+  const who = (x: CghSample, fl: CghFile) => { const n = x.cnvs.filter(c => passes(s, c)).length; return <>{x.name}{s.sex[x.key] ? <span className="ml-0.5 text-slate-500" title={s.sex[x.key]}>{SEX_MARK[s.sex[x.key]]}</span> : null}{isScan(fl) ? (fl.scan!.bin ? <span data-cgh-scan-bins title={`Read-depth scan of an alignment: bins of ${fl.scan!.bin.toLocaleString('en-US')} bp (not an array)`} className={`ml-1 px-1 rounded border text-[9.5px] font-bold align-[1px] whitespace-nowrap ${CHIP_STYLE.other}`}>{binsText(fl.scan!.bin)}</span> : null) : fl.wcx ? <WcxChip f={fl} /> : <ArrayChipTag info={arrayOfSample(x, fl)} />}{isProbeOnly(fl) && (isScan(fl)
+              ? <span className="ml-1 px-1 rounded bg-amber-100 text-amber-800 text-[9.5px] font-semibold align-[1px]" title={SCAN_WARNING} data-cgh-scan-tag>depth scan</span>
+              : <span className="ml-1 px-1 rounded bg-amber-100 text-amber-800 text-[9.5px] font-semibold align-[1px]" title={PROBE_ONLY_WARNING} data-cgh-probeonly-tag>probes only</span>)} <span className="text-slate-500 font-normal tabular-nums">{n}/{x.cnvs.length}</span></>; };
+  const rm = (x: CghSample) => <button type="button" className="w-5 h-5 grid place-items-center rounded text-slate-400 hover:text-red-600 hover:bg-red-50" title="Take this patient off the list" aria-label={`Remove ${x.name}`} onClick={() => drop(x)}><Icon name="x" size={12} /></button>;
+  return { who, tip, rm, callsOf };
+}
+
+/** each technique's pill tone, as the viewer's file pills */
+const TECH_TONE: Record<CghTech, keyof typeof PILL_TONES> = { all: 'accent', cgh: 'sky', wgs: 'violet', scan: 'emerald' };
+/**
+ * The pills of the CNVs page's bar, as the viewer's file pills: All and each technique loaded, with its count. A pill
+ * shows its technique's patients; its menu picks patients, of any technique, to show together (a click picks, another
+ * unpicks; none picked: the pill's own).
+ */
+export function CghTechPills() {
+  const s = useCgh();
+  const { tech } = displayed(s), all = entriesOf(s), { who, tip, rm, callsOf } = patientBits(s);
+  const nAll = s.picked.length;
+  return (
+    <div className="flex items-center gap-1.5" data-cgh-techs>
+      {CGH_TECHS.filter(([t]) => t === 'all' || entriesOf(s, t).length).map(([t, name]) => {
+        const ps = entriesOf(s, t), on = tech === t, tone = PILL_TONES[TECH_TONE[t]], nPicked = ps.filter(e => s.picked.includes(e.x.key)).length;
+        const many = `${ps.length} patient${ps.length > 1 ? 's' : ''}`;
+        return <span key={t} data-cgh-tech={t} className={`inline-flex items-center h-7 rounded-full border text-[12.5px] whitespace-nowrap transition-colors ${tone.pill} ${on ? 'ring-2 ring-white/85 ring-offset-1 ring-offset-bar' : ''}`}>
+          <button type="button" aria-pressed={on} onClick={() => cgh.pickTech(t)} className="inline-flex items-center gap-1.5 h-full pl-1 pr-0.5 rounded-l-full focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-400"
+            title={t === 'all' ? 'Every patient, the sample as a column (drops the patients picked)' : `The ${name} patients (drops the patients picked)`}>
+            <span className={`px-1.5 rounded-full text-[10.5px] font-bold tracking-wide leading-5 ${tone.tag}`}>{name}</span>
+            <span className="font-semibold tabular-nums">{t === 'all' ? many : ps.length}</span>
+            {t === 'all' && <span className="opacity-70 tabular-nums">· {callsOf(ps)} calls</span>}
+            {nPicked > 0 && <span className="inline-flex items-center gap-0.5 px-1.5 rounded-full bg-slate-800 text-white text-[10.5px] font-bold leading-5 tabular-nums" title={`${nPicked} picked`} data-cgh-tech-picked><Icon name="check" size={10} />{nPicked}</span>}
+          </button>
+          <Popover width={440} title={`Pick ${name === 'All' ? '' : `${name} `}patients to show`} label={`${name} patients`} buttonClass={`h-full pl-0.5 rounded-r-full focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-400 ${t === 'all' ? 'pr-1' : 'pr-2'}`}
+            button={<span className="text-[10px] opacity-60" aria-hidden="true">▾</span>}>
+            {() => <div className="whitespace-normal" data-cgh-tech-list={t}>
+              <div className="px-2 pt-1 pb-2 border-b border-slate-100 mb-1">
+                <div className="flex items-center gap-2 text-[12.5px] font-semibold text-slate-900">{name} · {many}
+                  {nAll > 0 && <button type="button" onClick={() => cgh.pickTech(s.tech)} data-cgh-pick-clear className="ml-auto text-[11.5px] font-medium text-accent-700 hover:underline" title="Unpick every patient: the chosen pill's patients again">clear {nAll} picked</button>}</div>
+                <div className="text-[11px] text-slate-500 mt-0.5">Click to pick or unpick, across pills. None picked: all.</div>
+              </div>
+              <div className="max-h-[60vh] overflow-y-auto space-y-0.5">{ps.map(({ x, f: fl }) => {
+                const p = s.picked.includes(x.key);
+                return <div key={x.key} className={`flex items-center gap-1.5 px-2 py-1 rounded-lg text-[12.5px] ${p ? 'bg-accent-50 text-accent-900 font-semibold' : 'text-slate-800 hover:bg-slate-50'}`}>
+                  <button type="button" aria-pressed={p} className="flex-1 min-w-0 flex items-center gap-2 text-left rounded focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-400" title={tip(x, fl)} onClick={() => cgh.togglePick(x.key)} data-cgh-pick={x.key}>
+                    <span aria-hidden="true" className={`shrink-0 w-3.5 h-3.5 rounded border grid place-items-center ${p ? 'bg-accent-600 border-accent-600 text-white' : 'bg-white border-slate-300'}`}>{p && <Icon name="check" size={10} />}</span>
+                    <span className="min-w-0 truncate">{who(x, fl)}</span></button>
+                  {rm(x)}
+                </div>;
+              })}</div>
+            </div>}
+          </Popover>
+          {t === 'all' && <button type="button" className="h-full pl-0.5 pr-2 rounded-r-full opacity-60 hover:opacity-100 hover:text-red-600 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-400" title="Take every patient off the list" aria-label="Close all patients" data-cgh-close-all
+            onClick={() => { const dirty = all.filter(e => s.dirtyKeys[e.x.key]).map(e => e.x.name);
+              if (confirm(`Close all ${all.length} patients?${dirty.length ? `\n${dirty.join(', ')}: the classes and notes given here are not exported yet and will be lost.` : ''}`)) for (const e of all) cgh.remove(e.x.key); }}><Icon name="x" size={12} /></button>}
+        </span>;
+      })}
+    </div>
+  );
+}
+
 const MASK_CHROMS = [...Array.from({ length: 22 }, (_, i) => `chr${i + 1}`), 'chrX', 'chrY'];
-export function CghFrame({ onShow, dropping, loadersFor }: { onShow: (c: CghCnv, f: CghFile) => void; dropping?: boolean; loadersFor?: (b: GenomeBuild) => Omit<SvGeneLoaders, 'fallback'> }) {
+export function CghFrame({ onShow, dropping, loadersFor, scan }: { onShow: (c: CghCnv, f: CghFile) => void; dropping?: boolean; loadersFor?: (b: GenomeBuild) => Omit<SvGeneLoaders, 'fallback'>; scan?: CnvScreenLaunch }) {
   const s = useCgh();
   /** a note opened from its row's ✎: its box takes the focus */
   const [noteFocus, setNoteFocus] = useState<string | null>(null);
@@ -254,8 +360,6 @@ export function CghFrame({ onShow, dropping, loadersFor }: { onShow: (c: CghCnv,
   const [folded, setFolded] = useState(false);
   /** the CNV group whose note box is open */
   const [groupNote, setGroupNote] = useState<string | null>(null);
-  /** the technique whose pill is picked (the patients' tabs under it) */
-  const [techPick, setTechPick] = useState<Tech>('all');
   // Esc back to the base view: the next call clicked opens with its detail
   useEffect(() => { setFolded(false); setNoteFocus(null); }, [s.viewReset]);
   // the analysed calls of every patient, the CGH_MAX_ANNOTATED largest: their genes (RefSeq), dosage, constraint, PanelApp, AChro-Puce
@@ -299,12 +403,10 @@ export function CghFrame({ onShow, dropping, loadersFor }: { onShow: (c: CghCnv,
   // each patient's probe calls, in the background (about half a second per 60k probes)
   useEffect(() => { cgh.runProbeCalls(s.files.flatMap(fl => fl.samples.map(x => x.key))); }, [s.files, s.probeOpts, s.sex]);
   if (!s.files.length) return null;
-  const samples = s.files.flatMap(f => f.samples.map(x => ({ x, f })));
-  const of = (t: Tech) => t === 'all' ? samples : samples.filter(e => techOf(e.f) === t);
-  const cur = s.sample ? samples.find(e => e.x.key === s.sample) : undefined;
-  // the technique shown: the one picked, or the patient's own when it is of another
-  const tech: Tech = cur && techPick !== 'all' && techOf(cur.f) !== techPick ? techOf(cur.f) : of(techPick).length ? techPick : 'all';
-  const listed = cur ? [cur] : of(tech);
+  const samples = entriesOf(s);
+  // the patients shown (picked, else the technique's) as tabs; the table lists the tab's patient, or all of them
+  const { list: shown, cur } = displayed(s);
+  const listed = cur && shown.includes(cur) ? [cur] : shown;
   const all = listed.flatMap(({ x, f }) => x.cnvs.map(c => ({ c, f })));
   const series = seriesOf(s.files, s.sex);
   const lab = labHits(s.files, s.lab);
@@ -463,48 +565,14 @@ export function CghFrame({ onShow, dropping, loadersFor }: { onShow: (c: CghCnv,
   };
   const tab = (on: boolean) => `inline-flex items-center gap-1 h-7 pl-2.5 rounded-lg border text-xs whitespace-nowrap transition-colors ${on ? 'bg-accent-50 border-accent-500 text-accent-900 font-semibold' : 'bg-white border-slate-300 text-slate-700 hover:border-slate-400 hover:bg-slate-50'}`;
   const filesBuilds = [...new Set(listed.map(e => e.f.build ?? 'GRCh37'))];
-  const callsOf = (es: typeof samples) => es.reduce((n, e) => n + e.x.cnvs.filter(c => passes(s, c)).length, 0);
-  /** a technique's pill clicked: its patients in one table, or its only patient */
-  const pick = (t: Tech) => { setTechPick(t); const ps = of(t); cgh.setSample(ps.length === 1 ? ps[0].x.key : null); };
-  const drop = (x: CghSample) => { if (!s.dirtyKeys[x.key] || confirm(`${x.name}: the classes and notes given here are not exported yet and will be lost.`)) cgh.remove(x.key); };
-  const tip = (x: CghSample, fl: CghFile) => `${fl.name}${fl.wcx ? (cgh.hasProbes(x.key) && cgh.probes(x.key) ? `\nBin noise: ${cgh.binStats(x.key)?.noise?.toFixed(3) ?? 'N/A'}` : '') : cgh.hasProbes(x.key) && cgh.probes(x.key) ? `\nDLRS: ${dlrsNum(cgh.probes(x.key)!.dlrs)}${cgh.probes(x.key)!.dlrs != null ? ` (${dlrsWord(cgh.probes(x.key)!.dlrs!)})` : ''}` : ''}${fl.meta.length ? `\n${fl.meta.map(([k, v]) => `${k}: ${v}`).join('\n')}` : ''}`;
-  /** a patient's name, sex, chip, probes-only tag and calls listed / in all */
-  const who = (x: CghSample, fl: CghFile) => { const n = x.cnvs.filter(c => passes(s, c)).length; return <>{x.name}{s.sex[x.key] ? <span className="ml-0.5 text-slate-500" title={s.sex[x.key]}>{SEX_MARK[s.sex[x.key]]}</span> : null}{isScan(fl) ? (fl.scan!.bin ? <span data-cgh-scan-bins title={`Read-depth scan of an alignment: bins of ${fl.scan!.bin.toLocaleString('en-US')} bp (not an array)`} className={`ml-1 px-1 rounded border text-[9.5px] font-bold align-[1px] whitespace-nowrap ${CHIP_STYLE.other}`}>{binsText(fl.scan!.bin)}</span> : null) : fl.wcx ? <WcxChip f={fl} /> : <ArrayChipTag info={arrayOfSample(x, fl)} />}{isProbeOnly(fl) && (isScan(fl)
-              ? <span className="ml-1 px-1 rounded bg-amber-100 text-amber-800 text-[9.5px] font-semibold align-[1px]" title={SCAN_WARNING} data-cgh-scan-tag>depth scan</span>
-              : <span className="ml-1 px-1 rounded bg-amber-100 text-amber-800 text-[9.5px] font-semibold align-[1px]" title={PROBE_ONLY_WARNING} data-cgh-probeonly-tag>probes only</span>)} <span className="text-slate-500 font-normal tabular-nums">{n}/{x.cnvs.length}</span></>; };
-  const rm = (x: CghSample) => <button type="button" className="w-5 h-5 grid place-items-center rounded text-slate-400 hover:text-red-600 hover:bg-red-50" title="Take this patient off the list" aria-label={`Remove ${x.name}`} onClick={() => drop(x)}><Icon name="x" size={12} /></button>;
+  const { who, tip, rm, callsOf } = patientBits(s);
   return (
     <div className={`mx-4 mt-3 bg-white border rounded-xl shadow-sm ${dropping ? 'border-accent-400 ring-2 ring-accent-100' : 'border-slate-200'}`} data-cgh-frame>
-      {/* a pill per technique (and all), its patients in its menu; under them, the technique's patients as tabs */}
+      {/* the title and its actions; under them, the patients shown (the bar's pills choose them) as tabs */}
       <div className="px-5 py-2 flex flex-wrap items-center gap-x-1.5 gap-y-2 border-b border-slate-200">
         <div className="text-base font-bold mr-2">CNVs</div>
-        {TECHS.filter(([t]) => t === 'all' || of(t).length).map(([t, name]) => {
-          const ps = of(t), on = tech === t;
-          return <span key={t} data-cgh-tech={t} className={`inline-flex items-center h-7 rounded-full border text-[12.5px] whitespace-nowrap transition-colors ${on ? 'bg-accent-50 border-accent-400 text-slate-900' : 'bg-white border-slate-200 text-slate-700 hover:border-slate-400'}`}>
-            <button type="button" aria-pressed={on} onClick={() => pick(t)} className="inline-flex items-center gap-1.5 h-full pl-1 pr-1 rounded-l-full"
-              title={t === 'all' ? 'Every patient in one table, the sample as a column' : `The ${name} patients`}>
-              <span className={`px-1.5 rounded-full text-[10.5px] font-bold tracking-wide leading-5 text-white ${on ? 'bg-accent-600' : 'bg-slate-500'}`}>{name}</span>
-              <span className="font-semibold tabular-nums">{t === 'all' ? `${ps.length} patient${ps.length > 1 ? 's' : ''}` : ps.length}</span>
-              {t === 'all' && <span className="text-slate-500 tabular-nums">· {callsOf(ps)} calls</span>}
-            </button>
-            <Popover width={440} title={`List the ${name === 'All' ? '' : `${name} `}patients`} label={`${name} patients`} buttonClass={`h-full pl-0.5 rounded-r-full text-[10px] text-slate-500 hover:text-slate-900 ${t === 'all' ? 'pr-1' : 'pr-2'}`}
-              button={<span aria-hidden="true">▾</span>}>
-              {close => <div data-cgh-tech-list={t}>
-                <div className="px-2 pt-1 pb-2 border-b border-slate-100 mb-1 text-[12.5px] font-semibold text-slate-900">{name} · {ps.length} patient{ps.length > 1 ? 's' : ''}</div>
-                <div className="max-h-[60vh] overflow-y-auto space-y-0.5">{ps.map(({ x, f: fl }) => (
-                  <div key={x.key} className={`flex items-center gap-1.5 px-2 py-1 rounded-lg text-[12.5px] ${cur?.x.key === x.key ? 'bg-accent-50 text-accent-900 font-semibold' : 'text-slate-800 hover:bg-slate-50'}`}>
-                    <button type="button" className="flex-1 min-w-0 text-left truncate" title={tip(x, fl)} onClick={() => { setTechPick(t); cgh.setSample(x.key); close(); }}>{who(x, fl)}</button>
-                    {rm(x)}
-                  </div>))}</div>
-              </div>}
-            </Popover>
-            {t === 'all' && <button type="button" className="h-full pl-0.5 pr-2 rounded-r-full text-slate-400 hover:text-red-600" title="Take every patient off the list" aria-label="Close all patients" data-cgh-close-all
-              onClick={() => { const dirty = samples.filter(e => s.dirtyKeys[e.x.key]).map(e => e.x.name);
-                if (confirm(`Close all ${samples.length} patients?${dirty.length ? `\n${dirty.join(', ')}: the classes and notes given here are not exported yet and will be lost.` : ''}`)) for (const e of samples) cgh.remove(e.x.key); }}><Icon name="x" size={12} /></button>}
-          </span>;
-        })}
         <span className="ml-auto self-center flex flex-wrap items-center justify-end gap-x-2 gap-y-1 py-1">
-          <CghAddButton compact />
+          <CghAddMenu scan={scan} />
           <CghExamplesMenu compact />
           <LabBenignButton />
           <span className="text-[11px] text-slate-500 inline-flex items-center gap-1" title="The build the interval table states (Genome hg19); the calls are drawn on it" data-cgh-build>{filesBuilds.join(', ')}{listed.some(e => !e.f.build) && <Warn title={`No build stated in ${listed.filter(e => !e.f.build).map(e => e.f.name).filter((v, i, a) => a.indexOf(v) === i).join(', ')}: GRCh37 assumed, not known (nothing is lifted over)`} data-cgh-build-assumed>Build assumed</Warn>}</span>
@@ -529,10 +597,10 @@ export function CghFrame({ onShow, dropping, loadersFor }: { onShow: (c: CghCnv,
                 <Icon name="download" size={13} />Export classified table{listedDirty ? ' •' : ''}</button>}
         </span>
         <div className="basis-full flex flex-wrap items-center gap-1.5" role="tablist" aria-label="Patients">
-          {of(tech).length > 1 && <span role="tab" aria-selected={!cur} className={`${tab(!cur)} pr-2.5`}>
-            <button onClick={() => cgh.setSample(null)} title="These patients in one table, the sample as a column">All <span className="text-slate-500 font-normal tabular-nums">· {callsOf(of(tech))} calls</span></button>
+          {shown.length > 1 && <span role="tab" aria-selected={listed.length > 1} className={`${tab(listed.length > 1)} pr-2.5`}>
+            <button onClick={() => cgh.setSample(null)} title="These patients in one table, the sample as a column">All <span className="text-slate-500 font-normal tabular-nums">· {callsOf(shown)} calls</span></button>
           </span>}
-          {of(tech).map(({ x, f: fl }) => {
+          {shown.map(({ x, f: fl }) => {
             const on = listed.length === 1 && listed[0].x.key === x.key;
             return <span key={x.key} role="tab" aria-selected={on} className={tab(on)}>
               <button onClick={() => cgh.setSample(x.key)} title={tip(x, fl)}>{who(x, fl)}</button>

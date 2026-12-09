@@ -11,8 +11,8 @@ import { parseSv, type ParsedSv } from './svNomenclature';
 import { segmentColors } from './svColors';
 import { chromLength } from '../../standalone/assembly';
 import type { GenomeBuild } from '../../standalone/ensembl';
-import { CghFrame, CghProbeDialog, CghExamplesMenu } from './CghPanel';
-import { cgh, useCgh, refMismatch, CGH_ACCEPT, CGH_FILES_TEXT } from './cghStore';
+import { CghFrame, CghProbeDialog, CghExamplesMenu, CghTechPills, ScanLauncher, SCAN_WHAT, SCAN_NEEDS, CGH_FORMATS, type CnvScreenLaunch } from './CghPanel';
+import { cgh, useCgh, refMismatch, displayed, CGH_ACCEPT, CGH_FILES_TEXT } from './cghStore';
 import { MISMATCH_TIP } from './cghGroups';
 import type { CghCnv, CghFile } from './cghIntervals';
 import { bandOfCall } from './cghAnnotate';
@@ -89,23 +89,7 @@ function CghCallView({ c, plots, chromLen, segs, browser }: { c: CghCnv; plots: 
   );
 }
 
-/** the CNV screen's launcher (its Apps tile's icon): `need` greys it out (no BAM / CRAM), `panel` is the screen's own panel */
-export type CnvScreenLaunch = { need?: string; title: string; run: () => void; panel: React.ReactNode };
-function ScanLauncher({ scan }: { scan: CnvScreenLaunch }) {
-  const on = !scan.need;
-  return (
-    <span className="relative inline-flex" data-app={on ? 'scan' : undefined}>
-      <button type="button" onClick={() => { if (on) scan.run(); }} aria-disabled={on ? undefined : true} title={scan.title} data-cgh-scan-launch
-        className={`inline-flex items-center gap-2 h-8 pl-0.5 pr-2 rounded-lg text-xs font-medium ${on ? 'text-bar-text hover:bg-bar-ctrl' : 'text-bar-muted cursor-default'}`}>
-        <span aria-hidden="true" className={`w-7 h-7 rounded-lg grid place-items-center text-[15px] text-white shadow-sm ${on ? '' : 'grayscale opacity-40'}`} style={{ background: 'linear-gradient(135deg, #f97316, #c2410c)' }}>
-          <span className={on ? 'app-ink' : undefined}>≋</span></span>
-        CNV screen
-        {scan.need && <span className="text-[9.5px] font-bold rounded px-1.5 py-px bg-amber-50 text-amber-700">{scan.need}</span>}
-      </button>
-      <span className="absolute left-0 top-full">{scan.panel}</span>
-    </span>
-  );
-}
+export type { CnvScreenLaunch };
 /** the page while the store says it is open: it listens to the array-CGH state by itself, so that its host is not redrawn when the calls are annotated */
 export function CghPageSlot({ loadersFor, screen }: { loadersFor: (b: GenomeBuild) => Loaders; screen?: CnvScreenLaunch }) {
   const open = useCgh().open;
@@ -172,7 +156,7 @@ export default function CghPage({ loadersFor, onBack, screen }: { loadersFor: (b
     setDrawn(m ?? null); setError(null); cgh.setShown(m?.cnv.id ?? null);
   }, [s.sample]); // eslint-disable-line react-hooks/exhaustive-deps
   // the call drawn, while its patient is on the list (and is the tab's, before the effect above has run)
-  const c = drawn && (s.sample == null || drawn.cnv.sampleKey === s.sample) && s.files.some(f => f.samples.some(x => x.key === drawn.cnv.sampleKey))
+  const c = drawn && (s.sample == null || drawn.cnv.sampleKey === s.sample) && displayed(s).list.some(e => e.x.key === drawn.cnv.sampleKey)
     // the call as the store holds it now (a WisecondorX call's bins are counted again when read or masked); a probe call is not in the files
     ? s.files.flatMap(f => f.samples).find(x => x.key === drawn.cnv.sampleKey)?.cnvs.find(x => x.id === drawn.cnv.id) ?? drawn.cnv : undefined;
   // a male's chrX and chrY outside the PARs (of the call's build): one copy, the call on it (no other homologue)
@@ -211,29 +195,40 @@ export default function CghPage({ loadersFor, onBack, screen }: { loadersFor: (b
       onDrop={e => { e.preventDefault(); e.stopPropagation(); setOver(false); if (e.dataTransfer.files.length) void cgh.add(e.dataTransfer.files); }}>
       <div className="w-full min-h-full pb-4">
         {/* the app bar */}
-        <div className="sticky top-0 z-30 flex items-center gap-3 px-4 h-12 bg-bar border-b border-bar-line">
+        <div className="sticky top-0 z-30 flex flex-wrap items-center gap-x-3 gap-y-1.5 px-4 py-2 min-h-12 bg-bar border-b border-bar-line">
           {s.back
             ? <button onClick={() => cgh.leave()} className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg text-xs font-medium border bg-bar-ctrl border-bar-line text-bar-text hover:border-accent-300 max-w-[260px]" data-cgh-back title={`Back to ${backTo}, as it was left (the patients stay in this tab: their shortcut in the views bar brings this page back)`}><span className="truncate">← {s.back.label}</span></button>
             : <button onClick={onBack} className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg text-xs font-medium border bg-bar-ctrl border-bar-line text-bar-text hover:border-accent-300" title="Back to the Sashimi viewer (asks first; the patients stay in this tab)">← Sashimi viewer</button>}
           <span className="text-bar-muted">/</span>
           <span className="text-sm font-semibold text-bar-text">CNVs</span>
-          <span className="ml-auto flex items-center gap-3">{screen && <ScanLauncher scan={screen} />}<CghGuideButton /></span>
-          <span className="text-[11px] text-bar-muted">
+          {/* the CNV screen's panel, opened by its launchers (the empty page's, Add samples'): one place, so that a scan running survives the page filling */}
+          {screen && <span className="inline-flex -ml-3">{screen.panel}</span>}
+          {s.files.length > 0 && <CghTechPills />}
+          <span className="ml-auto flex items-center gap-3 whitespace-nowrap"><CghGuideButton /></span>
+          <span className="text-[11px] text-bar-muted whitespace-nowrap">
             CNVs module implemented by Wallid Deb (CHU Nantes) · <ContactLink email="wallid.deb@chu-nantes.fr" subject="Sashimi viewer — CNVs" className="hover:text-bar-text" />
           </span>
           <span className="text-[11px] text-bar-muted">·</span>
           <span className="text-[11px] text-bar-muted whitespace-nowrap" data-cgh-esc-hint title={`Esc folds what is open (the call, its detail, the whole genome) back to the list; Esc again asks to go back to ${s.back ? `${backTo}` : 'the viewer'}`}>Esc: clear, then go back</span>
         </div>
         {!s.files.length && (
-          <div className={`mx-4 mt-3 rounded-xl border-2 border-dashed ${over ? 'border-accent-400 bg-accent-50' : 'border-slate-300 bg-white'} px-6 py-10 text-center`}>
-            <div className="text-base font-bold" data-cgh-empty-title>CNV samples</div>
-            <div className="text-xs text-slate-600 mt-1">Array-CGH tables and probe files, shallow WGS (WisecondorX files), or a read-depth scan sent by the viewer's CNV screen.</div>
-            <div className="text-xs text-slate-500 mt-1 inline-flex items-center gap-1.5">Drop files here, or add them. Read in this page, never sent anywhere.
-              <Info label="Accepted files" section="inputs" width={380}><div>{CGH_FILES_TEXT[0].toUpperCase() + CGH_FILES_TEXT.slice(1)}.</div></Info></div>
-            <div className="mt-4 flex justify-center gap-2"><AddInline /><CghExamplesMenu /></div>
+          <div className={`mx-4 mt-3 grid gap-3 ${screen ? 'md:grid-cols-2' : ''}`} data-cgh-empty>
+            {screen && <section className="rounded-xl border border-slate-200 bg-white px-6 py-6 flex flex-col items-center justify-center text-center" data-cgh-empty-scan>
+              <ScanLauncher scan={screen} big />
+              <p className="mt-2 max-w-[64ch] text-xs leading-5 text-slate-600">{SCAN_WHAT}</p>
+              <p className="max-w-[64ch] text-xs leading-5 text-slate-500">{SCAN_NEEDS}</p>
+            </section>}
+            <section className={`rounded-xl border-2 border-dashed ${over ? 'border-accent-400 bg-accent-50' : 'border-slate-300 bg-white'} px-6 py-6 flex flex-col items-center justify-center text-center`} data-cgh-empty-files>
+              <div className="text-[14px] font-semibold leading-[30px] text-slate-900" data-cgh-empty-title>CNV samples</div>
+              <p className="mt-1 text-xs leading-5 text-slate-600"><b className="font-semibold text-slate-800">Array-CGH</b>: CytoGenomics interval tables and probe files</p>
+              <p className="text-xs leading-5 text-slate-600"><b className="font-semibold text-slate-800">Shallow WGS</b>: WisecondorX bins and aberrations files</p>
+              <div className="mt-3 flex flex-wrap justify-center gap-2"><AddInline /><CghExamplesMenu /></div>
+              <p className="mt-2 text-[11px] text-slate-500 inline-flex items-center gap-1.5">Or drop them anywhere on this page. Read here, never uploaded.
+                <Info label="Accepted files" section="inputs" width={380}><div>{CGH_FILES_TEXT[0].toUpperCase() + CGH_FILES_TEXT.slice(1)}.</div></Info></p>
+            </section>
           </div>
         )}
-        <CghFrame onShow={show} dropping={over} loadersFor={loadersFor} />
+        <CghFrame onShow={show} dropping={over} loadersFor={loadersFor} scan={screen} />
         {error && <div className="mx-4 mt-2 text-[12px] text-red-700">{error}</div>}
         {s.files.length > 0 && <CghGenomePanel open={genome} onToggle={() => setGenome(g => !g)} onOpen={show} loadersFor={loadersFor} />}
         {genome && !wx && drawn && rec && full && c && <button onClick={() => setGenome(false)} data-cgh-call-strip className="mx-4 mt-3 block w-[calc(100%-2rem)] text-left px-5 py-1.5 bg-white border border-slate-200 rounded-xl shadow-sm text-xs font-semibold text-slate-800 hover:border-accent-300"
@@ -321,7 +316,7 @@ function LeaveDialog() {
 function AddInline() {
   return (
     <label className="inline-flex items-center gap-1.5 h-[34px] px-4 rounded-[6px] bg-accent-600 text-white text-[12.5px] font-semibold hover:bg-accent-700 cursor-pointer">
-      Add samples (.txt, .csv, .xlsx, .bed, .vcf, .zip)
+      Add samples ({CGH_FORMATS})
       <input data-cgh-input type="file" multiple accept={CGH_ACCEPT} className="hidden"
         onChange={e => { const fs = e.target.files; if (fs?.length) void cgh.add(fs); e.target.value = ''; }} />
     </label>

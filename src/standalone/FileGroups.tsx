@@ -37,17 +37,19 @@ export interface FileGroupsProps {
 
 const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
 
+/** the pills' tones on the dark app bar (also the CNVs page's technique pills) */
+export const PILL_TONES = {
+  accent: { pill: 'bg-accent-50 border-accent-200 text-slate-900 hover:border-accent-400', tag: 'bg-accent-600 text-white' },
+  violet: { pill: 'bg-violet-50 border-violet-200 text-violet-950 hover:border-violet-400', tag: 'bg-violet-600 text-white' },
+  sky: { pill: 'bg-sky-50 border-sky-200 text-sky-950 hover:border-sky-400', tag: 'bg-sky-600 text-white' },
+  emerald: { pill: 'bg-emerald-50 border-emerald-200 text-emerald-950 hover:border-emerald-400', tag: 'bg-emerald-600 text-white' },
+};
 /** a kind's pill: its tag, its summary, a caret; the list it opens */
 function Group({ tag, tone, summary, title, width = 470, children, busy, warn, testId }: {
-  tag: string; tone: 'accent' | 'violet' | 'sky' | 'emerald'; summary: React.ReactNode; title: string; width?: number;
+  tag: string; tone: keyof typeof PILL_TONES; summary: React.ReactNode; title: string; width?: number;
   children: (close: () => void) => React.ReactNode; busy?: boolean; warn?: boolean; testId: string;
 }) {
-  const tones = {
-    accent: { pill: 'bg-accent-50 border-accent-200 text-slate-900 hover:border-accent-400', tag: 'bg-accent-600 text-white' },
-    violet: { pill: 'bg-violet-50 border-violet-200 text-violet-950 hover:border-violet-400', tag: 'bg-violet-600 text-white' },
-    sky: { pill: 'bg-sky-50 border-sky-200 text-sky-950 hover:border-sky-400', tag: 'bg-sky-600 text-white' },
-    emerald: { pill: 'bg-emerald-50 border-emerald-200 text-emerald-950 hover:border-emerald-400', tag: 'bg-emerald-600 text-white' },
-  }[tone];
+  const tones = PILL_TONES[tone];
   return (
     <Popover width={width} title={title} label={`${tag} files`}
       buttonClass={`inline-flex items-center gap-1.5 h-7 pl-1 pr-2 rounded-full border text-[12.5px] whitespace-nowrap transition-colors ${warn ? 'bg-amber-50 border-amber-300 text-amber-950 hover:border-amber-500' : tones.pill}`}

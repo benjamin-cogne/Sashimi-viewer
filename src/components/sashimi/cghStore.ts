@@ -15,7 +15,7 @@ import { parseProbes, probeSampleOf, probeLayoutOf, needsSignal, type CghProbes,
 import { seriesOf, hiddenBySex } from './cghSeries';
 import { detect, SEG_DEFAULTS, type ProbeCalls, type ProbeEvent, type SegOpts } from './cghSegment';
 import ProbeWorker from './cghProbeWorker?worker&inline';
-import { isProbeOnly, probeBuildOf, probeOnlyCnvs, probeOnlyFile } from './cghProbeOnly';
+import { isProbeOnly, isScan, probeBuildOf, probeOnlyCnvs, probeOnlyFile } from './cghProbeOnly';
 import { labHits, loadStoredLab, storeLab, type LabBenign } from './cghLabBenign';
 import type { CnvAnn } from './cghAnnotate';
 import { cnvGroups, type CnvGroup } from './cghGroups';
@@ -51,6 +51,10 @@ export interface CghState {
   classes: Record<string, string>;
   /** the sample listed (its key), or null for every sample */
   sample: string | null;
+  /** the technique whose pill is chosen (its patients shown while none is picked) */
+  tech: CghTech;
+  /** the patients picked in the pills' menus (sample keys, any technique): shown instead of the technique's; this tab only, never stored */
+  picked: string[];
   filter: CghFilter;
   /** the call drawn in the browser */
   shown: string | null;
@@ -136,9 +140,32 @@ const loadFilter = (): CghFilter => {
   try { const v = JSON.parse(localStorage.getItem(FILTER_KEY) ?? 'null') as Partial<CghFilter> | null; return v ? { ...d, ...v, query: '', series: 'any', lab: 'any' } : d; } catch { return d; }
 };
 
-let state: CghState = { files: [], classes: {}, sample: null, filter: loadFilter(), shown: null, pending: null, toMap: [], dirty: false, dirtyKeys: {}, open: false, ann: {}, modes: {}, sex: {}, notes: {}, lab: loadStoredLab(), labStored: true, revealed: {}, help: false, leaving: false, back: null, viewReset: 0, probeOpts: loadProbeOpts(), probeCalls: {}, probeErrors: {}, probeOpen: {}, view: loadView(), ungrouped: {}, manual: {}, collapsed: {}, binOff: {}, cenBands: {} };
+let state: CghState = { files: [], classes: {}, sample: null, tech: 'all', picked: [], filter: loadFilter(), shown: null, pending: null, toMap: [], dirty: false, dirtyKeys: {}, open: false, ann: {}, modes: {}, sex: {}, notes: {}, lab: loadStoredLab(), labStored: true, revealed: {}, help: false, leaving: false, back: null, viewReset: 0, probeOpts: loadProbeOpts(), probeCalls: {}, probeErrors: {}, probeOpen: {}, view: loadView(), ungrouped: {}, manual: {}, collapsed: {}, binOff: {}, cenBands: {} };
 const subs = new Set<() => void>();
-const set = (patch: Partial<CghState>) => { state = { ...state, ...patch }; wcxSync(); subs.forEach(f => f()); };
+const set = (patch: Partial<CghState>) => {
+  state = { ...state, ...patch };
+  // a patient opened from elsewhere (an import, a scan, a link) that is not among those picked: the picks are dropped
+  if (state.picked.length && state.sample && !state.picked.includes(state.sample)) state = { ...state, picked: [] };
+  wcxSync(); subs.forEach(f => f());
+};
+
+export type CghTech = 'all' | 'cgh' | 'wgs' | 'scan';
+export const CGH_TECHS: [CghTech, string][] = [['all', 'All'], ['cgh', 'Array-CGH'], ['wgs', 'Shallow WGS'], ['scan', 'CNV screen']];
+export const techOf = (f: CghFile): CghTech => f.wcx ? 'wgs' : isScan(f) ? 'scan' : 'cgh';
+export type CghEntry = { x: CghSample; f: CghFile };
+export const entriesOf = (s: CghState, t: CghTech = 'all'): CghEntry[] => s.files.flatMap(f => f.samples.map(x => ({ x, f }))).filter(e => t === 'all' || techOf(e.f) === t);
+/**
+ * The patients shown (the tabs, the table, the whole genome): those picked, whatever their technique; none picked, the
+ * chosen technique's (the current patient's own when it is of another; All when the technique has none left).
+ */
+export function displayed(s: CghState): { list: CghEntry[]; tech: CghTech | null; cur: CghEntry | undefined } {
+  const all = entriesOf(s), cur = s.sample ? all.find(e => e.x.key === s.sample) : undefined;
+  if (s.picked.length) return { list: all.filter(e => s.picked.includes(e.x.key)), tech: null, cur };
+  // one set of entries: `cur` is one of `list`
+  const of = (t: CghTech) => all.filter(e => t === 'all' || techOf(e.f) === t);
+  const tech = cur && s.tech !== 'all' && techOf(cur.f) !== s.tech ? techOf(cur.f) : of(s.tech).length ? s.tech : 'all';
+  return { list: of(tech), tech, cur };
+}
 const subscribe = (f: () => void) => { subs.add(f); return () => { subs.delete(f); }; };
 export const useCgh = () => useSyncExternalStore(subscribe, () => state);
 
@@ -924,6 +951,14 @@ export const cgh = {
     set({ filter });
   },
   setSample(key: string | null) { set({ sample: key }); },
+  /** a technique's pill: its patients (its only one opened), the picks dropped */
+  pickTech(t: CghTech) { const ps = entriesOf(state, t); set({ tech: t, picked: [], sample: ps.length === 1 ? ps[0].x.key : null }); },
+  /** a patient picked in a pill's menu, or unpicked: the picks shown together (one: opened; one more: all of them); none left, the technique's patients */
+  togglePick(key: string) {
+    const add = !state.picked.includes(key), picked = add ? [...state.picked, key] : state.picked.filter(k => k !== key);
+    if (!picked.length) { cgh.pickTech(state.tech); return; }
+    set({ picked, sample: picked.length === 1 ? picked[0] : !add && state.sample && picked.includes(state.sample) ? state.sample : null });
+  },
   setClass(cnv: CghCnv, v: string) { set({ classes: { ...state.classes, [cnv.id]: v }, ...touched(cnv.sampleKey) }); },
   /** a CNV group's class and note, kept under its id (`grp|…`), never exported as a call's */
   setGroupClass(g: CnvGroup, v: string) { set({ classes: { ...state.classes, [g.id]: v }, ...touched(g.sampleKey) }); },
@@ -945,7 +980,8 @@ export const cgh = {
     const left = files.flatMap(f => f.samples);
     dropProbes([sampleKey]);
     const probeCalls = { ...state.probeCalls }; delete probeCalls[sampleKey];
-    set({ files, probeCalls, sample: state.sample === sampleKey ? left[0]?.key ?? null : state.sample, ...exportedOf([sampleKey]) });
+    const picked = state.picked.filter(k => k !== sampleKey);
+    set({ files, probeCalls, picked, sample: picked.length === 1 ? picked[0] : state.sample !== sampleKey ? state.sample : picked.length ? null : left[0]?.key ?? null, ...exportedOf([sampleKey]) });
   },
   /** these patients' classes and notes written to a file */
   exported(keys: string[]) { set(exportedOf(keys)); },

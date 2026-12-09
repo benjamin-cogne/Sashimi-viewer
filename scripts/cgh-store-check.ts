@@ -5,7 +5,7 @@
 // The worker is a stand-in (globalThis.TestWorker). Run:
 // node -e "require('esbuild').build({entryPoints:['scripts/cgh-store-check.ts'],bundle:true,platform:'node',outfile:'/tmp/cgh-store-check.cjs',logLevel:'warning',plugins:[{name:'w',setup(b){b.onResolve({filter:/[?]worker/},()=>({path:'w',namespace:'w'}));b.onLoad({filter:/.*/,namespace:'w'},()=>({contents:'export default class{constructor(){return new globalThis.TestWorker()}}',loader:'js'}))}}]})" && node /tmp/cgh-store-check.cjs
 import { zipSync, strToU8 } from 'fflate';
-import { cgh } from '../src/components/sashimi/cghStore';
+import { cgh, displayed } from '../src/components/sashimi/cghStore';
 import { parseCghFile } from '../src/components/sashimi/cghIntervals';
 import { parseProbes } from '../src/components/sashimi/cghProbes';
 import { detect } from '../src/components/sashimi/cghSegment';
@@ -237,6 +237,16 @@ const spec = { cols: { chrom: 0, start: 1, stop: 2, pos: -1, type: 3, copies: -1
   eq('openFrom: open, on the patient, back kept', [cgh.get().open, cgh.get().sample === kC, cgh.get().back?.label], [true, true, 'GENE']);
   cgh.leave(); eq('leave: closed, gone back once', [cgh.get().open, went, cgh.get().back], [false, 1, null]);
   cgh.setOpen(true); eq('setOpen (the SV browser): no back', [cgh.get().open, cgh.get().back], [true, null]); cgh.leave(); eq('leave without back: closed only', [cgh.get().open, went], [false, 1]);
+  // the bar's pills: patients picked in any technique shown together; a pill drops the picks; a picked patient removed leaves them
+  await loadExamples('mosaic12'); for (let i = 0; i < 200 && !cgh.get().pending; i++) await wait(10); cgh.accept(3);
+  const other = cgh.get().files.flatMap(f => f.samples).find(x => x.key !== kC)?.key ?? '';
+  const shown = () => displayed(cgh.get()).list.map(e => e.x.key).sort();
+  eq('another patient loaded for the picks', !!other, true);
+  cgh.togglePick(kC); cgh.togglePick(other);
+  eq('two picked: both shown, none opened (All)', [shown(), cgh.get().sample], [[kC, other].sort(), null]);
+  cgh.togglePick(other); eq('one unpicked: the other alone, opened', [shown(), cgh.get().sample], [[kC], kC]);
+  cgh.pickTech('all'); eq('a pill: picks dropped, all its patients', [cgh.get().picked, shown().length], [[], cgh.get().files.flatMap(f => f.samples).length]);
+  cgh.togglePick(kC); cgh.togglePick(other); cgh.remove(other); eq('a picked patient removed: off the picks, the other opened', [cgh.get().picked, cgh.get().sample], [[kC], kC]);
   cgh.remove(kC);
   console.log(bad ? `${bad} FAILED` : 'all ok'); process.exit(bad ? 1 : 0);
 })();

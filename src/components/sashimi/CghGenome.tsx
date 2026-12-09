@@ -5,7 +5,7 @@
  * without a probe file: its calls only, as bars over the chromosomes drawn to scale (no log-ratio axis, no chromosome view).
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { cgh, useCgh, classOf, passes, activeGroups, refMismatch, probeCnv, buildOfKey, LR_SCALES, LR_PRESETS, SCAN_CHROM_SCALES, SCAN_CHROM_PRESETS, type CghState } from './cghStore';
+import { cgh, useCgh, displayed, classOf, passes, activeGroups, refMismatch, probeCnv, buildOfKey, LR_SCALES, LR_PRESETS, SCAN_CHROM_SCALES, SCAN_CHROM_PRESETS, type CghState } from './cghStore';
 import { fmtBp as fmt, sizeText, type CghCnv, type CghFile } from './cghIntervals';
 import { lowerBound } from './cghProbes';
 import { chromLength } from '../../standalone/assembly';
@@ -106,7 +106,8 @@ const cellMedian = (v: number[]) => (v.length <= 201 ? median(v) : median(Array.
 
 export function CghGenomePanel({ open, onToggle, onOpen, loadersFor }: { open: boolean; onToggle: () => void; onOpen: (c: CghCnv, f: CghFile) => void; loadersFor: (b: GenomeBuild) => Pick<SvGeneLoaders, 'getCytobands'> }) {
   const s = useCgh();
-  const all = useMemo(() => s.files.flatMap(f => f.samples.map(x => ({ x, f }))), [s.files]);
+  // the patients shown by the bar's pills (picked, else the technique's)
+  const all = useMemo(() => displayed(s).list, [s.files, s.picked, s.tech, s.sample]); // eslint-disable-line react-hooks/exhaustive-deps
   const [pick, setPick] = useState<string | null>(null);
   // the active tab's patient; in All patients, the one picked here
   const cur = all.find(a => a.x.key === s.sample) ?? all.find(a => a.x.key === pick) ?? all[0];
