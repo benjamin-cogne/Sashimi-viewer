@@ -342,7 +342,7 @@ export function CghTechPills() {
               })}</div>
             </div>}
           </Popover>
-          {t === 'all' && <button type="button" className="h-full pl-0.5 pr-2 rounded-r-full opacity-60 hover:opacity-100 hover:text-red-600 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-400" title="Take every patient off the list" aria-label="Close all patients" data-cgh-close-all
+          {t === 'all' && <button type="button" className="h-full ml-1.5 pl-2 pr-2 border-l border-slate-400/50 rounded-r-full opacity-60 hover:opacity-100 hover:text-red-600 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-400" title="Take every patient off the list" aria-label="Close all patients" data-cgh-close-all
             onClick={() => { const dirty = all.filter(e => s.dirtyKeys[e.x.key]).map(e => e.x.name);
               if (confirm(`Close all ${all.length} patients?${dirty.length ? `\n${dirty.join(', ')}: the classes and notes given here are not exported yet and will be lost.` : ''}`)) for (const e of all) cgh.remove(e.x.key); }}><Icon name="x" size={12} /></button>}
         </span>;
