@@ -23,6 +23,8 @@ const ICON_PATHS: Record<string, string> = {
   minus: 'M5 12h14',
   reset: 'M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5',
   chev: 'm6 9 6 6 6-6',
+  chevUp: 'M6 15l6-6 6 6',
+  arrowUp: 'M12 19V5M5 12l7-7 7 7',
   layers: 'm12 2 9 5-9 5-9-5 9-5zM3 12l9 5 9-5M3 17l9 5 9-5',
   filter: 'M3 5h18l-7 8v6l-4 2v-8L3 5z',
   users: 'M9 4.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7zM2.5 20a6.5 6.5 0 0 1 13 0M16 4.5a3.5 3.5 0 0 1 0 7M18 20a6 6 0 0 0-3-5.2',
@@ -426,9 +428,19 @@ const BarCtx = createContext<{ pinned: string[]; setPinned: (p: string[]) => voi
  * other pinned ones (in the bar's order), where a click on its chip folds it. `pinned` / `onPinned`: the categories
  * pinned, kept by the host.
  */
-export function CategoryBar({ pinned, onPinned, children, end }: { pinned: string[]; onPinned: (p: string[]) => void; children: React.ReactNode; end?: React.ReactNode }) {
+export function CategoryBar({ pinned, onPinned, children, end, api }: {
+  pinned: string[]; onPinned: (p: string[]) => void; children: React.ReactNode; end?: React.ReactNode;
+  /** set to a function that opens a category's card from elsewhere (a track's menu); a pinned one is unfolded and scrolled to */
+  api?: React.MutableRefObject<((k: string) => void) | null>;
+}) {
   const [dock, setDock] = useState<HTMLDivElement | null>(null);
   const [open, setOpen] = useState<string | null>(null);
+  if (api) api.current = (k: string) => {
+    const el = document.querySelector(`[data-category="${k}"]`) as HTMLElement | null;
+    el?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    if (pinned.includes(k)) { (document.querySelector(`[data-category-card="${k}"][data-pinned]`) as HTMLElement | null)?.scrollIntoView({ block: 'nearest' }); return; }
+    window.setTimeout(() => setOpen(k), 0);
+  };
   return (
     <BarCtx.Provider value={{ pinned, setPinned: onPinned, dock, open, setOpen }}>
       <div className="flex flex-wrap items-center gap-2" data-category-bar>{children}{end && <span className="ml-auto inline-flex items-center gap-2">{end}</span>}</div>

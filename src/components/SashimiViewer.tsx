@@ -660,7 +660,7 @@ const READS_SUPPORT_MAX_ROWS = 1000;
 const VARIANTS_MAX_VIEW_BP = 3_000_000;
 /** the annotation panels under the ruler, in their default order: gene model, sequence, known variants, SNPs, all transcripts */
 const ANNOT_KEYS = ['tx', 'seq', 'cons', 'cadd', 'known', 'snps', 'clinvar', 'prot', 'splice', 'alt'];
-const ANNOT_NAMES: Record<string, string> = { tx: 'the gene model', seq: 'the sequence strip', known: 'the known variants', snps: 'the common SNPs', alt: 'all transcripts' };
+const ANNOT_NAMES: Record<string, string> = { tx: 'the gene model', seq: 'the sequence strip', known: 'the known variants', snps: 'the common SNPs (dbSNP)', alt: 'all transcripts', cons: 'the conservation (phyloP)', cadd: 'the CADD track', clinvar: 'the ClinVar track', prot: 'the protein', splice: 'the splicing predictions' };
 /** a sample, group or GTEx track's key in the panel order */
 const panelKeyOf = (t: { sampleId: number; gtex?: { tissue: { id: string } }; group?: { id: number } }) => (t.gtex ? `gtex:${t.gtex.tissue.id}` : t.group ? `grp:${t.group.id}` : `s:${t.sampleId}`);
 /** a retained intron's bases are read for its stop codons up to this length */
@@ -1506,6 +1506,14 @@ export default function SashimiViewer({
   const [coverageVariants, setCoverageVariants] = useState(init.coverageVariants ?? false);
   const [rnaVariants, setRnaVariants] = useState(init.rnaVariants ?? true);
   const [panelOrder, setPanelOrder] = useState<string[]>(init.panelOrder ?? []);
+  /** the track whose grip was clicked: its menu, where the click was (window coordinates) */
+  const [trackMenu, setTrackMenu] = useState<{ key: string; x: number; y: number } | null>(null);
+  /** the track whose grip the pointer is over: the track is outlined */
+  const [gripHover, setGripHover] = useState<string | null>(null);
+  /** opens a toolbar category's card (CategoryBar's api) */
+  const catApi = useRef<((k: string) => void) | null>(null);
+  /** the help of the mouse and the keys, unfolded */
+  const [showHelp, setShowHelp] = useState(false);
   /** a panel being dragged by its grip: its key and where the pointer is (SVG y) */
   const [panelDrag, setPanelDrag] = useState<{ key: string; y: number } | null>(null);
   const [showMethyl, setShowMethyl] = useState(init.methylation ?? false);
@@ -5736,11 +5744,18 @@ export default function SashimiViewer({
   };
   const startPanelMove = (key: string, e: React.MouseEvent) => {
     e.stopPropagation(); e.preventDefault();
-    setPanelDrag({ key, y: svgPoint(e).y });
-    const move = (ev: MouseEvent) => setPanelDrag(d => d && { ...d, y: svgPoint(ev).y });
+    const x0 = e.clientX, y0 = e.clientY;
+    let moved = false;
+    const move = (ev: MouseEvent) => {
+      if (!moved && Math.hypot(ev.clientX - x0, ev.clientY - y0) < 4) return;
+      moved = true;
+      setPanelDrag({ key, y: svgPoint(ev).y });
+    };
     const up = (ev: MouseEvent) => {
       window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', up);
       setPanelDrag(null);
+      // a click without a drag: the track's menu
+      if (!moved) { setTrackMenu(m => (m?.key === key ? null : { key, x: ev.clientX, y: ev.clientY })); return; }
       const after = dropAfter(key, svgPoint(ev).y);
       const order = orderKeysRef.current.filter(k => k !== key);
       const first = panelSpansRef.current.find(sp => sp.key !== key)?.key;
@@ -5756,9 +5771,13 @@ export default function SashimiViewer({
       {panelSpans.map(sp => {
         const dragged = panelDrag?.key === sp.key;
         return (
-          <g key={`grip-${sp.key}`} style={{ cursor: panelDrag ? 'grabbing' : 'grab' }} onMouseDown={e => startPanelMove(sp.key, e)}
+          <g key={`grip-${sp.key}`} style={{ cursor: panelDrag ? 'grabbing' : 'pointer' }} onMouseDown={e => startPanelMove(sp.key, e)} data-grip={sp.key}
+            onMouseEnter={() => setGripHover(sp.key)} onMouseLeave={() => setGripHover(h => (h === sp.key ? null : h))}
             onDoubleClick={e => { e.stopPropagation(); setPanelOrder([]); }}>
-            <title>{`Drag to move ${sp.name} up or down (with its reads track); double-click a grip to bring back the default order`}</title>
+            <title>{`${sp.name[0].toUpperCase()}${sp.name.slice(1)}: click for its menu (settings, move, hide); drag to move it up or down`}</title>
+            {(gripHover === sp.key || trackMenu?.key === sp.key) && !panelDrag && (
+              <rect x={15} y={sp.top} width={PLOT_LEFT + plotWidth - 15} height={Math.max(0, sp.bottom - sp.top)} rx={4} fill={withAlpha(INK.select, 0.05)} stroke={withAlpha(INK.select, 0.45)} strokeWidth={1} pointerEvents="none" />
+            )}
             <rect x={1} y={sp.top + 1} width={13} height={18} rx={3} fill={dragged ? withAlpha(INK.select, 0.25) : INK.bg} stroke={withAlpha(INK.select, dragged ? 0.9 : 0.35)} strokeWidth={0.8} />
             {[0, 1, 2].map(r => [0, 1].map(c => <circle key={`${r}${c}`} cx={5.5 + c * 4} cy={sp.top + 5.5 + r * 4.5} r={1.1} fill={INK.select} opacity={0.8} />))}
           </g>
@@ -8779,6 +8798,70 @@ export default function SashimiViewer({
       )}
     </>
   );
+  /**
+   * A track's menu (its grip clicked): what it is, its settings (the toolbar category that holds them), moving it among
+   * the tracks shown, and hiding it (the gene model and the sequence stay).
+   */
+  const trackActions = (key: string) => {
+    const L = !(key in annotH) ? layouts.find(l => panelKeyOf(l.track) === key) : undefined;
+    const hide: (() => void) | null =
+      key === 'snps' ? () => setShowSnps(false) : key === 'cons' ? () => setShowCons(false) : key === 'cadd' ? () => setShowCadd(false)
+      : key === 'clinvar' ? () => setShowClinvar(false) : key === 'known' ? () => setShowKnown(false) : key === 'alt' ? () => setShowAllTx(false)
+      : key === 'splice' ? () => setSpliceStudies([]) : key === 'prot' ? () => { setVcfProtein(false); setJunctionOffsets({}); }
+      : key.startsWith('ann:') ? () => setHiddenAnnTracks(p => [...p, key.slice(4)])
+      : key.startsWith('vcf:') ? () => setVcfShownKeys(p => p.filter(k => k !== key))
+      : L && !L.track.group ? () => removeTrack(L.track.sampleId) : null;
+    const settings = ['snps', 'cons', 'cadd', 'clinvar', 'known', 'splice'].includes(key) || key.startsWith('gtex:') || key.startsWith('ann:') ? 'tracks'
+      : key.startsWith('vcf:') || key === 'prot' ? (vcfFiles.length ? 'vcf' : 'tracks')
+      : key === 'tx' || key === 'alt' || key === 'seq' ? 'show'
+      : L ? (isDnaTrack(L.track) ? 'layers' : 'show') : null;
+    return { hide, settings, sample: L && !L.track.gtex && !L.track.group ? L.track : null };
+  };
+  const moveTrack = (key: string, to: 'up' | 'down' | 'top' | 'bottom') => {
+    const vis = panelSpans.map(sp => sp.key), i = vis.indexOf(key);
+    if (i < 0) return;
+    const target = to === 'top' ? vis[0] : to === 'bottom' ? vis[vis.length - 1] : vis[i + (to === 'up' ? -1 : 1)];
+    if (!target || target === key) return;
+    const order = orderKeys.filter(k => k !== key), at = order.indexOf(target);
+    order.splice(to === 'up' || to === 'top' ? at : at + 1, 0, key);
+    setPanelOrder(order);
+  };
+  useEffect(() => {
+    if (!trackMenu) return;
+    const down = (e: MouseEvent) => { const t = e.target as Element; if (!t.closest?.('[data-track-menu]') && !t.closest?.('[data-grip]')) setTrackMenu(null); };
+    const key = (e: KeyboardEvent) => { if (e.key === 'Escape') setTrackMenu(null); };
+    document.addEventListener('mousedown', down); document.addEventListener('keydown', key);
+    return () => { document.removeEventListener('mousedown', down); document.removeEventListener('keydown', key); };
+  }, [trackMenu]);
+  const trackMenuEl = trackMenu && (() => {
+    const sp = panelSpans.find(x => x.key === trackMenu.key);
+    if (!sp) return null;
+    const { hide, settings, sample } = trackActions(sp.key);
+    const vis = panelSpans.map(x => x.key), i = vis.indexOf(sp.key);
+    const W = 236, left = Math.min(trackMenu.x + 10, window.innerWidth - W - 8), top = Math.min(trackMenu.y - 8, window.innerHeight - 330);
+    const item = (label: string, icon: string, act: () => void, opts: { disabled?: boolean; danger?: boolean; hint?: string } = {}) => (
+      <button type="button" disabled={opts.disabled} onClick={() => { act(); setTrackMenu(null); }} data-track-action={label}
+        className={`w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-md text-left text-[12.5px] disabled:opacity-35 disabled:cursor-default ${opts.danger ? 'text-red-700 hover:bg-red-50' : 'text-slate-800 hover:bg-slate-50'}`}>
+        <Icon name={icon} size={14} className={opts.danger ? 'text-red-500' : 'text-slate-500'} /><span className="flex-1">{label}</span>{opts.hint && <span className="text-[10.5px] text-slate-400">{opts.hint}</span>}
+      </button>
+    );
+    const name = `${sp.name[0].toUpperCase()}${sp.name.slice(1)}`;
+    return (
+      <div data-track-menu role="menu" aria-label={`${name}: track menu`} className="pop-in fixed z-[96] bg-white border border-slate-200 rounded-[11px] p-1.5 shadow-[0_18px_40px_-12px_rgba(15,23,42,.28),0_2px_6px_rgba(15,23,42,.08)]" style={{ left, top: Math.max(8, top), width: W }}>
+        <div className="px-2.5 pt-1 pb-1.5 text-[12px] font-bold text-slate-900 truncate" title={name}>{name}</div>
+        {settings && item('Settings', 'filter', () => catApi.current?.(settings), { hint: settings === 'tracks' ? 'Tracks' : settings === 'vcf' ? 'VCF' : settings === 'layers' ? 'Layers' : 'Show' })}
+        {sample && !isDnaTrack(sample) && item(showReads && (readsAll || effectiveReadsSampleId === sample.sampleId) ? 'Hide its reads' : 'Show its reads', 'reads', () => {
+          if (showReads && (readsAll || effectiveReadsSampleId === sample.sampleId)) setShowReads(false); else { setReadsAll(false); setReadsSampleId(sample.sampleId); setShowReads(true); }
+        })}
+        <div className="h-px bg-slate-100 my-1" />
+        {item('Move up', 'chevUp', () => moveTrack(sp.key, 'up'), { disabled: i <= 0 })}
+        {item('Move down', 'chev', () => moveTrack(sp.key, 'down'), { disabled: i >= vis.length - 1 })}
+        {item('Move to the top', 'arrowUp', () => moveTrack(sp.key, 'top'), { disabled: i <= 0 })}
+        {item('Default order', 'reset', () => setPanelOrder([]), { disabled: !panelOrder.length })}
+        {hide && <><div className="h-px bg-slate-100 my-1" />{item(sample ? 'Remove the track' : 'Hide the track', 'eyeOff', hide, { danger: true })}</>}
+      </div>
+    );
+  })();
   const content = (
     <div className={embedded ? `${t.bg} ${t.text} w-full` : `${t.bg} ${t.text} rounded-xl shadow-2xl w-full max-w-[95vw] border ${t.border}`} onCopy={plainCopy}>
       {/* Header: the title row (gene, locus, zoom, search; samples on the right), the sectioned toolbar, and the reads strip when the reads track is on */}
@@ -8935,7 +9018,7 @@ export default function SashimiViewer({
         </div>
 
         {/* The toolbar: ARCS (or STRUCTURE on DNA), SHOW, LAYERS (DNA), DEPTH, and the read filters */}
-        <div className="px-5 pb-3"><CategoryBar pinned={pinnedCats} onPinned={setPinnedCats}
+        <div className="px-5 pb-3"><CategoryBar pinned={pinnedCats} onPinned={setPinnedCats} api={catApi}
           end={<>{svPickedChip()}{anyRna && alignView && hiddenHere > 0 && (
                 <button onClick={() => setHiddenArcs(prev => prev.filter(k => !k.startsWith(`${currentChrom}:`)))}
                   className="inline-flex items-center gap-1.5 h-[30px] px-2.5 rounded-[6px] border border-amber-200 bg-amber-50 text-amber-800 text-[12.5px] font-medium hover:bg-amber-100"
@@ -10089,8 +10172,36 @@ export default function SashimiViewer({
           </div>
         </div>
       )}
-      <div className={`px-5 pb-2 text-[10.5px] ${t.muted}`}>
-        Drag to pan · Ctrl + drag to zoom into a region · Shift + drag to select a stretch (its length, whether it is a multiple of 3, the repeat inspector) · zoomed in to the letters, click a reference base or drag over several to select them (Shift + click extends), right-click them to create a variant (substitution, deletion, duplication, insertion, delins) and add it to the known variants · Ctrl + scroll to zoom around the cursor · double-click to reset · right-click a searched locus to remove its highlight · drag an arc up or down to change its height (its ends stay put) · click for the position, c. position and depths (again or Esc to close) · click an arc (HGVS, frame, share vs canonical) or an exon (depth-based usage) for details
+      {trackMenuEl}
+      <div className="px-5 pb-3 flex flex-wrap items-center gap-2" data-track-foot>
+        <button type="button" onClick={() => catApi.current?.('tracks')} data-add-track
+          className="inline-flex items-center gap-1.5 h-[28px] px-2.5 rounded-[7px] border border-dashed border-slate-300 text-[12px] font-medium text-slate-600 hover:border-accent-300 hover:text-accent-700 hover:bg-accent-50"
+          title="Add an annotation track (dbSNP, phyloP, CADD, ClinVar, GTEx…): opens the Tracks card">
+          <Icon name="plus" size={13} />Add a track
+        </button>
+        <span className={`text-[11px] ${t.muted}`}>Click a track's <b className="font-semibold">⠿</b> grip for its menu, drag it to move the track · drag to pan · Ctrl + scroll to zoom</span>
+        <button type="button" onClick={() => setShowHelp(v => !v)} aria-expanded={showHelp} data-help-toggle
+          className="ml-auto inline-flex items-center gap-1 h-[24px] px-2 rounded-md text-[11.5px] font-medium text-accent-700 hover:bg-accent-50">
+          {showHelp ? 'Hide' : 'All'} mouse gestures<Icon name="chev" size={12} className={showHelp ? 'rotate-180' : ''} />
+        </button>
+        {showHelp && (
+          <dl className="w-full grid grid-cols-[max-content_1fr] max-[700px]:grid-cols-1 gap-x-4 gap-y-1 mt-1 px-3 py-2.5 rounded-lg bg-slate-50 border border-slate-200 text-[11.5px] text-slate-700" data-help>
+            {([
+              ['Drag', 'pan'],
+              ['Ctrl + drag', 'zoom into a region'],
+              ['Ctrl + scroll', 'zoom around the cursor'],
+              ['Double-click', 'back to the whole gene'],
+              ['Shift + drag', 'select a stretch: its length, whether it is a multiple of 3, the repeat inspector'],
+              ['Click', 'the position, c. position and depths (again or Esc to close)'],
+              ['Click an arc or an exon', 'its details: HGVS, frame, share against the canonical junction; depth-based exon usage'],
+              ['Drag an arc up or down', 'change its height (its ends stay)'],
+              ['Click a track\'s ⠿ grip', 'its menu: settings, move up or down, hide'],
+              ['Drag a track\'s ⠿ grip', 'move the track; double-click a grip for the default order'],
+              ['Zoomed in to the letters', 'click a base or drag over several to select them (Shift + click extends); right-click to create a variant and add it to the known variants'],
+              ['Right-click a searched locus', 'remove its highlight'],
+            ] as const).map(([k, v]) => <React.Fragment key={k}><dt className="font-semibold text-slate-900 whitespace-nowrap">{k}</dt><dd className="m-0">{v}</dd></React.Fragment>)}
+          </dl>
+        )}
       </div>
     </div>
   );

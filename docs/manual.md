@@ -324,8 +324,12 @@ Layers are drawn in the order C, V, M, R under each DNA track; a layer switched 
 lavender) · *Pairs* · *Clipped* · *Inserted* · *Consensus* · *min VAF* (10 %) · *long reads* (20 %, tracks whose
 median aligned length exceeds 1 kb).
 
-**Panels** under the ruler (gene model, sequence strip, known variants, SNPs, transcripts, tracks) move by their
-grip ⋮⋮; double-click a grip to restore the order. The **sequence strip** under the gene model shows the bases and,
+**Panels** under the ruler (gene model, sequence strip, known variants, SNPs, transcripts, tracks) each have a
+grip ⋮⋮ at their left: hovering it outlines the panel, **a click opens the panel's menu** (*Settings*: the toolbar card
+that holds its options; *Show its reads* on an RNA sample; *Move up*, *Move down*, *Move to the top*, *Default order*;
+*Hide the track*, or *Remove the track* for a sample; the gene model and the sequence strip stay), and a **drag moves
+it**; double-click a grip to restore the order. Under the tracks, **Add a track** opens the Tracks card, and *All mouse
+gestures* unfolds the list of what the mouse does where. The **sequence strip** under the gene model shows the bases and,
 for every coding gene in view (the gene and its neighbours, one row each, named in the margin), its amino acids in
 its own frame (start green, stop red), once for all tracks.
 
