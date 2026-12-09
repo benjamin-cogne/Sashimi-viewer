@@ -106,9 +106,10 @@ export default function VcfVariantPanel({ sel, ds, tx, ts, chrom, build, apiFreq
   const ordered = useMemo(() => [...rows].sort((x, y) => Number(y.shown) - Number(x.shown) || Number(y.mane) - Number(x.mane) || Number(y.c.source === 'file') - Number(x.c.source === 'file')), [rows]);
   const listed = allRows ? ordered : ordered.slice(0, ROWS_SHOWN);
   useEffect(() => {
-    // the sequences of the transcripts listed only (a gene may have hundreds: BRCA1 368 in RefSeq)
+    // the sequences of the transcripts listed only (a gene may have hundreds: BRCA1 368 in RefSeq), non-coding ones too
+    // (an n. name follows the 3′ rule as a c. one)
     for (const m of listed.map(r => r.model).filter((x): x is TxModel => !!x)) {
-      if (m.cdsStart == null || seqs.current.has(m.transcriptId)) continue;
+      if (seqs.current.has(m.transcriptId)) continue;
       if (ts && tx && sameTranscript(m.transcriptId, tx.transcriptId)) { seqs.current.set(m.transcriptId, Promise.resolve(ts)); setSeqOf(p => ({ ...p, [m.transcriptId]: ts })); continue; }
       const p = (async () => {
         const ws = txWindows(m), got = await Promise.all(ws.map(([x, y]) => ds.getReference(chrom, x, y)));

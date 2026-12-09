@@ -2270,7 +2270,7 @@ export default function SashimiViewer({
   const knownAlleles = (showKnown && primaryKnownHere.some(v => !!v.vcf)) || showClinvar;
   const [vcfTs, setVcfTs] = useState<{ id: string; ts: TxSeq | null } | null>(null);
   useEffect(() => {
-    if ((!vcfFiles.length && !repeatSel && !varEdit && !knownAlleles) || !tx || tx.cdsStart == null || vcfTs?.id === tx.transcriptId) return;
+    if ((!vcfFiles.length && !repeatSel && !varEdit && !knownAlleles) || !tx || vcfTs?.id === tx.transcriptId) return;
     let off = false;
     const m = tx, ws = txWindows(m);
     Promise.all(ws.map(([x, y]) => ds.getReference(currentChrom, x, y))).then(got => {

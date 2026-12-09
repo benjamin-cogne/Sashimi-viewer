@@ -185,7 +185,8 @@ index also opens a file at once. Its chip says how it is read, its samples and i
     (`c.1del` is a start loss). A stop brought by an in-frame indel is written `p.(Lys2_Cys3insTer)` /
     `p.(Ser4_Gln5delinsTer)`; a deletion across an exon's edge `p.?`. The 3′ rule needs the bases around the allele:
     the whole transcript is read up to 300 kb; beyond, its exons ± 150 bp (a deep intronic indel of a longer gene is
-    named where the VCF puts it).
+    named where the VCF puts it). Non-coding transcripts read their bases too: their n. names follow the same rule.
+    Variants are drawn left-aligned, as the VCF, ClinVar and known variants all put them (see Known variants).
   - **Splice terms** (Ensembl's): donor / acceptor, the two intronic bases; donor region +3 to +6, its 5th base apart;
     polypyrimidine tract −3 to −17; splice region, the exon's 3 bases and the intron's 3 to 8.
   - **Checked** against VEP's own HGVS on every gnomAD v4.1 exome allele of BRCA1 (minus strand, 14,701) and BRCA2
@@ -549,7 +550,8 @@ instead of the call, then its consequence on each transcript computed from ClinV
 **splicing predictions** (SpliceAI and Pangolin; the row goes to the Splicing predictions track); the mark picked is
 ringed. A variant whose allele ClinVar does not give opens its ClinVar page; a mark gathering several zooms in to them. Zoomed in to the bases (more than a pixel a base), the marks, their
 stems and the track grow, up to nearly twice their size at 8 pixels a base. Each single-variant mark is **named**
-as a VCF allele is, by its c. name on the transcript shown computed from ClinVar's allele (the 3′ rule, dup), else
+as a VCF allele is, by its c. name on the transcript shown computed from ClinVar's allele (the 3′ rule, dup; n. on a
+non-coding transcript, by the same rule), else
 ClinVar's own c. name, else its p. change, joined by a dotted line, in a band above the marks (loss of function,
 other) or below them (missense), laid out as the VCF tracks' names: horizontal in rows when they all fit, else slanted
 20 px apart (pathogenic named before likely pathogenic, before uncertain; the selected one always); the track grows
@@ -1285,8 +1287,14 @@ model of that very accession and version (UCSC's NCBI RefSeq track), the referen
 genome; when UCSC lacks that version, for an Ensembl transcript (`ENST…:c.`) or a notation it does not read, by
 Ensembl's Variant Recoder (rest.ensembl.org, slower). Its genomic name follows HGVS: the indel at its most 3′ position
 on the + strand, a duplication named `dup` (`NM_007294.4:c.68_69del` → `NC_000017.11:g.43124030_43124031del`, as
-Ensembl), and the variant is drawn there, whichever way it was typed (a left-aligned VCF line, a c. name on a minus
-strand gene). Each is drawn on every view; *go to…* (Show) centres on one. In the **Known variants** panel each variant is a **red
+Ensembl). The variant is **drawn where a normalised VCF puts it**: an indel in a repeat left-aligned on the genome and
+anchored on the base before (as `bcftools norm` and `vt normalize` write it; Tan et al., *Bioinformatics* 2015), which is
+where ClinVar's track, gnomAD and a sample's VCF call put the same allele, whichever way it was typed (a g. name at the
+genome's 3′ end, a c. name at the transcript's 3′ end, which is the genome's 5′ end on a minus-strand gene, a VCF line or
+the variant editor anywhere in the repeat). Its names stay HGVS names (the 3′ rule). A deletion, substitution or delins
+covers the bases it changes; an insertion or a duplication the two bases around its point, as ClinVar's marks. The
+same allele typed twice is listed once; variants a link or a session brought (saved before this rule too) are realigned
+once the reference answers. Each is drawn on every view; *go to…* (Show) centres on one. In the **Known variants** panel each variant is a **red
 diamond with its name in a tag** beside it (on the left where it would leave the plot), *predict splicing* after it; the
 variants are on rows under the title, a row holding the diamonds and tags that do not touch (in screen order, a
 minus-strand gene's flipped axis included), a dashed line from each diamond down to the tracks, where its guide line

@@ -1,6 +1,6 @@
 /**
  * A variant typed by its HGVS name, turned into what the viewer draws and what SpliceAI-lookup asks: its chromosome
- * and span, its VCF-style position, REF and ALT (left as VCF writes them: an indel anchored on the base before), and
+ * and span, its VCF-style position, REF and ALT (as a normalised VCF writes them: an indel left-aligned, anchored on the base before), and
  * its genomic name (NC_…:g.).
  *  - genomic (NC_000019.10:g.54189435G>A, chr19:g.…, g.… with a chromosome): the REF and ALT from the description and
  *    the reference;
@@ -13,8 +13,8 @@
 import { cdnaGenomicRange, parseCdna, toTxModel, type TxModel } from '../components/sashimi/geometry';
 import { buildOfNc, kindOfVcfAllele, ncAccession, parseHgvsGenomic } from '../components/sashimi/knownVariants';
 import type { KnownVariant } from '../components/sashimi/types';
-import { hgvsG, rc } from '../components/sashimi/vcfConsequence';
-import { alleleOf, parseVcfRecord } from '../components/sashimi/vcfModel';
+import { hgvsG, rc, shift3prime } from '../components/sashimi/vcfConsequence';
+import { alleleOf, parseVcfRecord, type Allele } from '../components/sashimi/vcfModel';
 import { getRefseqTranscript } from './ucsc';
 import type { GenomeBuild } from './ensembl';
 
@@ -68,28 +68,45 @@ function opOf(tail: string, minus: boolean): { type: 'sub' | 'del' | 'dup' | 'in
   return null;
 }
 
-/** The genomic name of a VCF allele (hgvsG: the 3′ rule and dup on the + strand, from the reference around it). */
-async function hgvsgOf(build: GenomeBuild, chrom: string, v: VcfAllele, refAt: RefAt): Promise<string | null> {
-  const rec = parseVcfRecord(`${chrom}\t${v.pos}\t.\t${v.ref}\t${v.alt}\t.\t.\t.`);
-  if (!rec) return null;
-  const al = alleleOf(rec, 1), PAD = 450 + Math.max(al.ref.length, al.alt.length);
-  const w0 = Math.max(0, al.pos0 - PAD), win = (await refAt(chrom, w0, al.pos0 + al.ref.length + PAD)) ?? '';
-  const seqAt = (x: number, y: number) => { let t = ''; for (let p = x; p < y; p++) t += win[p - w0] ?? 'N'; return t; };
-  return hgvsG(al, ncAccession(build, chrom) ?? chrom, win ? seqAt : undefined) ?? null;
+/**
+ * The span a trimmed allele is drawn over [start, end), as ClinVar's track draws its own (UCSC clinvarMain: the bases a
+ * deletion, substitution or delins changes; for an insertion the two bases around its point).
+ */
+export function alleleDrawSpan(al: Allele): [number, number] {
+  return al.ref.length ? [al.pos0, al.pos0 + al.ref.length] : [Math.max(0, al.pos0 - 1), al.pos0 + 1];
 }
 
 /**
- * Where a VCF allele is drawn and named: its genomic name (hgvsgOf) and the span that name gives, so that an indel
- * sits at its 3′ position whichever way it was typed (left-aligned in a VCF, on the transcript's 3′ end in a c. name).
+ * A VCF allele left-aligned and anchored as VCF normalisation writes it (vt normalize, bcftools norm: Tan A et al.,
+ * Bioinformatics 2015;31:2202-4): a deletion or an insertion moved to its leftmost position on the genome, with the base
+ * before it as anchor. ClinVar's alleles, gnomAD's and those of a normalised VCF are written so. Other alleles, or
+ * without the reference there, as given.
  */
-export async function placeAllele(build: GenomeBuild, chrom: string, v: VcfAllele, refAt: RefAt): Promise<{ hgvsg: string | null; start: number; end: number; kind: KnownVariant['kind'] }> {
-  const hgvsg = await hgvsgOf(build, chrom, v, refAt), g = hgvsg ? parseHgvsGenomic(hgvsg) : null;
+function leftAligned(al: Allele, seqAt: ((x: number, y: number) => string) | null, v: VcfAllele): { al: Allele; vcf: VcfAllele } {
+  if (!seqAt || (al.kind !== 'del' && al.kind !== 'ins')) return { al, vcf: v };
+  const l = shift3prime(al, { strand: -1 } as TxModel, seqAt), anchor = l.pos0 >= 1 ? seqAt(l.pos0 - 1, l.pos0).toUpperCase() : '';
+  if (!/^[ACGT]$/.test(anchor)) return { al, vcf: v };
+  return { al: l, vcf: l.kind === 'del' ? { pos: l.pos0, ref: anchor + l.ref, alt: anchor } : { pos: l.pos0, ref: anchor, alt: anchor + l.alt } };
+}
+
+/**
+ * Where a VCF allele is drawn, and its names: left-aligned on the genome (leftAligned), where ClinVar's track, gnomAD and
+ * a normalised VCF put the same allele, so that a known variant and ClinVar's or a sample's call of it stand on the same
+ * bases whichever way it was typed (a c. name puts an indel in a repeat at the transcript's 3′ end, a g. name at the
+ * genome's 3′ end, the variant editor where it was drawn); its genomic name by the 3′ rule (hgvsG), as HGVS writes it.
+ * `build` null (a genome no human build names): the chromosome's own name in place of its NC_ accession.
+ */
+export async function placeAllele(build: GenomeBuild | null, chrom: string, v: VcfAllele, refAt: RefAt): Promise<{ hgvsg: string | null; start: number; end: number; kind: KnownVariant['kind']; vcf: VcfAllele }> {
+  const rec = parseVcfRecord(`${chrom}\t${v.pos}\t.\t${v.ref}\t${v.alt}\t.\t.\t.`);
   const kind = kindOfVcfAllele(v.ref, v.alt);
-  if (g) return { hgvsg, start: g.start, end: g.end, kind };
-  // no name: the bases the allele changes (an anchored indel: after its anchor base)
-  const anchored = v.ref.length !== v.alt.length && v.ref[0] === v.alt[0];
-  const start = anchored ? v.pos : v.pos - 1;
-  return { hgvsg, start, end: Math.max(start + 1, v.pos - 1 + v.ref.length), kind };
+  if (!rec) { const start = v.pos - 1; return { hgvsg: null, start, end: start + Math.max(1, v.ref.length), kind, vcf: v }; }
+  const al0 = alleleOf(rec, 1), PAD = 450 + Math.max(al0.ref.length, al0.alt.length);
+  const w0 = Math.max(0, al0.pos0 - PAD), win = ((await refAt(chrom, w0, al0.pos0 + al0.ref.length + PAD).catch(() => null)) ?? '').toUpperCase();
+  const seqAt = win ? (x: number, y: number) => { let t = ''; for (let p = x; p < y; p++) t += win[p - w0] ?? 'N'; return t; } : null;
+  const { al, vcf } = leftAligned(al0, seqAt, v);
+  const hgvsg = hgvsG(al, (build && ncAccession(build, chrom)) || chrom, seqAt ?? undefined) ?? null;
+  const [start, end] = alleleDrawSpan(al);
+  return { hgvsg, start, end: Math.max(start + 1, end), kind, vcf };
 }
 
 /** A genomic HGVS name: its span and kind (parseHgvsGenomic), and its VCF allele from the reference. */
@@ -107,7 +124,7 @@ export async function resolveGenomic(text: string, build: GenomeBuild, refAt: Re
     vcf = r;
   }
   if (!vcf) return { chrom: g.chrom, start: g.start, end: g.end, kind: g.kind, vcf, hgvsg: null, via: 'genomic' };
-  return { chrom: g.chrom, ...(await placeAllele(build, g.chrom, vcf, refAt)), vcf, via: 'genomic' };
+  return { chrom: g.chrom, ...(await placeAllele(build, g.chrom, vcf, refAt)), via: 'genomic' };
 }
 
 const ENSEMBL = (build: GenomeBuild) => (build === 'GRCh38' ? 'https://rest.ensembl.org' : 'https://grch37.rest.ensembl.org');
@@ -151,7 +168,7 @@ export async function resolveTranscriptHgvs(text: string, build: GenomeBuild, re
       else if (op) {
         const v = await vcfOf(tx.chrom, span.start, op.type === 'ins' ? span.start + 1 : span.end, op, refAt, tx.strand < 0);
         if ('error' in v) return { error: `${text}: ${v.error}` };
-        return { chrom: tx.chrom, ...(await placeAllele(build, tx.chrom, v, refAt)), vcf: v, via: 'refseq', gene: td.gene_name || geneInBrackets, transcript: td.transcript_id, cdna: cpart };
+        return { chrom: tx.chrom, ...(await placeAllele(build, tx.chrom, v, refAt)), via: 'refseq', gene: td.gene_name || geneInBrackets, transcript: td.transcript_id, cdna: cpart };
       }
     } else if (!td) notes.push(`${acc} is not among UCSC's RefSeq models on ${build}`);
   }

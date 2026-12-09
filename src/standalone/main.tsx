@@ -698,6 +698,16 @@ function App() {
    * else Ensembl); a genomic indel gets its VCF allele from the reference, for splicing predictions. The variant, or
    * what is wrong with the text.
    */
+  /**
+   * A known variant naming its bases drawn where a normalised VCF, ClinVar and gnomAD put the same allele: left-aligned
+   * on the genome (placeAllele), its VCF allele so written and its genomic name by the 3′ rule; a genomic HGVS name
+   * (`text`) gets its VCF allele from the reference first (human builds). Without the reference, as it is.
+   */
+  const alignKnown = useCallback(async (v: KnownVariant, text = v.hgvsg ?? v.text): Promise<KnownVariant> => {
+    const hb: GenomeBuild | null = isHumanBuild(build) ? build as GenomeBuild : null;
+    const r = v.vcf ? { chrom: v.chrom, ...(await placeAllele(hb, v.chrom, v.vcf, refAt)) } : hb && /g\./i.test(text) ? await resolveGenomic(text, hb, refAt) : null;
+    return r && !('error' in r) && r.vcf ? { ...v, start: r.start, end: r.end, vcf: r.vcf, ...(r.hgvsg ? { hgvsg: r.hgvsg } : {}) } : v;
+  }, [build, refAt]);
   const knownOfText = useCallback(async (text: string, label: string): Promise<KnownVariant | { error: string }> => {
     const id = `user${nextKnownId.current++}`;
     const hb: GenomeBuild | null = isHumanBuild(build) ? build as GenomeBuild : null;
@@ -712,13 +722,19 @@ function App() {
     }
     v = variantOfInterest(text, label, id);
     if (!v) return { error: `"${text}" is not a locus (chr17:43,094,464 or chr17:43,094,464-43,094,470), an HGVS name (chr19:g.54189435G>A, NC_000019.10:g.54189435G>A, NM_024298.5:c.-101C>T) or a VCF-like line (19-54189435-G-A)` };
-    // a genomic indel: its VCF allele from the reference; any allele: drawn where its genomic name puts it (3′ rule)
-    if (hb && (v.vcf || /g\./i.test(text))) {
-      const r = v.vcf ? { chrom: v.chrom, vcf: v.vcf, ...(await placeAllele(hb, v.chrom, v.vcf, refAt)) } : await resolveGenomic(text, hb, refAt);
-      if (!('error' in r) && r.vcf) v = { ...v, start: r.start, end: r.end, vcf: r.vcf, ...(r.hgvsg ? { hgvsg: r.hgvsg } : {}) };
-    }
-    return v;
-  }, [build, refAt]);
+    return alignKnown(v, text);
+  }, [build, refAt, alignKnown]);
+  /**
+   * Known variants a session or a link brought (placed from their text, without the reference): drawn where a normalised
+   * VCF and ClinVar put them once the reference answers (alignKnown), unless the list changed meanwhile.
+   */
+  const realignKnown = useCallback((list: KnownVariant[]) => {
+    if (!list.some(v => v.vcf || /g\./i.test(v.hgvsg ?? v.text))) return;
+    void Promise.all(list.map(v => alignKnown(v).catch(() => v))).then(out => {
+      if (ds.knownVariants === list && out.some((v, i) => v !== list[i])) setKnown(out);
+    });
+  }, [alignKnown, ds, setKnown]);
+  useEffect(() => { if (LINK && !EMBEDDED) realignKnown(ds.knownVariants); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const addKnown = useCallback(async () => {
     const text = knownLocus.trim();
     if (!text) return;
@@ -741,7 +757,9 @@ function App() {
       v = { id: `user${nextKnownId.current++}`, kind: kindOfVcfAllele(a.ref, a.alt), chrom: a.chrom, start, end: Math.max(start + 1, a.pos - 1 + a.ref.length),
         label: a.label, text, source: 'indication', build: null, vcf: { pos: a.pos, ref: a.ref, alt: a.alt } };
     }
-    if (ds.knownVariants.some(k => k.vcf && k.chrom === v.chrom && k.vcf.pos === a.pos && k.vcf.ref === a.ref && k.vcf.alt === a.alt)) return 'already among the known variants';
+    const same = (x: KnownVariant['vcf'], y: KnownVariant['vcf']) => !!x && !!y && x.pos === y.pos && x.ref === y.ref && x.alt === y.alt;
+    // the same allele drawn elsewhere in a repeat is the same variant: compared left-aligned
+    if (ds.knownVariants.some(k => k.chrom === v.chrom && same(k.vcf, v.vcf))) return 'already among the known variants';
     setKnown([...ds.knownVariants, v]);
     return null;
   }, [ds, knownOfText, setKnown]);
@@ -1269,13 +1287,17 @@ function App() {
   /** Applies a loaded session with the files present: names, order, options, then the gene and window. */
   const applySession = useCallback((session: SessionFile) => {
     // a variant typed on a transcript comes back from its genomic name, kept with it
-    if (session.knownVariants) setKnown(session.knownVariants.map(k => {
+    if (session.knownVariants) {
+      const kv = session.knownVariants.map(k => {
       const v0 = variantOfInterest(k.hgvsg ?? k.text, k.label, `user${nextKnownId.current++}`);
       const v = v0 && k.vcf ? { ...v0, vcf: k.vcf } : v0;
       if (!v || !k.hgvsg) return v;
       const tx = /^\s*([A-Z]{2}_?\d+(?:\.\d+)?)(?:\s*\(([^)]*)\))?\s*:\s*([cn]\.\S+)/i.exec(k.text);
       return { ...v, text: k.text, hgvsg: k.hgvsg, label: k.label || v.label, ...(tx ? { cdna: `${tx[1]}:${tx[3]}`, gene: tx[2] || undefined } : {}) };
-    }).filter((v): v is KnownVariant => !!v).map((v, i) => ({ ...v, id: `session${i + 1}` })));
+      }).filter((v): v is KnownVariant => !!v).map((v, i) => ({ ...v, id: `session${i + 1}` }));
+      setKnown(kv);
+      realignKnown(kv);
+    }
     const now = samplesRef.current;
     const { matched } = matchSession(session, now);
     // the session's names (a session saved before names were kept apart may give two samples one: numbered)
@@ -1307,7 +1329,7 @@ function App() {
     const vcfMissing = EMBEDDED ? [] : (session.vcfs ?? []).filter(v => !vcfRef.current.some(x => x.file.name === v.file)).map(v => v.file);
     const vcfNote = vcfMissing.length ? ` Its variant file${vcfMissing.length === 1 ? '' : 's'} ${vcfMissing.join(', ')} ${vcfMissing.length === 1 ? 'is' : 'are'} not loaded (yet): add ${vcfMissing.length === 1 ? 'it' : 'them'}${session.vcfs?.some(v => v.index && vcfMissing.includes(v.file)) ? ' with ' + (vcfMissing.length === 1 ? 'its index' : 'their indexes') : ''} for the same variant tracks.` : '';
     setNotes(n => [`Session loaded: ${matched.length}/${session.samples.length} sample${session.samples.length === 1 ? '' : 's'}, ${tabs.length} view${tabs.length === 1 ? '' : 's'}.${faNote}${annNote}${vcfNote}`, ...n.filter(x => x.startsWith('Variants: '))]);
-  }, [samples, ds]);
+  }, [samples, ds, realignKnown]);
 
   /**
    * Gets a session's files back by itself (Chromium): from the remembered run folder by relative path, else from
