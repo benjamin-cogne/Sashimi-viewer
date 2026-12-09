@@ -9,7 +9,7 @@ import type { GenomeBuild } from '../../standalone/ensembl';
 import { chromLength } from '../../standalone/assembly';
 import type { CghCnv, CghKind, CghSex } from './cghIntervals';
 import { estCopies, mosaicOf, parOf, MOSAIC_TAG_BELOW } from './cghMosaic';
-import { callIscn, iscnBands } from './cghIscn';
+import { callIscn, iscnBands, type IscnTech } from './cghIscn';
 
 /** the share of an arm's probe-covered span (centromere, heterochromatin, acrocentric p arms, PARs left out) the calls must cover */
 export const GROUP_COVER = 0.9;
@@ -238,7 +238,7 @@ export function cnvGroups(cnvs: CghCnv[], o: GroupOpts): CnvGroup[] {
 }
 
 /** the group's ISCN: `(8)x3[0.29]` for a whole chromosome; an arm by its bands (first member's first band, last member's last) */
-export function groupIscn(g: CnvGroup, build: string, sex: CghSex | undefined, bandOf: (c: CghCnv) => string, tech: 'arr' | 'seq' = 'arr') {
+export function groupIscn(g: CnvGroup, build: string, sex: CghSex | undefined, bandOf: (c: CghCnv) => string, tech: IscnTech = 'arr') {
   // a normal male's X / Y against a female reference: nothing abnormal to write
   if (g.mismatch) return { text: null, part: null, file: null, differs: false, why: 'read as a normal male against a female reference' as string | undefined };
   const first = g.members.find(c => c.start === g.start) ?? g.members[0], last = g.members.reduce((a, c) => (c.end > a.end ? c : a), g.members[0]);

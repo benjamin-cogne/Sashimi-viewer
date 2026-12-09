@@ -38,6 +38,8 @@ eq('seq prefix, call', callIscn(b, 'GRCh38', 'q11.21', undefined, false, 'seq').
 eq('seq prefix, whole chr', callIscn(mk({ chrom: 'chr21', start: 9411193, end: 48119895, kind: 'gain', logRatio: 0.58 }), 'GRCh38', 'q11.1q22.3', undefined, true, 'seq').text, 'seq[GRCh38] (21)x3');
 eq('seq prefix, patient', patientIscn('GRCh38', pa, 'seq')!.slice(0, 12), 'seq[GRCh38] ');
 eq('seq prefix, normal', normalIscn('male', 'seq'), 'seq (X,Y)x1,(1-22)x2');
+eq('sseq prefix, call', callIscn(b, 'GRCh38', 'q11.21', undefined, false, 'sseq').text, 'sseq[GRCh38] 22q11.21(18,894,835_21,505,417)x1');
+eq('an arr ISCN read back for a sseq patient does not differ', callIscn({ ...b, iscn: 'arr[GRCh38] 22q11.21(18,894,835_21,505,417)x1' }, 'GRCh38', 'q11.21', undefined, false, 'sseq').differs, false);
 eq('an arr ISCN of the file read back for a seq patient does not differ', callIscn({ ...b, iscn: 'arr[GRCh38] 22q11.21(18,894,835_21,505,417)x1' }, 'GRCh38', 'q11.21', undefined, false, 'seq').differs, false);
 eq('normal male', normalIscn('male'), 'arr (X,Y)x1,(1-22)x2');
 eq('normal sex not given', normalIscn(undefined), null);

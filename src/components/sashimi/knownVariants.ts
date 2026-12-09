@@ -116,7 +116,7 @@ export function parseHgvsGenomic(text: string, fallbackChrom = ''): Parsed | nul
 
 /** ISCN array notation: `arr[GRCh38] 7q11.23(73,132,891-74,608,254)x1` (x0/x1 → deletion, x3+ → duplication). */
 export function parseIscnArray(text: string): Parsed | null {
-  const m = String(text || '').match(/(?:arr|seq)\s*\[\s*(GRCh38|GRCh37|hg38|hg19)\s*\]\s*([0-9]{1,2}|X|Y)\s*[pq][\d.]*(?:[pq][\d.]*)?\s*\(\s*([\d,.]+)\s*[-–_]\s*([\d,.]+)\s*\)\s*x\s*(\d+)/i);
+  const m = String(text || '').match(/(?:arr|s?seq)\s*\[\s*(GRCh38|GRCh37|hg38|hg19)\s*\]\s*([0-9]{1,2}|X|Y)\s*[pq][\d.]*(?:[pq][\d.]*)?\s*\(\s*([\d,.]+)\s*[-–_]\s*([\d,.]+)\s*\)\s*x\s*(\d+)/i);
   if (!m) return null;
   const chrom = normalizeChrom(m[2]);
   const a = toBp(m[3]), b = toBp(m[4]);

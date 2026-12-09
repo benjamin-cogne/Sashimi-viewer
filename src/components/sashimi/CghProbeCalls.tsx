@@ -46,14 +46,16 @@ export function ProbeSettings({ how = HOW }: { /** the method in the listed pati
   const run = () => { if (changed) cgh.setProbeOpts(draft!); setDraft(null); };
   // read-depth scans keep their own bins and log2 (cghStore optsOver): said here, where the page's values are set
   const scans = st.files.filter(isScan).flatMap(f => f.samples.map(x => ({ x, o: probeOptsOf(x.key) })));
+  // the page's minimums reach no one when every patient is a scan: not shown
+  const mins = st.files.some(f => !isScan(f)), U = unitWords(st.files.filter(f => !isScan(f))), bins = U.one === 'bin';
   const isDef = (x: SegOpts) => x.minProbes === SEG_DEFAULTS.minProbes && x.minLr === SEG_DEFAULTS.minLr && x.t === SEG_DEFAULTS.t && !x.includeY, def = isDef(saved);
   return (
     <Popover width={300} title={how} label="Probe calls settings" onOpenChange={v => { if (!v) run(); }}
       buttonClass="inline-flex items-center gap-1 h-[22px] px-1.5 rounded border border-slate-200 bg-white text-[11px] text-slate-700 hover:border-slate-300"
       button={<>settings{def ? '' : ' •'} ▾</>}>
       {close => <div className="flex flex-col items-start gap-2 p-1 text-xs" data-cgh-probe-settings>
-        <span className="[&>span]:!h-[24px]"><Stepper value={o.minProbes} onChange={v => edit({ minProbes: v })} min={1} max={100} label="probes ≥" title="Fewest probes of an event (3 by default: events of 1-2 probes are mostly noise)" /></span>
-        <span className="[&>span]:!h-[24px]"><Stepper value={o.minLr} onChange={v => edit({ minLr: v })} min={0.1} max={2} step={0.05} width={44} label="|log ratio| ≥" title="Smallest |mean log ratio| of an event (0.25 by default: a one-copy change in about 35 % of cells). A laboratory-adjustable setting, not a published value: chosen locally on Agilent 60K arrays (0.2 added small low-amplitude extras)" /></span>
+        {mins && <><span className="[&>span]:!h-[24px]"><Stepper value={o.minProbes} onChange={v => edit({ minProbes: v })} min={1} max={100} label={`${U.many} ≥`} title="Fewest probes of an event (3 by default: events of 1-2 probes are mostly noise)" /></span>
+        <span className="[&>span]:!h-[24px]"><Stepper value={o.minLr} onChange={v => edit({ minLr: v })} min={0.1} max={2} step={0.05} width={44} label={bins ? '|log2| ≥' : '|log ratio| ≥'} title="Smallest |mean log ratio| of an event (0.25 by default: a one-copy change in about 35 % of cells). A laboratory-adjustable setting, not a published value: chosen locally on Agilent 60K arrays (0.2 added small low-amplitude extras)" /></span></>}
         <label className="inline-flex items-center gap-1 text-slate-600" title="How easily a run of probes is cut off from its neighbours (the threshold on the segmentation statistic: high 6, normal 8, low 10). The defaults were tuned on Agilent 60K arrays: denser arrays (180K, 400K, 1M) may want other values">sensitivity
           <select value={sens} onChange={e => edit({ t: SENSITIVITY[e.target.value as Sensitivity] })} className="h-[22px] rounded border border-slate-200 bg-white text-[11px] outline-none cursor-pointer">
             {(Object.keys(SENSITIVITY) as Sensitivity[]).map(k => <option key={k} value={k}>{k}</option>)}</select></label>
@@ -111,7 +113,7 @@ export function ProbeCallsBar({ listed, shown, onShow }: { listed: { x: CghSampl
         })}
         <ProbeSettings how={how} />
         <Info label={Calls} section="probe-calls"><div>{how}</div>{(!scan || wx) && <div><b>n not in the file</b> lists the events the file does not call; a click draws one below. They are not exported unless added to the calls with <b>+ calls</b> (marked <i>from CBS</i>).</div>}{(!scan || wx) && <div>{TUNED}</div>}</Info>
-        {withProbes.some(({ f }) => !f.wcx) && <span className="mx-auto inline-flex items-center gap-1.5" data-cgh-dlrs-line>{withProbes.filter(({ f }) => !f.wcx).map(({ x }) => {
+        {withProbes.some(({ f }) => !f.wcx && !isScan(f)) && <span className="mx-auto inline-flex items-center gap-1.5" data-cgh-dlrs-line>{withProbes.filter(({ f }) => !f.wcx && !isScan(f)).map(({ x }) => {
           const d = cgh.probes(x.key)?.dlrs;
           return <span key={x.key} data-cgh-dlrs-chip={x.key} title={`${DLRS_TIP}${d != null ? `\n${x.name}: ${dlrsNum(d)} (${dlrsWord(d)})` : ''}`}
             className={`h-[20px] inline-flex items-center px-1.5 rounded border text-[11px] tabular-nums ${DLRS_CHIP[d != null ? dlrsWord(d) : '']}`}>{many ? `${x.name}: ` : ''}DLRS {dlrsNum(d)}{d != null ? ` · ${dlrsWord(d)}` : ''}</span>;

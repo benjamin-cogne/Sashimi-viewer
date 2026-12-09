@@ -7,6 +7,7 @@
 import type { GenomeBuild } from '../../standalone/ensembl';
 import { cghBuild, nextFileId, leafOf, type CghCnv, type CghFile } from './cghIntervals';
 import type { ProbeEvent, SegOpts } from './cghSegment';
+import type { IscnTech } from './cghIscn';
 
 /** the banner of a probe-only patient (its tab and the export's header) */
 export const PROBE_ONLY_WARNING = 'Calls detected from the probes by this page (CBS), not by CytoGenomics: to confirm in the dedicated software.';
@@ -27,7 +28,10 @@ export const unitWords = (files: (CghFile | undefined)[]): UnitWords => {
   return !n ? PROBE_WORDS : n === fs.length ? BIN_WORDS : MIXED_WORDS;
 };
 /** the ISCN prefix of one patient: `seq` for sequencing bins (a read-depth scan, WisecondorX files), `arr` for an array */
-export const iscnTechOfKey = (files: CghFile[], key: string | null | undefined): 'arr' | 'seq' => (files.some(f => (isScan(f) || !!f.wcx) && f.samples.some(x => x.key === key)) ? 'seq' : 'arr');
+export const iscnTechOfKey = (files: CghFile[], key: string | null | undefined): IscnTech => {
+  const f = files.find(y => y.samples.some(x => x.key === key));
+  return f?.wcx ? 'sseq' : f && isScan(f) ? 'seq' : 'arr';
+};
 /** the words of one patient (its key in the store) */
 export const unitOfKey = (files: CghFile[], key: string | null | undefined): UnitWords => unitWords([files.find(f => f.samples.some(x => x.key === key))]);
 

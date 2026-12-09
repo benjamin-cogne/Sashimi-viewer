@@ -67,7 +67,7 @@ details > summary:not(.list-none)::before { content: '▸'; display: inline-bloc
 details[open] > summary:not(.list-none)::before { transform: rotate(90deg); }
 
 .app-ink { display: inline-block; }
-[data-app]:is(:hover, :has(:focus-visible)) .app-ink { animation: app-bob 240ms cubic-bezier(0.16, 1, 0.3, 1); }
+[data-app]:is(:hover, :has(:focus-visible)) .app-ink { animation: app-bob 560ms cubic-bezier(0.16, 1, 0.3, 1); }
 [data-app="sv"]:is(:hover, :has(:focus-visible)) .app-ink { animation-name: app-twist; }
 [data-app="cnvs"]:is(:hover, :has(:focus-visible)) .app-ink { animation-name: app-rise; transform-origin: 50% 85%; }
 [data-app="scan"]:is(:hover, :has(:focus-visible)) .app-ink { animation-name: app-sweep; }
