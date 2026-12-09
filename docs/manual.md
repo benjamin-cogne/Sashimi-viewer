@@ -436,9 +436,13 @@ counts), by significance and the same direction in both cohorts, then a LASSO lo
 leave-one-case-out, λ 1-SE). *Load a signature file* reads another one in renu-score's form (TOML, `schema_version = 1`).
 *Its events, source and limits* lists them.
 
-**2 · The counts.** Mark each RNA sample **tested**, **control** or *left out*, and its library orientation (rMATS's
-`--libType`: *fr-firststrand* for dUTP / TruSeq Stranded, set from the reads once a gene has been opened with the
-sample). *Count and score* reads each event's window (a few kilobases) in every sample and counts, **as rMATS-turbo counts
+**2 · The counts.** Each RNA sample is **tested**, **control** or *left out* (—), one click on its three-way switch;
+*All samples:* sets them at once (*tested*, *controls*, *first tested, rest controls*). The **library orientation**
+(rMATS's `--libType`) is one setting for all the samples, which come from one pipeline: it is **detected when the page
+opens** from the first RNA sample's spliced reads over the signatures' genes (whose strand is known) — the share standing
+for the gene's strand under the dUTP rule: ≥ 80 % *fr-firststrand* (dUTP / TruSeq Stranded), ≤ 20 % *fr-secondstrand*,
+in between *unstranded*; at least 30 spliced reads, else it is left to be set by hand. The line under it says from which
+sample and on how many reads; *detect* reads it again. *Count and score* reads each event's window (a few kilobases) in every sample and counts, **as rMATS-turbo counts
 them** (its own code ported, rule by rule):
 - **IJC** (inclusion, the long form): reads spliced from the long exon form to the flanking exon, plus unspliced reads
   across the short form's donor (at least one base on each side, ending within the long exon), the *junction counts*

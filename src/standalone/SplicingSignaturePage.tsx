@@ -12,11 +12,11 @@
  * A click on an event of a sample opens it in the viewer, with that sample and a control, its two forms drawn out.
  * The counts are kept (SplicingRun) and saved with the exported page; the scores are computed from them.
  */
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { SashimiDataSource } from '../components/sashimi/datasource';
 import type { LibraryStrand } from '../components/sashimi/types';
 import {
-  SIGNATURES, RENU_RMATS_OPTIONS, countSampleEvents, parseSignatureToml, readRmatsJc, scoreSignature,
+  SIGNATURES, RENU_RMATS_OPTIONS, countSampleEvents, eventWindow, libraryOfReads, parseSignatureToml, readRmatsJc, scoreSignature,
   type A5ssEvent, type CountOutcome, type EventCounts, type RmatsLibType, type RmatsOptions, type SampleRole, type SignatureSampleInput, type SignatureScores, type SplicingSignature,
 } from './spliceSignature';
 
@@ -97,7 +97,31 @@ export default function SplicingSignaturePage({ ds, counter, samples, build, run
   const [picked, setPicked] = useState<string[]>(() => SIGNATURES.map(s => s.key));
   const sigs = allSigs.filter(s => picked.includes(s.key));
   const [roles, setRoles] = useState<Record<number, SampleRole | 'skip'>>(() => Object.fromEntries(samples.map((s, i) => [s.id, !s.rna ? 'skip' : i === samples.findIndex(x => x.rna) ? 'case' : 'control'])));
-  const [libs, setLibs] = useState<Record<number, RmatsLibType>>(() => Object.fromEntries(samples.map(s => [s.id, libOf(s.strand) ?? 'fr-firststrand'])));
+  /** the library orientation (rMATS --libType), one for every sample: set from one sample's reads, or by hand */
+  const [lib, setLib] = useState<RmatsLibType>(() => samples.map(s => libOf(s.strand)).find(Boolean) ?? 'fr-firststrand');
+  const libs = useMemo(() => Object.fromEntries(samples.map(s => [s.id, lib])) as Record<number, RmatsLibType>, [samples, lib]);
+  const [libFrom, setLibFrom] = useState<{ sample: string; fraction: number; reads: number; call: RmatsLibType | null } | 'reading' | null>(null);
+  /** the orientation read in one sample: its spliced reads over the signatures' events (genes of known strand) */
+  const detectLibrary = async (sampleId?: number) => {
+    const s = samples.find(x => x.id === sampleId) ?? samples.find(x => x.rna && roles[x.id] !== 'skip') ?? samples[0];
+    if (!s || !ds.getAlignmentRecords) return;
+    setLibFrom('reading');
+    try {
+      const evs = [...new Map(SIGNATURES.flatMap(g => g.events).map(e => [e.id, e])).values()];
+      const windows = [];
+      for (const e of evs) {
+        const w = eventWindow(e);
+        const records = await ds.getAlignmentRecords(s.id, e.chrom, w.start, w.end);
+        if (records) windows.push({ strand: e.strand, records });
+      }
+      const r = libraryOfReads(windows);
+      setLibFrom({ sample: s.name, ...r });
+      if (r.call) setLib(r.call);
+    } catch { setLibFrom(null); }
+  };
+  useEffect(() => { if (samples.length && human38) void detectLibrary(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  /** every sample's role at once: all tested, all controls, the first tested and the others controls */
+  const setAllRoles = (how: SampleRole | 'first') => setRoles(Object.fromEntries(samples.map((s, i) => [s.id, !s.rna ? 'skip' : how === 'first' ? (i === samples.findIndex(x => x.rna) ? 'case' : 'control') : how])));
   const [allowClipping, setAllowClipping] = useState(RENU_RMATS_OPTIONS.allowClipping);
   const [readLength, setReadLength] = useState<number | null>(RENU_RMATS_OPTIONS.readLength);
   const [busy, setBusy] = useState<{ done: number; total: number; what: string } | null>(null);
@@ -235,20 +259,46 @@ export default function SplicingSignaturePage({ ds, counter, samples, build, run
           <section className="bg-white rounded-xl border border-slate-200 p-3.5">
             <h3 className="text-[11px] font-extrabold tracking-[.08em] uppercase text-violet-700 mb-2">2 · Samples and counts</h3>
             {!samples.length && <div className="text-slate-500">Add RNA-seq BAM or CRAM files to the page (with their index).</div>}
+            {samples.length > 0 && (
+              <div className="mb-2 rounded-lg bg-slate-50 border border-slate-200 px-2 py-1.5 text-[11.5px]" data-sig-library>
+                <div className="flex items-center gap-1.5">
+                  <span className="text-slate-600 whitespace-nowrap">Library (all samples)</span>
+                  <select value={lib} onChange={e => setLib(e.target.value as RmatsLibType)} aria-label="Library orientation of all samples"
+                    title="rMATS --libType, the same for every sample (they come from one pipeline): detected from one sample's reads, or set here"
+                    className="rounded border border-slate-300 bg-white px-1 py-0.5 text-[11px]">
+                    <option value="fr-firststrand">fr-firststrand (dUTP, reverse)</option><option value="fr-secondstrand">fr-secondstrand (forward)</option><option value="fr-unstranded">unstranded</option>
+                  </select>
+                  <button className="ml-auto text-[11px] text-violet-700 hover:underline disabled:text-slate-400" disabled={libFrom === 'reading'} onClick={() => void detectLibrary()} title="Read it again from the first RNA sample's spliced reads">detect</button>
+                </div>
+                <div className="text-[10.5px] text-slate-500 mt-0.5" data-sig-library-note>
+                  {libFrom === 'reading' ? 'reading the spliced reads of one sample over the signatures\' genes…'
+                    : libFrom ? (libFrom.call
+                      ? `from ${libFrom.sample}: ${(libFrom.fraction * 100).toFixed(1)} % of ${libFrom.reads.toLocaleString('en-US')} spliced reads on the gene's strand under the dUTP rule → ${libFrom.call}`
+                      : `from ${libFrom.sample}: too few spliced reads over the signatures' genes (${libFrom.reads}) to tell; set it by hand`)
+                    : 'not detected: set it by hand, or detect it'}
+                </div>
+              </div>
+            )}
+            {samples.length > 1 && (
+              <div className="flex flex-wrap items-center gap-1.5 mb-1.5 text-[11px]" data-sig-batch>
+                <span className="text-slate-500">All samples:</span>
+                <button className="rounded border border-rose-200 bg-rose-50 px-1.5 py-0.5 text-rose-800 hover:bg-rose-100" onClick={() => setAllRoles('case')}>tested</button>
+                <button className="rounded border border-slate-300 bg-slate-50 px-1.5 py-0.5 text-slate-700 hover:bg-slate-100" onClick={() => setAllRoles('control')}>controls</button>
+                <button className="rounded border border-slate-200 px-1.5 py-0.5 text-slate-600 hover:bg-slate-50" onClick={() => setAllRoles('first')} title="The first RNA sample tested, the other RNA samples controls">first tested, rest controls</button>
+              </div>
+            )}
             <div className="space-y-1">
               {samples.map(s => (
                 <div key={s.id} className="flex items-center gap-1.5" data-sig-sample={s.name}>
                   <span className={`text-[9.5px] font-bold rounded px-1 ${s.rna ? 'bg-violet-100 text-violet-800' : 'bg-slate-100 text-slate-500'}`}>{s.rna ? 'RNA' : 'DNA?'}</span>
                   <span className="flex-1 min-w-0 truncate" title={s.name}>{s.name}</span>
-                  <select value={roles[s.id]} onChange={e => setRoles(r => ({ ...r, [s.id]: e.target.value as SampleRole | 'skip' }))} aria-label={`Role of ${s.name}`}
-                    className={`rounded border px-1 py-0.5 text-[11.5px] ${roles[s.id] === 'case' ? 'border-rose-300 bg-rose-50' : roles[s.id] === 'control' ? 'border-slate-300 bg-slate-50' : 'border-slate-200 text-slate-400'}`}>
-                    <option value="case">tested</option><option value="control">control</option><option value="skip">left out</option>
-                  </select>
-                  <select value={libs[s.id]} onChange={e => setLibs(l => ({ ...l, [s.id]: e.target.value as RmatsLibType }))} aria-label={`Library of ${s.name}`}
-                    title={`rMATS --libType${s.strand ? ` (the reads say: ${s.strand})` : ' (not determined from the reads yet: open a gene with this sample, or set it)'}`}
-                    className="rounded border border-slate-200 px-1 py-0.5 text-[11px] w-[112px]">
-                    <option value="fr-firststrand">fr-firststrand</option><option value="fr-secondstrand">fr-secondstrand</option><option value="fr-unstranded">unstranded</option>
-                  </select>
+                  <span className="inline-flex rounded-md border border-slate-200 overflow-hidden text-[11px]" role="radiogroup" aria-label={`Role of ${s.name}`}>
+                    {([['case', 'tested', 'bg-rose-500 text-white'], ['control', 'control', 'bg-slate-600 text-white'], ['skip', '—', 'bg-slate-200 text-slate-600']] as const).map(([v, label, on]) => (
+                      <button key={v} role="radio" aria-checked={roles[s.id] === v} data-sig-role={v} onClick={() => setRoles(r => ({ ...r, [s.id]: v }))}
+                        title={v === 'skip' ? 'left out' : v === 'case' ? 'tested' : 'control'}
+                        className={`px-1.5 py-0.5 ${roles[s.id] === v ? on : 'bg-white text-slate-500 hover:bg-slate-50'}`}>{label}</button>
+                    ))}
+                  </span>
                 </div>
               ))}
             </div>

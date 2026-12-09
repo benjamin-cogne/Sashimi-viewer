@@ -367,6 +367,27 @@ export function countA5ss(records: Iterable<AlignmentRecord>, e: A5ssEvent, o: R
   return out;
 }
 
+/**
+ * A library's orientation from its spliced reads over genes of known strand (the signature's events): the share of
+ * them that stand for the gene's strand under the fr-firststrand rule (read 1 reverse or read 2 forward is +, as
+ * rMATS reads it). Spliced reads only (an intron's reads are the gene's transcript, whatever the noise in introns),
+ * primary records, flags able to tell. At least 30 reads are needed to call it.
+ */
+export function libraryOfReads(windows: { strand: '+' | '-'; records: AlignmentRecord[] }[]): { call: RmatsLibType | null; fraction: number; reads: number } {
+  let agree = 0, n = 0;
+  for (const w of windows) for (const r of w.records) {
+    if (r.flags & 0x904) continue;
+    const spliced = r.ops ? Array.from(r.ops).some(x => (x & 15) === 3) : /N/.test(r.cigar ?? '');
+    if (!spliced) continue;
+    const s = readStrand(r.flags, (r.flags & F_PAIRED) !== 0, 'fr-firststrand');
+    if (s === '.') continue;
+    n++; if (s === w.strand) agree++;
+  }
+  const fraction = n ? agree / n : 0;
+  const call: RmatsLibType | null = n < 30 ? null : fraction >= 0.8 ? 'fr-firststrand' : fraction <= 0.2 ? 'fr-secondstrand' : 'fr-unstranded';
+  return { call, fraction, reads: n };
+}
+
 /** The window holding every read that can count toward an event (0-based half-open). */
 export const eventWindow = (e: A5ssEvent): { start: number; end: number } => ({ start: Math.min(e.ls, e.fs), end: Math.max(e.le, e.fe) });
 

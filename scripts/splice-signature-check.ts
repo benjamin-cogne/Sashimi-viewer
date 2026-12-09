@@ -6,7 +6,7 @@
  * (renu-score's) on a case checked by hand, and an rMATS JC file read as renu-score reads it.
  *   npx esbuild scripts/splice-signature-check.ts --bundle --platform=node --format=esm --outfile=<tmp>/sig-check.mjs && node <tmp>/sig-check.mjs
  */
-import { RENU_INST, RENU_STEM3, countA5ss, parseSignatureToml, readRmatsJc, scoreSignature, type AlignmentRecord } from '../src/standalone/spliceSignature';
+import { RENU_INST, RENU_STEM3, countA5ss, libraryOfReads, parseSignatureToml, readRmatsJc, scoreSignature, type AlignmentRecord } from '../src/standalone/spliceSignature';
 const opt = { libType: 'fr-firststrand' as const, anchor: 1, allowClipping: true, readLength: null };
 let fail = 0;
 const check = (label: string, got: unknown, want: unknown) => { const ok = JSON.stringify(got) === JSON.stringify(want); if (!ok) fail++; console.log(ok ? 'ok  ' : 'FAIL', label, ok ? '' : `got ${JSON.stringify(got)} want ${JSON.stringify(want)}`); };
@@ -59,6 +59,15 @@ const head = 'ID\tGeneID\tgeneSymbol\tchr\tstrand\tlongExonStart_0base\tlongExon
 const jc = readRmatsJc(`${head}\n0\tG\tTOP1\tchr20\t+\t41113969\t41114155\t41113969\t41114137\t41115370\t41115439\t0\t40\t4\t4,4\t4,4\n`, sig);
 check('rMATS file: 1 case and 2 controls', jc.samples.map(s => `${s.name}:${s.role}`), ['cases_1:case', 'controls_1:control', 'controls_2:control']);
 check('rMATS file: same score', near(scoreSignature(sig, jc.samples).samples[0].probability, r.samples[0].probability as number), true);
+// the library's orientation from spliced reads over genes of known strand: + strand gene, read 1 reverse (83) / read 2
+// forward (163) under dUTP; forward libraries the opposite; unstranded half and half; too few reads: no call
+const spl = (flags: number): AlignmentRecord => ({ start: 100, cigar: '30M200N40M', flags, nh: 1 });
+const lib = (fl: number[]) => libraryOfReads([{ strand: '+', records: fl.map(spl) }]);
+check('library: dUTP reads → fr-firststrand', lib(Array(40).fill(83).concat(Array(40).fill(163))).call, 'fr-firststrand');
+check('library: forward reads → fr-secondstrand', lib(Array(40).fill(99).concat(Array(40).fill(147))).call, 'fr-secondstrand');
+check('library: half and half → unstranded', lib(Array(40).fill(83).concat(Array(40).fill(99))).call, 'fr-unstranded');
+check('library: unspliced reads ignored, too few → no call', libraryOfReads([{ strand: '+', records: [...Array(20).fill(83).map(spl), ...Array(50).fill(0).map(() => ({ start: 1, cigar: '70M', flags: 83, nh: 1 }))] }]).call, null);
+check('library: − strand gene, dUTP reads (99/147) → fr-firststrand', libraryOfReads([{ strand: '-', records: [...Array(40).fill(99), ...Array(40).fill(147)].map(spl) }]).call, 'fr-firststrand');
 check('bundled signatures: 11 and 6 events', [RENU_INST.events.length, RENU_STEM3.events.length], [11, 6]);
 console.log(fail ? `${fail} FAILED` : 'all passed');
 if (fail) process.exit(1);
