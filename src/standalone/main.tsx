@@ -336,9 +336,9 @@ function App() {
     const next = [...vcfRef.current.filter(v => !ok.some(o => o.info.name === v.info.name)), ...ok];
     vcfRef.current = next; ds.setVcfFiles(next); setVcfInfo(next.map(v => v.info));
     setVcfLoading(false); setIntake(null);
-    if (msgs.length) setNotes(n => [...n, ...msgs]);
-    // a file refused is said where it is seen (the notes are easy to miss)
+    // a file refused is said where it is seen (the notes are easy to miss), once
     const refused = msgs.filter(m => m.startsWith('VCF not added'));
+    if (msgs.length > refused.length) setNotes(n => [...n, ...msgs.filter(m => !refused.includes(m))]);
     if (refused.length) setError(refused.join('\n'));
     return msgs;
   }, [ds]);
@@ -925,7 +925,7 @@ function App() {
       const locus = parseLocus(q, ds.contigs?.());
       if (locus) {
         // coordinates: open the gene at the locus (coding first, largest overlap) and show the locus itself
-        const genes = await ds.getRegionGenes(locus.chrom, locus.start, locus.end).catch(e => { if (isHumanBuild(build)) throw e; return []; });
+        const genes = await ds.getRegionGenes(locus.chrom, locus.start, locus.end).catch(e => { if (isHumanBuild(build) && !/failed to fetch|networkerror|load failed/i.test(String(e?.message))) throw e; return []; }); // offline: the region opens without genes
         const ov = (g: { start: number; end: number }) => Math.min(g.end, locus.end) - Math.max(g.start, locus.start);
         const best = [...genes].sort((a, b) => Number(b.biotype === 'protein_coding') - Number(a.biotype === 'protein_coding') || ov(b) - ov(a))[0];
         if (!latest()) return;
@@ -943,7 +943,8 @@ function App() {
         openSearched({ geneName: t.gene_name, chrom: t.chrom, start: t.start, end: t.end }, force);
       }
     } catch (e: any) {
-      if (latest()) setError(build === 'custom'
+      if (latest()) setError(/failed to fetch|networkerror|load failed/i.test(String(e?.message)) ? `"${q}": the gene lookup could not be reached (network). A position works without it: chr17:43044295-43125483`
+        : build === 'custom'
         ? `Gene lookup failed: ${e.message}. On a custom genome genes come from your annotation files (GFF3, GTF, BED); coordinates are read on the FASTA's sequence names (contig:start-end).`
         : `Gene lookup failed: ${e.message}. Check the symbol, the genome build and that api.genome.ucsc.edu (or rest.ensembl.org) is reachable.`);
     } finally {
@@ -1395,6 +1396,9 @@ function App() {
     setError(null);
     try {
       const session = parseSession(await file.text());
+      // what is open is replaced: asked first when there is something to lose
+      const lose = [views.length ? `the ${views.length} open view${views.length > 1 ? 's' : ''}` : '', session.knownVariants && knownVars.length ? `the ${knownVars.length} variant${knownVars.length > 1 ? 's' : ''} of interest` : ''].filter(Boolean);
+      if (lose.length && !window.confirm(`Load the session ${file.name}? It replaces ${lose.join(' and ')} (Save session first to keep what is open).`)) { setNotes([]); return; }
       setSessionName(file.name); setSessionNameEdited(true);
       buildChosen.current = true;
       if (session.build !== build) { setBuild(session.build); ds.setReference({ build: session.build, fasta: fastaRef.current }); setLiftTo(null); }
@@ -1407,7 +1411,7 @@ function App() {
     } catch (e: any) {
       setError(`Could not load the session ${file.name}: ${e.message}`);
     }
-  }, [build, ds, fasta, reopenSession, addUrls]);
+  }, [build, ds, fasta, reopenSession, addUrls, views.length, knownVars.length]);
 
   // An exported page opens its views at once (its samples are embedded)
   const embeddedOpened = useRef(false);
@@ -1535,7 +1539,7 @@ function App() {
         data: scanned.length ? `${pl(scanned.length, 'scan')} on the CNVs page: ${scanned.map(x => x.name).join(', ')}` : undefined,
         status: scanned.length ? `${pl(scanned.length, 'scan')} done` : undefined,
         // its panel: the samples (one, or all the DNA ones) and the parameters chosen there
-        actions: [{ label: 'Open', primary: true, disabled: !scanReady || !scannable.length, title: `The CNV screen's panel: choose the sample (${scannable.length > 1 ? `one of ${scannable.length}, or all the DNA ones` : 'the alignment loaded'}), the region and the depth's source`, run: () => setScanAsk({ key: Date.now() }) }] },
+        actions: [{ label: 'Open', primary: true, disabled: !scanReady || !scannable.length, title: !scannable.length ? 'Add a BAM or CRAM first (Add files)' : `The CNV screen's panel: choose the sample (${scannable.length > 1 ? `one of ${scannable.length}, or all the DNA ones` : 'the alignment loaded'}), the region and the depth's source`, run: () => setScanAsk({ key: Date.now() }) }] },
       (() => {
         const rna = scannable.filter(x => x.lib?.type !== 'dna');
         const last = sigRuns[sigRuns.length - 1], all = last ? runScores(last) : [];
@@ -1902,6 +1906,12 @@ function App() {
           <div className="text-xs text-gray-500 mt-4">
             {samples.length ? `${samples.length} sample${samples.length > 1 ? 's' : ''} ready` : 'No files yet'} · reads are decoded locally with the GMOD BAM/CRAM libraries
           </div>
+          {!samples.length && isHumanBuild(build) && (
+            <div className="text-xs text-gray-500 mt-1" data-empty-apps>
+              No BAM at hand? Try the <button type="button" className="text-accent-700 hover:underline" onClick={() => setSvBrowser(true)}>SV browser</button> or
+              the <button type="button" className="text-accent-700 hover:underline" onClick={() => cnvOpenFromViewer(null)}>CNVs page</button>, both with examples.
+            </div>
+          )}
         </div>
       ) : (
         <div className="p-4">
@@ -1924,7 +1934,7 @@ function App() {
         const v = vcfRef.current.find(x => x.info.name === details.name);
         return v ? <FileDetailsDialog onClose={() => setDetails(null)} target={{ kind: 'vcf', vcf: v, onRemove: () => removeVcf(v.info.name) }} /> : null;
       })()}
-      {sigOpen && <SplicingSignaturePage ds={ds} counter={(tasks, events, o) => countSignatureSamples(ds, tasks, events, o)} build={build} runs={sigRuns} onRuns={setSigRuns} onClose={() => setSigOpen(false)}
+      {sigOpen && <SplicingSignaturePage ds={ds} counter={(tasks, events, o) => countSignatureSamples(ds, tasks, events, o)} build={build} runs={sigRuns} onRuns={setSigRuns} onClose={() => setSigOpen(false)} onAddFiles={() => void chooseFiles()}
         back={views.find(v => v.id === activeId)?.label ?? 'Sashimi viewer'}
         samples={samples.filter(x => !x.embedded && !x.pending && x.kind !== 'vcf').map(x => ({ id: x.id, name: x.name, kind: x.kind, rna: x.lib?.type !== 'dna', strand: x.lib?.strand?.call }))}
         onOpenEvent={(smp, ctl, e, note) => void openSignatureEvent(smp, ctl, e, note)} />}

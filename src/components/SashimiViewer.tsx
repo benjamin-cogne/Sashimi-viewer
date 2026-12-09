@@ -585,6 +585,8 @@ const ISOFORM_COLOR = { long: '#e11d48', short: '#2563eb' } as const;
 const CADD_PANEL_H = 84, CADD_MAX_BP = 50_000;
 const CLINVAR_PANEL_H = 84, CLINVAR_MAX_WINDOW = 4_000_000, CLINVAR_SUM_SPAN = 1_000_000, CLINVAR_TILE = 100_000;
 const CLIN_VUS = '#94a3b8';
+/** a failed lookup in words: the browser's own network errors ("Failed to fetch"…) say only that the source could not be reached */
+const errText = (e: unknown) => { const m = String((e as Error)?.message || e); return /failed to fetch|networkerror|load failed/i.test(m) ? 'unreachable (network down or blocked)' : m; };
 /** the header of a record without sample or INFO (a ClinVar or a known variant), for the variant panel */
 const CLINVAR_HEADER = parseVcfHeader(['#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO']);
 const CLIN_COLOR = { lof: '#be123c', lofesc: '#ea580c', missense: '#6d28d9', inframe: '#64748b', other: '#94a3b8' } as const;
@@ -1553,7 +1555,7 @@ export default function SashimiViewer({
     const timer = window.setTimeout(() => {
       ds.getConservation!(currentChrom, a, b, { signal: ctl.signal })
         .then(r => setConsData({ chrom: currentChrom, start: a, end: b, values: r.values, track: r.track }))
-        .catch(err => { if (err?.name !== 'AbortError') setConsData({ chrom: currentChrom, start: a, end: b, error: err?.message || String(err) }); });
+        .catch(err => { if (err?.name !== 'AbortError') setConsData({ chrom: currentChrom, start: a, end: b, error: errText(err) }); });
     }, 250);
     return () => { window.clearTimeout(timer); ctl.abort(); };
   }, [showCons, currentChrom, viewStart, viewEnd]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -1571,7 +1573,7 @@ export default function SashimiViewer({
     const timer = window.setTimeout(() => {
       ds.getCaddBases!(currentChrom, a, b, { signal: ctl.signal })
         .then(r => setCaddBaseData({ chrom: currentChrom, start: a, end: b, values: r.values }))
-        .catch(err => { if (err?.name !== 'AbortError') setCaddBaseData({ chrom: currentChrom, start: a, end: b, error: err?.message || String(err) }); });
+        .catch(err => { if (err?.name !== 'AbortError') setCaddBaseData({ chrom: currentChrom, start: a, end: b, error: errText(err) }); });
     }, 300);
     return () => { window.clearTimeout(timer); ctl.abort(); };
   }, [showCadd, currentChrom, viewStart, viewEnd]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -1814,7 +1816,16 @@ export default function SashimiViewer({
     let cancelled = false;
     setTranscriptMissing(false);
     // a region opened without a gene: its name is its coordinates (a custom genome's contig names may not be known yet)
-    if (parseLocus(currentGeneName, ds.contigs?.()) || (!human && /^\S+:\d[\d,]*-\d[\d,]*$/.test(currentGeneName))) { setTranscript(null); setTranscriptMissing(ds.contigs?.() ? 'no gene model at this locus' : 'no RefSeq gene at this locus'); return; }
+    const locus = parseLocus(currentGeneName, ds.contigs?.());
+    if (locus || (!human && /^\S+:\d[\d,]*-\d[\d,]*$/.test(currentGeneName))) {
+      setTranscript(null);
+      const none = ds.contigs?.() ? 'no gene model at this locus' : 'no RefSeq gene at this locus';
+      if (!human || !locus) { setTranscriptMissing(none); return; }
+      // the opening search asked already (a cached answer); offline it failed, which says nothing about genes being there
+      ds.getRegionGenes(locus.chrom, locus.start, locus.end).then(() => { if (!cancelled) setTranscriptMissing(none); },
+        () => { if (!cancelled) setTranscriptMissing('the gene lookup could not be reached (network), so genes here are not shown'); });
+      return () => { cancelled = true; };
+    }
     ds.getTranscript(currentGeneName, currentGeneId, hintRef.current)
       .then(t => { if (!cancelled) setTranscript(t); })
       .catch(e => { if (!cancelled) { setTranscript(null); setTranscriptMissing(String(e?.message || e || 'lookup failed').replace(/^.*?(No transcript model|not found)/, '$1')); } });
@@ -1828,7 +1839,7 @@ export default function SashimiViewer({
     setAltTxError(undefined);
     ds.getAllTranscripts(currentGeneName, currentGeneId, hintRef.current)
       .then(d => { if (!cancelled) setAltTx({ geneName: currentGeneName, data: d }); })
-      .catch(e => { if (!cancelled) setAltTxError(e.message); });
+      .catch(e => { if (!cancelled) setAltTxError(errText(e)); });
     return () => { cancelled = true; };
   }, [showAllTx, currentGeneName, currentGeneId, altTx]);
 
@@ -1900,7 +1911,7 @@ export default function SashimiViewer({
       setSnpStatus({ loading: true });
       ds.getCommonSnps(currentChrom, s0, e0)
         .then(list => { if (seq === snpSeq.current) { setSnps({ chrom: currentChrom, start: s0, end: e0, list }); setSnpStatus({ loading: false }); } })
-        .catch(e => { if (seq === snpSeq.current) setSnpStatus({ loading: false, error: e?.message || String(e) }); });
+        .catch(e => { if (seq === snpSeq.current) setSnpStatus({ loading: false, error: errText(e) }); });
     }, 250);
     return () => window.clearTimeout(timer);
   }, [showSnps, currentChrom, viewStart, viewEnd, snps]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -2031,7 +2042,7 @@ export default function SashimiViewer({
           setNeighbours({ chrom: currentChrom, start: viewStart, end: viewEnd, models });
           setNeighbourError(undefined);
         })
-        .catch(e => { if (seq === neighbourSeq.current) setNeighbourError(e.message); });
+        .catch(e => { if (seq === neighbourSeq.current) setNeighbourError(errText(e)); });
     }, 250);
     return () => window.clearTimeout(timer);
   }, [tx, currentChrom, viewStart, viewEnd, currentGeneName]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -2431,7 +2442,7 @@ export default function SashimiViewer({
       setGnomadStatus({ done: 0, total: 0 });
       ds.getGnomadFrequencies!(currentChrom, want, { signal: ctl.signal, onPartial: (done, total, found) => { merge(found); setGnomadStatus({ done, total }); } })
         .then(m => { merge(m); setGnomadStatus(null); })
-        .catch(e => { if (e?.name !== 'AbortError') setGnomadStatus({ done: 0, total: 0, error: e?.message || String(e) }); });
+        .catch(e => { if (e?.name !== 'AbortError') setGnomadStatus({ done: 0, total: 0, error: errText(e) }); });
     }, 700);
     return () => { window.clearTimeout(timer); ctl.abort(); };
   }, [vcfItems, vcfGnomadApi, gnomadAllowed, viewStart, viewEnd, vcfProtein]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -2688,7 +2699,7 @@ export default function SashimiViewer({
       setLiftStatus({ loading: true });
       liftover.segments(currentChrom, start, end, ctl.signal)
         .then(segs => { setLift({ to: liftover.to, chrom: currentChrom, start, end, segs }); setLiftStatus({ loading: false }); })
-        .catch(e => { if (!isAbort(e)) setLiftStatus({ loading: false, error: e?.message ?? String(e) }); });
+        .catch(e => { if (!isAbort(e)) setLiftStatus({ loading: false, error: errText(e) }); });
     }, 300);
     return () => { clearTimeout(timer); ctl.abort(); };
   }, [liftover, currentChrom, viewStart, viewEnd]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -6603,7 +6614,9 @@ export default function SashimiViewer({
     const sampledTitle = track.sampled
       ? `Deep window: ${track.sampled.decoded.toLocaleString('en-US')} of ${track.sampled.total.toLocaleString('en-US')} reads decoded (every ${track.sampled.rate === 2 ? 'other' : `${track.sampled.rate}th`} read${track.group ? ', in the deepest sample' : ''}); depths and counts are scaled back by ${track.sampled.rate} and are estimates. Zoom in for exact counts.`
       : '';
-    const labelW = track.sampleName.length * 6.4 + 24 + (isPrimary ? 44 : 0) + gtexNote.length * 5.2 + groupNote.length * 5.2 + axisNote.length * 5.2 + sampledNote.length * 5.2 + dnaNote.length * 5.2 + (L.balance?.text.length ?? 0) * 5.2;
+    // a long sample name is cut, whole on hover, so the track's status and chips keep their room
+    const shownName = track.sampleName.length > 40 ? `${track.sampleName.slice(0, 39)}…` : track.sampleName;
+    const labelW = shownName.length * 6.4 + 24 + (isPrimary ? 44 : 0) + gtexNote.length * 5.2 + groupNote.length * 5.2 + axisNote.length * 5.2 + sampledNote.length * 5.2 + dnaNote.length * 5.2 + (L.balance?.text.length ?? 0) * 5.2;
     /** a request still running: how much of the view it has counted, or that only the margins are left */
     const loadingText = (t: TrackData): string => {
       if (!t.partial || !t.fetched) return t.coverage.length ? 'updating…' : 'loading…';
@@ -6849,7 +6862,7 @@ export default function SashimiViewer({
           <g transform={`translate(${PLOT_LEFT + 6}, ${yOff + 1})`} pointerEvents="none">
             <rect x={-3} y={0} width={Math.min(plotWidth - 12, track.sampleName.length * 5.6 + 26)} height={13} rx={3} fill={INK.bg} opacity={0.82} />
             <rect x={0} y={2.5} width={8} height={8} rx={2} fill={color} />
-            <text x={12} y={10} fontSize={9.5} fill={INK.text} fontWeight={600}>{track.sampleName}{isPrimary ? <tspan fill={INK.faint} fontWeight={400}>{' · primary'}</tspan> : null}</text>
+            <text x={12} y={10} fontSize={9.5} fill={INK.text} fontWeight={600}><title>{track.sampleName}</title>{shownName}{isPrimary ? <tspan fill={INK.faint} fontWeight={400}>{' · primary'}</tspan> : null}</text>
           </g>
         )}
         {/* Sample label, in the band reserved above the junctions so it never sits on arcs or coverage */}
@@ -6857,7 +6870,7 @@ export default function SashimiViewer({
           <rect x={-4} y={-2} width={labelW} height={18} rx={4} fill={INK.bg} opacity={0.96} />
           <rect x={0} y={2} width={10} height={10} rx={2} fill={color} />
           <text x={15} y={11.5} fontSize={10.5}>
-            <tspan fill={INK.text} fontWeight={600}>{track.sampleName}</tspan>
+            <tspan fill={INK.text} fontWeight={600}>{shownName}<title>{track.sampleName}</title></tspan>
             {isPrimary && <tspan fill={INK.faint} fontSize={9}>{'  primary'}</tspan>}
             {gtexNote && <tspan fill={INK.faint} fontSize={9}>{gtexNote}</tspan>}
             {groupNote && <tspan fill={INK.faint} fontSize={9}>{groupNote}</tspan>}
@@ -6891,7 +6904,8 @@ export default function SashimiViewer({
           })()}
         </g>}
         {status && !gtexWarn && (
-          <text x={plotRight - 6} y={yOff + 14} textAnchor="end" fill={status.color} fontSize={9.5}>{status.text}</text>
+          (() => { const room = Math.max(20, Math.floor((plotWidth - labelW - 150) / 5.3)); return (
+            <text x={plotRight - 6} y={yOff + 14} textAnchor="end" fill={status.color} fontSize={9.5}><title>{status.text}</title>{status.text.length > room ? `${status.text.slice(0, room - 1)}…` : status.text}</text>); })()
         )}
         {gtexWarn && (
           <g transform={`translate(${PLOT_LEFT + 8}, ${baseline - COVERAGE_H + Math.min(30, Math.max(12, COVERAGE_H - 4))})`}>

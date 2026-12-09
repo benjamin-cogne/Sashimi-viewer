@@ -91,6 +91,7 @@ export class VcfFile {
       if (onProgress && n - lastReport >= 50000) { lastReport = n; onProgress(n, gz ? null : Math.min(1, chars / Math.max(1, this.file.size))); }
     }
     for (const c of pending.keys()) await flush(c);
+    if (!n && !head.some(l => l.startsWith('#CHROM'))) throw new Error(`${this.file.name} is not a VCF: no #CHROM header line and no tab-separated record${this.file.size ? '' : ' (the file is empty)'}`);
     this.header = parseVcfHeader(head);
     this.blocks = blocks;
     this.names = names;

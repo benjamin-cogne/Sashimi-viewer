@@ -220,7 +220,7 @@ async function regionChunk(build: GenomeBuild, chrom: string, chunk: number): Pr
       const host = HOSTS[build];
       const bare = chrom.startsWith('chr') ? chrom.slice(3) : chrom;
       const region = `${bare}:${chunk * REGION_CHUNK + 1}-${(chunk + 1) * REGION_CHUNK}`;
-      const get = (feature: string) => getJson(`${host}/overlap/region/human/${region}?feature=${feature};content-type=application/json`).catch(() => []);
+      const get = (feature: string) => getJson(`${host}/overlap/region/human/${region}?feature=${feature};content-type=application/json`).catch(e => { if (e instanceof TypeError) throw e; return []; }); // no network is not an empty region (nor cached as one)
       const [genes, txs, exons, cdss] = await Promise.all([get('gene'), get('transcript'), get('exon'), get('cds')]);
       const exonsBy = new Map<string, { start: number; end: number }[]>();
       for (const x of Array.isArray(exons) ? exons : []) { const p = String(x.Parent || ''); exonsBy.set(p, [...(exonsBy.get(p) || []), { start: x.start, end: x.end }]); }

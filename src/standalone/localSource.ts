@@ -633,9 +633,14 @@ export class LocalDataSource implements SashimiDataSource {
     if (!this.opened.has(id)) {
       this.opened.set(id, (async (): Promise<Opened> => {
         if (s.kind !== 'bam' && s.kind !== 'cram') throw new Error(`${s.file.name}: no reader for ${s.kind} files in this viewer`);
+        // a renamed or damaged file says so, rather than the decoder's byte-offset error
+        const [magic, imagic] = await Promise.all([readBytes(s.file, 0, 4), s.kind === 'bam' ? readBytes(s.index, 0, 4) : null]);
+        const ascii = (b: Uint8Array) => String.fromCharCode(...b);
+        if (s.kind === 'bam' ? magic[0] !== 0x1f || magic[1] !== 0x8b : ascii(magic) !== 'CRAM') throw new Error(`${s.file.name} is not a ${s.kind.toUpperCase()} file (it does not start like one): the file is damaged, or another format named .${s.kind}`);
+        if (imagic && !/^(BAI|CSI)\x01$/.test(ascii(imagic))) throw new Error(`${s.index.name} is not a BAM index (.bai): add the index made for ${s.file.name}`);
         if (s.kind === 'bam') {
           const bam = new BamFile({ bamFilehandle: handleOf(s.file), baiFilehandle: handleOf(s.index), maxCacheBytes: RECORD_CACHE_BYTES, cacheIdleTimeoutMs: RECORD_CACHE_IDLE_MS, cacheBudget: this.recordBudget });
-          await bam.getHeader();
+          await bam.getHeader().catch(e => { throw e instanceof RangeError ? new Error(`${s.file.name} could not be read: it or its index ${s.index.name} is cut short or damaged`) : e; });
           const refNames = (bam.indexToChr || []).map(r => r.refName);
           const header = (await bam.getHeaderText().catch(() => '')) ?? '';
           return { kind: 'bam', bam, refNames, header };

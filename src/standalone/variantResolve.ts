@@ -125,7 +125,7 @@ async function recoder(text: string, build: GenomeBuild): Promise<string | { err
     }
     return { error: 'Ensembl gives no genomic position on this build' };
   } catch (e: any) {
-    return { error: e?.name === 'AbortError' ? 'Ensembl did not answer within a minute' : `Ensembl unreachable (${e?.message || e})` };
+    return { error: e?.name === 'AbortError' ? 'Ensembl did not answer within a minute' : 'Ensembl unreachable: network down or blocked' };
   } finally { clearTimeout(timer); }
 }
 

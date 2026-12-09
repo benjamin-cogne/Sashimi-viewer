@@ -631,8 +631,8 @@ export default function SvGenomeBrowser({ rec: eventRec, chrom, window: eventWin
         loeuf: c?.loeuf ?? null, pli: c?.pli ?? null, version: c?.version ?? null, green: gr.cls, greenPanels: gr.panels,
       };
     });
-    return { cnv: story.genes.some(g => g.kind === 'deleted' || g.kind === 'duplicated' || g.kind === 'intragenic-del' || g.kind === 'intragenic-dup' || g.kind === 'partial-copy') || (rec?.lost.length ?? 0) > 0, items, constraintLoading: ann.loading, source: moiSrc.label };
-  }, [eventRec, rec, story, ann, panel, modesVersion, moiSrc.label]); // eslint-disable-line react-hooks/exhaustive-deps
+    return { cnv: story.genes.some(g => g.kind === 'deleted' || g.kind === 'duplicated' || g.kind === 'intragenic-del' || g.kind === 'intragenic-dup' || g.kind === 'partial-copy') || (rec?.lost.length ?? 0) > 0, items, constraintLoading: ann.loading, source: moiSrc.label, genesError: txs.error };
+  }, [eventRec, rec, story, ann, panel, modesVersion, moiSrc.label, txs.error]); // eslint-disable-line react-hooks/exhaustive-deps
   const onGeneSummaryRef = useRef(onGeneSummary); onGeneSummaryRef.current = onGeneSummary;
   useEffect(() => { onGeneSummaryRef.current?.(geneSummary); }, [geneSummary]);
   /** does a gene pass the gene filter (a criterion whose data is still on its way does not hold yet) */
@@ -2066,7 +2066,7 @@ export default function SvGenomeBrowser({ rec: eventRec, chrom, window: eventWin
         <span>· drag to pan (it glides on), Ctrl / ⌘ + scroll or pinch to zoom (over a rebuilt chromosome, about its own point under the pointer: a fusion stays), two-finger swipe or Shift + scroll to pan, double-click to zoom in (Shift: out), Ctrl / ⌘ + drag to highlight an interval (then zoom to it; over a rebuilt chromosome, in its own coordinates, with the reference stretches it is made of), drag along the ruler to zoom on a stretch{hideNavigation ? '' : ', click the ideogram to go there'}; ← → + − {rec ? 'E ' : ''}on the keyboard; hover a gene for its card, click to keep it open</span>
       </div>}
       <div className={legendShown ? 'px-5 mt-2 pb-1' : 'px-5 pb-1'}>
-        {rec && !story.genes.some(g => g.kind !== 'unaffected') && !txs.loading && <div className="text-slate-400 text-xs py-1">No gene of the window is changed by the selected junctions.</div>}
+        {rec && !story.genes.some(g => g.kind !== 'unaffected') && !txs.loading && !txs.error && <div className="text-slate-400 text-xs py-1">No gene of the window is changed by the selected junctions.</div>}
         {legendShown && <div className="text-[10.5px] text-slate-500 mt-2 leading-4">
           Genes: RefSeq NM_ models (UCSC ncbiRefSeqCurated), MANE status from the UCSC mane track, loaded by tiles around the view{view.error ? <span className="text-amber-700"> · {view.error}</span> : null}{txs.error ? <span className="text-amber-700"> · {txs.error}</span> : null}. {ann.loading ? 'Annotations loading… ' : ann.notes.length ? `${ann.notes.join(' · ')}. ` : ''}
           {rec && <>Copies count the {zygosity === 'het' ? `${flankCopies - 1} intact homologue${flankCopies - 1 === 1 ? '' : 's'} and the rearranged one` : 'rearranged homologues'}; a fusion needs both partners on the same strand of the rebuilt chromosome, its frame is read from the coding phases of the two exons joined (breakpoints in introns); a breakpoint inside an exon leaves the frame undetermined. </>}

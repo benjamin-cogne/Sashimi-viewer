@@ -189,7 +189,7 @@ function ProbeQuestion({ p, init, initKb, loaded }: { p: NonNullable<CghState['p
               const kept = x.cnvs.filter(c => isAnalysed(c, n, kb)).length;
               const has = cgh.hasProbes(x.key), pr = has ? cgh.probes(x.key) : null, d = pr?.dlrs, bad = pr?.badCoords ?? 0, ai = f.wcx ? null : arrayOfSample(x, f);
               return <tr key={x.key} className="border-b border-slate-100 align-middle [&>td]:py-1 [&>td]:pr-2 [&>td:last-child]:pr-0">
-                <td className="font-semibold">{x.name}{isProbeOnly(f) && <span className="ml-1 px-1 rounded bg-amber-100 text-amber-800 text-[10px] font-semibold whitespace-nowrap" title={PROBE_ONLY_WARNING} data-cgh-probeonly-tag>probes only</span>}
+                <td className="font-semibold [overflow-wrap:anywhere]">{x.name}{isProbeOnly(f) && <span className="ml-1 px-1 rounded bg-amber-100 text-amber-800 text-[10px] font-semibold whitespace-nowrap" title={PROBE_ONLY_WARNING} data-cgh-probeonly-tag>probes only</span>}
                   {(pr?.signal || bad > 0) && <span className="mt-0.5 flex flex-wrap gap-1 font-normal">
                     {pr?.signal && <Warn data-cgh-signal title={`Values given as ${signalWord(pr.signal)}, converted to log2 at reading`}>{signalWord(pr.signal)} → log2</Warn>}
                     {bad > 0 && <Warn data-cgh-bad-coords title="Rows whose start or end is empty, not a whole number, negative, after its end, or beyond the chromosome's end for the file's build: left out, never repaired">{bad.toLocaleString('en-US')} row{bad > 1 ? 's' : ''} ignored</Warn>}</span>}</td>

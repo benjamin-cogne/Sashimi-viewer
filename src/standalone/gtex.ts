@@ -15,7 +15,7 @@ const DATASETS: GtexDataset[] = ['gtex_v10', 'gtex_v8'];
 async function getJson(url: string): Promise<any> {
   let r: Response;
   try { r = await fetch(url, { headers: { Accept: 'application/json' } }); }
-  catch (e: any) { throw new Error(`GTEx API unreachable from the browser (network or CORS): ${e?.message || e}`); }
+  catch { throw new Error('GTEx API unreachable: network down or blocked'); }
   if (!r.ok) {
     let detail = '';
     try { const j = await r.json(); detail = j?.detail ? ` · ${typeof j.detail === 'string' ? j.detail : JSON.stringify(j.detail).slice(0, 160)}` : ''; } catch { /* no body */ }

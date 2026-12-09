@@ -44,6 +44,8 @@ export interface GeneSummary {
   constraintLoading: boolean;
   /** the PanelApp asked (England / Australia) */
   source: string;
+  /** the window's gene models could not be loaded: no count can be given */
+  genesError?: string;
 }
 
 /** gnomAD's recommended LOEUF threshold for the version a score comes from (v4.1.1: 0.45; v2.1.1: 0.35) */
@@ -122,6 +124,7 @@ export default function SvGeneSummary({ s, onGene }: { s: GeneSummary; onGene?: 
         <span className="text-[10.5px] font-semibold text-slate-700">Genes {where}</span>
         <button type="button" onClick={() => copy('table', table())} className="text-[10.5px] text-accent-700 hover:underline" title="Copy every gene with its readings (tab-separated: a spreadsheet or a report table)">{copied === 'table' ? 'copied' : 'copy table'}</button>
       </div>
+      {s.genesError ? <div className="mt-1 text-[11px] text-amber-700" title={s.genesError}>Gene counts unavailable: the window's gene models could not be loaded.</div> : <>
       <div className="mt-1 grid grid-cols-3 gap-1.5">
         {tile('coding', coding.length, 'coding genes',
           <>{whole.length} whole · {part.length} cut{nonCoding ? <> · +{nonCoding} non-coding</> : null}</>,
@@ -157,6 +160,7 @@ export default function SvGeneSummary({ s, onGene }: { s: GeneSummary; onGene?: 
           </>}
         </div>
       )}
+      </>}
     </div>
   );
 }

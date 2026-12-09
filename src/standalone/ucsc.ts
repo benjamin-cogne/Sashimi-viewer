@@ -36,7 +36,7 @@ class UcscError extends Error { constructor(msg: string, public network: boolean
 async function getJson(url: string): Promise<any> {
   let r: Response;
   try { r = await fetch(url, { headers: { Accept: 'application/json' } }); }
-  catch (e: any) { throw new UcscError(`UCSC API unreachable from the browser: ${e?.message || e}`, true); }
+  catch { throw new UcscError('UCSC API unreachable: network down or blocked', true); }
   if (!r.ok) {
     let detail = '';
     try { const j = await r.json(); detail = j?.error ? `: ${String(j.error).slice(0, 200)}` : ''; } catch { /* no body */ }
@@ -505,7 +505,7 @@ export async function getDosageRegions(build: GenomeBuild, chrom: string, start:
   const out = new Map<string, DosageRegion>();
   for (const which of ['hi', 'ts'] as const) {
     let items: any[] | null = null;
-    for (const track of DOSAGE_TRACKS[which]) { try { items = await trackWindow(build, track, chrom, start, end); break; } catch { /* next spelling */ } }
+    for (const track of DOSAGE_TRACKS[which]) { try { items = await trackWindow(build, track, chrom, start, end); break; } catch (e) { if (e instanceof UcscError && e.network) throw e; /* else the next spelling */ } }
     if (!items) throw new Error('ClinGen dosage tracks unavailable from the UCSC API');
     for (const it of items) {
       const id = String(it?.name ?? '');
@@ -525,7 +525,7 @@ export async function getDosageScores(build: GenomeBuild, chrom: string, start: 
   const out = new Map<string, { hi: number | null; ts: number | null }>();
   for (const which of ['hi', 'ts'] as const) {
     let items: any[] | null = null;
-    for (const track of DOSAGE_TRACKS[which]) { try { items = await trackWindow(build, track, chrom, start, end); break; } catch { /* next spelling */ } }
+    for (const track of DOSAGE_TRACKS[which]) { try { items = await trackWindow(build, track, chrom, start, end); break; } catch (e) { if (e instanceof UcscError && e.network) throw e; /* else the next spelling */ } }
     if (!items) throw new Error('ClinGen dosage tracks unavailable from the UCSC API');
     for (const it of items) {
       const d = dosageOf(it);

@@ -174,7 +174,7 @@ function pump() {
   }
 }
 const placeholder = (): CnvAnn => ({ state: 'loading', source: 'refseq', genes: [], dosage: new Map(), constraint: new Map(), achro: [], regions: [], missing: [], failed: {}, asking: [], dgv: [] });
-const msg = (e: unknown) => String((e as Error)?.message ?? e);
+const msg = (e: unknown) => { const m = String((e as Error)?.message ?? e); return /failed to fetch|networkerror|load failed/i.test(m) ? 'network down or blocked' : m; };
 type Bands = Awaited<ReturnType<NonNullable<Loaders['getCytobands']>>>;
 /** the readable `missing` from `failed`: the sources weighing on the priority */
 const missingOf = (f: CnvAnn['failed']) => PRIORITY_SOURCES.flatMap(x => (f[x] ? [f[x]!] : []));

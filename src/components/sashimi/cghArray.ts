@@ -19,8 +19,14 @@ export function nearestFormat(n: number): ArrayChip {
   return Math.abs(Math.log(n / best.n)) <= Math.log(FORMAT_FACTOR) ? best.chip : 'other';
 }
 const AUTOSOME = /^chr([1-9]|1\d|2[0-2])$/;
+// the patient tabs ask on every render; a probe map is not changed once read, so its spacing is sorted once
+const spacingOf = new WeakMap<object, number | null>();
 /** the median distance between consecutive probe starts on chr1-22 (bp), or null under 2 probes */
 export function medianSpacing(byChrom: Map<string, { start: ArrayLike<number> }>): number | null {
+  if (!spacingOf.has(byChrom)) spacingOf.set(byChrom, spacingNow(byChrom));
+  return spacingOf.get(byChrom)!;
+}
+function spacingNow(byChrom: Map<string, { start: ArrayLike<number> }>): number | null {
   const d: number[] = [];
   for (const [c, x] of byChrom) {
     if (!AUTOSOME.test(c)) continue;

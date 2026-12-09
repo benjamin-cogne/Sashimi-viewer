@@ -81,7 +81,7 @@ function download(name: string, text: string) {
 export type SignatureCounter = (tasks: { sampleId: number; opts: RmatsOptions }[], events: A5ssEvent[],
   opt: { signal?: AbortSignal; onProgress?: (eventsDone: number, label: string) => void }) => Promise<Map<number, { counts: Record<string, EventCounts>; outcome: CountOutcome }>>;
 
-export default function SplicingSignaturePage({ ds, counter, samples, build, runs, onRuns, onOpenEvent, back, onClose }: {
+export default function SplicingSignaturePage({ ds, counter, samples, build, runs, onRuns, onOpenEvent, back, onClose, onAddFiles }: {
   ds: SashimiDataSource; samples: SignatureSample[]; build: string;
   /** the samples counted in parallel; without it, one after the other on the page */
   counter?: SignatureCounter;
@@ -91,6 +91,8 @@ export default function SplicingSignaturePage({ ds, counter, samples, build, run
   /** what the back control returns to */
   back: string;
   onClose: () => void;
+  /** the page's file picker (the bar's Add files is under this page) */
+  onAddFiles?: () => void;
 }) {
   const pageRef = useInertBelow<HTMLDivElement>();
   // Esc: back to the viewer, as from the SV and CNVs pages (a field typed in is only left)
@@ -247,7 +249,7 @@ export default function SplicingSignaturePage({ ds, counter, samples, build, run
 
           <section className="bg-white rounded-xl border border-slate-200 p-3.5">
             <h3 className="text-[11px] font-extrabold tracking-[.08em] uppercase text-slate-500 mb-2">2 · Samples and counts</h3>
-            {!samples.length && <div className="text-slate-500">Add RNA-seq BAM or CRAM files to the page (with their index).</div>}
+            {!samples.length && <div className="text-slate-500">Add RNA-seq BAM or CRAM files to the page (with their index).{onAddFiles && <> <button type="button" className="text-accent-700 hover:underline" onClick={onAddFiles} data-sig-add>Add files…</button></>}</div>}
             <div className="space-y-1">
               {samples.map(s => (
                 <div key={s.id} className="flex items-center gap-1.5" data-sig-sample={s.name}>

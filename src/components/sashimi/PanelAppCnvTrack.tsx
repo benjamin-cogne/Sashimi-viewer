@@ -154,7 +154,7 @@ export function usePanelAppCnvTrack(build: GenomeBuild): SvExtraTrack {
   const alive = useRef(true);
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
   useEffect(() => {
-    loadPanelCnv().then(data => alive.current && setState({ data, error: null }), e => alive.current && setState({ data: null, error: (e as Error).message || 'network error' }));
+    loadPanelCnv().then(data => alive.current && setState({ data, error: null }), e => alive.current && setState({ data: null, error: /^HTTP/.test((e as Error)?.message) ? (e as Error).message : 'network' }));
   }, []);
 
   return useMemo(() => {

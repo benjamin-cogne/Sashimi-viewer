@@ -45,7 +45,7 @@ function stored(key: string): SplicePrediction | null {
 async function ask(model: 'spliceai' | 'pangolin', build: GenomeBuild, variant: string, distance: number, masked: boolean) {
   const url = `${HOST(model, build)}?hg=${build === 'GRCh38' ? '38' : '37'}&variant=${encodeURIComponent(variant)}&distance=${distance}&mask=${masked ? 1 : 0}`;
   let res: Response;
-  try { res = await fetch(url); } catch (e: any) { return { error: `${model === 'spliceai' ? 'SpliceAI' : 'Pangolin'} server unreachable (${e?.message || e})` }; }
+  try { res = await fetch(url); } catch { return { error: `${model === 'spliceai' ? 'SpliceAI' : 'Pangolin'} server unreachable: network down or blocked` }; }
   const body = await res.json().catch(() => null);
   if (res.status === 429) return { error: 'rate limit of SpliceAI-lookup reached (it serves a few variants a minute per address): try again in a few minutes' };
   if (!res.ok && !body?.error) return { error: `HTTP ${res.status}` };
