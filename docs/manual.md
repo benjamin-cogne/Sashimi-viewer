@@ -280,21 +280,31 @@ switches to it; **Shift+Enter** (or Shift+click on *Open*) opens a second view o
 
 **Samples and groups.** **n / N shown** shows or hides each loaded sample (*Show all*, *Hide all*, *Primary only*).
 A track's *reads* chip shows its reads; *★ make primary* promotes it. **⋯** › *Sample groups…* defines groups; the
-*Samples | Groups* switch draws one pooled track per group. RNA and DNA can share a view, not a group.
+*⋯ › Draw › Groups* (RNA) draws one pooled track per group. RNA and DNA can share a view, not a group.
 
-| Toolbar section | Controls |
+The toolbar shows **one chip per category**, each naming what it has on (*Show · Variants ≥ 10 %*,
+*Tracks · dbSNP, ClinVar*, *Filters · MAPQ ≥ 10*). A click on a chip opens its **card** under it: switches with a
+one-line hint, its numbers and choices; a click outside or *Esc* closes it. The **pin** keeps a card open, docked in
+a row under the chips beside the other pinned ones (in the bar's order); a click on a pinned chip folds its card to its
+title, the pin again unpins it. The pinned categories are remembered by the browser.
+
+| Category | Controls |
 |---|---|
-| **Arcs** (RNA) | *Reads \| Usage* labels · *min* reads (3) or *min* % (1 %) · *Retention* · *n hidden · show* |
-| **Structure** (all DNA) | *min* reads for a structural hint: 3, or 20 on tracks deeper than 200× (*auto*) |
+| **Arcs** (RNA) | *Reads \| Usage* labels · *min* reads (3) or *min* % (1 %) · *Retention* |
+| **Structure** (all DNA) | *min* reads for a structural hint: 3, or 20 on tracks deeper than 200× (*auto*) · *Read marks* |
 | **Show** | *Reads* · *Strands* · *Variants* + *min VAF* (RNA) · *All transcripts* · *Equal introns* (on DNA: *All transcripts*, *Equal introns*; the reads are a layer) |
-| **Tracks** | *dbSNP* + *AF ≥* · *phyloP 100 vert.* · *CADD* · *ClinVar* with its *+ VUS* half (a filled dot pathogenic, a hollow one likely pathogenic, the grey one VUS) · *GTEx* (a badge counts the tissues added) · *Known variants* + *go to…* |
+| **Tracks** | *dbSNP* + *AF ≥* · *phyloP 100 vert.* · *CADD* · *ClinVar* · *ClinVar VUS* · *GTEx tissues* (the tissues added named under it) · *Known variants* + *go to…* |
 | **Layers** (DNA) | **C** Coverage · **V** Variants · **M** Methylation · **R** Reads, for all DNA samples; *CpG islands only*; *min VAF* |
-| **Depth** | *shared* (heights comparable) · *own* · *% max* (default: shapes comparable) |
-| **Filters** | *Minimum MAPQ*, *Secondary alignments* (a badge counts those on) |
+| **VCF** | *Genome \| Protein* · *Consequences* · *min VAF* · *gnomAD AF* · *CADD ≥* · *gnomAD API* |
+| **Depth** | *shared* (heights comparable) · *own* · *% max* (default: shapes comparable) · *height* · *Autoscale* |
+| **Filters** | *Minimum MAPQ*, *Secondary alignments*, *Minimum read length* |
 
-Each category has its own colour (Arcs / Structure indigo, Show blue, Tracks green, Layers amber, VCF violet, Depth
-grey). With no sample track (a VCF or known variants alone), what only reads use is put away: *Arcs*, *Structure*,
-*Layers*, *Depth*, *Filters*, and *Reads*, *Strands* and *Variants* from *Show*.
+Each category has its colour (Arcs / Structure indigo, Show blue, Tracks green, Layers amber, VCF violet, Depth grey,
+Filters orange). With no sample track (a VCF or known variants alone), what only reads use is put away: *Arcs*,
+*Structure*, *Layers*, *Depth*, *Filters*, and *Reads*, *Strands* and *Variants* from *Show*. Arcs hidden by their ×
+(*n hidden · show*) and a picked structural event stay at the end of the bar, outside the cards. **Samples | Groups**
+(one track per sample, or one pooled track per group) is in **⋯ › Draw**, with RNA samples only; while the groups are
+drawn, a *Groups · n ×* chip in the header says so and goes back to the samples.
 
 Layers are drawn in the order C, V, M, R under each DNA track; a layer switched off is no longer read.
 

@@ -45,7 +45,7 @@ import { liftPos, liftRange, type LiftSegment } from '../standalone/liftover';
 import { KNOWN_VARIANT_COLORS, KNOWN_VARIANT_KIND_NAMES, isPointVariant, knownVariantTitle, ncAccession } from './sashimi/knownVariants';
 import VariantEditor, { type EditAllele, type AlleleNames } from './sashimi/VariantEditor';
 import { GTEX_DEFAULT_FAVOURITES } from '../standalone/gtex';
-import { Icon, Segmented, Pill, Stepper, Select, Section, Sep, Bar, Popover, MenuItem, SwitchRow, PickButton, MinLengthField } from './sashimi/controls';
+import { Icon, Segmented, Pill, Stepper, Select, Section, Sep, Bar, Popover, CategoryBar, Category, MenuItem, SwitchRow, PickButton, MinLengthField } from './sashimi/controls';
 import { GeneSuggest } from './sashimi/GeneSuggest';
 import { RepeatInspector } from './sashimi/RepeatInspector';
 import { PairPhasePanel, type PairPhaseOrigin, type PairPicked } from './sashimi/PairPhasePanel';
@@ -5173,6 +5173,9 @@ export default function SashimiViewer({
   const anyDna = useMemo(() => displayTracks.some(t => isDnaTrack(t)), [displayTracks, isDnaTrack]);
   /** sample tracks are shown (alignments, GTEx): without them (a VCF, known variants alone) the read controls are put away */
   const alignView = displayTracks.length > 0;
+  /** the toolbar categories pinned open under the bar (this browser's choice, kept across pages) */
+  const [pinnedCats, setPinnedCatsState] = useState<string[]>(() => { try { const v = JSON.parse(localStorage.getItem('sashimi.pinnedCategories') ?? '[]'); return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []; } catch { return []; } });
+  const setPinnedCats = useCallback((p: string[]) => { setPinnedCatsState(p); try { localStorage.setItem('sashimi.pinnedCategories', JSON.stringify(p)); } catch { /* private mode */ } }, []);
   /**
    * Median target depth of each DNA track, measured once per gene on its first complete coverage and kept while the
    * window moves inside the gene (a window inside an intron would measure something else); until a new gene is
@@ -8747,6 +8750,23 @@ export default function SashimiViewer({
   /** The pickers of the title row (samples, GTEx tissues): one list under a search box. */
   const pickerList = 'max-h-56 overflow-y-auto';
 
+  /** what each toolbar category has on, in a few words: the text of its chip */
+  const catSummary = (() => {
+    const list = (xs: (string | false | null | undefined)[]) => xs.filter(Boolean).join(', ') || 'none';
+    const firstDna = displayTracks.find(isDnaTrack);
+    const knownOn = showKnown && primaryKnown.length > 0;
+    return {
+      arcs: `${showUsage ? 'usage' : 'reads'} · min ${showUsage ? `${minUsagePct} %` : minJunctionCount}${showUsage && includeRetention ? ' · IR' : ''}`,
+      structure: `min ${firstDna ? svMinReads(firstDna.sampleId) : minJunctionCount} reads${showClipMarks ? ' · marks' : ''}`,
+      show: list([alignView && !anyDna && showReads && 'Reads', alignView && anyRna && showStrands && 'Strands', alignView && anyRna && rnaVariants && !!ds.getVariantSites && `Variants ≥ ${minVafPct} %`, showAllTx && 'All transcripts', equalIntrons && 'Equal introns']),
+      tracks: list([showSnps && 'dbSNP', showCons && 'phyloP', showCadd && 'CADD', showClinvar && (clinvarVus ? 'ClinVar + VUS' : 'ClinVar'), gtexTracks.length > 0 && `GTEx ${gtexTracks.length}`, knownOn && 'Known']),
+      layers: [showCoverage && 'C', coverageVariants && 'V', showMethyl && !!ds.getMethylation && 'M', showReads && 'R'].filter(Boolean).join(' ') || 'none',
+      vcf: list([vcfProtein ? 'protein' : 'genome', vcfOff.length > 0 && `${CONS_CATS.length - vcfOff.length}/${CONS_CATS.length} classes`, vcfMinVaf > 0 && `VAF ≥ ${vcfMinVaf} %`, vcfMaxAf != null && `AF ≤ ${vcfMaxAf * 100} %`, vcfMinCadd != null && `CADD ≥ ${vcfMinCadd}`]),
+      depth: `${depthAxis === 'relative' ? '% max' : depthAxis} · ${coverageAuto ? 'auto' : `${coverageH} px`}`,
+      filters: list([minMapq > 0 ? `MAPQ ≥ ${mapqThreshold(minMapq)}` : 'MAPQ all', showSecondary && 'secondary', !!minReadLength && `≥ ${minReadLength} bp`]),
+    };
+  })();
+
   const content = (
     <div className={embedded ? `${t.bg} ${t.text} w-full` : `${t.bg} ${t.text} rounded-xl shadow-2xl w-full max-w-[95vw] border ${t.border}`} onCopy={plainCopy}>
       {/* Header: the title row (gene, locus, zoom, search; samples on the right), the sectioned toolbar, and the reads strip when the reads track is on */}
@@ -8788,13 +8808,12 @@ export default function SashimiViewer({
             {searchError && <span className="text-[11px] text-red-600 max-w-[260px] truncate" title={searchError}>{searchError}</span>}
           </form>
           <div className="flex flex-wrap items-center gap-2 ml-auto">
-            {!hideSamplePicker && (
-              <Segmented value={viewMode} title="One track per sample, or one pooled track per sample group"
-                onChange={v => { if (v === 'groups' && !groups.some(g => g.sampleIds.length)) setShowGroupsDialog(true); else setViewMode(v); }}
-                options={[
-                  { value: 'samples', label: 'Samples', icon: 'users', hint: 'One track per sample' },
-                  { value: 'groups', label: groups.length ? `Groups · ${groups.length}` : 'Groups', icon: 'grid', hint: 'One pooled track per sample group, arcs labelled with % usage' },
-                ]} />
+            {!hideSamplePicker && anyRna && viewMode === 'groups' && (
+              <button type="button" onClick={() => setViewMode('samples')} data-groups-on
+                className="inline-flex items-center gap-1.5 h-[30px] px-2.5 rounded-[6px] border border-accent-200 bg-accent-50 text-accent-700 text-[12.5px] font-medium hover:bg-accent-100"
+                title="The pooled view: one track per sample group, arcs labelled with % usage. Click to go back to one track per sample (⋯ › Draw switches too).">
+                <Icon name="grid" size={14} />Groups · {groups.length}<span className="text-accent-500">×</span>
+              </button>
             )}
             {!hideSamplePicker && (
               <Popover width={288} open={showPicker} onOpenChange={setShowPicker} flush
@@ -8873,12 +8892,23 @@ export default function SashimiViewer({
                 <Icon name="camera" size={15} />{snapshotState === 'busy' ? '…' : snapshotState === 'done' ? 'Added to basket' : snapshotState === 'error' ? 'Screenshot failed' : 'Basket'}
               </button>
             )}
-            <Popover width={260} title="More: sample groups, SVG of this view" label="More"
+            <Popover width={300} title="More: samples or groups (RNA), sample groups, SVG of this view" label="More"
               buttonClass="w-[30px] h-[30px] grid place-items-center rounded-[6px] border border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
               button={<Icon name="more" size={18} />}>
               {close => (
                 <>
-                  {!hideSamplePicker && <MenuItem icon="grid" label="Sample groups…" hint="Create and edit the groups of the pooled view" onClick={() => { close(); setShowGroupsDialog(true); }} />}
+                  {!hideSamplePicker && anyRna && (
+                    <div className="flex items-center gap-2 px-2.5 py-2 border-b border-slate-100 mb-1" data-groups-switch>
+                      <span className="flex-1 text-[12.5px] font-semibold text-slate-900">Draw<span className="block text-[11px] font-normal text-slate-500">one track per sample, or pooled per group</span></span>
+                      <Segmented value={viewMode} size="sm" label="Samples or groups" title="One track per sample, or one pooled track per sample group"
+                        onChange={v => { if (v === 'groups' && !groups.some(g => g.sampleIds.length)) { close(); setShowGroupsDialog(true); } else setViewMode(v); }}
+                        options={[
+                          { value: 'samples', label: 'Samples', hint: 'One track per sample' },
+                          { value: 'groups', label: groups.length ? `Groups · ${groups.length}` : 'Groups', hint: 'One pooled track per sample group, arcs labelled with % usage' },
+                        ]} />
+                    </div>
+                  )}
+                  {!hideSamplePicker && anyRna && <MenuItem icon="grid" label="Sample groups…" hint="Create and edit the groups of the pooled view" onClick={() => { close(); setShowGroupsDialog(true); }} />}
                   <MenuItem icon="image" label="Export this view as SVG" hint="Vector, publication-ready" onClick={() => { close(); exportSvg(); }} />
                   {annFiles.map(f => {
                     const hidden = hiddenAnnTracks.includes(f);
@@ -8893,9 +8923,16 @@ export default function SashimiViewer({
         </div>
 
         {/* The toolbar: ARCS (or STRUCTURE on DNA), SHOW, LAYERS (DNA), DEPTH, and the read filters */}
-        <div className="px-5 pb-3"><Bar>
+        <div className="px-5 pb-3"><CategoryBar pinned={pinnedCats} onPinned={setPinnedCats}
+          end={<>{svPickedChip()}{anyRna && alignView && hiddenHere > 0 && (
+                <button onClick={() => setHiddenArcs(prev => prev.filter(k => !k.startsWith(`${currentChrom}:`)))}
+                  className="inline-flex items-center gap-1.5 h-[30px] px-2.5 rounded-[6px] border border-amber-200 bg-amber-50 text-amber-800 text-[12.5px] font-medium hover:bg-amber-100"
+                  title="Arcs hidden by a click on their × (they still count in the percentages). Click to show them again.">
+                  <Icon name="eyeOff" size={14} />{hiddenHere} hidden · show
+                </button>
+              )}</>}>
           {anyRna && alignView && (
-            <Section label="Arcs" boxed tone="arcs" title="Junction arcs: what their pills say, and which are drawn">
+            <Category k="arcs" label="Arcs" tone="arcs" order={0} summary={catSummary.arcs} title="Junction arcs: what their pills say, and which are drawn">
               <Segmented value={showUsage ? 'usage' : 'reads'} onChange={setArcLabel} disabled={viewMode === 'groups'} label="Arc labels"
                 title={viewMode === 'groups' ? 'The Groups view always shows % usage.' : 'What the arc pills show.'}
                 options={[
@@ -8913,17 +8950,9 @@ export default function SashimiViewer({
                 <Stepper label="min" unit="reads" value={minJunctionCount} onChange={v => setMinReads(Math.max(1, Math.round(v)))} min={1} ariaLabel="Min reads"
                   title="Hide junctions supported by fewer spliced reads" />
               )}
-              {anyDna && <Pill on={showClipMarks} onChange={v => setShowClipMarks(v)} label="Read marks" size="sm"
+              {anyDna && <Pill on={showClipMarks} onChange={v => setShowClipMarks(v)} label="Read marks" size="sm" hint="soft clips, inserted parts, other chromosomes"
                 title="On the DNA tracks, marks on the coverage baseline: soft-clip clusters (⇥ n: reads clipped by 20 bases or more at one place, a breakpoint candidate), insertions between two parts of a read (ins 1 kb n) and mates or split alignments on another chromosome (→ chr n). Off by default: they crowd the track; the arcs and the reads keep the evidence." />}
-              {svPickedChip()}
-              {hiddenHere > 0 && (
-                <button onClick={() => setHiddenArcs(prev => prev.filter(k => !k.startsWith(`${currentChrom}:`)))}
-                  className="inline-flex items-center gap-1.5 h-[30px] px-2.5 rounded-[6px] border border-amber-200 bg-amber-50 text-amber-800 text-[12.5px] font-medium hover:bg-amber-100"
-                  title="Arcs hidden by a click on their × (they still count in the percentages). Click to show them again.">
-                  <Icon name="eyeOff" size={14} />{hiddenHere} hidden · show
-                </button>
-              )}
-            </Section>
+            </Category>
           )}
           {!anyRna && (() => {
             const first = displayTracks.find(isDnaTrack);
@@ -8931,22 +8960,21 @@ export default function SashimiViewer({
             const autoNote = `Default ${MIN_READS_DEFAULT} reads, ${SV_DEEP_MIN_READS} on a track whose median depth over the covered coding exons is above ${SV_DEEP_X}× (measured once per gene)` +
               (deep.length ? `: ${deep.map(tr => `${tr.sampleName} ${Math.round(svDepth.get(tr.sampleId)!)}×`).join(', ')}.` : '; no track is that deep here.');
             return (
-              <Section label="Structure" boxed tone="arcs" title="Structural hints over the DNA coverage">
+              <Category k="structure" label="Structure" tone="arcs" order={0} summary={catSummary.structure} title="Structural hints over the DNA coverage">
                 <Stepper label="min" unit="reads" value={first ? svMinReads(first.sampleId) : minJunctionCount} onChange={v => setMinReads(Math.max(1, Math.round(v)))} min={1} ariaLabel="Min supporting reads"
                   title={`Every shown sample is genomic DNA: no splice junctions, so the usage and retention controls are put away. This threshold is the number of reads a structural hint (deletion inside reads, split reads, soft-clip cluster, discordant pairs) needs to be drawn. ${autoNote} A number typed here applies to every track.`}
                   after={!minReadsSet
                     ? <span className="pr-1.5 text-[10.5px] text-slate-400" title={autoNote}>{deep.length ? `auto, >${SV_DEEP_X}×` : 'auto'}</span>
                     : <button type="button" className="pr-1.5 text-[10.5px] text-accent-600 hover:underline" title={`Back to the default: ${autoNote}`}
                         onClick={() => { setMinJunctionCount(MIN_READS_DEFAULT); setMinReadsSet(false); }}>auto</button>} />
-                <Pill on={showClipMarks} onChange={v => setShowClipMarks(v)} label="Read marks" size="sm"
+                <Pill on={showClipMarks} onChange={v => setShowClipMarks(v)} label="Read marks" size="sm" hint="soft clips, inserted parts, other chromosomes"
                   title="Marks on the coverage baseline: soft-clip clusters (⇥ n: reads clipped by 20 bases or more at one place, a breakpoint candidate), insertions between two parts of a read (ins 1 kb n) and mates or split alignments on another chromosome (→ chr n). Off by default: they crowd the track; the arcs and the reads keep the evidence." />
-                              {svPickedChip()}
-                              </Section>
+                              </Category>
             );
           })()}
-          <Section label="Show" boxed tone="show" title="What the sample tracks and the gene model show">
+          <Category k="show" label="Show" tone="show" order={1} summary={catSummary.show} title="What the sample tracks and the gene model show">
             {!anyDna && alignView && (
-              <Pill on={showReads} onChange={setShowReads} label="Reads" icon="reads"
+              <Pill on={showReads} onChange={setShowReads} label="Reads" icon="reads" hint="alignments under the coverage, IGV-style"
                 title={`Show the alignments of the primary sample (or of every sample) in a track below its coverage, IGV-style: base mismatches against the reference genome, insertions, deletions and splice gaps. Loads when the window is below ${formatBp(readsWindow)} (the reads window, set in the reads strip).`} />
             )}
             {anyRna && alignView && (() => {
@@ -8955,14 +8983,14 @@ export default function SashimiViewer({
               const per = shownRna.map(t => `${name(t.sampleId)}: ${sampleStrands?.[t.sampleId] ?? 'orientation not known yet'}`).join('; ');
               const none = !shownRna.some(t => sampleStrands?.[t.sampleId] === 'reverse' || sampleStrands?.[t.sampleId] === 'forward');
               return (
-                <Pill on={showStrands} onChange={setShowStrands} label="Strands" icon="strands"
+                <Pill on={showStrands} onChange={setShowStrands} label="Strands" icon="strands" hint="the gene's strand above, the other mirrored"
                   title={`Split each stranded RNA sample by transcript strand: the reads of ${tx?.geneName ?? 'the gene'}'s strand above the baseline (coverage, arcs, usage, variant sites), the opposite strand mirrored under it on the same scale with its own arcs, and its reads tinted violet and grouped after the others. `
                     + `The strand of a read comes from the library's orientation: reverse (dUTP: read 2 on the transcript's strand, read 1 opposite) or forward (read 1 or the single read on it), detected from the spliced reads of the gene's introns or set on the sample chip. An unstranded sample stays whole.\n${per}${none ? '\nNo shown sample is known to be stranded yet.' : ''}`} />
               );
             })()}
             {anyRna && alignView && !!ds.getVariantSites && (
               <>
-                <Pill on={rnaVariants} onChange={setRnaVariants} label="Variants" icon="star"
+                <Pill on={rnaVariants} onChange={setRnaVariants} label="Variants" icon="star" hint="variant sites from a scan of the reads"
                   title={`RNA tracks: the variant sites of the window, from a scan of every read (in the background, for views up to ${formatBp(VARIANTS_MAX_VIEW_BP)}; it follows the window), with the reads track open or not. Each site is a star above the track and an allele bar on the coverage (the alternate allele in its base colour over the reference share). Click one for its summary: supporting and reference reads by strand, allele fraction and allelic balance, qualities.`} />
                 {rnaVariants && !showReads && (
                   <Stepper label="min VAF" unit="%" value={minVafPct} onChange={v => setMinVafPct(Math.round(v))} min={1} max={100} ariaLabel="Min VAF"
@@ -8970,19 +8998,19 @@ export default function SashimiViewer({
                 )}
               </>
             )}
-            <Pill on={showAllTx} onChange={setShowAllTx} label="All transcripts" icon="tx"
+            <Pill on={showAllTx} onChange={setShowAllTx} label="All transcripts" icon="tx" hint="every model of the gene under MANE"
               title="Show every transcript model of the gene under the MANE Select track: RefSeq models (NM_/NR_) from the UCSC API, Ensembl transcripts when the UCSC API is unreachable. Exons absent from the displayed model are amber." />
-            <Pill on={equalIntrons} onChange={toggleEqualIntrons} disabled={!tx || intronsOf(tx).length === 0} label="Equal introns" icon="equal"
+            <Pill on={equalIntrons} onChange={toggleEqualIntrons} hint="every intron at one width" disabled={!tx || intronsOf(tx).length === 0} label="Equal introns" icon="equal"
               title="Draw every intron at the same width so exons and junctions dominate the plot. Intronic signal (retention, cryptic exons) is compressed; switch off to inspect it." />
             {equalIntrons && tx && intronsOf(tx).length > 0 && (
               <Stepper label="intron" unit="bp" value={intronWidth ?? defaultIntronV(tx)} onChange={v => setIntronWidth(Math.round(v))} min={10} max={20000} step={10} width={46} ariaLabel="Intron width"
                 title={`Width given to every intron, in bp-equivalents (one exon base = one unit). Default ${defaultIntronV(tx)}: the median exon length of the model, kept between 80 and 300.`}
                 after={intronWidth != null && <button type="button" onClick={() => setIntronWidth(null)} className="pr-1.5 text-[10.5px] text-accent-600 hover:underline" title="Back to the default width">auto</button>} />
             )}
-          </Section>
+          </Category>
           {(human || primaryKnown.length > 0) && (
-            <Section label="Tracks" boxed tone="tracks" title="Annotation tracks under the gene model: common variants, conservation, CADD, ClinVar, GTEx tissues, known variants">
-            {human && <Pill on={showSnps} onChange={setShowSnps} label="dbSNP" icon="snp"
+            <Category k="tracks" label="Tracks" tone="tracks" order={2} width={320} summary={catSummary.tracks} title="Annotation tracks under the gene model: common variants, conservation, CADD, ClinVar, GTEx tissues, known variants">
+            {human && <Pill on={showSnps} onChange={setShowSnps} label="dbSNP" icon="snp" hint="common variants (dbSNP 155), by allele frequency"
               title="Track of common human variants under the transcript (dbSNP 155 common via the UCSC API, Ensembl variation as fallback): lollipop height follows the highest allele frequency across frequency projects, SNVs blue, indels amber. Variant sites called from the reads that match a common SNP get a blue ring." />}
             {showSnps && (
               <Segmented size="sm" prefix="AF ≥" label="SNP allele frequency" value={String(snpMinAf)} onChange={v => setSnpMinAf(parseFloat(v))}
@@ -8993,34 +9021,24 @@ export default function SashimiViewer({
                   { value: '0.05', label: '5 %', hint: 'Common variants only (5 % or more)' },
                 ]} />
             )}
-            {human && !!ds.getConservation && <Pill on={showCons} onChange={setShowCons} label="phyloP 100 vert." icon="depth"
+            {human && !!ds.getConservation && <Pill on={showCons} onChange={setShowCons} label="phyloP 100 vert." icon="depth" hint="conservation of each base, 100 vertebrates"
               title="Track of each base's conservation: phyloP across 100 vertebrates (UCSC, via its API; views up to 100 kb). Zoomed in to the bases, each base is drawn as its letter, as tall as its conservation: conserved bases (phyloP > 0) stand above the line in their colour, accelerated ones (phyloP < 0) hang below it, faded; wider views draw a bar a pixel (the highest above, the lowest below)." />}
-            {human && !!ds.getCaddBases && <Pill on={showCadd} onChange={setShowCadd} label="CADD" icon="depth"
+            {human && !!ds.getCaddBases && <Pill on={showCadd} onChange={setShowCadd} label="CADD" icon="depth" hint="highest CADD 1.7 PHRED of each base"
               title="Track of CADD 1.7 PHRED scores (UCSC, via its API; views up to 50 kb): zoomed in to the bases, each base is drawn as tall as its highest-scoring substitution (its sensitivity to change: mostly relevant away from coding sequence, where the three substitutions score alike), the bar shared between the colours of the three new bases in proportion to their scores, capped at PHRED 30 (top 0.1 % of all substitutions; higher ones carry a dark tick); hover a base for its three scores. Wider views: a bar a base, or a pixel's highest." />}
-            {human && !!ds.getClinvar && (
-              <span role="group" aria-label="ClinVar" data-clinvar-toggle className={`inline-flex items-stretch h-[30px] rounded-[6px] border overflow-hidden text-[12.5px] font-medium select-none ${showClinvar ? 'border-accent-200' : 'border-slate-200'}`}>
-                <button type="button" aria-pressed={showClinvar} onClick={() => setShowClinvar(!showClinvar)}
-                  className={`inline-flex items-center gap-1.5 px-2.5 transition-colors ${showClinvar ? 'bg-accent-50 text-accent-600' : 'bg-white text-slate-700 hover:bg-slate-50'}`}
-                  title="Track of ClinVar's pathogenic and likely pathogenic short variants (under 50 bp; UCSC's ClinVar track, via its API), drawn as in the SV browser: loss of function (nonsense, frameshift, splice donor / acceptor, start lost) above the line, in orange when predicted to escape NMD on the transcript shown (50–55-nt rule), missense below it (triangles), the others on it; filled: pathogenic, hollow: likely pathogenic. A mark gathers the variants within 3 px (its tooltip lists them; a click opens the variant's ClinVar page, or zooms in to several). Too many for a mark each (or past 1 Mb): a histogram alone, loss of function above the line, missense below (log heights; a bin's tooltip counts it, a click zooms in). Off by default.">
-                  <Icon name="snp" size={15} />ClinVar
-                  {/* the classes the track draws: pathogenic, likely pathogenic, and VUS when asked */}
-                  <span className="inline-flex items-center gap-[3px] ml-0.5" aria-hidden="true">
-                    <span className="w-[8px] h-[8px] rounded-full" style={{ background: CLIN_COLOR.lof }} title="pathogenic: filled" />
-                    <span className="w-[8px] h-[8px] rounded-full box-border" style={{ border: `1.5px solid ${CLIN_COLOR.lof}`, background: '#fff' }} title="likely pathogenic: hollow" />
-                  </span>
-                </button>
-                <button type="button" aria-pressed={clinvarVus} aria-label="ClinVar VUS" disabled={!showClinvar} onClick={() => setClinvarVus(!clinvarVus)} data-clinvar-vus
-                  className={`inline-flex items-center gap-1.5 px-2 border-l text-[11.5px] transition-colors disabled:cursor-not-allowed ${!showClinvar ? 'bg-white text-slate-300 border-slate-200' : clinvarVus ? 'bg-slate-600 text-white border-slate-600' : 'bg-white text-slate-500 border-accent-200 hover:bg-slate-50'}`}
-                  title="Show ClinVar's variants of uncertain significance too: grey, smaller, on a shorter stem, at the same place as the pathogenic ones of their kind (loss of function above the line, missense below). Conflicting, benign and likely benign classifications are not shown. Off by default.">
-                  <span className="w-[9px] h-[9px] rounded-full box-border" style={{ background: '#e2e8f0', border: `1px solid ${clinvarVus && showClinvar ? '#fff' : CLIN_VUS}` }} aria-hidden="true" />
-                  {clinvarVus && showClinvar ? 'VUS shown' : '+ VUS'}
-                </button>
-              </span>
-            )}
+            {human && !!ds.getClinvar && <Pill on={showClinvar} onChange={setShowClinvar} label="ClinVar" icon="snp" hint="pathogenic and likely pathogenic, under 50 bp"
+              title="Track of ClinVar's pathogenic and likely pathogenic short variants (under 50 bp; UCSC's ClinVar track, via its API), drawn as in the SV browser: loss of function (nonsense, frameshift, splice donor / acceptor, start lost) above the line, in orange when predicted to escape NMD on the transcript shown (50–55-nt rule), missense below it (triangles), the others on it; filled: pathogenic, hollow: likely pathogenic. A mark gathers the variants within 3 px (its tooltip lists them; a click opens the variant's ClinVar page, or zooms in to several). Too many for a mark each (or past 1 Mb): a histogram alone, loss of function above the line, missense below (log heights; a bin's tooltip counts it, a click zooms in). Off by default." />}
+            {human && !!ds.getClinvar && <Pill on={clinvarVus} onChange={setClinvarVus} disabled={!showClinvar} label="ClinVar VUS" icon="snp" hint="uncertain significance too, in grey"
+              title="Show ClinVar's variants of uncertain significance too: grey, smaller, on a shorter stem, at the same place as the pathogenic ones of their kind (loss of function above the line, missense below). Conflicting, benign and likely benign classifications are not shown. Off by default." />}
             {human && (
+            <div data-card-row className="w-full [&>span]:flex">
             <Popover width={288} open={showGtexPicker} onOpenChange={setShowGtexPicker} flush label="Add a GTEx tissue"
               title="Add a GTEx tissue as a track: median junction read counts (arcs) over all samples of the tissue, and the usage of each exon (0–1) from those junctions (GTEx v10, v8 when v10 fails; hg38)"
-              button={<><Icon name="globe" size={15} />GTEx{gtexTracks.length > 0 && <span className="text-[10.5px] font-bold leading-4 px-1.5 rounded-full bg-accent-600 text-white">{gtexTracks.length}</span>}</>}>
+              buttonClass="w-full flex items-center gap-2.5 px-2 py-1.5 rounded-lg text-left hover:bg-slate-50"
+              button={<>
+                <span className={`w-6 h-6 rounded-md grid place-items-center shrink-0 ${gtexTracks.length ? 'bg-accent-50 text-accent-600' : 'bg-slate-100 text-slate-500'}`}><Icon name="globe" size={13} /></span>
+                <span className="flex-1 min-w-0"><span className="flex items-center gap-1.5 text-[12.5px] font-semibold text-slate-900">GTEx tissues{gtexTracks.length > 0 && <span className="text-[10px] font-bold leading-4 px-1.5 rounded-full bg-accent-600 text-white">{gtexTracks.length}</span>}</span>
+                  <span className="block text-[11px] text-slate-500 leading-snug">{gtexTracks.length ? gtexTracks.map(g => g.gtex?.tissue.name).filter(Boolean).join(', ') : 'add a tissue as a track (junctions, exon usage)'}</span></span>
+                <Icon name="chev" size={13} className="text-slate-400 -rotate-90" /></>}>
               {(() => {
                 const q = gtexSearch.trim().toLowerCase();
                 const all = gtexTissues || [];
@@ -9054,10 +9072,11 @@ export default function SashimiViewer({
                 );
               })()}
             </Popover>
+            </div>
             )}
             {primaryKnown.length > 0 && (
               <>
-                <Pill on={showKnown} onChange={setShowKnown} label="Known variants" icon="marker"
+                <Pill on={showKnown} onChange={setShowKnown} label="Known variants" icon="marker" hint="the sample's variants, guide lines through the tracks"
                   title="Variants previously identified in the primary sample (clinical indication, diagnostic conclusion, chromosome-map CNVs / SVs): a panel under the transcript, guide lines through every track, and small marks on the other samples' tracks for their own variants (those not already in the panel)." />
                 {showKnown && (
                   <Select value="" onChange={id => { const v = primaryKnown.find(k => k.id === id); if (v) jumpToVariant(v); }} ariaLabel="Go to a known variant"
@@ -9069,10 +9088,10 @@ export default function SashimiViewer({
                 )}
               </>
             )}
-            </Section>
+            </Category>
           )}
           {anyDna && (
-              <Section label="Layers" boxed tone="layers" title="Layers drawn under each DNA track, in this order: C coverage, V variants, M methylation, R reads. Each applies to every DNA sample; off, nothing is read for it and what it held is released (the coverage is kept, only hidden).">
+              <Category k="layers" label="Layers" tone="layers" order={3} width={440} summary={catSummary.layers} title="Layers drawn under each DNA track, in this order: C coverage, V variants, M methylation, R reads. Each applies to every DNA sample; off, nothing is read for it and what it held is released (the coverage is kept, only hidden).">
                 {/* the layers under each DNA track, in the order they are drawn: C coverage, V variants, M methylation, R reads */}
                 <span role="group" aria-label="Layers" className="inline-flex items-center gap-0.5 rounded-[7px] bg-slate-50 border border-slate-200 p-[3px]">
                   {([
@@ -9099,10 +9118,10 @@ export default function SashimiViewer({
                   <Stepper label="min VAF" unit="%" value={minVafPct} onChange={v => setMinVafPct(Math.round(v))} min={1} max={100} ariaLabel="Min VAF"
                     title="Minimum alternate-allele fraction for a variant site to be shown (bar in the variants track of a DNA sample). Sites also need at least 3 alternate reads (every alternate base counts, whatever its quality; the BQ cell tells the share under 20). On a DNA track without a reads track the sites come from the variants chip next to the sample name." />
                 )}
-              </Section>
+              </Category>
           )}
           {(vcfFiles.length > 0 || showClinvar) && (
-            <Section label={vcfFiles.length > 0 ? 'VCF' : 'ClinVar'} boxed tone="variants" title="The variant tracks (the VCF files' samples, ClinVar): where they are drawn; the VCF tracks' consequences and filters">
+            <Category k="vcf" label={vcfFiles.length > 0 ? 'VCF' : 'ClinVar'} tone="variants" order={4} width={340} summary={catSummary.vcf} title="The variant tracks (the VCF files' samples, ClinVar): where they are drawn; the VCF tracks' consequences and filters">
               <Segmented value={vcfProtein ? 'protein' : 'genome'} onChange={v => { setVcfProtein(v === 'protein'); setJunctionOffsets({}); }} size="sm" label="Variants drawn on"
                 title="Genome: the usual genomic axis. Protein: the same view on the transcript's own axis (exons at full width, introns short or removed), with the protein and its domains drawn under the ClinVar track and above the samples' tracks, each residue at its codon. Every track (variants, coverage, reads, junctions) stays aligned, and zoom, pan and clicks work as on the genome."
                 options={[{ value: 'genome', label: 'Genome', hint: 'The genomic axis' }, { value: 'protein', label: 'Protein', hint: "The transcript's coding axis, the protein and its domains under the variants; zoom and pan as on the genome" }]} />
@@ -9170,10 +9189,10 @@ export default function SashimiViewer({
               )}
               {gnomadStatus?.error && vcfGnomadApi && <span className="text-[11px] text-red-700" title={gnomadStatus.error}>gnomAD: not reached</span>}
               </>}
-            </Section>
+            </Category>
           )}
           {alignView && <>
-          <Section label="Depth" boxed tone="depth" title="Depth axis. Shared: one axis for all samples (heights comparable). Own: each sample scales to its own maximum, rounded to a round number. % max: each sample drawn as a percentage of its own maximum in view, axis 0–100 %, so profiles are comparable whatever their depth.">
+          <Category k="depth" label="Depth" tone="depth" order={5} summary={catSummary.depth} title="Depth axis. Shared: one axis for all samples (heights comparable). Own: each sample scales to its own maximum, rounded to a round number. % max: each sample drawn as a percentage of its own maximum in view, axis 0–100 %, so profiles are comparable whatever their depth.">
             <Segmented value={depthAxis} onChange={setDepthAxis} size="sm" label="Depth axis"
               title="Depth axis. Shared: one axis for all samples (heights comparable). Own: each sample scales to its own maximum, rounded to a round number. % max: each sample drawn as a percentage of its own maximum in view, axis 0–100 %, so profiles are comparable whatever their depth."
               options={[
@@ -9186,9 +9205,8 @@ export default function SashimiViewer({
               after={!coverageAuto && coverageH !== COVERAGE_H_DEFAULT ? <button type="button" className="pr-1.5 text-[10.5px] text-accent-600 hover:underline" title={`Back to ${COVERAGE_H_DEFAULT} px`} onClick={() => setCoverageByHand(COVERAGE_H_DEFAULT)}>reset</button> : undefined} />
             <Pill on={coverageAuto} onChange={toggleCoverageAuto} label="Autoscale" size="sm"
               title={`Autoscale: the coverage height follows the window, so that the sample tracks (arcs, coverage and their strips) fit in it with a margin (a tenth of the window), never taller than the default ${COVERAGE_H_DEFAULT} px; the gene model and the other annotations stay above them, the reads tracks below. It follows the window's size, the samples shown and the arcs in view, a moment after the view stops moving. When the tracks do not fit over ${COVERAGE_H_MIN} px, each sample's name goes inside its track (its reads and make-primary chips are then left out: untick Autoscale to get them back), then the arcs are lowered with the coverage. Changing the height by hand turns it off; unticking it brings back the height from before (${coverageAuto ? manualCoverageH.current : coverageH} px).`} />
-          </Section>
-          <Section><Popover width={340} title="Which alignments are counted, in coverage, arcs and the reads track"
-            button={<><Icon name="filter" size={14} />Filters{(minMapq > 0 || showSecondary || !!minReadLength) && <span className="text-[10.5px] font-bold leading-4 px-1.5 rounded-full bg-accent-600 text-white">{(minMapq > 0 ? 1 : 0) + (showSecondary ? 1 : 0) + (minReadLength ? 1 : 0)}</span>}<Icon name="chev" size={13} className="text-slate-400" /></>}>
+          </Category>
+          <Category k="filters" label="Filters" tone="filters" order={6} width={340} summary={catSummary.filters} title="Which alignments are counted, in coverage, arcs and the reads track">
             <div className="px-2.5 py-2">
               <span className="block text-[12.5px] font-semibold text-slate-900">Minimum MAPQ</span>
               <span className="block text-[11.5px] text-slate-500 leading-snug mt-px mb-1.5">Alignments placed with a lower mapping quality are left out. ≥ 10 keeps the unique reads of STAR and HISAT2; bwa and minimap2 score 0–60.</span>
@@ -9214,9 +9232,9 @@ export default function SashimiViewer({
               <span className="w-[22px] h-[9px] rounded-sm border border-slate-400 bg-white shrink-0" aria-hidden="true" />
               <span className="flex-1">Reads placed with MAPQ under {LOW_MAPQ} are drawn hollow</span>
             </div>
-          </Popover></Section>
+          </Category>
           </>}
-        </Bar></div>
+        </CategoryBar></div>
 
         {/* The reads strip: every option of the reads track, shown with it */}
         {showReads && (

@@ -11,7 +11,8 @@
  * They live at module level, not inside the viewer's render: a component declared in a render is a new type on every
  * render, so React would remount it and a number being typed would lose its focus.
  */
-import { useEffect, useRef, useState } from 'react';
+import { createContext, useContext, useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 
 const ICON_PATHS: Record<string, string> = {
   search: 'M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM20 20l-3.5-3.5',
@@ -127,10 +128,32 @@ export function Dots({ colors, faded }: { colors: string[]; faded?: boolean }) {
   );
 }
 
-/** An on/off option: a pill, tinted with the accent when on. */
-export function Pill({ on, onChange, label, title, icon, disabled, badge, size = 'md' }: {
+/** A tooltip's first clause, as the one-line hint of a switch row: up to the first colon, bracket or full stop. */
+export function hintOf(title: string): string {
+  const t = title.split(/[.:(;]\s|\n/)[0].trim();
+  return t.length > 70 ? `${t.slice(0, 68).replace(/\s+\S*$/, '')}…` : t;
+}
+
+/** An on/off option: a pill, tinted with the accent when on; a switch row in a category's card. */
+export function Pill({ on, onChange, label, title, icon, disabled, badge, size = 'md', hint }: {
   on: boolean; onChange: (v: boolean) => void; label: string; title: string; icon?: string; disabled?: boolean; badge?: string | number; size?: 'sm' | 'md';
+  /** the one-line hint of its switch row in a category's card (else the tooltip's first clause) */
+  hint?: string;
 }) {
+  // in a category's card: a row with its name, a short hint from its tooltip and a switch
+  if (useContext(InCard)) return (
+    <button type="button" role="switch" aria-checked={on} aria-pressed={on} disabled={disabled} title={title} onClick={() => onChange(!on)} data-card-row
+      className="w-full flex items-center gap-2.5 px-2 py-1.5 rounded-lg text-left hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed">
+      {icon && <span className={`w-6 h-6 rounded-md grid place-items-center shrink-0 ${on ? 'bg-accent-50 text-accent-600' : 'bg-slate-100 text-slate-500'}`}><Icon name={icon} size={13} /></span>}
+      <span className="flex-1 min-w-0">
+        <span className="flex items-center gap-1.5 text-[12.5px] font-semibold text-slate-900">{label}{badge != null && badge !== 0 && <span className="text-[10px] font-bold leading-4 px-1.5 rounded-full bg-accent-600 text-white">{badge}</span>}</span>
+        <span className="block text-[11px] text-slate-500 leading-snug truncate">{hint ?? hintOf(title)}</span>
+      </span>
+      <span className={`relative w-[30px] h-[18px] rounded-full shrink-0 transition-colors ${on ? 'bg-accent-600' : 'bg-slate-300'}`}>
+        <span className={`absolute top-[2px] w-[14px] h-[14px] rounded-full bg-white shadow transition-all ${on ? 'left-[14px]' : 'left-[2px]'}`} />
+      </span>
+    </button>
+  );
   return (
     <button type="button" aria-pressed={on} disabled={disabled} title={title} onClick={() => onChange(!on)}
       className={`inline-flex items-center gap-1.5 whitespace-nowrap border font-medium transition-colors disabled:opacity-40 disabled:cursor-not-allowed select-none ${size === 'sm' ? 'h-[26px] px-2 rounded-lg text-xs' : 'h-[30px] px-2.5 rounded-[6px] text-[12.5px]'} ${on ? 'bg-accent-50 border-accent-200 text-accent-600' : 'bg-white border-slate-200 text-slate-700 hover:border-slate-300 hover:bg-slate-50'}`}>
@@ -221,7 +244,7 @@ export function Select({ label, value, onChange, children, title, ariaLabel, dot
  * The colour of a toolbar category: a tinted background, its border and the label's ink, so that the categories (arcs,
  * show, tracks, layers, variants, depth) read apart at a glance.
  */
-export type SectionTone = 'arcs' | 'show' | 'tracks' | 'layers' | 'variants' | 'depth';
+export type SectionTone = 'arcs' | 'show' | 'tracks' | 'layers' | 'variants' | 'depth' | 'filters';
 const TONES: Record<SectionTone, { bg: string; border: string; ink: string }> = {
   arcs: { bg: '#eef2ff', border: '#c7d2fe', ink: '#4338ca' },
   show: { bg: '#e0f2fe', border: '#bae6fd', ink: '#0369a1' },
@@ -229,6 +252,7 @@ const TONES: Record<SectionTone, { bg: string; border: string; ink: string }> = 
   layers: { bg: '#fef3c7', border: '#fde68a', ink: '#b45309' },
   variants: { bg: '#f3e8ff', border: '#ddd6fe', ink: '#6d28d9' },
   depth: { bg: '#e2e8f0', border: '#cbd5e1', ink: '#334155' },
+  filters: { bg: '#ffedd5', border: '#fed7aa', ink: '#c2410c' },
 };
 
 export function Section({ label, title, boxed, tone, children }: { label?: string; title?: string; boxed?: boolean; tone?: SectionTone; children: React.ReactNode }) {
@@ -386,5 +410,100 @@ export function SwitchRow({ on, onChange, label, hint, title, disabled }: { on: 
         <span className={`absolute top-[2px] w-[14px] h-[14px] rounded-full bg-white shadow transition-all ${on ? 'left-[14px]' : 'left-[2px]'}`} />
       </span>
     </button>
+  );
+}
+
+// ---- the category bar: a chip per category, its controls in a card that opens under it and can be pinned ----
+
+/** set inside a category's card: Pill draws itself as a switch row */
+const InCard = createContext(false);
+/** the category bar's shared state: the pinned categories, where their cards dock, the open one */
+const BarCtx = createContext<{ pinned: string[]; setPinned: (p: string[]) => void; dock: HTMLDivElement | null; open: string | null; setOpen: (k: string | null) => void } | null>(null);
+
+/**
+ * The toolbar as chips: each category one chip saying what it has on (`summary`); a click opens its controls in a card
+ * under it, closed by a click outside or Escape; the pin keeps the card open, docked in a row under the chips beside the
+ * other pinned ones (in the bar's order), where a click on its chip folds it. `pinned` / `onPinned`: the categories
+ * pinned, kept by the host.
+ */
+export function CategoryBar({ pinned, onPinned, children, end }: { pinned: string[]; onPinned: (p: string[]) => void; children: React.ReactNode; end?: React.ReactNode }) {
+  const [dock, setDock] = useState<HTMLDivElement | null>(null);
+  const [open, setOpen] = useState<string | null>(null);
+  return (
+    <BarCtx.Provider value={{ pinned, setPinned: onPinned, dock, open, setOpen }}>
+      <div className="flex flex-wrap items-center gap-2" data-category-bar>{children}{end && <span className="ml-auto inline-flex items-center gap-2">{end}</span>}</div>
+      <div ref={setDock} className={`flex flex-wrap items-start gap-2.5 ${pinned.length ? 'mt-2.5' : ''}`} data-category-dock />
+    </BarCtx.Provider>
+  );
+}
+
+export function Category({ k, label, tone, summary, title, width = 300, order = 0, children }: {
+  k: string; label: string; tone: SectionTone; summary: React.ReactNode; title?: string; width?: number; order?: number; children: React.ReactNode;
+}) {
+  const bar = useContext(BarCtx)!;
+  const t = TONES[tone];
+  const pinned = bar.pinned.includes(k), open = bar.open === k && !pinned;
+  const [folded, setFolded] = useState(false);
+  const chip = useRef<HTMLButtonElement>(null), card = useRef<HTMLDivElement>(null);
+  const [pos, setPos] = useState<{ left: number; top: number; max: number }>({ left: 0, top: 0, max: 600 });
+  const place = () => {
+    const b = chip.current; if (!b) return;
+    const r = b.getBoundingClientRect();
+    setPos({ left: Math.max(8, Math.min(r.left, window.innerWidth - width - 8)), top: r.bottom + 6, max: Math.max(200, window.innerHeight - r.bottom - 20) });
+  };
+  useEffect(() => {
+    if (!open) return;
+    place();
+    // a click outside the card and its chip closes it (a list opened from the card is inside it)
+    const down = (e: MouseEvent) => { const n = e.target as Node; if (!card.current?.contains(n) && !chip.current?.contains(n)) bar.setOpen(null); };
+    const key = (e: KeyboardEvent) => { if (e.key === 'Escape') bar.setOpen(null); };
+    document.addEventListener('mousedown', down); document.addEventListener('keydown', key);
+    window.addEventListener('scroll', place, true); window.addEventListener('resize', place);
+    return () => { document.removeEventListener('mousedown', down); document.removeEventListener('keydown', key); window.removeEventListener('scroll', place, true); window.removeEventListener('resize', place); };
+  }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
+  const pin = (v: boolean) => { bar.setPinned(v ? [...bar.pinned.filter(x => x !== k), k] : bar.pinned.filter(x => x !== k)); bar.setOpen(null); setFolded(false); };
+  const head = (
+    <div className="flex items-center gap-2 pl-3 pr-1.5 py-2">
+      <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ background: t.ink }} />
+      <span className="text-[13px] font-bold text-slate-900">{label}</span>
+      {title && <span className="text-slate-400 cursor-help" title={title}><Icon name="info" size={13} /></span>}
+      <span className="ml-auto inline-flex items-center gap-0.5">
+        <button type="button" onClick={() => pin(!pinned)} aria-pressed={pinned} aria-label={pinned ? `Unpin ${label}` : `Pin ${label}`} data-pin={k}
+          title={pinned ? 'Unpin: the card closes, the chip opens it again' : 'Pin: keep the card open under the bar'}
+          className={`w-7 h-7 grid place-items-center rounded-md transition-colors ${pinned ? 'text-accent-600 bg-accent-50' : 'text-slate-400 hover:text-slate-700 hover:bg-slate-100'}`}>
+          <svg width="15" height="15" viewBox="0 0 20 20" fill={pinned ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" strokeLinecap="round"><path d="M7.5 3h5l-.8 5 3.3 3H5l3.3-3zM10 11v6" /></svg>
+        </button>
+        {pinned && <button type="button" onClick={() => setFolded(f => !f)} aria-label={folded ? `Unfold ${label}` : `Fold ${label}`} title={folded ? 'Unfold' : 'Fold the card to its title'}
+          className="w-7 h-7 grid place-items-center rounded-md text-slate-400 hover:text-slate-700 hover:bg-slate-100"><Icon name="chev" size={13} className={folded ? '-rotate-90' : ''} /></button>}
+      </span>
+    </div>
+  );
+  const body = <InCard.Provider value={true}><div className="flex flex-col items-start gap-1 px-2 pb-2.5 [&>*:not([data-card-row])]:ml-2 [&>*:not([data-card-row])]:my-0.5" data-card-body={k}>{children}</div></InCard.Provider>;
+  const cardStyle = { borderTop: `3px solid ${t.ink}` };
+  return (
+    <>
+      <button ref={chip} type="button" aria-expanded={open || pinned} aria-label={label} data-category={k} title={title}
+        onClick={() => { if (pinned) setFolded(f => !f); else { place(); bar.setOpen(open ? null : k); } }}
+        className="inline-flex items-center gap-2 h-[32px] pl-2.5 pr-2 rounded-[9px] border text-[12.5px] font-semibold whitespace-nowrap transition-colors max-w-full"
+        style={open || pinned ? { background: t.bg, borderColor: t.ink, color: t.ink } : { background: '#fff', borderColor: '#e2e8f0', color: '#0f172a' }}>
+        <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ background: t.ink }} />
+        {label}
+        <span className="font-normal text-[11.5px] text-slate-500 truncate max-w-[230px]" data-category-summary>{summary}</span>
+        {pinned ? <svg width="11" height="11" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path d="M7.5 3h5l-.8 5 3.3 3H5l3.3-3zM9.2 11h1.6v6H9.2z" /></svg>
+          : <Icon name="chev" size={12} className={`text-slate-400 transition-transform ${open ? 'rotate-180' : ''}`} />}
+      </button>
+      {open && (
+        <div ref={card} role="dialog" aria-label={label} data-category-card={k}
+          className="pop-in fixed z-[90] bg-white border border-slate-200 rounded-[13px] overflow-y-auto shadow-[0_18px_40px_-12px_rgba(15,23,42,.28),0_2px_6px_rgba(15,23,42,.08)]"
+          style={{ ...cardStyle, width, left: pos.left, top: pos.top, maxHeight: pos.max }}>
+          {head}{body}
+        </div>
+      )}
+      {pinned && bar.dock && createPortal(
+        <div role="group" aria-label={label} data-category-card={k} data-pinned
+          className="bg-white border border-slate-200 rounded-[13px] shadow-[0_1px_2px_rgba(15,23,42,.06)]" style={{ ...cardStyle, width, order }}>
+          {head}{!folded && body}
+        </div>, bar.dock)}
+    </>
   );
 }
