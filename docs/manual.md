@@ -444,8 +444,8 @@ conservation** (the transcript's strand, in the bases' colours): conserved above
 below it, faded, down to −4; a splice site's GT…AG or a codon's 1st and 2nd bases stand out over its 3rd. Wider views
 draw a bar a base, or a pixel's highest above and lowest below. phyloP rather than phastCons, which gives the
 probability of lying in a conserved element smoothed over neighbouring bases (they would come out at much the same
-height). Read in 10-kb tiles (the API answers a value a base: about 1 s for 100 kb), three at a time, kept for the
-page's life.
+height). Read in 10-kb tiles (the API answers a value a base: about 1 s for 100 kb), three at a time, the centre of the view first, each drawn as it arrives (a light band where one is still on its way); half a
+view more on each side once the view rests; the tiles kept follow the view.
 
 **CADD** (*Tracks › CADD*, off by default, human builds; views up to 50 kb): the **CADD 1.7 PHRED** (Schubach et al.,
 *Nucleic Acids Res* 2024) of **every possible substitution** of each base, from UCSC's `cadd1_7_A/C/G/T` tracks through
@@ -461,11 +461,11 @@ parts, two above 20 and one under 10 two large parts and a thin one. Zoomed in t
 highest one's letter is under the line and each part carries its letter when it has room (on the transcript's
 strand, as the Conservation letters); hover a base for its three scores. Wider views draw the same shared bar a
 base, or a pixel's highest (grey) past a base a pixel. Read in 10-kb tiles, the four tracks in one request (about 1 s and 3 MB a tile),
-three at a time, kept for the page's life; saved with sessions.
+three at a time, the centre of the view first, each drawn as it arrives (a light band where one is still on its way), a quarter of a view more on each side once the view rests; saved with sessions.
 
 **Regulatory** (*Tracks › Regulatory*, off by default, GRCh38 only; views up to 3 Mb): ENCODE's **candidate
 cis-regulatory elements** (cCRE registry v4; ENCODE Project Consortium, *Nature* 2020;583:699-710), read from the UCSC
-Genome Browser's API (`cCREregistry`) in 500-kb tiles kept for the page's life. Each element is a box in ENCODE's colour
+Genome Browser's API (`cCREregistry`) in 500-kb tiles, the centre of the view first, each drawn as it arrives (a light band where one is still on its way). Each element is a box in ENCODE's colour
 for its class, its code inside when it has room: **PLS** promoter-like (within 200 bp of an annotated TSS, high DNase
 and H3K4me3), **pELS** / **dELS** proximal / distal enhancer-like (within / beyond 2 kb of a TSS, high DNase and
 H3K27ac), **CA-H3K4me3**, **CA-CTCF**, **CA-TF** (accessible, with that mark or binding), **TF** (TF-bound, low DNase),
@@ -631,7 +631,8 @@ other) or below them (missense), laid out as the VCF tracks' names: horizontal i
 20 px apart (pathogenic named before likely pathogenic, before uncertain; the selected one always); the track grows
 with its bands, no name cut. A mark gathering several variants keeps its count. With too many variants for a mark each (the VCF tracks' threshold), or past 1 Mb, the track is a histogram
 alone, without marks or counts: loss of function above the line, missense below, log heights; a bin's tooltip counts
-it, a click zooms in. It loads up to 4 Mb.
+it, a click zooms in. It loads up to 4 Mb, in 100-kb tiles, three at a time, the centre of the view first (a light band
+where a tile is still on its way), one tile more on each side once the view rests; the tiles kept follow the view.
 *VUS* (beside the switch, off by default) adds the variants of uncertain significance: grey, smaller, on a shorter
 stem, at the place of their kind (conflicting, benign and likely benign classifications are never shown).
 The *Genome | Protein* switch (the *VCF* section; it shows with the ClinVar track alone too) puts the ClinVar track

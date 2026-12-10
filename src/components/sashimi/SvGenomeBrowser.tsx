@@ -729,22 +729,23 @@ export default function SvGenomeBrowser({ rec: eventRec, chrom, window: eventWin
   // ======================== wherever the view goes: genes and population CNVs by tiles ========================
   const [tilesVersion, bumpTiles] = useReducer((x: number) => x + 1, 0);
   const geneTiles = useMemo(() => (loaders.getTranscripts ? new TileCache<SvTranscript>((a, b, size) => loaders.getTranscripts!(chrom, a, b).then(list => (size >= 16e6 ? reduceTile(list) : list)), L, 36, bumpTiles) : null), [loaders, chrom, L]);
-  const dgvTiles = useMemo(() => (loaders.getPopulationSvs ? new TileCache<PopulationSv>((a, b) => loaders.getPopulationSvs!(chrom, a, b), L, 24, bumpTiles) : null), [loaders, chrom, L]);
-  const clinSvTiles = useMemo(() => (loaders.getClinvar ? new TileCache<ClinvarVariant>((a, b) => loaders.getClinvar!('sv', chrom, a, b), L, 24, bumpTiles) : null), [loaders, chrom, L]);
-  const clinSnvTiles = useMemo(() => (loaders.getClinvar ? new TileCache<ClinvarVariant>((a, b) => loaders.getClinvar!('snv', chrom, a, b), L, 24, bumpTiles) : null), [loaders, chrom, L]);
+  // a track turned off lets its tiles go
+  const dgvTiles = useMemo(() => (showDgv && loaders.getPopulationSvs ? new TileCache<PopulationSv>((a, b) => loaders.getPopulationSvs!(chrom, a, b), L, 24, bumpTiles) : null), [loaders, chrom, L, showDgv]);
+  const clinSvTiles = useMemo(() => (showClinSv && loaders.getClinvar ? new TileCache<ClinvarVariant>((a, b) => loaders.getClinvar!('sv', chrom, a, b), L, 24, bumpTiles) : null), [loaders, chrom, L, showClinSv]);
+  const clinSnvTiles = useMemo(() => (showClinSnv && loaders.getClinvar ? new TileCache<ClinvarVariant>((a, b) => loaders.getClinvar!('snv', chrom, a, b), L, 24, bumpTiles) : null), [loaders, chrom, L, showClinSnv]);
   const tileSize = tileSizeFor(span);
   const firstFetch = useRef(true);
   // the tiles are asked for once the view rests a moment: a fast zoom does not fetch every level it crosses
   useEffect(() => {
+    geneTiles?.stop(); dgvTiles?.stop(); clinSvTiles?.stop();
     const go = () => {
-      geneTiles?.want(needS, needE, tileSize); if (showDgv && span <= DGV_MAX_SPAN) dgvTiles?.want(vp.s, ve, tileSize);
-      if (showClinSv && span <= CLIN_SV_MAX_SPAN) clinSvTiles?.want(vp.s, ve, tileSize);
-      if (showClinSnv && span <= CLIN_SNV_MAX_SPAN) clinSnvTiles?.want(vp.s, ve, Math.min(tileSize, CLIN_SNV_TILE_MAX));
+      geneTiles?.want(needS, needE, tileSize); if (span <= DGV_MAX_SPAN) dgvTiles?.want(vp.s, ve, tileSize);
+      if (span <= CLIN_SV_MAX_SPAN) clinSvTiles?.want(vp.s, ve, tileSize);
     };
     if (firstFetch.current) { firstFetch.current = false; go(); return; }
     const id = window.setTimeout(go, 140);
     return () => window.clearTimeout(id);
-  }, [vp.s, vp.e, needS, needE, tileSize, geneTiles, dgvTiles, showDgv, clinSvTiles, clinSnvTiles, showClinSv, showClinSnv]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [vp.s, vp.e, needS, needE, tileSize, geneTiles, dgvTiles, clinSvTiles]); // eslint-disable-line react-hooks/exhaustive-deps
   const i0 = Math.floor(needS / tileSize), i1 = Math.floor(needE / tileSize);
   const view = useMemo(() => {
     const a = (i0 - 1) * tileSize, b = (i1 + 2) * tileSize;
@@ -779,9 +780,13 @@ export default function SvGenomeBrowser({ rec: eventRec, chrom, window: eventWin
     const room = Math.max(0, CLIN_SNV_MAX_SPAN - span) / 2;
     return [Math.max(0, lo, vp.s - room), Math.min(L, hi, ve + room)] as const;
   })();
+  // asked here alone (a second `want` would replace the first): the view, or the whole of its genes summed per gene
   useEffect(() => {
-    if (clinSnvMode === 'gene' && showClinSnv && span <= CLIN_SNV_MAX_SPAN && (snvExt[0] < vp.s || snvExt[1] > ve)) clinSnvTiles?.want(snvExt[0], snvExt[1], snvTs);
-  }, [Math.floor(snvExt[0] / snvTs), Math.floor(snvExt[1] / snvTs), snvTs, clinSnvMode, showClinSnv, clinSnvTiles, span > CLIN_SNV_MAX_SPAN]); // eslint-disable-line react-hooks/exhaustive-deps
+    clinSnvTiles?.stop();
+    if (span > CLIN_SNV_MAX_SPAN) return;
+    const id = window.setTimeout(() => clinSnvTiles?.want(snvExt[0], snvExt[1], snvTs), 140);
+    return () => window.clearTimeout(id);
+  }, [snvExt[0], snvExt[1], snvTs, clinSnvTiles, span > CLIN_SNV_MAX_SPAN]); // eslint-disable-line react-hooks/exhaustive-deps
   const clinSnvView = useMemo(() => clinView(clinSnvTiles, showClinSnv, CLIN_SNV_MAX_SPAN, snvTs, snvExt[0], snvExt[1]), [tilesVersion, snvTs, Math.floor(vp.s / snvTs), Math.floor(ve / snvTs), Math.floor(snvExt[0] / snvTs), Math.floor(snvExt[1] / snvTs), clinSnvTiles, showClinSnv, span > CLIN_SNV_MAX_SPAN]); // eslint-disable-line react-hooks/exhaustive-deps
   const geneBySym = useMemo(() => new Map(view.genes.map(g => [g.symbol, g])), [view.genes]);
   // a small variant searched: the ClinVar variants around it each at its place (not counted per gene), and the view on

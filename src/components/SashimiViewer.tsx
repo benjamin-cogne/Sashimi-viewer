@@ -21,6 +21,7 @@ import type { ExonPhase } from './sashimi/geometry';
 import { fusionFrame, fusionHgvs, fusionPeptide, type FusionEnd, type FusionPeptide } from './sashimi/fusionFrame';
 import SpliceCartoon from './sashimi/SpliceCartoon';
 import type { ClinvarVariant } from './sashimi/clinvar';
+import { TileCache } from './sashimi/browserTiles';
 import { CCRE_CLASSES, CCRE_CLASS, ccreTitle, type Ccre, type CcreClass } from './sashimi/ccre';
 import { signalColumns, columnsExtent, signalRange, SIGNAL_COLORS, fmtSignal, type SignalColumns, type SignalGraph, type SignalScale } from './sashimi/signalTrack';
 import type { SignalInfo, SignalKind, SignalWindow } from '../standalone/signal';
@@ -34,7 +35,7 @@ import { plainCopy } from './sashimi/SvNomenclatureBox';
 import { jointOf, jointReads, TEMPLATE_SPAN, type SvJoint } from './sashimi/svJoint';
 import { junctionsOfEvidence, type SvJunction } from './sashimi/svModel';
 import { fusionStory, fusionStoryPossible, fusionWindows, pickDomains, spliceEvent, spliceStory, storyWindows, type SpliceStory } from './sashimi/spliceModel';
-import { SNP_MAX_WINDOW, snpSourceLabel } from '../standalone/snps';
+import { SNP_CHUNK, SNP_MAX_WINDOW, snpSourceLabel } from '../standalone/snps';
 import { SPAN_EXON_ANCHOR, SPAN_INTRON_ANCHOR, SV_MIN_CLIP, SV_MIN_DELETION, breakpointsOf, clipConsensus, parseSa, hardClippedBases } from '../standalone/alignments';
 import { HET_MIN, HET_MAX } from '../standalone/phasing';
 import { READS_PHASE_CAP } from '../standalone/readsWindow';
@@ -610,6 +611,36 @@ const CLINVAR_PANEL_H = 84, CLINVAR_MAX_WINDOW = 4_000_000, CLINVAR_SUM_SPAN = 1
 const CLIN_VUS = '#94a3b8';
 /** a failed lookup in words: the browser's own network errors ("Failed to fetch"…) say only that the source could not be reached */
 const errText = (e: unknown) => { const m = String((e as Error)?.message || e); return /failed to fetch|networkerror|load failed/i.test(m) ? 'unreachable (network down or blocked)' : m; };
+/** the base-wise tiles of the Conservation and CADD tracks: conservation.ts reads UCSC in tiles of this size */
+const BASE_TILE = 10_000;
+/** the Regulatory track's tiles: ucsc.ts reads the cCRE registry in tiles of this size */
+const REG_TILE = 500_000;
+/**
+ * A track read by tiles (browserTiles' TileCache, as the SV browser reads its own): once the view rests, its tiles
+ * asked for, the centre first, three at a time, then `ahead` bp more on each side; nothing asked while it moves; the
+ * tiles kept follow the view, and all are let go with the track or the chromosome. The cache and its version (for memos).
+ */
+function useViewTiles<T>(on: boolean, chrom: string, start: number, end: number, max: number, size: number, ahead: number, fetch: (a: number, b: number) => Promise<T[]>): [TileCache<T> | null, number] {
+  const [ver, bump] = useReducer((x: number) => x + 1, 0);
+  // shortcut: the chromosome's length is not known here (a ring past its end is asked for and fails unseen), pass it once the viewer has it
+  const tiles = useMemo(() => (on ? new TileCache<T>(fetch, Infinity, 0, bump) : null), [on, chrom]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!tiles) return;
+    tiles.stop();
+    if (end - start > max) return;
+    const id = window.setTimeout(() => tiles.want(Math.max(0, Math.floor(start)), Math.ceil(end), size, Math.round(ahead)), 200);
+    return () => window.clearTimeout(id);
+  }, [tiles, start, end, max, size, ahead]);
+  return [tiles, ver];
+}
+/** base-wise tiles (each a start and its arrays) as one run of arrays over them, NaN where none is in yet */
+function baseRun(chunks: { start: number; values: Float32Array[] }[]): { start: number; end: number; values: Float32Array[] | null } {
+  if (!chunks.length) return { start: 0, end: 0, values: null };
+  const start = Math.min(...chunks.map(c => c.start)), end = Math.max(...chunks.map(c => c.start + c.values[0].length));
+  const values = chunks[0].values.map(() => new Float32Array(end - start).fill(NaN));
+  for (const c of chunks) c.values.forEach((v, j) => values[j].set(v, c.start - start));
+  return { start, end, values };
+}
 /** the header of a record without sample or INFO (a ClinVar or a known variant), for the variant panel */
 const CLINVAR_HEADER = parseVcfHeader(['#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO']);
 const CLIN_COLOR = { lof: '#be123c', lofesc: '#ea580c', missense: '#6d28d9', inframe: '#64748b', other: '#94a3b8' } as const;
@@ -1558,9 +1589,6 @@ export default function SashimiViewer({
   /** the gene names of the user's annotation files, for the gene box */
   const suggestFromFiles = useMemo(() => (ds.suggestGenes ? (q: string) => ds.suggestGenes!(q) : undefined), [ds]);
   const [snpMinAf, setSnpMinAf] = useState(init.snpMinAf ?? 0.01);
-  const [snps, setSnps] = useState<{ chrom: string; start: number; end: number; list: CommonSnp[] } | null>(null);
-  const [snpStatus, setSnpStatus] = useState<{ loading: boolean; error?: string }>({ loading: false });
-  const snpSeq = useRef(0);
   /** the variants (VCF tracks, ClinVar track) drawn on the protein of the transcript shown (its domains under them) instead of the genome */
   const [vcfProtein, setVcfProtein] = useState(!!init.vcfProtein);
   const [protNoIntrons, setProtNoIntrons] = useState(!!init.proteinNoIntrons);
@@ -1572,68 +1600,49 @@ export default function SashimiViewer({
   // ---- Conservation: phyloP of each base (100 vertebrates, UCSC), for windows up to CONS_MAX_BP ----
   const [showConsAsked, setShowCons] = useState(init.conservation ?? false);
   const showCons = showConsAsked && human && !!ds.getConservation;
-  const [consData, setConsData] = useState<{ chrom: string; start: number; end: number; values: Float32Array; track: string } | { chrom: string; start: number; end: number; error: string } | null>(null);
-  useEffect(() => {
-    if (!showCons || viewEnd - viewStart > CONS_MAX_BP) return;
-    const s = Math.max(0, Math.floor(viewStart)), e = Math.ceil(viewEnd);
-    if (consData && consData.chrom === currentChrom && consData.start <= s && consData.end >= e && !('error' in consData)) return;
-    const ctl = new AbortController();
-    // the view and half of it on each side, so that a pan stays within what was read
-    const pad = Math.round((e - s) / 2), a = Math.max(0, s - pad), b = e + pad;
-    const timer = window.setTimeout(() => {
-      ds.getConservation!(currentChrom, a, b, { signal: ctl.signal })
-        .then(r => setConsData({ chrom: currentChrom, start: a, end: b, values: r.values, track: r.track }))
-        .catch(err => { if (err?.name !== 'AbortError') setConsData({ chrom: currentChrom, start: a, end: b, error: errText(err) }); });
-    }, 250);
-    return () => { window.clearTimeout(timer); ctl.abort(); };
-  }, [showCons, currentChrom, viewStart, viewEnd]); // eslint-disable-line react-hooks/exhaustive-deps
+  // the view and half of it on each side read, so that a pan stays within what was read
+  const [consTiles, consVer] = useViewTiles(showCons, currentChrom, viewStart, viewEnd, CONS_MAX_BP, BASE_TILE, (viewEnd - viewStart) / 2,
+    (a, b) => ds.getConservation!(currentChrom, a, b).then(r => [r]));
+  const consData = useMemo(() => {
+    if (!consTiles) return null;
+    const got = consTiles.collect(viewStart, viewEnd, BASE_TILE);
+    const run = baseRun(got.items.map(r => ({ start: r.start, values: [r.values] })));
+    return { ...run, values: run.values?.[0] ?? null, error: got.error, gaps: got.gaps };
+  }, [consTiles, consVer, Math.floor(viewStart / BASE_TILE), Math.floor(viewEnd / BASE_TILE)]); // eslint-disable-line react-hooks/exhaustive-deps
   // ---- Regulatory track: ENCODE's candidate cis-regulatory elements (registry v4, UCSC), GRCh38, windows up to REG_MAX_BP ----
   const [showRegAsked, setShowReg] = useState(init.regulatory ?? false);
   const showReg = showRegAsked && build === 'GRCh38' && !!ds.getCcres;
-  const [regData, setRegData] = useState<{ chrom: string; start: number; end: number; items: Ccre[] } | { chrom: string; start: number; end: number; error: string } | null>(null);
-  useEffect(() => {
-    if (!showReg || viewEnd - viewStart > REG_MAX_BP) return;
-    const s = Math.max(0, Math.floor(viewStart)), e = Math.ceil(viewEnd);
-    if (regData && regData.chrom === currentChrom && regData.start <= s && regData.end >= e && !('error' in regData)) return;
-    let off = false;
-    // the view and half of it on each side, so that a pan stays within what was read
-    const pad = Math.round((e - s) / 2), a = Math.max(0, s - pad), b = e + pad;
-    const timer = window.setTimeout(() => {
-      ds.getCcres!(currentChrom, a, b)
-        .then(items => { if (!off) setRegData({ chrom: currentChrom, start: a, end: b, items }); })
-        .catch(err => { if (!off) setRegData({ chrom: currentChrom, start: a, end: b, error: errText(err) }); });
-    }, 250);
-    return () => { off = true; window.clearTimeout(timer); };
-  }, [showReg, currentChrom, viewStart, viewEnd]); // eslint-disable-line react-hooks/exhaustive-deps
+  // the view and half of it on each side read, so that a pan stays within what was read
+  const [regTiles, regVer] = useViewTiles(showReg, currentChrom, viewStart, viewEnd, REG_MAX_BP, REG_TILE, (viewEnd - viewStart) / 2, (a, b) => ds.getCcres!(currentChrom, a, b));
+  const regData = useMemo(() => {
+    if (!regTiles) return null;
+    const got = regTiles.collect(viewStart, viewEnd, REG_TILE), seen = new Set<string>();
+    // an element across two tiles comes with both
+    return { items: got.items.filter(c => !seen.has(c.id) && !!seen.add(c.id)), error: got.error, gaps: got.gaps };
+  }, [regTiles, regVer, Math.floor(viewStart / REG_TILE), Math.floor(viewEnd / REG_TILE)]); // eslint-disable-line react-hooks/exhaustive-deps
   // ---- CADD track: PHRED of the three substitutions of each base (CADD 1.7, UCSC), for windows up to CADD_MAX_BP ----
   const [showCaddAsked, setShowCadd] = useState(init.caddTrack ?? false);
   const showCadd = showCaddAsked && human && !!ds.getCaddBases;
-  const [caddBaseData, setCaddBaseData] = useState<{ chrom: string; start: number; end: number; values: Record<'A' | 'C' | 'G' | 'T', Float32Array> } | { chrom: string; start: number; end: number; error: string } | null>(null);
-  useEffect(() => {
-    if (!showCadd || viewEnd - viewStart > CADD_MAX_BP) return;
-    const s = Math.max(0, Math.floor(viewStart)), e = Math.ceil(viewEnd);
-    if (caddBaseData && caddBaseData.chrom === currentChrom && caddBaseData.start <= s && caddBaseData.end >= e && !('error' in caddBaseData)) return;
-    const ctl = new AbortController();
-    // the view and a quarter of it on each side (the tiles are heavy)
-    const pad = Math.round((e - s) / 4), a = Math.max(0, s - pad), b = e + pad;
-    const timer = window.setTimeout(() => {
-      ds.getCaddBases!(currentChrom, a, b, { signal: ctl.signal })
-        .then(r => setCaddBaseData({ chrom: currentChrom, start: a, end: b, values: r.values }))
-        .catch(err => { if (err?.name !== 'AbortError') setCaddBaseData({ chrom: currentChrom, start: a, end: b, error: errText(err) }); });
-    }, 300);
-    return () => { window.clearTimeout(timer); ctl.abort(); };
-  }, [showCadd, currentChrom, viewStart, viewEnd]); // eslint-disable-line react-hooks/exhaustive-deps
+  // the view and a quarter of it on each side (the tiles are heavy)
+  const [caddTiles, caddVer] = useViewTiles(showCadd, currentChrom, viewStart, viewEnd, CADD_MAX_BP, BASE_TILE, (viewEnd - viewStart) / 4,
+    (a, b) => ds.getCaddBases!(currentChrom, a, b).then(r => [r]));
+  const caddBaseData = useMemo(() => {
+    if (!caddTiles) return null;
+    const got = caddTiles.collect(viewStart, viewEnd, BASE_TILE);
+    const run = baseRun(got.items.map(r => ({ start: r.start, values: [r.values.A, r.values.C, r.values.G, r.values.T] })));
+    return { ...run, values: run.values && { A: run.values[0], C: run.values[1], G: run.values[2], T: run.values[3] }, error: got.error, gaps: got.gaps };
+  }, [caddTiles, caddVer, Math.floor(viewStart / BASE_TILE), Math.floor(viewEnd / BASE_TILE)]); // eslint-disable-line react-hooks/exhaustive-deps
   const showClinvar = showClinvarAsked && human && !!ds.getClinvar;
   const [clinvarVus, setClinvarVus] = useState(init.clinvarVus ?? false);
   /**
-   * ClinVar is read by tiles of CLINVAR_TILE bp, kept for the view's life: a tile answers whatever the window has become
-   * meanwhile (a whole-window request used to be dropped when the view had moved before its answer, and a failed one
-   * was not asked again until the view changed), the track fills as the tiles come, and a window seen is not read again.
+   * ClinVar is read by tiles of CLINVAR_TILE bp (VUS included, filtered when drawn): a tile answers whatever the window
+   * has become meanwhile, the track fills as the tiles come, and a failed tile is asked once more by itself a moment
+   * later, then left to the track's "retry".
    */
-  const clinvarTiles = useRef(new Map<string, ClinvarVariant[] | 'loading' | { error: string }>());
-  const clinvarTries = useRef(new Map<string, number>());
-  const [clinvarTick, setClinvarTick] = useState(0);
-  const [clinvarRetry, setClinvarRetry] = useState(0);
+  const [clinvarTiles, clinvarVer] = useViewTiles(showClinvar, currentChrom, viewStart, viewEnd, CLINVAR_MAX_WINDOW, CLINVAR_TILE, CLINVAR_TILE, (a, b) => {
+    const get = () => ds.getClinvar!('snv', currentChrom, a, b, { vus: true });
+    return get().catch(() => new Promise(res => window.setTimeout(res, 2500)).then(get));
+  });
   const [altTx, setAltTx] = useState<{ geneName: string; data: AllTranscripts } | null>(null);
   const [altTxError, setAltTxError] = useState<string | undefined>();
 
@@ -1997,77 +2006,33 @@ export default function SashimiViewer({
   }, [altModels]);
   const altPanelH = showAllTx ? ALT_TX_HEADER_H + Math.max(1, altModels?.length ?? 1) * ALT_TX_ROW_H + 8 : 0;
 
-  // ---- Common SNPs of the window (browser-side, cached per 100 kb chunk) ----
-  useEffect(() => {
-    if (!showSnps) return;
-    if (viewEnd - viewStart > SNP_MAX_WINDOW) { setSnpStatus({ loading: false, error: `zoom in below ${formatBp(SNP_MAX_WINDOW)} to load common SNPs` }); return; }
-    if (snps && snps.chrom === currentChrom && snps.start <= viewStart && snps.end >= viewEnd) return;
-    const seq = ++snpSeq.current;
-    const margin = Math.min(200_000, viewEnd - viewStart);
-    const s0 = Math.max(0, viewStart - margin), e0 = viewEnd + margin;
-    const timer = window.setTimeout(() => {
-      setSnpStatus({ loading: true });
-      ds.getCommonSnps(currentChrom, s0, e0)
-        .then(list => { if (seq === snpSeq.current) { setSnps({ chrom: currentChrom, start: s0, end: e0, list }); setSnpStatus({ loading: false }); } })
-        .catch(e => { if (seq === snpSeq.current) setSnpStatus({ loading: false, error: errText(e) }); });
-    }, 250);
-    return () => window.clearTimeout(timer);
-  }, [showSnps, currentChrom, viewStart, viewEnd, snps]); // eslint-disable-line react-hooks/exhaustive-deps
+  // ---- Common SNPs of the window (browser-side, by SNP_CHUNK tiles): the view and up to 200 kb on each side ----
+  const [snpTiles, snpVer] = useViewTiles(showSnps, currentChrom, viewStart, viewEnd, SNP_MAX_WINDOW, SNP_CHUNK, Math.min(200_000, viewEnd - viewStart), (a, b) => ds.getCommonSnps(currentChrom, a, b));
+  const snps = useMemo(() => {
+    if (!snpTiles) return null;
+    const got = snpTiles.collect(viewStart, viewEnd, SNP_CHUNK), seen = new Set<string>();
+    // a variant across two tiles comes with both
+    const list = got.items.filter(v => { const k = `${v.id}:${v.start}`; return !seen.has(k) && !!seen.add(k); });
+    return { list, error: got.error, gaps: viewEnd - viewStart > SNP_MAX_WINDOW ? [] : got.gaps };
+  }, [snpTiles, snpVer, Math.floor(viewStart / SNP_CHUNK), Math.floor(viewEnd / SNP_CHUNK), viewEnd - viewStart > SNP_MAX_WINDOW]); // eslint-disable-line react-hooks/exhaustive-deps
+  const snpStatus = { loading: !!snps?.gaps.length, error: viewEnd - viewStart > SNP_MAX_WINDOW ? `zoom in below ${formatBp(SNP_MAX_WINDOW)} to load common SNPs` : snps?.error ? errText(snps.error) : undefined };
 
-  useEffect(() => {
-    if (!showClinvar || viewEnd - viewStart > CLINVAR_MAX_WINDOW) return;
-    const tiles = clinvarTiles.current, tries = clinvarTries.current, chrom = currentChrom;
-    const want: number[] = [];
-    for (let t = Math.floor(Math.max(0, viewStart) / CLINVAR_TILE); t <= Math.floor(Math.max(0, viewEnd - 1) / CLINVAR_TILE); t++) if (!tiles.has(`${chrom}:${t}`)) want.push(t);
-    if (!want.length) return;
-    const timer = window.setTimeout(() => {
-      const bump = () => setClinvarTick(n => n + 1);
-      const todo = want.filter(t => !tiles.has(`${chrom}:${t}`));
-      for (const t of todo) tiles.set(`${chrom}:${t}`, 'loading');
-      bump();
-      let next = 0;
-      const worker = async () => {
-        while (next < todo.length) {
-          const t = todo[next++], key = `${chrom}:${t}`;
-          try { tiles.set(key, await ds.getClinvar!('snv', chrom, t * CLINVAR_TILE, (t + 1) * CLINVAR_TILE, { vus: true })); }
-          catch (e: any) {
-            // asked once more by itself a moment later; then left to the track's "retry"
-            const n = (tries.get(key) ?? 0) + 1; tries.set(key, n);
-            if (n < 2) { tiles.delete(key); window.setTimeout(() => setClinvarRetry(x => x + 1), 2500); }
-            else tiles.set(key, { error: e?.message || String(e) });
-          }
-          bump();
-        }
-      };
-      for (let k = 0; k < Math.min(3, todo.length); k++) void worker();
-    }, 200);
-    return () => window.clearTimeout(timer);
-  }, [showClinvar, currentChrom, viewStart, viewEnd, clinvarRetry]); // eslint-disable-line react-hooks/exhaustive-deps
   /** the ClinVar variants of the tiles read over the window, each once; how many tiles are still being read, or failed */
   const clinvarView = useMemo(() => {
     const out: ClinvarVariant[] = [], seen = new Set<string>();
-    let loading = 0, total = 0, error: string | null = null;
-    if (showClinvar && viewEnd - viewStart <= CLINVAR_MAX_WINDOW) {
-      for (let t = Math.floor(Math.max(0, viewStart) / CLINVAR_TILE); t <= Math.floor(Math.max(0, viewEnd - 1) / CLINVAR_TILE); t++) {
-        const v = clinvarTiles.current.get(`${currentChrom}:${t}`);
-        total++;
-        if (v === undefined || v === 'loading') { loading++; continue; }
-        if (!Array.isArray(v)) { error = v.error; continue; }
-        for (const x of v) { const k = `${x.id}:${x.start}:${x.end}`; if (!seen.has(k)) { seen.add(k); out.push(x); } }
-      }
-    }
-    return { list: out, loading, total, error };
-  }, [showClinvar, currentChrom, viewStart, viewEnd, clinvarTick]);
-  const retryClinvar = useCallback(() => {
-    for (const [k, v] of clinvarTiles.current) if (v !== 'loading' && !Array.isArray(v)) { clinvarTiles.current.delete(k); clinvarTries.current.delete(k); }
-    setClinvarRetry(x => x + 1);
-  }, []);
+    if (!clinvarTiles || viewEnd - viewStart > CLINVAR_MAX_WINDOW) return { list: out, loading: 0, total: 0, error: null, gaps: [] };
+    const got = clinvarTiles.collect(viewStart, viewEnd, CLINVAR_TILE);
+    for (const x of got.items) { const k = `${x.id}:${x.start}:${x.end}`; if (!seen.has(k)) { seen.add(k); out.push(x); } }
+    const total = Math.floor(Math.max(0, viewEnd - 1) / CLINVAR_TILE) - Math.floor(Math.max(0, viewStart) / CLINVAR_TILE) + 1;
+    return { list: out, loading: got.gaps.length, total, error: got.error, gaps: got.gaps };
+  }, [clinvarTiles, clinvarVer, viewStart, viewEnd]);
+  const retryClinvar = useCallback(() => clinvarTiles?.retry(), [clinvarTiles]);
 
   /** Common SNPs in the window above the frequency threshold, and a position index for the read variant sites. */
   const visibleSnps = useMemo(() => {
-    if (!showSnps || !snps || snps.chrom !== currentChrom) return [];
+    if (!showSnps || !snps) return [];
     return snps.list.filter(v => v.maxAf >= snpMinAf && v.end > viewStart && v.start < viewEnd);
-  }, [showSnps, snps, currentChrom, snpMinAf, viewStart, viewEnd]);
+  }, [showSnps, snps, snpMinAf, viewStart, viewEnd]);
   const snpByPos = useMemo(() => {
     const m = new Map<number, CommonSnp[]>();
     for (const v of visibleSnps) m.set(v.start, [...(m.get(v.start) || []), v]);
@@ -7599,7 +7564,7 @@ export default function SashimiViewer({
           <tspan fill={snpStatus.error ? UNIQUE_COLOR : INK.muted}>{'  '}{snpSourceLabel()} · {status}</tspan>
         </text>
         <line x1={PLOT_LEFT} y1={base} x2={plotRight} y2={base} stroke={INK.grid} strokeWidth={1} />
-        <g clipPath={`url(#${idPrefix}sashimi-clip-snp)`}>{marks}</g>
+        <g clipPath={`url(#${idPrefix}sashimi-clip-snp)`}>{loadingBands(snps?.gaps, yOff + 17, SNP_PANEL_H - 19)}{marks}</g>
       </g>
     );
   };
@@ -7817,6 +7782,11 @@ export default function SashimiViewer({
     );
   };
 
+  /** a light band over each stretch of a tile track still on its way (not exported) */
+  const loadingBands = (gaps: [number, number][] | undefined, y: number, h: number) => gaps?.map(([a, b]) => {
+    const x0 = Math.max(PLOT_LEFT, Math.min(scale.x(a), scale.x(b))), x1 = Math.min(PLOT_LEFT + plotWidth, Math.max(scale.x(a), scale.x(b)));
+    return x1 > x0 ? <rect key={a} x={x0} y={y} width={x1 - x0} height={h} fill={INK.grid} opacity={0.45} data-export="skip" data-loading-band /> : null;
+  });
   /**
    * The Conservation track's shapes (consData: phyloP of each base, 100 vertebrates), relative to its baseline: zoomed in
    * to the bases (7 px a base or more, the reference read), each base its letter (the transcript's strand), as tall as
@@ -7825,7 +7795,7 @@ export default function SashimiViewer({
    */
   const CONS_UP = 46, CONS_DOWN = 16, CONS_MAX = 7.5, CONS_MIN = -4;
   const consShapes = useMemo(() => {
-    const d = consData && consData.chrom === currentChrom && 'values' in consData ? consData : null;
+    const d = consData?.values ? { ...consData, values: consData.values } : null;
     if (!showCons || !d || viewEnd - viewStart > CONS_MAX_BP) return null;
     const els: JSX.Element[] = [];
     const flip = (tx?.strand ?? 1) < 0;
@@ -7865,8 +7835,8 @@ export default function SashimiViewer({
   const renderCons = (yOff: number) => {
     const H = CONS_PANEL_H, base = yOff + 18 + CONS_UP + 2, plotRight = PLOT_LEFT + plotWidth;
     const tooWide = viewEnd - viewStart > CONS_MAX_BP;
-    const err = consData && consData.chrom === currentChrom && 'error' in consData ? consData.error : null;
-    const status = tooWide ? `zoom in below ${formatBp(CONS_MAX_BP)} to read it` : err ? `not read: ${err.slice(0, 80)}` : !consShapes ? 'reading…'
+    const err = consData?.error;
+    const status = tooWide ? `zoom in below ${formatBp(CONS_MAX_BP)} to read it` : err ? `not read: ${err.slice(0, 80)}` : !consShapes || consData?.gaps.length ? 'reading…'
       : (viewEnd - viewStart) * 7 > plotWidth ? 'zoom in to the bases to see each one as its letter' : 'each base as tall as its conservation';
     return (
       <g fontFamily={FONT} data-cons-track>
@@ -7880,7 +7850,7 @@ export default function SashimiViewer({
         </text>
         <line x1={PLOT_LEFT} y1={base} x2={plotRight} y2={base} stroke={INK.grid} />
         {[[CONS_MAX, `+${CONS_MAX}`], [0, '0'], [CONS_MIN, `${CONS_MIN}`]].map(([v, t]) => <text key={t as string} x={plotRight - 4} y={base - ((v as number) >= 0 ? ((v as number) / CONS_MAX) * CONS_UP : -((v as number) / CONS_MIN) * CONS_DOWN) + 3} fontSize={8.5} textAnchor="end" fill={INK.faint}>{t}</text>)}
-        <g clipPath={`url(#${idPrefix}sashimi-clip-cons)`}><g transform={`translate(0,${base})`}>{consShapes}</g></g>
+        <g clipPath={`url(#${idPrefix}sashimi-clip-cons)`}>{!tooWide && loadingBands(consData?.gaps, yOff + 17, H - 19)}<g transform={`translate(0,${base})`}>{consShapes}</g></g>
       </g>
     );
   };
@@ -7967,8 +7937,9 @@ export default function SashimiViewer({
    * class. Past REG_MAX_BP it asks to zoom in.
    */
   const regLayout = useMemo(() => {
-    const d = regData && regData.chrom === currentChrom && 'items' in regData ? regData : null;
-    if (!showReg || !d || viewEnd - viewStart > REG_MAX_BP) return null;
+    const d = regData;
+    // nothing in yet: "reading…" rather than "no candidate element in view"
+    if (!showReg || !d || (!d.items.length && d.gaps.length) || viewEnd - viewStart > REG_MAX_BP) return null;
     const order = new Map(CCRE_CLASSES.map((c, i) => [c.k, i]));
     const inView = d.items.filter(c => c.end > viewStart && c.start < viewEnd);
     const counts = new Map<CcreClass, number>();
@@ -7980,7 +7951,7 @@ export default function SashimiViewer({
   const renderReg = (yOff: number) => {
     const H = REG_PANEL_H, plotRight = PLOT_LEFT + plotWidth, boxY = yOff + 21, boxH = 15;
     const tooWide = viewEnd - viewStart > REG_MAX_BP;
-    const err = regData && regData.chrom === currentChrom && 'error' in regData ? regData.error : null;
+    const err = regData?.error;
     const L = regLayout;
     return (
       <g fontFamily={FONT} data-reg-track>
@@ -7994,7 +7965,7 @@ export default function SashimiViewer({
             : !L ? <tspan fill={INK.muted}>reading…</tspan>
             : !L.inView.length ? <tspan fill={INK.muted}>no candidate element in view</tspan>
             : <>
-              <tspan fill={INK.muted}>{`${L.inView.length.toLocaleString('en-US')} in view  `}</tspan>
+              <tspan fill={INK.muted}>{`${L.inView.length.toLocaleString('en-US')} in view${regData?.gaps.length ? ' (reading…)' : ''}  `}</tspan>
               {CCRE_CLASSES.filter(c => L.counts.has(c.k)).map(c => (
                 <React.Fragment key={c.k}><tspan fill={c.color} fontSize={11}>{'■'}</tspan><tspan fill={INK.text}>{` ${c.k} ${L.counts.get(c.k)}   `}</tspan></React.Fragment>
               ))}
@@ -8004,6 +7975,7 @@ export default function SashimiViewer({
             + '. Each element\'s signals are its maxima over the biosamples ENCODE assayed: a candidate in some cell type, not necessarily active in the tissue studied. Hover an element for its accession and Z-scores.'}</title>
         </text>
         <g clipPath={`url(#${idPrefix}sashimi-clip-reg)`}>
+          {!tooWide && loadingBands(regData?.gaps, boxY - 2, boxH + 4)}
           {L?.drawn.map(c => {
             const a = scale.x(c.start), b = scale.x(c.end), x = Math.min(a, b), w = Math.max(1.2, Math.abs(b - a));
             if (x > plotRight || x + w < PLOT_LEFT) return null;
@@ -8030,7 +8002,7 @@ export default function SashimiViewer({
    */
   const CADD_UP = 48, CADD_CAP = 30;
   const caddShapes = useMemo(() => {
-    const d = caddBaseData && caddBaseData.chrom === currentChrom && 'values' in caddBaseData ? caddBaseData : null;
+    const d = caddBaseData?.values ? { ...caddBaseData, values: caddBaseData.values } : null;
     if (!showCadd || !d || viewEnd - viewStart > CADD_MAX_BP) return null;
     const els: JSX.Element[] = [];
     const flip = (tx?.strand ?? 1) < 0;
@@ -8083,8 +8055,8 @@ export default function SashimiViewer({
   const renderCadd = (yOff: number) => {
     const H = CADD_PANEL_H, base = yOff + 18 + CADD_UP + 2, plotRight = PLOT_LEFT + plotWidth;
     const tooWide = viewEnd - viewStart > CADD_MAX_BP;
-    const err = caddBaseData && caddBaseData.chrom === currentChrom && 'error' in caddBaseData ? caddBaseData.error : null;
-    const status = tooWide ? `zoom in below ${formatBp(CADD_MAX_BP)} to read it` : err ? `not read: ${err.slice(0, 80)}` : !caddShapes ? 'reading…'
+    const err = caddBaseData?.error;
+    const status = tooWide ? `zoom in below ${formatBp(CADD_MAX_BP)} to read it` : err ? `not read: ${err.slice(0, 80)}` : !caddShapes || caddBaseData?.gaps.length ? 'reading…'
       : (viewEnd - viewStart) * 7 > plotWidth ? 'zoom in to the bases to see which substitution' : 'each bar as tall as the highest substitution, shared between the three in proportion to their scores; hover for them';
     return (
       <g fontFamily={FONT} data-cadd-track>
@@ -8101,7 +8073,7 @@ export default function SashimiViewer({
           <text x={plotRight - 4} y={base - ((v as number) / CADD_CAP) * CADD_UP - 2} fontSize={8.5} textAnchor="end" fill={INK.faint}>{t}</text>
         </g>)}
         <line x1={PLOT_LEFT} y1={base} x2={plotRight} y2={base} stroke={INK.grid} />
-        <g clipPath={`url(#${idPrefix}sashimi-clip-cadd)`}><g transform={`translate(0,${base})`}>{caddShapes}</g></g>
+        <g clipPath={`url(#${idPrefix}sashimi-clip-cadd)`}>{!tooWide && loadingBands(caddBaseData?.gaps, yOff + 17, H - 19)}<g transform={`translate(0,${base})`}>{caddShapes}</g></g>
       </g>
     );
   };
@@ -8248,7 +8220,7 @@ export default function SashimiViewer({
           </>}
         </text>
         <line x1={PLOT_LEFT} y1={mid} x2={plotRight} y2={mid} stroke={INK.grid} strokeWidth={1} />
-        <g clipPath={`url(#${idPrefix}sashimi-clip-clinvar)`}>{marks}</g>
+        <g clipPath={`url(#${idPrefix}sashimi-clip-clinvar)`}>{!tooWide && loadingBands(clinvarView.gaps, yOff + 17, H - 19)}{marks}</g>
       </g>
     );
   };
