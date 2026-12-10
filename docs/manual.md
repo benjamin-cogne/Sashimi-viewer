@@ -217,14 +217,17 @@ index also opens a file at once. Its chip says how it is read, its samples and i
   first (by its RefSeq id), then MANE Select, MANE Plus Clinical, canonical. *masked* (default, for interpretation as
   the SpliceAI authors advise: a gain of an annotated site or a loss of an unannotated one counts 0) or *raw*;
   ±50 to 10,000 bp (default 500). Each variant studied gets a row in the **Splicing predictions** track: a title
-  line (the variant, each model's largest Δ, the transcript), then one lane per model, each with its own scale (Δ from
-  −1 to +1, dashed at ±0.5) and its name plate listing its Δ scores coloured by the cut-offs (0.2, 0.5, 0.8):
-  **SpliceAI** (AG acceptor gain, AL acceptor loss, DG donor gain, DL donor loss), its acceptor (teal) and donor (blue)
-  probability changes as bars; **Pangolin** (splice gain, splice loss: one splice-site probability), its changes as
-  orange bars: at each position its gain (the probability's increase in the tissue where the gain is largest) and its
-  loss (the decrease in the tissue where the loss is largest), each drawn once. Gains above a lane's line, losses below; **every bar named** with its kind and Δ (SpliceAI
-  *AG / AL / DG / DL*, Pangolin *gain / loss*) in a band above the bars (gains) or below them (losses), laid out as the
-  VCF tracks' names (horizontal when they fit, else slanted; the largest Δ first), the lane as tall as its bands; the variant as a
+  line (the variant, each model's largest Δ, the transcript), then one lane per model, each on the
+  splice-site **probability** (0 to 1, upward, dashed at the cut-offs 0.2, 0.5, 0.8) with its name plate listing its Δ
+  scores coloured by them: **SpliceAI** (AG acceptor gain, AL acceptor loss, DG donor gain, DL donor loss; acceptor
+  teal, donor blue) and **Pangolin** (one splice-site probability, orange, in the tissue where it changes most). Each
+  site is drawn with **both raw scores**: its probability with the **REF** allele as a grey bar behind, with the **ALT**
+  allele as a narrower bar in its colour in front. A lost site is a tall grey bar with a short one inside and a **red
+  arrowhead down**; a new (cryptic) site a bar rising out of a small grey one with a **green arrowhead up**; an
+  intact site a bar as tall as its grey one. Every change of 0.05 or more is **named** with its kind and Δ (SpliceAI
+  *DL −0.89*, Pangolin *gain +0.48*) in a green or red pill above the bars, laid out as the VCF tracks' names
+  (horizontal when they fit, else slanted; the largest Δ first); its tooltip gives REF, ALT and Δ. Sites under 0.05 with
+  both alleles are left out; the variant as a
   dashed violet line through both lanes; on the view's axis, so they line up with the sequence, the exons and an RNA-seq
   sample's junctions; *zoom* frames the variant and its sites, *remove* / *clear* drop rows. The answers are kept:
   a variant is never asked twice: the browser keeps the last 200 answers across visits (its local storage; not in a
