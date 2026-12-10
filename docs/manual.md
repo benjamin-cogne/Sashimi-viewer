@@ -801,8 +801,10 @@ Files read (also inside zips):
 - **Types**: del / deletion / loss / perte / délétion / CN loss / homozygous or hemizygous deletion, dup / duplication / gain / amplification / amp / triplication / CN gain / high copy gain; a copy number as `x1`, `1`, `CN=1`, `1 copy`. LOH / ROH / AOH / cnLOH rows and calls on chrM are skipped and counted.
 
 The calls are listed in one table with **one tab per patient**, and an **All patients** tab with the sample as a column.
-Filters: probes, losses / gains, size, classified or not, suppressed calls, a gene (the file's Gene Name or the RefSeq genes read for the call), a band (`16p11`) or a chromosome;
-order by position or by priority. Each row, on one line: band (a BED's read from the cytogenetic bands), position, size,
+One **Filters** chip, as in the viewer's bar (its summary says what differs from the defaults; its card, which the pin keeps open,
+holds probes, losses / gains, size, classified or not, lab list, series, suppressed calls); then a search box (a gene: the file's Gene Name or the
+RefSeq genes read for the call, a band `16p11` or a chromosome) and the order, by position or by priority. Under it, one line: the count of calls,
+the page-calls warning when the page detected them, then the probe calls. Each row, on one line: band (a BED's read from the cytogenetic bands), position, size,
 copy number from the ISCN (x0, x1, x3, amp), probes, mean log ratio (*Log R*, with the mosaic estimate), then what the
 call holds, read on the file's build (GRCh37) by the SV browser's own routes. On a narrow screen the table scrolls
 sideways, the classification and the links staying on the right. A column's width is set by dragging the right border
@@ -1212,7 +1214,7 @@ saying, when no probe file is loaded, that the probe methods do not apply.
 
 **Series.** With several patients loaded, the *Series* column counts, for each call, the **other** patients having a call of the same type on the same
 chromosome with a reciprocal overlap of at least 70 % (every call of every patient counts, whatever the tab and the minimums): *2/3* = 2 of the 3 other
-patients; the tooltip and the call's detail name them with their overlap. The *series* filter (in *More filters*) compares that number of other patients
+patients; the tooltip and the call's detail name them with their overlap. The *series* filter (in the *Filters* chip) compares that number of other patients
 to a value: *any*, *=*, *≥*, *≤*, *>*, *<* and a number (*= 0*: in no other patient; *≥ 2*: in at least 2 others). Not written to the export.
 A sample name loaded twice (trimmed, any case) is one patient: never its own recurrence, and the import question says so (*26X0001 loaded twice (file A, file B)*).
 

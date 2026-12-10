@@ -105,7 +105,7 @@ export default function CghPage({ loadersFor, onBack, screen }: { loadersFor: (b
     const onCapture = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
       // seen before the menu closes itself
-      menu = !!document.querySelector('[data-cgh-page] [aria-haspopup][aria-expanded="true"]');
+      menu = !!document.querySelector('[data-cgh-page] [aria-haspopup][aria-expanded="true"], [data-cgh-page] [data-category-card]:not([data-pinned])');
       const t = e.target as HTMLElement | null;
       field = isTextField(t) && t?.closest('[data-cgh-page]') ? t : null;
       // left here: some fields (the note, the minimum size) keep their keys from the page
@@ -213,7 +213,7 @@ export default function CghPage({ loadersFor, onBack, screen }: { loadersFor: (b
             CNVs module implemented by Wallid Deb (CHU Nantes) · <ContactLink email="wallid.deb@chu-nantes.fr" subject="Sashimi viewer — CNVs" className="hover:text-bar-text" />
           </span>
           <span className="text-[11px] text-bar-muted">·</span>
-          <span className="text-[11px] text-bar-muted whitespace-nowrap" data-cgh-esc-hint title={`Esc folds what is open (the call, its detail, the whole genome) back to the list; Esc again asks to go back to ${s.back ? `${backTo}` : 'the viewer'}`}>Esc: fold, then back</span>
+          <span className="text-[11px] text-bar-muted whitespace-nowrap" data-cgh-esc-hint title={`Esc folds what is open (the call, its detail, the whole genome) back to the list; Esc again asks to go back to ${s.back ? `${backTo}` : 'the viewer'}`}>Esc: back to {!s.back || s.back.label === 'Sashimi viewer' ? 'the viewer' : s.back.label}</span>
           {(() => { const dirty = s.files.flatMap(f => f.samples).filter(x => s.dirtyKeys[x.key]).map(x => x.name);
             return <ClearButton onClear={cgh.clear} disabled={!s.files.length && !s.pending} lose={dirty.length ? `${dirty.join(', ')}: the classes and notes given here are not exported yet and will be lost.` : undefined} />; })()}
         </div>

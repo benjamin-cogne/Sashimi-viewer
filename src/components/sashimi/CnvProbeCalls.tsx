@@ -76,10 +76,12 @@ export function ProbeSettings({ how = HOW }: { /** the method in the listed pati
 }
 
 /** the line under the filters: per patient with probes, its probe calls not in the file, listed on demand */
-export function ProbeCallsBar({ listed, shown, onShow }: { listed: { x: CghSample; f: CghFile }[]; shown: string | null; onShow: (c: CghCnv, f: CghFile) => void }) {
+export function ProbeCallsBar({ listed, shown, onShow, lead }: { listed: { x: CghSample; f: CghFile }[]; shown: string | null; onShow: (c: CghCnv, f: CghFile) => void;
+  /** what opens the line (the count of calls, the page-calls warning): the line is drawn for it even without probes */
+  lead?: React.ReactNode }) {
   const s = useCgh();
   const withProbes = listed.filter(({ x }) => cgh.hasProbes(x.key));
-  if (!withProbes.length) return null;
+  if (!withProbes.length) return lead ? <div className="px-5 pb-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-slate-600">{lead}</div> : null;
   const many = withProbes.length > 1;
   // an array's probes, a read-depth scan's bins (both listed: "probes / bins")
   const U = unitWords(withProbes.map(e => e.f)), scan = U.one === 'bin', Calls = `${U.one[0].toUpperCase()}${U.one.slice(1)} calls`;
@@ -90,6 +92,7 @@ export function ProbeCallsBar({ listed, shown, onShow }: { listed: { x: CghSampl
   return (
     <div className="px-5 pb-1.5 text-[11px] text-slate-600" data-cgh-probe-calls>
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+        {lead}
         <span className="font-semibold text-slate-800" title={how}>{Calls}</span>
         {withProbes.map(({ x, f }) => {
           if (f.wcx && s.binOff[x.key]) return <button key={x.key} onClick={() => cgh.setBinCalls(x.key, true)} data-cgh-bin-calls-run={x.key}
@@ -106,6 +109,8 @@ export function ProbeCallsBar({ listed, shown, onShow }: { listed: { x: CghSampl
             title={`${bad}\nThe ${U.many} could not be segmented: no result, and not a normal one.${scan ? '' : " The file's own calls, if any, are untouched."}`}>{many ? `${x.name}: ` : ''}{segShort(r)}</Warn>;
           const part = bad && <Warn key={x.key + 'part'} data-cgh-seg-status="partial" title={`${bad}${r ? `\n${coverageText(r)}` : ''}`}>{many ? `${x.name}: ` : ''}{segShort(r)}</Warn>;
           // a probes-only patient: its probe calls are its table's rows
+          // its calls already counted at the line's start: only a status (computing, no CNV) is said here
+          if (pageCalls(f) && !isScan(f) && r?.events.length) return <span key={x.key} className="contents">{part}</span>;
           if (pageCalls(f)) return <span key={x.key} className="contents">{part}<span className="h-[22px] inline-flex items-center px-1.5 rounded border border-amber-200 bg-amber-50 text-amber-800" data-cgh-probe-toggle={x.key}
             title={`${isScan(f) ? `A read-depth scan: its calls are detected from its bins (bins ≥ ${probeOptsOf(x.key).minProbes}, |log2| ≥ ${probeOptsOf(x.key).minLr}: the scan's own, not the settings' probes ≥ and |log ratio| ≥), listed in the table` : 'No call table: the probe calls are this patient\'s calls, listed in the table'}${r ? `\n${coverageText(r)}` : ''}`}>{many ? `${x.name}: ` : ''}{!r ? 'computing…' : r.events.length ? `${r.events.length} call${r.events.length === 1 ? '' : 's'} (the table)` : r.status === 'completed' ? NO_CNV : 'no call in the chromosomes analysed'}</span></span>;
           const n = r ? extrasOf(r, x, f.build).length : null, open = !!s.probeOpen[x.key];

@@ -8983,15 +8983,15 @@ export default function SashimiViewer({
 
   /** what each toolbar category has on, in a few words: the text of its chip */
   const catSummary = (() => {
-    const list = (xs: (string | false | null | undefined)[]) => xs.filter(Boolean).join(', ') || 'none';
+    const list = (xs: (string | false | null | undefined)[]) => xs.filter(Boolean).join(', '); // nothing on: the chip says nothing (no 'none')
     const firstDna = displayTracks.find(isDnaTrack);
     const knownOn = showKnown && primaryKnown.length > 0;
     return {
       arcs: `${showUsage ? 'usage' : 'reads'} · min ${showUsage ? `${minUsagePct} %` : minJunctionCount}${showUsage && includeRetention ? ' · IR' : ''}`,
       structure: `min ${firstDna ? svMinReads(firstDna.sampleId) : minJunctionCount} reads${showClipMarks ? ' · marks' : ''}`,
       show: list([alignView && !anyDna && showReads && 'Reads', alignView && anyRna && showStrands && 'Strands', alignView && anyRna && rnaVariants && !!ds.getVariantSites && `Variants ≥ ${minVafPct} %`, showAllTx && 'All transcripts', equalIntrons && 'Equal introns']),
-      tracks: list([showSnps && 'dbSNP', showCons && 'phyloP', showCadd && 'CADD', showReg && 'cCREs', shownSignals.length > 0 && `${shownSignals.length} signal${shownSignals.length === 1 ? '' : 's'}`, showClinvar && (clinvarVus ? 'ClinVar + VUS' : 'ClinVar'), showClinvar && !vcfFiles.length && vcfProtein && 'on the protein', gtexTracks.length > 0 && `GTEx ${gtexTracks.length}`, knownOn && 'Known']),
-      layers: [showCoverage && 'C', coverageVariants && 'V', showMethyl && !!ds.getMethylation && 'M', showReads && 'R'].filter(Boolean).join(' ') || 'none',
+      tracks: list([showSnps && 'dbSNP', showCons && 'phyloP', showCadd && 'CADD', showReg && 'cCREs', shownSignals.length > 0 && `${shownSignals.length} signal${shownSignals.length === 1 ? '' : 's'}`, showClinvar && (clinvarVus ? 'ClinVar + VUS' : 'ClinVar'), showClinvar && !vcfFiles.length && vcfProtein && 'on the protein', gtexTracks.length > 0 && `GTEx ${gtexTracks.length}`, knownOn && 'Known variants']),
+      layers: [showCoverage && 'C', coverageVariants && 'V', showMethyl && !!ds.getMethylation && 'M', showReads && 'R'].filter(Boolean).join(' '),
       vcf: list([vcfProtein ? 'protein' : 'genome', vcfOff.length > 0 && `${CONS_CATS.length - vcfOff.length}/${CONS_CATS.length} classes`, vcfMinVaf > 0 && `VAF ≥ ${vcfMinVaf} %`, vcfMaxAf != null && `AF ≤ ${vcfMaxAf * 100} %`, vcfMinCadd != null && `CADD ≥ ${vcfMinCadd}`]),
       depth: `${depthAxis === 'relative' ? '% max' : depthAxis} · ${coverageAuto ? 'auto' : `${coverageH} px`}`,
       filters: list([minMapq > 0 ? `MAPQ ≥ ${mapqThreshold(minMapq)}` : 'MAPQ all', showSecondary && 'secondary', !!minReadLength && `≥ ${minReadLength} bp`]),

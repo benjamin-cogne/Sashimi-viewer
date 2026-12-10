@@ -13,7 +13,7 @@ import { signalWord } from './cnvMapping';
 import { arrayInfo, designOfMeta, CHIP_STYLE, type ArrayInfo } from './cghArray';
 import { CghMapDialog } from './CnvMapDialog';
 import { decodeText } from './cnvFormats';
-import { Icon, Stepper, Segmented, Pill, Popover } from './controls';
+import { Icon, Stepper, Segmented, Pill, Popover, CategoryBar, Category } from './controls';
 import { CGH_EXAMPLES, WGS_EXAMPLE, loadExamples } from './cnvExamples';
 import { PILL_TONES } from '../../standalone/FileGroups';
 import { cgh, useCgh, displayed, entriesOf, CGH_TECHS, type CghTech, type CghEntry, probeOptsOf, passes, classOf, noteOf, isAnalysed, analysedBy, activeGroups, groupsOf, refMismatch, largestFirst, CGH_ACCEPT, CGH_FILES_TEXT, CGH_MIN_PROBES_DEFAULT, CGH_MAX_ANNOTATED, SERIES_OPS, type SeriesOp, type CghState } from './cnvStore';
@@ -383,6 +383,8 @@ export function CghTechPills() {
 const MASK_CHROMS = [...Array.from({ length: 22 }, (_, i) => `chr${i + 1}`), 'chrX', 'chrY'];
 export function CghFrame({ onShow, dropping, loadersFor, scan }: { onShow: (c: CghCnv, f: CghFile) => void; dropping?: boolean; loadersFor?: (b: GenomeBuild) => Omit<SvGeneLoaders, 'fallback'>; scan?: CnvScreenLaunch }) {
   const s = useCgh();
+  /** the Filters card pinned under the bar, as the viewer's categories (this page's session only) */
+  const [pinnedF, setPinnedF] = useState<string[]>([]);
   /** a note opened from its row's ✎: its box takes the focus */
   const [noteFocus, setNoteFocus] = useState<string | null>(null);
   /** the detail under the call clicked folded (a second click on its row) */
@@ -499,7 +501,18 @@ export function CghFrame({ onShow, dropping, loadersFor, scan }: { onShow: (c: C
   });
   const rc = (col: RetryCol) => <RetryCtl col={col} groups={retryOf(col)} />;
   const f = s.filter;
-  const moreN = (s.lab && f.lab !== 'any' ? 1 : 0) + (samples.length > 1 && f.series !== 'any' ? 1 : 0) + (anySuppressed && f.hideSuppressed ? 1 : 0);
+  const own = listed.length === 1 && pageCalls(listed[0].f) ? listed[0] : null;
+  // the Filters chip says what differs from the defaults, nothing when nothing does (as the viewer's chips)
+  const filterSummary = [
+    hasProbeCol && listed.some(e => !pageCalls(e.f)) && f.minProbes !== CGH_MIN_PROBES_DEFAULT && `${U.many} ≥ ${f.minProbes}`,
+    own && probeOptsOf(own.x.key).minProbes !== CGH_MIN_PROBES_DEFAULT && `${unitOfKey(s.files, own.x.key).many} ≥ ${probeOptsOf(own.x.key).minProbes}`,
+    f.kind !== 'all' && (f.kind === 'loss' ? 'losses' : 'gains'),
+    f.minKb > 0 && `≥ ${sizeText(f.minKb)}`,
+    f.classed !== 'all' && (f.classed === 'classified' ? 'classified' : 'not classified'),
+    s.lab && f.lab !== 'any' && (f.lab === 'in' ? 'in lab list' : 'not in lab list'),
+    samples.length > 1 && f.series !== 'any' && `series ${f.series} ${f.seriesN}`,
+    anySuppressed && f.hideSuppressed && 'no suppressed',
+  ].filter(Boolean).join(' · ');
   /** a call clicked: drawn below with its detail under its row; clicked again, its detail folds or unfolds */
   const show = (i: number, click = false) => {
     const r = rows[i]; if (!r) return;
@@ -639,8 +652,16 @@ export function CghFrame({ onShow, dropping, loadersFor, scan }: { onShow: (c: C
         </div>
       </div>
       <div className="pt-2" />
-      <div className="px-5 pb-2 flex flex-wrap items-center gap-2 text-xs" data-cgh-filters>
+      <div className="px-5 pb-2 text-xs" data-cgh-filters>
+        {/* as the viewer's bar: the patient's sex, then one Filters chip (what differs from the defaults), its card holding every filter; the search and the order at the end */}
+        <CategoryBar pinned={pinnedF} onPinned={setPinnedF} end={<>
+        <input value={f.query} onChange={e => cgh.setFilter({ query: e.target.value })} placeholder="gene, band (16p11), chromosome" aria-label="Filter the calls by gene, band or chromosome"
+          className="h-[26px] w-[210px] px-2 rounded-lg border border-slate-200 text-xs placeholder:text-slate-400 focus:outline-none focus:border-accent-300" />
+        <Segmented size="sm" label="Order" title="The calls in genomic order, or the highest priority first" value={f.sort} onChange={v => cgh.setFilter({ sort: v })}
+          options={[{ value: 'position', label: 'position', hint: 'Genomic order, as in the file' }, { value: 'priority', label: 'priority', hint: 'HIGH first, then MODERATE, LOW, none' }]} />
+        </>}>
         {listed.length === 1 && <SexSelect value={s.sex[listed[0].x.key] ?? null} onChange={v => cgh.setSex(listed[0].x.key, v)} />}
+        <Category k="cnv-filters" label="Filters" tone="filters" width={360} summary={filterSummary} title="The calls listed: minimums, losses or gains, size, class, lab list, series, suppressed calls">
         {/* the filter's minimum for the calls of a table; a patient whose calls the page detects (its tab shown) has its own box: the detection's minimum */}
         {hasProbeCol && listed.some(e => !pageCalls(e.f)) && <span className="[&>span]:!h-[26px] [&>span]:!rounded-lg [&>span]:!text-xs"><Stepper value={f.minProbes} onChange={v => cgh.setFilter({ minProbes: v })} min={1} max={500} label={`${U.many} ≥`} title={`Calls of a file with fewer ${U.many} are not analysed (3 by default)${listed.some(e => pageCalls(e.f)) ? `. The calls detected by this page have their patient's own minimum (its tab)` : ''}`} ariaLabel={`Minimum number of ${U.many}`} /></span>}
         {(() => {
@@ -657,11 +678,6 @@ export function CghFrame({ onShow, dropping, loadersFor, scan }: { onShow: (c: C
           <select value={f.classed} onChange={e => cgh.setFilter({ classed: e.target.value as typeof f.classed })} className="bg-transparent font-medium text-slate-800 outline-none cursor-pointer">
             <option value="all">any</option><option value="unclassified">not classified</option><option value="classified">classified</option>
           </select></label>
-        {/* only with a filter inside: no lab list, one patient, nothing suppressed, it would open empty */}
-        {(s.lab || samples.length > 1 || anySuppressed) && <Popover width={300} title="Less used filters: lab list, series, suppressed calls" label="More filters"
-          buttonClass="inline-flex items-center gap-1.5 h-[26px] px-2 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-700 hover:border-slate-300 whitespace-nowrap"
-          button={<>More filters ▾{moreN > 0 && <span className="text-[10.5px] font-bold leading-4 px-1.5 rounded-full bg-accent-600 text-white">{moreN}</span>}</>}>
-          <div className="flex flex-col items-start gap-2 p-1 text-xs">
         {s.lab && <label className="inline-flex items-center gap-1 h-[26px] pl-2 pr-1 rounded-lg border border-slate-200 bg-white text-slate-500" title={`The laboratory's benign list (${s.lab.fileName}): calls sharing ${Math.round(LAB_COVER * 100)} % of the call or more with an entry of the same type`}>lab list
           <select value={f.lab} onChange={e => cgh.setFilter({ lab: e.target.value as typeof f.lab })} className="bg-transparent font-medium text-slate-800 outline-none cursor-pointer">
             <option value="any">any</option><option value="not">not in the list</option><option value="in">in the list</option>
@@ -674,24 +690,21 @@ export function CghFrame({ onShow, dropping, loadersFor, scan }: { onShow: (c: C
             onChange={e => { const v = Math.max(0, Math.round(Number(e.target.value) || 0)); cgh.setFilter({ seriesN: v }); }} className="w-[40px] bg-transparent font-medium text-slate-800 outline-none tabular-nums" />
             <span>other{f.seriesN === 1 ? '' : 's'}</span></>}</label>}
         {anySuppressed && <Pill size="sm" label="hide suppressed" on={f.hideSuppressed} onChange={v => cgh.setFilter({ hideSuppressed: v })} title="Calls marked Suppress = true in CytoGenomics" />}
-          </div>
-        </Popover>}
-        <input value={f.query} onChange={e => cgh.setFilter({ query: e.target.value })} placeholder="gene, band (16p11), chromosome" aria-label="Filter the calls by gene, band or chromosome"
-          className="h-[26px] w-[210px] px-2 rounded-lg border border-slate-200 text-xs placeholder:text-slate-400 focus:outline-none focus:border-accent-300" />
-        <Segmented size="sm" label="Order" title="The calls in genomic order, or the highest priority first" value={f.sort} onChange={v => cgh.setFilter({ sort: v })}
-          options={[{ value: 'position', label: 'position', hint: 'Genomic order, as in the file' }, { value: 'priority', label: 'priority', hint: 'HIGH first, then MODERATE, LOW, none' }]} />
-        <span className="text-slate-500 ml-1 tabular-nums" data-cgh-count-line><span title="Calls listed, of the tab's calls">{rows.length} of {all.length} call{all.length > 1 ? 's' : ''}</span>{fewProbes > 0 && <span title={`${fewProbes} call${fewProbes > 1 ? 's' : ''} with ${minWords}: not analysed (listed on demand, per patient)`}> · {fewProbes} under minimums</span>}
-          {notAnn.length > 0 && <span data-cgh-notann> · {notAnn.length} not annotated · <button className="text-accent-700 hover:underline font-medium" onClick={() => annotateNow(notAnn)}
-            title={`Annotate the listed calls not annotated yet (up to ${CGH_MAX_ANNOTATED} a click, the largest first)`}>annotate</button></span>}</span>
+        </Category>
+        </CategoryBar>
       </div>
       {/* a read-depth scan's warning: its tab's tag, its export's header and the CNV screen's methods (no line here) */}
       {/* a scan patient's own tab: its strip (summary, GC correction, read check), drawn by who made the scan */}
       {s.sample && cghScanExtras.of(s.sample) && listed.some(e => e.x.key === s.sample) && <div className="mx-5 mb-1.5" data-cgh-scan-strip>{cghScanExtras.of(s.sample)!.strip()}</div>}
-      {(() => { const po = listed.filter(e => pageCalls(e.f) && !isScan(e.f)), fs = po.map(e => e.f), U = unitWords(fs); return po.length > 0 && <div className="mx-5 mb-1.5 flex items-center gap-1.5" data-cgh-probeonly-banner>
-        <Warn title={`${listed.length > 1 ? `${po.map(e => e.x.name).join(', ')}\n` : ''}${[...new Set(fs.map(onlyWarning))].join('\n')}`}>{U.Many}{listed.length > 1 ? ` (${po.length} patient${po.length > 1 ? 's' : ''})` : ''}: calls detected by this page only{po.some(e => !cgh.probeCallsOf(e.x.key)) ? ' · detecting…' : ''}</Warn>
-        <Info label={`${U.Many} only`} section="probe-calls">{[...new Set(fs.map(onlyWarning))].map(w => <div key={w}>{w}</div>)}<div>A {U.one === 'bin' ? 'log-ratio' : 'probe'} file added without its table: its calls are the page's {U.one} calls, with the current settings and sex. Exported as a new .probe-calls.txt.</div></Info></div>; })()}
+      {/* one line: the count, the page-calls warning, then the probe calls (as the viewer's single status line) */}
+      <ProbeCallsBar listed={listed} shown={s.shown} onShow={onShow} lead={<>
+        <span className="text-slate-500 tabular-nums" data-cgh-count-line><span title="Calls listed, of the tab's calls">{rows.length} of {all.length} call{all.length > 1 ? 's' : ''}</span>{fewProbes > 0 && <span title={`${fewProbes} call${fewProbes > 1 ? 's' : ''} with ${minWords}: not analysed (listed on demand, per patient)`}> · {fewProbes} under minimums</span>}
+          {notAnn.length > 0 && <span data-cgh-notann> · {notAnn.length} not annotated · <button className="text-accent-700 hover:underline font-medium" onClick={() => annotateNow(notAnn)}
+            title={`Annotate the listed calls not annotated yet (up to ${CGH_MAX_ANNOTATED} a click, the largest first)`}>annotate</button></span>}</span>
+        {(() => { const po = listed.filter(e => pageCalls(e.f) && !isScan(e.f)), fs = po.map(e => e.f), U = unitWords(fs); return po.length > 0 && <span data-cgh-probeonly-banner>
+          <Warn title={`${listed.length > 1 ? `${po.map(e => e.x.name).join(', ')}\n` : ''}${[...new Set(fs.map(onlyWarning))].join('\n')}\nA ${U.one === 'bin' ? 'log-ratio' : 'probe'} file added without its table: its calls are the page's ${U.one} calls, with the current settings and sex. Exported as a new .probe-calls.txt.`}>{U.Many}{listed.length > 1 ? ` (${po.length} patient${po.length > 1 ? 's' : ''})` : ''}: calls detected by this page only{po.some(e => !cgh.probeCallsOf(e.x.key)) ? ' · detecting…' : ''}</Warn></span>; })()}
+      </>} />
       <WcxLines listed={listed} />
-      <ProbeCallsBar listed={listed} shown={s.shown} onShow={onShow} />
       {(() => { const one = s.sample ? s.files.flatMap(fl => fl.samples.map(x => ({ x, fl }))).find(y => y.x.key === s.sample) : null; return one ? <PatientIscn x={one.x} build={one.fl.build ?? 'GRCh37'} /> : null; })()}
       <div ref={tableBox} style={{ maxHeight: 'max(250px, 40vh)' }} className="mx-5 mb-1.5 border border-[#9db6d6] rounded-lg overflow-auto outline-none focus:ring-2 focus:ring-accent-100 bg-[#eef4fb]" tabIndex={0} aria-label="CNV calls (↑ ↓ to go from one to the next)"
         onKeyDown={e => { if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && !/^(SELECT|INPUT|TEXTAREA)$/.test((e.target as HTMLElement).tagName)) { e.preventDefault(); e.stopPropagation(); show(Math.max(0, Math.min(rows.length - 1, at < 0 ? 0 : at + (e.key === 'ArrowDown' ? 1 : -1)))); } }}>
