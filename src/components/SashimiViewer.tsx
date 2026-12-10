@@ -20,7 +20,7 @@ import {
 import type { ExonPhase } from './sashimi/geometry';
 import { fusionFrame, fusionHgvs, fusionPeptide, type FusionEnd, type FusionPeptide } from './sashimi/fusionFrame';
 import SpliceCartoon from './sashimi/SpliceCartoon';
-import { clinvarUrl, type ClinvarVariant } from './sashimi/clinvar';
+import type { ClinvarVariant } from './sashimi/clinvar';
 import { CCRE_CLASSES, CCRE_CLASS, ccreTitle, type Ccre, type CcreClass } from './sashimi/ccre';
 import { signalColumns, columnsExtent, signalRange, SIGNAL_COLORS, fmtSignal, type SignalColumns, type SignalGraph, type SignalScale } from './sashimi/signalTrack';
 import type { SignalInfo, SignalKind, SignalWindow } from '../standalone/signal';
@@ -8105,10 +8105,10 @@ export default function SashimiViewer({
       </g>
     );
   };
-  /** A ClinVar variant in the variant panel: ClinVar's allele as a record without samples (VcfVariantPanel). */
+  /** A ClinVar variant in the variant panel: ClinVar's allele as a record without samples (VcfVariantPanel). Without an
+   *  exact allele (UCSC's "chr17:-1:na>na": an insertion given by its length, a CNV) the record holds its position, no ALT. */
   const openClinvar = (v: ClinvarVariant) => {
-    if (!v.vcf) return;
-    const rec = parseVcfRecord(`${currentChrom}\t${v.vcf.pos}\t${v.rsid ?? v.id}\t${v.vcf.ref}\t${v.vcf.alt}\t.\t.\t.`);
+    const rec = parseVcfRecord(`${currentChrom}\t${v.vcf?.pos ?? v.start + 1}\t${v.rsid ?? v.id}\t${v.vcf?.ref ?? 'N'}\t${v.vcf?.alt ?? '.'}\t.\t.\t.`);
     if (rec) setVcfSel({ file: 'ClinVar', header: CLINVAR_HEADER, rec, a: 1, sampleIdx: null, clinvar: v });
   };
   /** A known variant in the variant panel: its allele as a record without samples, its names in place of the call. */
@@ -8131,13 +8131,12 @@ export default function SashimiViewer({
     const stars = (n: number) => '★'.repeat(n) + '☆'.repeat(Math.max(0, 4 - n));
     const line = (v: ClinvarVariant) => `${v.sign} ${stars(v.stars)} · ${v.genes.join(', ') || '?'} · ${v.protein ?? ''}${v.protein && v.hgvs ? ' · ' : ''}${v.hgvs ?? `${currentChrom}:${(v.start + 1).toLocaleString('en-US')}`}${v.conseq ? ` · ${v.conseq}` : ''}`;
     const tip = (vs: ClinvarVariant[], side: Side) => `${vs.length === 1 ? '' : `${vs.length} ClinVar variants\n`}${vs.slice(0, 8).map(line).join('\n')}${vs.length > 8 ? `\n… and ${vs.length - 8} more` : ''}${
-      vs.length === 1 ? `\n${vs[0].conditions || 'condition not given'}\n${vs[0].review}${vs[0].origin ? ` · ${vs[0].origin}` : ''}${side === 'lofesc' ? `\npredicted to escape NMD: ${predictNmd(vs[0], clinvarNmdTx).why}` : ''}` : ''}\nclick: ${vs.length === 1 ? (vs[0].vcf ? 'its details (consequences, NMD test, splicing predictions)' : 'its ClinVar page') : 'zoom in to them'}`;
+      vs.length === 1 ? `\n${vs[0].conditions || 'condition not given'}\n${vs[0].review}${vs[0].origin ? ` · ${vs[0].origin}` : ''}${side === 'lofesc' ? `\npredicted to escape NMD: ${predictNmd(vs[0], clinvarNmdTx).why}` : ''}` : ''}\nclick: ${vs.length === 1 ? (vs[0].vcf ? 'its details (consequences, NMD test, splicing predictions)' : 'its ClinVar details (no exact allele)') : 'zoom in to them'}`;
     const act = (vs: ClinvarVariant[]) => (e: React.MouseEvent) => {
       e.stopPropagation();
-      // one variant (or several at one place, the view already narrow): its details in the variant panel when ClinVar
-      // gives its allele, else its ClinVar page
+      // one variant (or several at one place, the view already narrow): its details in the variant panel, the one with an allele first
       const one = vs.length === 1 || (viewEnd - viewStart <= 150 && new Set(vs.map(v => v.start)).size === 1) ? vs.find(v => v.vcf) ?? vs[0] : null;
-      if (one) { if (one.vcf) openClinvar(one); else window.open(clinvarUrl(one), '_blank', 'noopener'); }
+      if (one) openClinvar(one);
       else { void goToLocus({ chrom: currentChrom, start: Math.min(...vs.map(v => v.start)) + 1, end: Math.max(...vs.map(v => v.end)) }, 30); }
     };
     const marks: JSX.Element[] = [];
@@ -9403,7 +9402,7 @@ export default function SashimiViewer({
               label={f.track.name || f.file} icon="depth" hint={`${f.format === 'bigwig' ? 'bigWig' : 'bedGraph'} · ${f.profile.label}`}
               title={`${f.file}: ${f.profile.label}, told from its values (${f.profile.why}). Scale, graph and height: click its track's grip.`} />)}
             {human && !!ds.getClinvar && <Pill on={showClinvar} onChange={setShowClinvar} label="ClinVar" icon="snp" hint="pathogenic and likely pathogenic, under 50 bp"
-              title="Track of ClinVar's pathogenic and likely pathogenic short variants (under 50 bp; UCSC's ClinVar track, via its API), drawn as in the SV browser: loss of function (nonsense, frameshift, splice donor / acceptor, start lost) above the line, in orange when predicted to escape NMD on the transcript shown (50–55-nt rule), missense below it (triangles), the others on it; filled: pathogenic, hollow: likely pathogenic. A mark gathers the variants within 3 px (its tooltip lists them; a click opens the variant's ClinVar page, or zooms in to several). Too many for a mark each (or past 1 Mb): a histogram alone, loss of function above the line, missense below (log heights; a bin's tooltip counts it, a click zooms in). Off by default." />}
+              title="Track of ClinVar's pathogenic and likely pathogenic short variants (under 50 bp; UCSC's ClinVar track, via its API), drawn as in the SV browser: loss of function (nonsense, frameshift, splice donor / acceptor, start lost) above the line, in orange when predicted to escape NMD on the transcript shown (50–55-nt rule), missense below it (triangles), the others on it; filled: pathogenic, hollow: likely pathogenic. A mark gathers the variants within 3 px (its tooltip lists them; a click opens the variant's details in the side panel, or zooms in to several). Too many for a mark each (or past 1 Mb): a histogram alone, loss of function above the line, missense below (log heights; a bin's tooltip counts it, a click zooms in). Off by default." />}
             {human && !!ds.getClinvar && <Pill on={clinvarVus} onChange={setClinvarVus} disabled={!showClinvar} label="ClinVar VUS" icon="snp" hint="uncertain significance too, in grey"
               title="Show ClinVar's variants of uncertain significance too: grey, smaller, on a shorter stem, at the same place as the pathogenic ones of their kind (loss of function above the line, missense below). Conflicting, benign and likely benign classifications are not shown. Off by default." />}
             {showClinvar && !vcfFiles.length && variantAxis}
