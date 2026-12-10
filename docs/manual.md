@@ -773,8 +773,9 @@ each is chosen; nothing is assumed, nothing is lifted over. Their noise is the *
 absolute difference of neighbouring bins with a value, divided by √2: the estimate the segmentation uses), never
 the DLRS, an array score. A patient without a call table (WisecondorX bins alone, a bedGraph, a `.cnr`) gets its
 calls from the page's segmentation of its bins (as *Probe calls*: CBS, sensitivity t = 8, at least 3 bins, |mean
-log2| ≥ 0.25), with a **minimum of bins of its own**, set in the window and changed in its tab (*bins ≥*, with *≈
-size* for fixed bins); the filter's *probes ≥* does not apply to these calls, and the detection settings list it.
+log2| ≥ 0.25), with a **minimum of bins of its own**, set in the window and changed in its tab's **Filters** (*bins ≥*, with *≈
+size* for fixed bins); the filter's *probes ≥* does not apply to these calls, and the detection *settings* then show no
+minimum of their own (only *|log2| ≥*, the sensitivity and chrY, which do apply).
 A WisecondorX patient with its aberrations file keeps the tool's calls; the page's segmentation of its bins is a
 second opinion (*Bin calls*), whose events can be added to the calls (source *from CBS* in the export).
 **Centromeres and heterochromatin** (UCSC cytobands acen, gvar, stalk, on the build chosen) are masked by default:

@@ -49,14 +49,15 @@ export function ProbeSettings({ how = HOW }: { /** the method in the listed pati
   const scans = st.files.filter(isScan).flatMap(f => f.samples.map(x => ({ x, o: probeOptsOf(x.key) })));
   const owns = st.files.filter(f => pageCalls(f) && !isScan(f)).flatMap(f => f.samples.map(x => ({ x, o: probeOptsOf(x.key) })));
   // the page's minimums reach no one when every patient is a scan: not shown
-  const mins = st.files.some(f => !isScan(f)), U = unitWords(st.files.filter(f => !isScan(f))), bins = U.one === 'bin';
+  // its minimum count reaches only the patients with a call table (the others keep their own, set in Filters): else not shown
+  const mins = st.files.some(f => !isScan(f)), tableMin = st.files.some(f => !isScan(f) && !pageCalls(f)), U = unitWords(st.files.filter(f => !isScan(f))), bins = U.one === 'bin';
   const isDef = (x: SegOpts) => x.minProbes === SEG_DEFAULTS.minProbes && x.minLr === SEG_DEFAULTS.minLr && x.t === SEG_DEFAULTS.t && !x.includeY, def = isDef(saved);
   return (
     <Popover width={300} title={how} label="Probe calls settings" onOpenChange={v => { if (!v) run(); }}
       buttonClass="inline-flex items-center gap-1 h-[22px] px-1.5 rounded border border-slate-200 bg-white text-[11px] text-slate-700 hover:border-slate-300"
       button={<>settings{def ? '' : ' •'} ▾</>}>
       {close => <div className="flex flex-col items-start gap-2 p-1 text-xs" data-cgh-probe-settings>
-        {mins && <><span className="[&>span]:!h-[24px]"><Stepper value={o.minProbes} onChange={v => edit({ minProbes: v })} min={1} max={100} label={`${U.many} ≥`} title="Fewest probes of an event (3 by default: events of 1-2 probes are mostly noise)" /></span>
+        {mins && <>{tableMin && <span className="[&>span]:!h-[24px]"><Stepper value={o.minProbes} onChange={v => edit({ minProbes: v })} min={1} max={100} label={`${U.many} ≥`} title="Fewest probes of an event (3 by default: events of 1-2 probes are mostly noise)" /></span>}
         <span className="[&>span]:!h-[24px]"><Stepper value={o.minLr} onChange={v => edit({ minLr: v })} min={0.1} max={2} step={0.05} width={44} label={bins ? '|log2| ≥' : '|log ratio| ≥'} title="Smallest |mean log ratio| of an event (0.25 by default: a one-copy change in about 35 % of cells). A laboratory-adjustable setting, not a published value: chosen locally on Agilent 60K arrays (0.2 added small low-amplitude extras)" /></span></>}
         <label className="inline-flex items-center gap-1 text-slate-600" title="How easily a run of probes is cut off from its neighbours (the threshold on the segmentation statistic: high 6, normal 8, low 10). The defaults were tuned on Agilent 60K arrays: denser arrays (180K, 400K, 1M) may want other values">sensitivity
           <select value={sens} onChange={e => edit({ t: SENSITIVITY[e.target.value as Sensitivity] })} className="h-[22px] rounded border border-slate-200 bg-white text-[11px] outline-none cursor-pointer">
@@ -68,7 +69,7 @@ export function ProbeSettings({ how = HOW }: { /** the method in the listed pati
           className="h-[24px] px-2 rounded border border-accent-300 bg-accent-50 text-accent-800 font-semibold hover:bg-accent-100 disabled:border-slate-200 disabled:bg-white disabled:text-slate-400 disabled:font-normal">Run</button>
           {changed && <span className="text-[11px] text-amber-700">not applied</span>}</span>
         {scans.length > 0 && <span className="text-[11px] text-amber-800 leading-4" data-cgh-scan-settings-note>Read-depth scans keep their own minimums, set when scanning ({scans.map(y => `${y.x.name}: bins ≥ ${y.o.minProbes}, |log2| ≥ ${y.o.minLr}`).join('; ')}): <i>probes ≥</i> and <i>|log ratio| ≥</i> here do not change them; the sensitivity and the chrY option do.</span>}
-        {owns.length > 0 && <span className="text-[11px] text-amber-800 leading-4" data-cgh-own-min-note>Patients whose calls this page detects keep their own minimum of {unitWords(owns.map(y => st.files.find(f => f.samples.includes(y.x)))).many}, set in their tab ({owns.map(y => `${y.x.name}: ≥ ${y.o.minProbes}`).join('; ')}): <i>probes ≥</i> here does not change it.</span>}
+        {tableMin && owns.length > 0 && <span className="text-[11px] text-amber-800 leading-4" data-cgh-own-min-note>Patients whose calls this page detects keep their own minimum of {unitWords(owns.map(y => st.files.find(f => f.samples.includes(y.x)))).many}, set in Filters ({owns.map(y => `${y.x.name}: ≥ ${y.o.minProbes}`).join('; ')}): <i>probes ≥</i> here does not change it.</span>}
         <span className="text-[11px] text-slate-500 leading-4" data-cgh-tuned>{TUNED}</span>
       </div>}
     </Popover>
