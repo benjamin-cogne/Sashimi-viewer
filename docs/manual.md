@@ -289,7 +289,7 @@ names the app opened last. An app holding data has an orange dot on its tile, an
 tooltips say what (the SV browser's last search, the patients loaded, the scans done):
 - **SV browser**: *Open* (*Reopen* on its last search); *View as deletion* / *as duplication*: the SV browser on the view's span
   (`chrX:g.147907998_147955046del`), its genes lost or gained, the CNV's nomenclature and tracks.
-- **CNVs** (array-CGH, shallow WGS, read-depth scans): *Open* (its back control returns to the viewer); *Last scan* (the patient of the last CNV screen); the
+- **CNVs** (array-CGH, shallow WGS, sequencing log ratios, read-depth scans): *Open* (its back control returns to the viewer); *Last scan* (the patient of the last CNV screen); the
   patients loaded.
 - The **CNV screen** has no tile: it is launched from the CNVs page's bar (*CNV screen*, greyed out with *needs BAM*
   until a BAM or CRAM is loaded), which opens its panel, where the sample (one, or *All DNA samples*), the
@@ -668,7 +668,7 @@ or stutter, not decided). Categories: FMR1 by ACMG (≤ 44, 45–54, 55–200, >
 36–39, ≥ 40), others by STRchive. Under 20 spanning reads an amber banner warns and reads stopping inside count as
 **lower bounds**: long alleles are spanned less often. Evidence, not a diagnostic call.
 
-**CNVs (array-CGH).** (Implemented by Wallid Deb, CHU Nantes: [wallid.deb@chu-nantes.fr](mailto:wallid.deb@chu-nantes.fr).) The **CNVs** tile of the Apps menu opens a page of its own, over the viewer. Esc
+**CNVs (array-CGH and sequencing).** (Implemented by Wallid Deb, CHU Nantes: [wallid.deb@chu-nantes.fr](mailto:wallid.deb@chu-nantes.fr).) The **CNVs** tile of the Apps menu opens a page of its own, over the viewer. Esc
 first clears the view (no call selected, its detail and call window closed, the whole genome folded back to its strip;
 filters, tab, sort and the table's scroll kept). The call window follows the tab: a patient's tab shows that patient's
 last call clicked, or none; *All patients* keeps the call clicked; Esc again, or the bar's **← back** control, asks *Leave CNVs and go back to the
@@ -680,13 +680,18 @@ that unfolds the **ⓘ Methods** panel card at the bottom of the page (smooth sc
 Probes & DLRS, Probe calls, Copies & mosaic, CNV groups, Array format, Drawing; a table of contents on top, the
 disclaimer always first). The plots carry a one-line legend of colour swatches instead of captions. Safety warnings stay
 in view, each on one short line with a ⚠ icon and its detail in the tooltip, amber for caution (*Probes only: calls
-detected by this page, not CytoGenomics*, *Incomplete ISCN*, *Build assumed*, *Partial analysis*, *Female reference?*,
+detected by this page, not CytoGenomics*, *Bins only: calls detected by this page*, *Incomplete ISCN*, *Build assumed*, *Partial analysis*, *Female reference?*,
 *n rows ignored*, *log10 → log2*), red when there is no result (*Segmentation not performed*, *Segmentation failed*).
 The count line reads *12 of 30 calls · 18 under minimums*; a call's card gives the patient, the ISCN (copy), the size,
 the probes, the log ratio and the copies, the rest (p-value, how it is drawn, DLRS) behind its **i**; a call's detail
 shows its priority on one line (the level and the first rule of that level, the full text in its tooltip), *+n more*
-the other rules it meets; the import question lists per patient its build, sex,
-array format and DLRS, the reading's notes folded under *details (n)*. **Examples ▾** (on the empty page and in the frame's bar) adds
+the other rules it meets. The **add-samples window** (the import question) puts the essentials first: an icon (an
+array slide, or a log-ratio profile for sequencing), a status line under the title (*Choose the genome build of …*
+when a sequencing file states none, else *5 samples · 11 of 11 calls will be analysed*, *calls being detected…* while
+the page segments), then one row per sample (name, file, build, sex, array format or bin size, DLRS or bin noise,
+calls, calls analysed), then the minimums on one line (*Analyse calls of* [probes / bins ≥] [size]), one line when the
+page detects the calls itself (*Probes only* / *Bins only: calls detected by this page*, with the detection
+*settings*), the file warnings and the reading's notes folded under *details (n)*. **Examples ▾** (on the empty page and in the frame's bar) adds
 invented patients through the import question, beside any patient loaded (× on a tab takes one off): EXAMPLE-DEL22Q11
 (22q11.2 LCR22A-D deletion, HIGH), EXAMPLE-PIEV-DUP (1q21.1 distal duplication, AChro-Puce PIEV, MODERATE),
 EXAMPLE-DER (terminal 16q24.3 loss breaking inside ANKRD11 and terminal 9p24.3 gain: the der() hint), each with its
@@ -725,7 +730,8 @@ taken rather than `WeightedLog2Ratio`), CNVkit `.cnr` and DNAcopy / CBS inputs a
 column (`S1.Log R Ratio`, `log2(S1)`), else by a `Sample:` line, else by the file name; several columns make several
 patients. Chromosomes 1-22, X, Y with or without `chr`, 23 = X, 24 = Y; MT, XY and others left out; positions read as
 1-based (CNVkit and `chromStart` as 0-based, moved to 1-based: the question says which); empty, NA, NaN, null cells kept
-as missing probes; unsorted rows sorted; the build from a header line naming hg19 / hg38 (else GRCh37, said). A long
+as missing probes; unsorted rows sorted; the build from a header line naming hg19 / hg38 (else GRCh37, said; a
+CNVkit `.cnr` is sequencing: its build is chosen, see *Sequencing files*). A long
 table whose columns are not recognised opens the column dialog, which first asks what the table holds: **Calls** or
 **Probe log ratios (one row per probe)** (chosen first for 2,000 rows or more). In probe mode it asks the chromosome, the
 position or start (end optional), one log-ratio column per sample (each named, its column's name by default), the probe
@@ -742,6 +748,45 @@ Each patient's calls under the minimums are counted on a line under its calls (*
 listed (lighter, tagged *1 probe*) and annotated on demand; *− hide* folds them again. And
 each patient's **sex** (read from a `Gender` / `Sex` header line when there is one; changed later in the patient's tab,
 marked ♂ / ♀ on it). A male's chrX and chrY are drawn with one copy.
+
+**Sequencing files.** Two kinds of sequencing patients are read beside the arrays (the pill *Sequencing* groups them):
+- **WisecondorX** (shallow WGS; Raman L et al., *Nucleic Acids Res* 2019;47:1605-14): `<name>_bins.bed` (each bin's
+  ratio and z-score) and `<name>_aberrations.bed` (the tool's calls), matched by the name before the suffix;
+  `_segments.bed` joins a loaded patient, `_statistics.txt` is recognised and not read. The tool's ratios, z-scores
+  and calls are shown as written, nothing recomputed. Bins without an aberrations file make a patient whose calls
+  are detected by the page (below); an aberrations file added later replaces them (the note says the classes and
+  notes of the page's calls are not carried over).
+- **Sequencing log ratios**: a **bedGraph** (a `track type=bedGraph` line or a `.bedgraph` / `.bdg` / `.bg` name,
+  four columns, 0-based starts; the patient named by the track's `name=`, else the file; the values taken as log2
+  when that name or the file name says `log2`, `l2r` or `lrr`, else checked as any table, Methods *Signal type and
+  build*) or a **CNVkit `.cnr`**: bins as the file gives them (normalised upstream), of any size (capture targets and
+  off-target bins included), one patient per file; the calls are detected by the page.
+
+WisecondorX files and a `.cnr` state no **genome build**, nor does a bedGraph whose track line names no hg19 / hg38:
+it is chosen in the add-samples window (*choose the build…*; *all…* in the
+column's head sets every file at once), with a hint under the choice from the bins' last positions (*bins fit GRCh37
+only*, or *beyond chromosome ends: other build?* when the chosen build is too short); *Analyse* stays greyed until
+each is chosen; nothing is assumed, nothing is lifted over. Their noise is the **bin noise** (1.4826 × the median
+absolute difference of neighbouring bins with a value, divided by √2: the estimate the segmentation uses), never
+the DLRS, an array score. A patient without a call table (WisecondorX bins alone, a bedGraph, a `.cnr`) gets its
+calls from the page's segmentation of its bins (as *Probe calls*: CBS, sensitivity t = 8, at least 3 bins, |mean
+log2| ≥ 0.25), with a **minimum of bins of its own**, set in the window and changed in its tab (*bins ≥*, with *≈
+size* for fixed bins); the filter's *probes ≥* does not apply to these calls, and the detection settings list it.
+A WisecondorX patient with its aberrations file keeps the tool's calls; the page's segmentation of its bins is a
+second opinion (*Bin calls*), whose events can be added to the calls (source *from CBS* in the export).
+**Centromeres and heterochromatin** (UCSC cytobands acen, gvar, stalk, on the build chosen) are masked by default:
+their bins are not drawn, not in the bin noise, not segmented, not counted; a call with half its length or more in
+them is marked (*masked* / *shown* switch on the page). The bins are drawn **pooled** (means of fixed blocks: 1 Mb on
+the whole genome, 100 kb on a chromosome, 50 kb in the call window; a block of variable bins is drawn when one bin
+or more has a value) or **raw** (every bin, as an array's probes). The ISCN prefix is `sseq` for WisecondorX, `seq`
+for a bedGraph, a `.cnr` or a read-depth scan. Exports: a WisecondorX patient as `<name>.wisecondorx-calls.txt`
+(header: source, files, bin size, bins and noise, mask, sample, build as chosen, date; a *Call source* column, *from
+CBS* for the page's calls; read back by the page), a bedGraph or `.cnr` patient as a `.probe-calls.txt` (columns
+*#Probes* and *Mean Log Ratio* hold its bins and their mean log2, as said in its header). **Limits.** The detection
+thresholds were set on arrays: |log2| 0.25 stands for about a 30-40 % mosaic; WisecondorX's `--beta 1` and CNVkit's
+germline cut-offs (−0.415 / +0.322, CNVkit documentation, *call*) are stricter. Copies and mosaic fractions use
+log2(1 ± f/2), indicative for sequencing, and with no correction of an array's compression (a one-copy gain read
+below +0.585 is labelled a mosaic).
 
 A table whose columns are not recognised (a CSV with `;` or `,`, French headers, other names, or no header row: its columns are then named *column 1, 2…*) is not refused: a **column mapping** dialog asks which column is the chromosome, start, end (or the **position in one column**, or an ISCN) and what the call is: a **type**, or one or several **log-ratio** columns (separate gain / loss columns, as Amplification / Gain / Loss / Deletion, each row taking the non-zero one, typed by the column's name when it says gain or loss), or a **copy number** (or an ISCN); the dialog names what is missing. With no type, the type comes from the copy number (below 2 a loss, above a gain; 1 is normal on a male's X outside the pseudo-autosomal regions, the sex read from a `Gender` header line, and on a Y; a chrX row at x1 is kept as a loss and one at x2 as a gain, with or without a sex in the file (said in the import question when there is none), and the one normal for the patient's current sex is not listed, so correcting the sex brings it back; a range, x2~3 or a male's X x1~2, is a gain when it reaches above the normal number, else a loss, never normal), else from the log ratio's sign; a row with neither (log ratio 0 or empty), or with the normal copy number, is skipped and counted in the import question. This is also the way in for interval tables, interval-based reports, BED or VCF files laid out otherwise, with the delimiter, header row and columns guessed from the names and the cells, and a preview; Type values that say neither loss nor gain get a choice (loss / gain / ignore). The choice is remembered in this browser by the header's column names (and the Type words given loss or gain) only, and only when the chosen header row looks like one (mostly words, no numbers or positions: else the dialog says it is not remembered), and **columns…** in the probe question re-opens it for any file. An exported mapped file keeps its delimiter, with Classification and Comment in its own or added columns.
 
@@ -885,8 +930,9 @@ its AMADID line (hg19 / hg38). Its calls are its probe calls with the current se
 the sex change (a class or a note stays on a call whose position is unchanged); they are the patient's table rows, with
 *Probes*, *Log R* (the segment's mean), copies from the log ratio (mosaic tag), the band from the UCSC bands, then the
 usual annotation, priority, ISCN, classification, note, filters, series, whole genome and probe panel. The question
-shows the patient *probes only*, with its sex, the detection *settings* and the DLRS; its tab carries a *probes only*
-tag and a banner: *Calls detected from the probes by this page (CBS), not by CytoGenomics: to confirm in the dedicated
+shows the patient with its sex, the detection *settings* and the DLRS, and one line *Probes only: calls detected by
+this page, not CytoGenomics*; its tab carries a *probes only* tag (*bins only* for a bedGraph or `.cnr`, see
+*Sequencing files*) and a banner: *Calls detected from the probes by this page (CBS), not by CytoGenomics: to confirm in the dedicated
 software.* Its export is a new tab-separated file, `<name>.probe-calls.txt`: header lines (source probe file, build,
 detection settings, date), then Chromosome, Start, Stop, Cytoband, Size(kb), Type, #Probes, Mean Log Ratio, Copies,
 ISCN, Classification, Comment; the UCSC bands are read for every call before writing (a header line counts the rows left without one). A table of the same patient added later takes its probes and replaces the probes-only
@@ -1464,7 +1510,7 @@ clips, haplotags; names replaced by numbers); the **methylation** and reads' CpG
 arcs and exons, collapse reads. Not carried: depth-based exon usage (add the BAM/CRAM), reads of views without the
 reads track, anything outside the windows (*not in this exported file*). Keep the tab open during the export; it
 needs the built page. The **apps' data** go with it: the SV browser's last search (*Reopen* on its tile), and the CNVs
-page whole: its patients (array-CGH, shallow WGS, the CNV screen's scans) with their calls, classes, notes, sexes and
+page whole: its patients (array-CGH, shallow WGS, bedGraph / `.cnr`, the CNV screen's scans) with their calls, classes, notes, sexes and
 groups, the annotations read, and their probes or bins as compressed columns (Parquet's layout: deltas, byte planes).
 The exported page's Apps menu marks them; the scan's strip (GC switch, read check) needs the alignment and is not
 carried, its bins and calls are. Format: [`embedded-format.md`](embedded-format.md).

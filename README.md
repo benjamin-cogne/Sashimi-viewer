@@ -107,8 +107,8 @@ a bookmark to the run folder.
   - a **read-depth scan** sent by the viewer's CNV screen (from the loaded BAM/CRAM, with a per-sample GC correction).
 
   The add-samples window shows each sample with its build, sex, quality (DLRS for an array, bin noise for
-  sequencing) and how many calls will be analysed. Sequencing files state no genome build: it is chosen there (one
-  choice for all), with a hint when the bins only fit one build; nothing is assumed, nothing is lifted over.
+  sequencing) and how many calls will be analysed. When a sequencing file states no genome build (WisecondorX and `.cnr` never do), it is
+  chosen there (one choice for all), with a hint when the bins only fit one build; nothing is assumed, nothing is lifted over.
   A patient without a call table (a probe file alone, a bedGraph / `.cnr`, WisecondorX bins without
   `_aberrations.bed`) gets its calls from the page's own segmentation (CBS; at least 3 probes or bins, |mean log2|
   ≥ 0.25, its own minimum of bins in its tab; the CNV screen keeps its own minimums). Centromeres and

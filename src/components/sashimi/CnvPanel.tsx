@@ -242,7 +242,9 @@ function ProbeQuestion({ p, init, initKb, loaded }: { p: NonNullable<CghState['p
             : <>{samples.length} sample{samples.length > 1 ? 's' : ''} · {detecting ? 'calls being detected…' : <><b className="tabular-nums">{oursKept.toLocaleString('en-US')}</b> of {ours.length.toLocaleString('en-US')} call{ours.length === 1 ? '' : 's'} will be analysed</>}
               {over && <span title={`${every.length.toLocaleString('en-US')} calls in this tab's patients and these; ${kept.toLocaleString('en-US')} pass the minimums: the ${CGH_MAX_ANNOTATED} largest are annotated now (genes, PanelApp, ClinGen, gnomAD, DGV Gold), the others on demand.`} data-cgh-count> · the {CGH_MAX_ANNOTATED} largest annotated now, the others on demand</span>}</>}</div>
           </div>
-          <SampleIcon seq={samples.length > 0 && samples.every(e => e.f.wcx || e.f.seq || isScan(e.f))} />
+          {(() => { const sq = (e: { f: CghFile }) => !!(e.f.wcx || e.f.seq || isScan(e.f)), anySeq = samples.some(sq), anyArr = !samples.length || samples.some(e => !sq(e));
+            // both kinds added at once: both marks
+            return <span className="inline-flex gap-1.5 shrink-0">{anyArr && <SampleIcon seq={false} />}{anySeq && <SampleIcon seq />}</span>; })()}
         </div>
         {/* the notes may be long (five examples, a zip): the body scrolls, the buttons stay in view */}
         <div className="px-4 py-3 space-y-3 overflow-y-auto min-h-0" data-cgh-question-body>
