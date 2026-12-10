@@ -1,9 +1,11 @@
 # CNV module: what this branch adds, and how to merge it
 
-Branch `dev-WD`. Base: `e0f80a4` (*SV browser: transcript HGVS placed by VariantValidator first, Ensembl as fallback*), which
-`dev` contains. The module is one new page, now **an app of its own** (Apps menu → **CNVs**, or `#cgh`; it was first a page under the SV browser, named Array-CGH). It adds
-files of its own and touches four shared files in a few lines. Nothing else of the viewer changes. With no array-CGH
-file loaded, the only visible change is the **CNVs ▸** button in the SV browser's header.
+Branch `dev-WD`, **merged into `dev`** (fast-forward, `dev` = `dev-WD` = `d41535a`, December 2026). The module is one
+page, **an app of its own** (Apps menu → **CNVs**, or `#cgh`; it was first a page under the SV browser, named Array-CGH):
+array-CGH tables and probe files, and sequencing log ratios (WisecondorX, bedGraph, CNVkit `.cnr`), plus the viewer's
+**CNV screen** (read-depth scan) whose patients open here. Its files are its own (`Cnv*.tsx`, `cnv*.ts`, `cghArray.ts`);
+it plugs into the viewer in a few places (see *If a conflict appears elsewhere*). With no CNV file loaded, the only visible
+changes are the **CNVs** tile of the Apps menu and the CNV screen tile.
 
 ## What the page does
 
@@ -155,45 +157,27 @@ Also new: this file, `CNV.md` (first named `ARRAY-CGH.md`).
 (one bullet), and the rebuilt `sashimi-viewer.html`. No dependency added: `fflate` was already in `package.json`, and
 `package.json` / `package-lock.json` are unchanged.
 
-## Checks done on this branch
+## Checks
 
-- The SV browser, before (`e0f80a4`) and after, gives pixel-identical screenshots on three searches, apart from the
-  button.
-- The real CytoGenomics export (36 calls) parses identically through every change and exports byte-identically.
-- Unit checks for formats, scores, mosaic, DGV, exons; Playwright runs on real data.
+- `scripts/cnv-*-check.ts` (14 scripts: array, consolidation, fixes, GC, groups, ISCN, probe audit, probe layouts,
+  probes only, reads, rebuild, score, store, WisecondorX). Each is bundled with esbuild and run with node; all pass on
+  `d41535a`. They use synthetic fixtures only.
+- Playwright runs on synthetic files (the DEMO tables and probe files, a synthetic bedGraph) for the add-samples window,
+  the Filters chip and the detection settings (which show a minimum count only for the patients shown that have a
+  call table), the page-calls warning, the whole genome and the call panel; no page error.
+- The real CytoGenomics export (36 calls) parsed and exported identically through the early changes; real patient files
+  were only ever used locally, never committed.
 - A 120-call load test annotates in about 70 s with no request refused.
 
-## Merging into `dev` (to do by hand)
+## Merge status
 
-**Update.** `dev` has since merged this branch (`a720409`). As of `origin/dev` = `3248eee`, merging the later commits
-(size slider, series operator, DLRS removed, the SV browser's unique SVG ids) gives **one conflict**,
-`sashimi-viewer.html` (take either side, rebuild); `SvGenomeBrowser.tsx`, `CnvPanel.tsx` and `docs/manual.md` merge
-automatically. The *ClinGen CNV regions* commit adds `extraTrack` lines in `SvGenomeBrowser.tsx` next to the
-AChro-Puce state, layout, label, drawing, pill and legend lines: if `dev` changed those, keep both sides' lines. The
-first merge, for the record:
+`dev-WD` was merged into `dev` several times (first `a720409`); the last merge is a fast-forward to `d41535a`. Work goes
+on on `dev-WD`, then `dev` takes it when asked. Before each merge, `dev-WD` takes `dev` first (`git merge origin/dev`):
+the only conflict seen so far is the build output, `sashimi-viewer.html`, solved by taking either side and rebuilding.
 
-As of `origin/dev` = `6515ae6` (checked in memory with `git merge-tree`, nothing written), a merge gives **two
-conflicts**:
+### Steps for the next merge
 
-1. **`sashimi-viewer.html`.** It is a build output: take either side, then rebuild (step 5).
-2. **`src/components/sashimi/SvGenomeBrowser.tsx`.** `dev` changed the same three places:
-   - **Props interface.** `dev` added `onGeneSummary?`, this branch `strongEvent?` (later also `extraTrack?`, with the `SvExtraTrack` interface after `Props`). Keep **all** fields.
-   - **The `MOI` constant.** `dev` moved it to the new `SvGeneSummary.tsx` (`export const MOI` there) and removed it from
-     `SvGenomeBrowser.tsx`. Keep `dev`'s side: **drop** this branch's `export const MOI` block. Then, in
-     `CnvPanel.tsx`, change
-     `import { MOI, type SvGeneLoaders } from './SvGenomeBrowser';` to
-     `import { type SvGeneLoaders } from './SvGenomeBrowser';` plus `import { MOI } from './SvGeneSummary';`.
-   - **Function signature.** Keep both destructured props: `…, variant, onGeneSummary, strongEvent, extraTrack }: Props)`.
-   - The other two edits of this branch in that file (`getDosageRegions?` in `SvGeneLoaders`, and the `strongEvent`
-     lines in the drawing, next to the comment *breakpoints through the reference*) merged without conflict. Check that
-     they are still there.
-
-`SvBrowserDialog.tsx`, `docs/manual.md`, `ucsc.ts` and `svLoaders.ts` merged automatically at that date. If `dev` has
-moved further, re-run the dry run below.
-
-### Steps
-
-1. Look at what a merge would do, without changing anything:
+1. Bring `dev` into `dev-WD`, and see what conflicts, without changing anything:
 
 ```bash
 git fetch origin dev dev-WD
@@ -205,64 +189,41 @@ git merge-tree --write-tree --name-only origin/dev origin/dev-WD
 
 The lines after the first one, if any, are the conflicting files.
 
-2. Merge on a local branch:
+2. Merge `dev` into `dev-WD`; for `sashimi-viewer.html`, take either side, then rebuild:
 
 ```bash
-git checkout -b merge-cgh origin/dev
+git merge origin/dev
 ```
-
-```bash
-git merge --no-ff origin/dev-WD
-```
-
-3. Resolve `SvGenomeBrowser.tsx` and `CnvPanel.tsx` as described above. For `sashimi-viewer.html`, take either side:
 
 ```bash
 git checkout --theirs sashimi-viewer.html
-```
-
-4. Check that the module only touches what it should. The shared files should show only the lines listed above:
-
-```bash
-git diff origin/dev --stat
-```
-
-```bash
-git diff origin/dev -- src/components/sashimi/SvBrowserDialog.tsx src/components/sashimi/SvGenomeBrowser.tsx src/standalone/ucsc.ts src/standalone/svLoaders.ts
-```
-
-5. Type-check and rebuild the single file:
-
-```bash
-npm ci
 ```
 
 ```bash
 npm run build
 ```
 
-6. Test by hand in `sashimi-viewer.html`:
-   - Open the SV browser on `#sv=DEL%2020:10489766-10783340`: the browser is as before, and *Genes on the rebuilt
-     chromosome* still shows its gene summary (from `dev`'s `onGeneSummary`).
-   - Open **CNVs** from the Apps menu (or `#cgh`), add an interval table, analyse it, click a call: it is drawn below; Esc clears the view, Esc
-     again asks to leave (Cancel / Leave).
-7. Commit the merge, then push the branch you choose.
+3. Type-check, run the CNV checks, then test by hand in `sashimi-viewer.html`:
+   - open **CNVs** from the Apps menu (or `#cgh`), add a table or a bedGraph, analyse it, click a call: it is drawn below;
+     Esc folds the view, Esc again asks to leave (Cancel / Leave);
+   - open the SV browser on `#sv=DEL%2020:10489766-10783340`: it is as before.
+4. Push `dev-WD`; `dev` then fast-forwards to it:
+
+```bash
+git push origin dev-WD:dev
+```
 
 ### If a conflict appears elsewhere
 
-- **The module's own files.** `dev` has no file named `Cgh*` / `cgh*`, so a conflict there means `dev` started its own
-  version: compare before choosing.
-- **`docs/manual.md`.** Keep both texts. This branch's text is the *Array-CGH* section at the end of *Genomic DNA*,
-  plus one sentence in *Privacy*.
-- **`SvBrowserDialog.tsx`.** This branch's lines are:
-  - the imports `CghOpenButton, CghPageSlot` and `cgh`;
-  - `<CghOpenButton />` in the title row;
-  - `<CghPageSlot loadersFor={cghLoaders} />` before the closing `</div>`;
-  - the `cghLoaders` memo;
-  - the Esc handler (`cgh.get().pending`, `toMap`, `help`, `leaving`, `open`, the menu / text-field capture, `cgh.escape()`).
-  Re-apply them onto `dev`'s version.
+- **The module's own files** (`Cnv*.tsx`, `cnv*.ts`, `cghArray.ts`). Only this branch edits them: a conflict there
+  means someone changed them on `dev` too; compare before choosing.
+- **`src/standalone/main.tsx`.** The module's lines: the import of `CghPageSlot` and its use near the end of the page,
+  the `cgh` store calls (`#cgh` link, `cnvOpenFromViewer`, `cgh.snapshot()` in sessions), the CNVs tile's entry in the
+  Apps menu. Keep both sides.
+- **`docs/manual.md`, `README.md`.** Keep both texts: this branch's are the *CNVs (array-CGH and sequencing)* section
+  and the README's *CNVs* section.
 
 ### To leave the module out of a build
 
-Remove the button and the page slot in `SvBrowserDialog.tsx`. The new files are then unused, and the other shared
-changes are inert: `MOI` was already exported, and the optional prop and loader are unused.
+Remove the CNVs tile's entry and the `CghPageSlot` in `src/standalone/main.tsx` (and the CNV screen's tile, which opens
+its patients here). The module's files are then unused.
