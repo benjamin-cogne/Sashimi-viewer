@@ -1,7 +1,7 @@
 # CNV module: what this branch adds, and how to merge it
 
 Branch `dev-WD`. Base: `e0f80a4` (*SV browser: transcript HGVS placed by VariantValidator first, Ensembl as fallback*), which
-`dev` contains. The module is one new page, **one level under the SV browser** (SV browser → **CNVs ▸**; the page was first named Array-CGH). It adds
+`dev` contains. The module is one new page, now **an app of its own** (Apps menu → **CNVs**, or `#cgh`; it was first a page under the SV browser, named Array-CGH). It adds
 files of its own and touches four shared files in a few lines. Nothing else of the viewer changes. With no array-CGH
 file loaded, the only visible change is the **CNVs ▸** button in the SV browser's header.
 
@@ -239,9 +239,9 @@ npm run build
 ```
 
 6. Test by hand in `sashimi-viewer.html`:
-   - Open the SV browser on `#sv=DEL%2020:10489766-10783340`: the browser is as before, with the **CNVs ▸** button,
-     and *Genes on the rebuilt chromosome* still shows its gene summary (from `dev`'s `onGeneSummary`).
-   - Click **CNVs ▸**, add an interval table, analyse it, click a call: it is drawn below; Esc clears the view, Esc
+   - Open the SV browser on `#sv=DEL%2020:10489766-10783340`: the browser is as before, and *Genes on the rebuilt
+     chromosome* still shows its gene summary (from `dev`'s `onGeneSummary`).
+   - Open **CNVs** from the Apps menu (or `#cgh`), add an interval table, analyse it, click a call: it is drawn below; Esc clears the view, Esc
      again asks to leave (Cancel / Leave).
 7. Commit the merge, then push the branch you choose.
 

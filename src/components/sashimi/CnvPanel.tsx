@@ -189,6 +189,25 @@ function SizeSlider({ value, onChange, delay = 300, className = '' }: { value: n
 }
 const EXPORT_GAP_MS = 600;
 const EXPORT_TITLE = 'Each file of the tab written back as it came, with the classes given here in its Classification column and the notes in a Comment column (added when the file has none; a BED gets them and the ISCN as three last columns, a VCF in INFO CGH_CLASS / CGH_NOTE / CGH_ISCN; an ISCN column, named ISCN (Sashimi viewer), is added when the file has none; an .xlsx is written as tab-separated text, .classified.txt).\nClasses and notes are kept in this tab only: export them to keep them.\nA probes-only patient (a CGH_Log_Ratio.txt without its table) is written as a new tab-separated file, <name>.probe-calls.txt (source, build, detection settings, date; one row per probe call with its band, copies, ISCN, class and note).\nSeveral files: one download each, and the browser may ask to allow several downloads.';
+/** the import question's mark: a two-colour array slide (array-CGH / SNP array), or log-ratio bins around 0 with a loss and a gain (sequencing) */
+function SampleIcon({ seq }: { seq: boolean }) {
+  const dots = [['#16a34a', '#facc15', '#dc2626', '#16a34a'], ['#dc2626', '#16a34a', '#facc15', '#facc15'], ['#facc15', '#dc2626', '#16a34a', '#dc2626']];
+  return <svg width="40" height="32" viewBox="0 0 40 32" aria-hidden="true" className="shrink-0 mt-0.5" data-cgh-question-icon={seq ? 'seq' : 'array'}>
+    <rect x="1.5" y="3.5" width="37" height="25" rx="3" fill="#f8fafc" stroke="#94a3b8" strokeWidth="1.2" />
+    {seq ? <>
+      <line x1="4.5" y1="16" x2="35.5" y2="16" stroke="#cbd5e1" strokeWidth="1" />
+      {[[6, 15.2], [9, 16.8], [12, 15.6], [15, 16.4]].map(([x, y]) => <circle key={x} cx={x} cy={y} r="1.5" fill="#475569" />)}
+      <line x1="17.5" y1="22" x2="25.5" y2="22" stroke="#dc2626" strokeWidth="2" strokeLinecap="round" />
+      {[[18.5, 21.2], [21.5, 22.8], [24.5, 21.6]].map(([x, y]) => <circle key={x} cx={x} cy={y} r="1.5" fill="#fca5a5" />)}
+      <circle cx="28" cy="15.6" r="1.5" fill="#475569" />
+      <line x1="30" y1="10" x2="35.5" y2="10" stroke="#2563eb" strokeWidth="2" strokeLinecap="round" />
+      {[[31, 10.8], [34, 9.2]].map(([x, y]) => <circle key={x} cx={x} cy={y} r="1.5" fill="#93c5fd" />)}
+    </> : <>
+      <rect x="4.5" y="6.5" width="5" height="19" rx="1" fill="#e2e8f0" />
+      {dots.flatMap((row, r) => row.map((c, j) => <circle key={`${r}${j}`} cx={15.5 + j * 6} cy={10 + r * 6} r="2.1" fill={c} />))}
+    </>}
+  </svg>;
+}
 function ProbeQuestion({ p, init, initKb, loaded }: { p: NonNullable<CghState['pending']>; init: number; initKb: number; loaded: CghFile[] }) {
   const [n, setN] = useState<number>(init);
   const [kb, setKb] = useState<number>(initKb);
@@ -215,12 +234,15 @@ function ProbeQuestion({ p, init, initKb, loaded }: { p: NonNullable<CghState['p
     <div className="fixed inset-0 z-[80] bg-black/40 flex items-start justify-center p-6" role="dialog" aria-modal="true" aria-label="Minimum number of probes"
       onKeyDown={e => { if (e.key === 'Escape') { e.stopPropagation(); cgh.cancel(); } if (e.key === 'Enter' && samples.length && !/^(SELECT|BUTTON|A)$/.test((e.target as HTMLElement).tagName)) cgh.accept(n, sexes, kb); }}>
       <div data-cgh-question className="bg-white rounded-xl shadow-2xl border border-slate-200 w-full max-w-[760px] text-slate-900 text-xs mt-16 outline-none flex flex-col max-h-[calc(100vh-112px)]" tabIndex={-1} ref={el => { if (el && !el.contains(document.activeElement)) el.focus(); }}>
-        <div className="px-4 pt-3 pb-2 border-b border-slate-200">
+        <div className="px-4 pt-3 pb-2 border-b border-slate-200 flex items-start gap-3">
+          <div className="min-w-0 flex-1">
           <div className="font-bold text-sm">{allWcx ? `Shallow WGS samples (${WCX} files)` : samples.length && samples.every(e => e.f.wcx || e.f.seq) ? 'Sequencing samples' : !samples.length && p.notes.some(n => n.includes(WCX)) ? `${WCX} files` : samples.some(e => e.f.wcx || e.f.seq) ? 'Samples (arrays and sequencing)' : 'Array-CGH samples'}</div>
           <div className={`text-[12px] mt-0.5 ${noBuild ? 'text-amber-800 font-semibold' : 'text-slate-600'}`} data-cgh-question-status>{!samples.length ? 'No new sample: see below.'
             : noBuild ? `Choose the genome build of ${noBuild > 1 ? `${noBuild} samples` : 'the sequencing sample'}: ${p.files.some(f => f.wcx && !f.build) ? 'WisecondorX files state' : noBuild > 1 ? 'their files state' : 'its file states'} none.`
             : <>{samples.length} sample{samples.length > 1 ? 's' : ''} · {detecting ? 'calls being detected…' : <><b className="tabular-nums">{oursKept.toLocaleString('en-US')}</b> of {ours.length.toLocaleString('en-US')} call{ours.length === 1 ? '' : 's'} will be analysed</>}
               {over && <span title={`${every.length.toLocaleString('en-US')} calls in this tab's patients and these; ${kept.toLocaleString('en-US')} pass the minimums: the ${CGH_MAX_ANNOTATED} largest are annotated now (genes, PanelApp, ClinGen, gnomAD, DGV Gold), the others on demand.`} data-cgh-count> · the {CGH_MAX_ANNOTATED} largest annotated now, the others on demand</span>}</>}</div>
+          </div>
+          <SampleIcon seq={samples.length > 0 && samples.every(e => e.f.wcx || e.f.seq || isScan(e.f))} />
         </div>
         {/* the notes may be long (five examples, a zip): the body scrolls, the buttons stay in view */}
         <div className="px-4 py-3 space-y-3 overflow-y-auto min-h-0" data-cgh-question-body>
@@ -232,7 +254,7 @@ function ProbeQuestion({ p, init, initKb, loaded }: { p: NonNullable<CghState['p
               const kept = x.cnvs.filter(c => isAnalysed(c, n, kb)).length;
               const has = cgh.hasProbes(x.key), pr = has ? cgh.probes(x.key) : null, d = pr?.dlrs, bad = pr?.badCoords ?? 0, ai = f.wcx || f.seq ? null : arrayOfSample(x, f);
               return <tr key={x.key} className="border-b border-slate-100 align-middle [&>td]:py-1 [&>td]:pr-2 [&>td:last-child]:pr-0">
-                <td className="font-semibold [overflow-wrap:anywhere] min-w-[110px]">{x.name}{pageCalls(f) && <span className="ml-1 inline-block px-1 rounded bg-amber-100 text-amber-800 text-[10px] font-semibold whitespace-nowrap" title={onlyWarning(f)} data-cgh-probeonly-tag>{onlyTag(f)}</span>}
+                <td className="font-semibold [overflow-wrap:anywhere] min-w-[110px]">{x.name}
                   {(pr?.signal || bad > 0) && <span className="mt-0.5 flex flex-wrap gap-1 font-normal">
                     {pr?.signal && <Warn data-cgh-signal title={`Values given as ${signalWord(pr.signal)}, converted to log2 at reading`}>{signalWord(pr.signal)} → log2</Warn>}
                     {bad > 0 && <Warn data-cgh-bad-coords title="Rows whose start or end is empty, not a whole number, negative, after its end, or beyond the chromosome's end for the file's build: left out, never repaired">{bad.toLocaleString('en-US')} row{bad > 1 ? 's' : ''} ignored</Warn>}</span>}</td>

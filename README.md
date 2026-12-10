@@ -99,26 +99,40 @@ a bookmark to the run folder.
   with its genes; a small variant (under 50 bp, `chr2:g.60461323del`, or on a transcript, `NM_022893.4:c.1592del`,
   placed on the genome by VariantValidator, else Ensembl's Variant Recoder) is marked on the reference with each ClinVar variant around it, (LOEUF, ClinGen dosage, PanelApp mode of inheritance and diseases) over DGV Gold population CNVs,
   AChro-Puce recurrent CNVs and ClinVar pathogenic / likely pathogenic SVs and SNVs.
-- **CNVs**, a page under the SV browser, for three kinds of patients: **array-CGH** (the interval tables of
-  CytoGenomics, probe files, BED or zip files, one patient each), **shallow WGS** (WisecondorX files: `_bins.bed`,
-  `_aberrations.bed`, shown as written by the tool, nothing recomputed) and a **read-depth scan** sent by the viewer's
-  CNV screen (from the loaded BAM/CRAM, with a per-sample GC correction). One tab per patient or all in one table.
-  Each call with its RefSeq genes, PanelApp green genes and modes of inheritance, ClinGen HI / TS and LOEUF, a
-  review priority (HIGH / MODERATE / LOW, from listed rules: a prioritisation, not a classification), a
-  classification entered by the reader, an ISCN 2024 line (`arr` for arrays, `seq` for sequencing bins), its CNV-Hub
-  page, and its probes or bins drawn over the genes in one shared window; for a scan, the reads at both ends of the
-  call. The table is exported back with its Classification column. Details in [`CNV.md`](CNV.md) and in
-  the page's Methods. Implemented by Wallid Deb (CHU Nantes,
-  [wallid.deb@chu-nantes.fr](mailto:wallid.deb@chu-nantes.fr)).
+- **CNVs**, an app of its own (Apps menu, or `#cgh`), for four kinds of patients:
+  - **array-CGH / SNP arrays**: CytoGenomics interval tables and probe files (`CGH_Log_Ratio.txt`), other probe
+    layouts (Agilent Feature Extraction-like, Illumina Log R Ratio, ChAS-like Log2Ratio), BED, VCF or zip files;
+  - **shallow WGS** (WisecondorX `_bins.bed`, `_aberrations.bed`): the tool's calls as written, nothing recomputed;
+  - **sequencing log ratios** (a bedGraph of log2 ratios, a CNVkit `.cnr`): bins of any size;
+  - a **read-depth scan** sent by the viewer's CNV screen (from the loaded BAM/CRAM, with a per-sample GC correction).
+
+  The add-samples window shows each sample with its build, sex, quality (DLRS for an array, bin noise for
+  sequencing) and how many calls will be analysed. Sequencing files state no genome build: it is chosen there (one
+  choice for all), with a hint when the bins only fit one build; nothing is assumed, nothing is lifted over.
+  A patient without a call table (a probe file alone, a bedGraph / `.cnr`, WisecondorX bins without
+  `_aberrations.bed`) gets its calls from the page's own segmentation (CBS; at least 3 probes or bins, |mean log2|
+  ≥ 0.25, its own minimum of bins in its tab; the CNV screen keeps its own minimums). Centromeres and
+  heterochromatin are masked for sequencing bins (switch on the page); bins are drawn pooled or raw.
+  One tab per patient or all in one table. Each call with its RefSeq genes, PanelApp green genes and modes of
+  inheritance, ClinGen HI / TS and LOEUF, a review priority (HIGH / MODERATE / LOW, from listed rules: a
+  prioritisation, not a classification), a classification entered by the reader, an ISCN 2024 line (`arr` for
+  arrays, `seq` for sequencing bins, `sseq` for WisecondorX), its CNV-Hub page, and its probes or bins drawn over
+  the genes in one shared window; for a scan, the reads at both ends of the call. The table is exported back with
+  its Classification column (a patient without a call table as a new `.probe-calls.txt`, its source and detection
+  settings in the header). Details in [`CNV.md`](CNV.md) and in the page's Methods. Implemented by Wallid Deb
+  (CHU Nantes, [wallid.deb@chu-nantes.fr](mailto:wallid.deb@chu-nantes.fr)).
 
   > [!WARNING]
   > **The CNVs page is under development and has had limited testing.** Array-CGH reading is the most tested part
   > (a few real CytoGenomics exports). The shallow WGS entry was tried on a single real WisecondorX sample (female,
-  > 10 kb bins); its `_segments.bed` reader has never seen a real file. The CNV screen, its GC correction, the reads
-  > at the breakpoints and the reconstruction of a call were checked on synthetic data only. Tested in Chromium
-  > only. Copies and mosaic fractions of sequencing bins use the array formulas and are indicative. Nothing on this
-  > page is a validated diagnostic method: confirm every call, its coordinates and its ISCN line with your
-  > laboratory's validated pipeline before it goes into a report.
+  > 10 kb bins); its `_segments.bed` reader has never seen a real file. The bedGraph entry was tried on a single real
+  > file (capture bins, not shallow WGS); the `.cnr` reader on synthetic data only. The CNV screen, its GC correction,
+  > the reads at the breakpoints and the reconstruction of a call were checked on synthetic data only. Tested in
+  > Chromium only. The detection thresholds were set on arrays (about a 30-40 % mosaic for |log2| 0.25; WisecondorX's
+  > beta = 1 and CNVkit's germline cut-offs, −0.415 / +0.322, are stricter). Copies and mosaic fractions use the
+  > formula log2(1 ± f/2), with no correction for array compression: a one-copy gain read below +0.585 is labelled a
+  > mosaic. Nothing on this page is a validated diagnostic method: confirm every call, its coordinates and its ISCN
+  > line with your laboratory's validated pipeline before it goes into a report.
 - **CpG methylation** of long reads (ONT, PacBio; MM / ML tags) in a panel under the coverage. A 5mC ribbon splits
   into HP1 / HP2 where both haplotagged copies are read (≥ 3 calls per CpG each, the minor ≥ 25 %, within one phase
   set) and joins elsewhere. The panel also shows the haplotypes' difference, the allele-specific stretches and the CpG
