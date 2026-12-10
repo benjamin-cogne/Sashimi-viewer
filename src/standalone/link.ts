@@ -184,7 +184,7 @@ export function parseSvLink(hash: string, search: string): { text: string; build
 }
 
 /**
- * The page a link opens straight away: the SV browser (#sv, or #sv=… with a search) or its array-CGH page (#cgh);
+ * The page a link opens straight away: the SV browser (#sv, or #sv=… with a search) or its CNVs page (#cgh);
  * `page=sv` / `page=cgh` read the same, in the fragment or the query. null: neither.
  */
 export function parsePageLink(hash: string, search: string): 'sv' | 'cgh' | null {
@@ -201,7 +201,7 @@ export function parsePageLink(hash: string, search: string): 'sv' | 'cgh' | null
 
 /**
  * The page's address with the SV browser in its fragment: `sv=` and its search (and `build` when GRCh37), `sv` alone for
- * the SV browser without a search, `cgh` for its array-CGH page; page null: none of them (the viewer).
+ * the SV browser without a search, `cgh` for its CNVs page; page null: none of them (the viewer).
  */
 export function svLinkHref(text: string | null, build: GenomeBuild, page: 'sv' | 'cgh' | null = text ? 'sv' : null): string {
   const raw = window.location.hash.replace(/^#\/?/, '');

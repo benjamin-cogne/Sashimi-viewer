@@ -20,8 +20,9 @@ export const isPageCall = (c: { id: string }) => c.id.startsWith('pc|');
 /** the banner of a probes-only patient of sequencing bins (a bedGraph or CNVkit .cnr of log2 ratios) */
 export const SEQ_ONLY_WARNING = 'Calls detected by this page from the bins of a sequencing log-ratio file (CBS), not by the pipeline that made it: to confirm by another method.';
 /** a probes-only patient's banner and tag: an array's probes or sequencing bins */
-export const onlyWarning = (f: CghFile) => f.seq ? SEQ_ONLY_WARNING : PROBE_ONLY_WARNING;
-export const onlyTag = (f: CghFile) => f.seq ? 'bins only' : 'probes only';
+export const WCX_BINS_ONLY_WARNING = 'No aberrations file: the calls are detected by this page from the WisecondorX bins (CBS), not by WisecondorX: to confirm in the reference software.';
+export const onlyWarning = (f: CghFile) => f.seq ? SEQ_ONLY_WARNING : f.wcx ? WCX_BINS_ONLY_WARNING : PROBE_ONLY_WARNING;
+export const onlyTag = (f: CghFile) => f.seq || f.wcx ? 'bins only' : 'probes only';
 /** a probes-only patient made by a read-depth scan (cgh.addComputed): its "probes" are bins of an alignment's depth, not an array's */
 export const isScan = (f: CghFile) => f.format === 'probes' && !!f.scan;
 /** the banner of a read-depth scan patient (its tab and the export's header) */
@@ -37,7 +38,7 @@ export const unitWords = (files: (CghFile | undefined)[]): UnitWords => {
   const fs = files.filter((f): f is CghFile => !!f), n = fs.filter(f => isScan(f) || !!f.wcx || !!f.seq).length;
   return !n ? PROBE_WORDS : n === fs.length ? BIN_WORDS : MIXED_WORDS;
 };
-/** the ISCN prefix of one patient: `seq` for sequencing bins (a read-depth scan, WisecondorX files, a bedGraph / .cnr), `arr` for an array */
+/** the ISCN prefix of one patient: `sseq` for WisecondorX files, `seq` for other sequencing bins (a read-depth scan, a bedGraph / .cnr), `arr` for an array */
 export const iscnTechOfKey = (files: CghFile[], key: string | null | undefined): IscnTech => {
   const f = files.find(y => y.samples.some(x => x.key === key));
   return f?.wcx ? 'sseq' : f && (isScan(f) || f.seq) ? 'seq' : 'arr';
@@ -79,7 +80,7 @@ export function exportProbeCalls(file: CghFile, o: SegOpts, at: Date, cell: { ba
   const scan = isScan(file);
   const out = [
     // a scan: what it was (its own header lines: source, region, bins, normalisation, GC correction, sex, noise)
-    ...(scan ? [`# Source: read-depth scan (${leafOf(file.name)})`, ...file.meta.filter(([k]) => k !== 'Bins table' && k !== 'Calls').map(([k, v]) => `# ${flat(k)}: ${flat(v)}`)] : [`# Source probe file: ${leafOf(file.name)}`]),
+    ...(scan ? [`# Source: read-depth scan (${leafOf(file.name)})`, ...file.meta.filter(([k]) => k !== 'Bins table' && k !== 'Calls').map(([k, v]) => `# ${flat(k)}: ${flat(v)}`)] : [`# Source ${file.seq ? 'sequencing log-ratio (log2) file' : 'probe file'}: ${leafOf(file.name)}`, ...(file.seq ? ['# Columns #Probes and Mean Log Ratio: bins and their mean log2 (named as in an array table, read back the same way)'] : [])]),
     `# Sample: ${file.samples.map(x => x.name).join(', ')}`,
     `# Build: ${file.build ?? 'GRCh37 (none stated)'}`,
     `# Detection: ${optsText(o, scan || !!file.seq)}`,

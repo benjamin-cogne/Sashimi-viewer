@@ -1,5 +1,5 @@
 /**
- * The *Whole genome* panel of the array-CGH page: one patient's probes (CGH_Log_Ratio.txt) over chromosomes 1-22, X, Y
+ * The *Whole genome* panel of the CNVs page: one patient's probes (CGH_Log_Ratio.txt) over chromosomes 1-22, X, Y
  * side by side, with its calls as bars above; a chromosome clicked opens it in the same panel, a call bar clicked there
  * opens the call. It stands where the call window does: expanded while no call is open, a strip once one is. A patient
  * without a probe file: its calls only, as bars over the chromosomes drawn to scale (no log-ratio axis, no chromosome view).
@@ -11,7 +11,7 @@ import { lowerBound } from './cnvProbes';
 import { chromLength } from '../../standalone/assembly';
 import { estCopies } from './cnvMosaic';
 import { viewOf } from './cnvAnnotate';
-import { isProbeOnly, isScan, unitOfKey, unitWords, PROBE_WORDS, type UnitWords } from './cnvProbeOnly';
+import { isScan, pageCalls, unitOfKey, unitWords, PROBE_WORDS, type UnitWords } from './cnvProbeOnly';
 import { CghProbePanel } from './CnvProbePanel';
 import { LEVEL_STYLE } from './cnvScore';
 import type { SvGeneLoaders } from './SvGenomeBrowser';
@@ -167,7 +167,7 @@ export function CghGenomePanel({ open, onToggle, onOpen, loadersFor }: { open: b
   }, [w, chrom, build, vert, probesOk, CHS]);
   const calls = cur ? cur.x.cnvs.filter(c => passes(s, c)) : [];
   // a probes-only patient's calls are its probe calls: drawn once, as its calls
-  const events = cur && !isProbeOnly(cur.f) ? (cgh.probeCallsOf(key)?.events ?? []).map(e => probeCnv(e, key, cur.x.name)) : [];
+  const events = cur && !pageCalls(cur.f) ? (cgh.probeCallsOf(key)?.events ?? []).map(e => probeCnv(e, key, cur.x.name)) : [];
 
   // the probes: one mark per pixel cell (the same picture, bounded by the pixels), a median line; redrawn only on resize / view / scale
   useEffect(() => {

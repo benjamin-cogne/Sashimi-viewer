@@ -1,5 +1,5 @@
 /**
- * The array-CGH page's frame: the button that adds samples, the questions asked once files are read (columns, minimum
+ * The CNVs page's frame: the button that adds samples, the questions asked once files are read (columns, minimum
  * number of probes), and the table of each patient's calls with their annotations. A call clicked is drawn by the page
  * in the SV browser's own browser, as a deletion or a duplication.
  */
@@ -16,7 +16,7 @@ import { decodeText } from './cnvFormats';
 import { Icon, Stepper, Segmented, Pill, Popover } from './controls';
 import { CGH_EXAMPLES, WGS_EXAMPLE, loadExamples } from './cnvExamples';
 import { PILL_TONES } from '../../standalone/FileGroups';
-import { cgh, useCgh, displayed, entriesOf, CGH_TECHS, type CghTech, type CghEntry, probeOptsOf, passes, classOf, noteOf, isAnalysed, activeGroups, groupsOf, refMismatch, largestFirst, CGH_ACCEPT, CGH_FILES_TEXT, CGH_MIN_PROBES_DEFAULT, CGH_MAX_ANNOTATED, SERIES_OPS, type SeriesOp, type CghState } from './cnvStore';
+import { cgh, useCgh, displayed, entriesOf, CGH_TECHS, type CghTech, type CghEntry, probeOptsOf, passes, classOf, noteOf, isAnalysed, analysedBy, activeGroups, groupsOf, refMismatch, largestFirst, CGH_ACCEPT, CGH_FILES_TEXT, CGH_MIN_PROBES_DEFAULT, CGH_MAX_ANNOTATED, SERIES_OPS, type SeriesOp, type CghState } from './cnvStore';
 import { fmtBp as fmt, sizeText, CGH_CLASSES, classColor, cnvHubUrl, copyText, exportCghFile, type CghCnv, type CghFile, type CghSample, type CghSex } from './cnvIntervals';
 import { annotate, retry, viewOf, CGH_SOURCES, type CghSource, bandOfCall, PANEL_SOURCE, PANELAPP_MAX_GENES, DGV_COVER, type DgvRelation } from './cnvAnnotate';
 import { LEVEL_RANK, LEVEL_STYLE, type CnvGene, type GeneView, type Level, type RegionHit } from './cnvScore';
@@ -87,7 +87,7 @@ export function CghAddMenu({ scan }: { scan?: CnvScreenLaunch }) {
           <section className="rounded-lg border border-slate-200 px-3 py-2.5 flex flex-col items-center text-center gap-1" data-cgh-add-files>
             <div className="text-[12.5px] font-semibold text-slate-900 leading-10">CNV samples</div>
             <p className={note}><b className="font-semibold text-slate-800">Array-CGH</b>: CytoGenomics tables and probe files</p>
-            <p className={note}><b className="font-semibold text-slate-800">Sequencing</b>: WisecondorX bins and aberrations, log2 bedGraph</p>
+            <p className={note}><b className="font-semibold text-slate-800">Sequencing</b>: WisecondorX bins and aberrations, log2 bedGraph, CNVkit .cnr</p>
             <span className="mt-1.5 flex flex-wrap justify-center gap-1.5">
               <button type="button" onClick={() => { close(); input.current?.click(); }} data-cgh-add-files-btn title={`${CGH_FILES_TEXT[0].toUpperCase() + CGH_FILES_TEXT.slice(1)}.`}
                 className="inline-flex items-center gap-1.5 h-[26px] px-2.5 rounded-lg bg-accent-600 text-white text-xs font-semibold hover:bg-accent-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-400 focus-visible:ring-offset-1">
@@ -200,9 +200,9 @@ function ProbeQuestion({ p, init, initKb, loaded }: { p: NonNullable<CghState['p
   const samples = p.files.flatMap(f => f.samples.map(x => ({ x, f })));
   const noCount = p.files.some(f => f.format === 'bed' || f.format === 'vcf' || f.warnings.some(w => /no #Probes/.test(w)));
   // no file of the question gives a probe count (BED, VCF): no minimum to ask
-  const counted = samples.some(({ x, f }) => isProbeOnly(f) || x.cnvs.some(c => c.probes != null));
+  const counted = samples.some(({ x, f }) => pageCalls(f) || x.cnvs.some(c => c.probes != null));
   // probes-only patients: their calls computed now, again when the detection settings change
-  const s = useCgh(), probeOnly = samples.filter(({ f }) => isProbeOnly(f)).map(({ x }) => x.key);
+  const s = useCgh(), probeOnly = samples.filter(({ f }) => pageCalls(f)).map(({ x }) => x.key);
   useEffect(() => { cgh.runProbeCalls(probeOnly); }, [s.probeOpts, probeOnly.join()]); // eslint-disable-line react-hooks/exhaustive-deps
   // WisecondorX patients: bins, their noise (no DLRS), and a build to choose (their files state none)
   const QU = unitWords(p.files), anyWcx = p.files.some(f => f.wcx), allWcx = anyWcx && p.files.every(f => f.wcx), needBuild = p.files.some(f => (f.wcx || f.seq) && !f.build), anyBins = p.files.some(f => f.wcx || f.seq), allBins = anyBins && p.files.every(f => f.wcx || f.seq);
@@ -213,7 +213,7 @@ function ProbeQuestion({ p, init, initKb, loaded }: { p: NonNullable<CghState['p
       onKeyDown={e => { if (e.key === 'Escape') { e.stopPropagation(); cgh.cancel(); } if (e.key === 'Enter' && samples.length && !/^(SELECT|BUTTON|A)$/.test((e.target as HTMLElement).tagName)) cgh.accept(n, sexes, kb); }}>
       <div data-cgh-question className="bg-white rounded-xl shadow-2xl border border-slate-200 w-full max-w-[760px] text-slate-900 text-xs mt-16 outline-none flex flex-col max-h-[calc(100vh-112px)]" tabIndex={-1} ref={el => { if (el && !el.contains(document.activeElement)) el.focus(); }}>
         <div className="px-4 pt-3 pb-2 border-b border-slate-200">
-          <div className="font-bold text-sm">{allWcx ? `Shallow WGS samples (${WCX} files)` : samples.length && samples.every(e => e.f.wcx || e.f.seq) ? 'Sequencing samples' : !samples.length && p.notes.some(n => n.includes(WCX)) ? `${WCX} files` : 'Array-CGH samples'}</div>
+          <div className="font-bold text-sm">{allWcx ? `Shallow WGS samples (${WCX} files)` : samples.length && samples.every(e => e.f.wcx || e.f.seq) ? 'Sequencing samples' : !samples.length && p.notes.some(n => n.includes(WCX)) ? `${WCX} files` : samples.some(e => e.f.wcx || e.f.seq) ? 'Samples (arrays and sequencing)' : 'Array-CGH samples'}</div>
           <div className="text-[11px] text-slate-500 mt-0.5 flex items-center gap-1.5">{!samples.length ? 'No new sample: see below.' : <>Calls under these minimums are not analysed.
             <Info label="Minimums">{counted ? <div>Calls with fewer probes, or smaller, than this are not analysed: neither listed nor annotated (both can be changed in the list afterwards).</div> : <div>Calls smaller than this are not analysed: neither listed nor annotated (can be changed in the list afterwards). The file gives no probe count: no minimum of probes.</div>}<div>The sex changes the priority of X-linked genes and the copies read on chrX / chrY.</div><div>More in the page's Methods panel (Inputs).</div></Info></>}</div>
         </div>
@@ -232,7 +232,7 @@ function ProbeQuestion({ p, init, initKb, loaded }: { p: NonNullable<CghState['p
             {every.length.toLocaleString('en-US')} calls · {kept.toLocaleString('en-US')} pass the minimums{over ? ` · the ${CGH_MAX_ANNOTATED} largest annotated now, the others on demand` : ''}</Warn>}
           {samples.length > 0 && <table className="w-full text-[11.5px]">
             <thead><tr className="text-left text-slate-500 border-b border-slate-200 [&>th]:pr-2 [&>th:last-child]:pr-0"><th className="py-1 font-medium">Sample</th><th className="font-medium">File</th><th className="font-medium">Build{pickable.length > 1 && <select value="" onChange={e => { const b = e.target.value as GenomeBuild; if (b) pickable.forEach(f => cgh.setPendingBuild(f.id, b)); }} aria-label="Genome build of every file" title="One build for every file below whose build is chosen here" data-cgh-build-all
-                className="ml-1.5 h-[20px] rounded border border-slate-300 bg-white text-[10.5px] font-normal text-slate-700 outline-none cursor-pointer"><option value="">all…</option><option value="GRCh37">GRCh37</option><option value="GRCh38">GRCh38</option></select>}</th><th className="font-medium">Sex</th><th className="font-medium" title={allBins ? 'Sequencing: the bin size read from the bins file (WisecondorX)' : 'The array format deduced from the probe file (its probes), and the design ids the files give'}>{allBins ? 'Source' : 'Array'}</th><th className="font-medium text-right" title={allBins ? BIN_NOISE_TIP : DLRS_TIP}>{allBins ? 'Bin noise' : anyBins ? 'DLRS / bin noise' : 'DLRS'}</th><th className="font-medium text-right">Calls</th><th className="font-medium text-right">Analysed</th></tr></thead>
+                className="ml-1.5 h-[20px] rounded border border-slate-300 bg-white text-[10.5px] font-normal text-slate-700 outline-none cursor-pointer"><option value="">all…</option><option value="GRCh37">GRCh37</option><option value="GRCh38">GRCh38</option></select>}</th><th className="font-medium">Sex</th><th className="font-medium" title={allBins ? 'Sequencing: the bin size (read from the WisecondorX bins file; for a bedGraph / .cnr, the median width of its bins)' : 'The array format deduced from the probe file (its probes), and the design ids the files give'}>{allBins ? 'Source' : 'Array'}</th><th className="font-medium text-right" title={allBins ? BIN_NOISE_TIP : DLRS_TIP}>{allBins ? 'Bin noise' : anyBins ? 'DLRS / bin noise' : 'DLRS'}</th><th className="font-medium text-right">Calls</th><th className="font-medium text-right">Analysed</th></tr></thead>
             <tbody>{samples.map(({ x, f }) => {
               const kept = x.cnvs.filter(c => isAnalysed(c, n, kb)).length;
               const has = cgh.hasProbes(x.key), pr = has ? cgh.probes(x.key) : null, d = pr?.dlrs, bad = pr?.badCoords ?? 0, ai = f.wcx || f.seq ? null : arrayOfSample(x, f);
@@ -251,17 +251,18 @@ function ProbeQuestion({ p, init, initKb, loaded }: { p: NonNullable<CghState['p
                 {f.wcx || f.seq ? <td className="text-right tabular-nums whitespace-nowrap" title={has ? BIN_NOISE_TIP : 'No bins file: no bin noise'} data-cgh-bin-noise>{!has ? <span className="text-slate-400">–</span> : pr ? <b>{cgh.binStats(x.key)?.noise?.toFixed(3) ?? 'N/A'}</b> : cgh.probesReading(x.key) ? <span className="text-slate-400">…</span> : <span className="text-amber-700" title="The bins file could not be read">unreadable</span>}</td> :
                 isScan(f) ? <td className="text-right text-slate-500" title="A read-depth scan: no DLRS (a measure of array probes)">–</td> :
                 <td className="text-right tabular-nums whitespace-nowrap" title={has ? `${DLRS_TIP}${d != null ? `\n${dlrsNum(d)}: ${dlrsWord(d)}` : ''}` : 'No probe file: no DLRS'} data-cgh-dlrs={has ? '' : undefined}>{!has ? <span className="text-slate-400">–</span> : pr ? <><b className={d != null && dlrsWord(d) === 'poor' ? 'text-amber-700' : ''}>{dlrsNum(d)}</b>{d != null && dlrsWord(d) === 'poor' ? ' poor' : ''}</> : cgh.probesReading(x.key) ? <span className="text-slate-400">…</span> : <span className="text-amber-700" title="The probe file could not be read">unreadable</span>}</td>}
-                {isProbeOnly(f) && !cgh.probeCallsOf(x.key) && !cgh.probeErrorOf(x.key) ? <td colSpan={2} className="text-right text-slate-400">detecting…</td>
-                  : isProbeOnly(f) && cgh.probeCallsOf(x.key)?.status !== 'completed' ? <td colSpan={2} className="text-right text-amber-800 font-semibold" title={segProblem(x.key) ?? undefined} data-cgh-seg-status="question">{cgh.probeErrorOf(x.key) ? 'failed' : cgh.probeCallsOf(x.key)?.status === 'partial' ? `partial: ${x.cnvs.length}` : 'not segmented'}</td>
+                {pageCalls(f) && !cgh.probeCallsOf(x.key) && !cgh.probeErrorOf(x.key) ? <td colSpan={2} className="text-right text-slate-400">detecting…</td>
+                  : pageCalls(f) && cgh.probeCallsOf(x.key)?.status !== 'completed' ? <td colSpan={2} className="text-right text-amber-800 font-semibold" title={segProblem(x.key) ?? undefined} data-cgh-seg-status="question">{cgh.probeErrorOf(x.key) ? 'failed' : cgh.probeCallsOf(x.key)?.status === 'partial' ? `partial: ${x.cnvs.length}` : 'not segmented'}</td>
                   : <><td className="text-right tabular-nums">{x.cnvs.length}</td><td className="text-right tabular-nums font-semibold">{kept}</td></>}
               </tr>;
             })}</tbody>
           </table>}
           <WcxLines listed={samples} question />
           {probeOnly.length > 0 && <div className="flex flex-wrap items-center gap-x-2 gap-y-1" data-cgh-probeonly-question>
-            {(() => { const fs = samples.filter(e => isProbeOnly(e.f)).map(e => e.f), U = unitWords(fs); return <Warn title={`${[...new Set(fs.map(onlyWarning))].join('\n')}\nNo call table; the calls are detected from the ${U.many} by this page (CBS) with these settings, again when they or the sex change.`}>{U.Many} only: calls detected by this page{fs.some(f => !f.seq) ? ', not CytoGenomics' : ''}</Warn>; })()}
-            <ProbeSettings />
-            <Info label="Probes only"><div>No call table: the calls are detected from the probes by this page (CBS) with these settings, again when they or the sex change.</div><div>Not CytoGenomics calls: to confirm in the dedicated software.</div></Info></div>}
+            {(() => { const fs = samples.filter(e => pageCalls(e.f)).map(e => e.f), U = unitWords(fs), ws = [...new Set(fs.map(onlyWarning))]; return <>
+              <Warn title={`${ws.join('\n')}\nNo call table; the calls are detected from the ${U.many} by this page (CBS) with these settings, again when they or the sex change.`}>{U.Many} only: calls detected by this page{fs.some(f => !f.seq && !f.wcx) ? ', not CytoGenomics' : ''}</Warn>
+              <ProbeSettings />
+              <Info label={`${U.Many} only`}><div>No call table: the calls are detected from the {U.many} by this page (CBS) with these settings, again when they or the sex change.</div>{ws.map(w => <div key={w}>{w}</div>)}</Info></>; })()}</div>}
           {(() => {
             const warns = [...(noCount && counted ? [{ k: 'nocount', t: 'A file gives no probe count (BED, VCF): its calls are all kept.' }] : []),
               ...p.files.flatMap(f => f.warnings.filter(w => !/^(BED|VCF): no probe/.test(w)).map(w => ({ k: f.id + w, t: `${f.name}: ${w}` }))),
@@ -286,7 +287,7 @@ function ProbeQuestion({ p, init, initKb, loaded }: { p: NonNullable<CghState['p
 }
 
 /**
- * The frame of the array-CGH calls: one sample at a time (or all), filtered (probes, type, size, class, a gene or a
+ * The frame of the CNV calls: one sample at a time (or all), filtered (probes, type, size, class, a gene or a
  * band), each call a row: clicked, it is drawn in the browser below; its class is chosen in the row; its CNV-Hub page
  * opens from it. ↑ ↓ go from one call to the next.
  */
@@ -368,7 +369,7 @@ export function CghFrame({ onShow, dropping, loadersFor, scan }: { onShow: (c: C
   useEffect(() => { setFolded(false); setNoteFocus(null); }, [s.viewReset]);
   // the analysed calls of every patient, the CGH_MAX_ANNOTATED largest: their genes (RefSeq), dosage, constraint, PanelApp, AChro-Puce
   const buildOf = useMemo(() => new Map(s.files.flatMap(fl => fl.samples.flatMap(x => x.cnvs.map(c => [c.id, fl.build ?? 'GRCh37'] as const)))), [s.files]);
-  const auto = useMemo(() => new Set(largestFirst(s.files.flatMap(fl => fl.samples.flatMap(x => x.cnvs.filter(c => isAnalysed(c, s.filter.minProbes, s.filter.minKb)))))
+  const auto = useMemo(() => new Set(largestFirst(s.files.flatMap(fl => fl.samples.flatMap(x => x.cnvs.filter(c => analysedBy(c, s.filter)))))
     .slice(0, CGH_MAX_ANNOTATED).map(c => c.id)), [s.files, s.filter.minProbes, s.filter.minKb]);
   useEffect(() => {
     if (!loadersFor) return;
@@ -416,7 +417,7 @@ export function CghFrame({ onShow, dropping, loadersFor, scan }: { onShow: (c: C
   const lab = labHits(s.files, s.lab);
   const rank = (id: string) => { const v = views.get(id)?.score; return v ? LEVEL_RANK[v.level] : -1; };
   const byRank = (l: typeof all) => { if (s.filter.sort === 'priority') l.sort((a, b) => rank(b.c.id) - rank(a.c.id)); return l; };
-  const isBelow = (c: CghCnv) => !isAnalysed(c, s.filter.minProbes, s.filter.minKb);
+  const isBelow = (c: CghCnv) => !analysedBy(c, s.filter);
   // each patient's calls under the minimums (the other filters applied), listed after its own when revealed
   const below = new Map(listed.map(({ x, f }) => [x.key, byRank(x.cnvs.filter(c => isBelow(c) && passes(s, c, true)).map(c => ({ c, f })))]));
   /** a patient's line under its calls: N more under the minimums (to reveal), or hide them */
@@ -620,7 +621,7 @@ export function CghFrame({ onShow, dropping, loadersFor, scan }: { onShow: (c: C
         {hasProbeCol && listed.some(e => !pageCalls(e.f)) && <span className="[&>span]:!h-[26px] [&>span]:!rounded-lg [&>span]:!text-xs"><Stepper value={f.minProbes} onChange={v => cgh.setFilter({ minProbes: v })} min={1} max={500} label={`${U.many} ≥`} title={`Calls of a file with fewer ${U.many} are not analysed (3 by default)${listed.some(e => pageCalls(e.f)) ? `. The calls detected by this page have their patient's own minimum (its tab)` : ''}`} ariaLabel={`Minimum number of ${U.many}`} /></span>}
         {(() => {
           const e = listed.length === 1 && pageCalls(listed[0].f) ? listed[0] : null; if (!e) return null;
-          const o = probeOptsOf(e.x.key), W = unitOfKey(s.files, e.x.key), bin = e.f.scan?.bin ?? e.f.wcx?.bin ?? null;
+          const o = probeOptsOf(e.x.key), W = unitOfKey(s.files, e.x.key), bin = e.f.scan?.bin ?? e.f.wcx?.bin ?? null; // a bedGraph / .cnr: bins of varying size, no size said
           return <span className="inline-flex items-center gap-1.5 [&>span]:!h-[26px] [&>span]:!rounded-lg [&>span]:!text-xs" data-cgh-own-min>
             <Stepper value={o.minProbes} onChange={v => cgh.setOwnMin(e.x.key, v)} min={1} max={500} label={`${W.many} ≥`} title={`${e.x.name}'s calls are detected by this page with at least this many ${W.many}: a change detects them again, from the ${W.many} already read (this patient only)`} ariaLabel={`Minimum number of ${W.many} of ${e.x.name}'s calls`} />
             {bin ? <span className="text-slate-500 tabular-nums" title={`${o.minProbes} ${W.many} of ${binSizeText(bin)}`} data-cgh-own-min-size>≈ {sizeText(o.minProbes * bin / 1000)}</span> : null}</span>;
@@ -662,8 +663,8 @@ export function CghFrame({ onShow, dropping, loadersFor, scan }: { onShow: (c: C
       {/* a read-depth scan's warning: its tab's tag, its export's header and the CNV screen's methods (no line here) */}
       {/* a scan patient's own tab: its strip (summary, GC correction, read check), drawn by who made the scan */}
       {s.sample && cghScanExtras.of(s.sample) && listed.some(e => e.x.key === s.sample) && <div className="mx-5 mb-1.5" data-cgh-scan-strip>{cghScanExtras.of(s.sample)!.strip()}</div>}
-      {(() => { const po = listed.filter(e => isProbeOnly(e.f) && !isScan(e.f)), fs = po.map(e => e.f), U = unitWords(fs); return po.length > 0 && <div className="mx-5 mb-1.5 flex items-center gap-1.5" data-cgh-probeonly-banner>
-        <Warn title={`${listed.length > 1 ? `${po.map(e => e.x.name).join(', ')}\n` : ''}${[...new Set(fs.map(onlyWarning))].join('\n')}`}>{U.Many} only{listed.length > 1 ? ` (${po.length} patient${po.length > 1 ? 's' : ''})` : ''}: calls detected by this page{fs.some(f => !f.seq) ? ', not CytoGenomics' : ''}{po.some(e => !cgh.probeCallsOf(e.x.key)) ? ' · detecting…' : ''}</Warn>
+      {(() => { const po = listed.filter(e => pageCalls(e.f) && !isScan(e.f)), fs = po.map(e => e.f), U = unitWords(fs); return po.length > 0 && <div className="mx-5 mb-1.5 flex items-center gap-1.5" data-cgh-probeonly-banner>
+        <Warn title={`${listed.length > 1 ? `${po.map(e => e.x.name).join(', ')}\n` : ''}${[...new Set(fs.map(onlyWarning))].join('\n')}`}>{U.Many} only{listed.length > 1 ? ` (${po.length} patient${po.length > 1 ? 's' : ''})` : ''}: calls detected by this page{fs.some(f => !f.seq && !f.wcx) ? ', not CytoGenomics' : ''}{po.some(e => !cgh.probeCallsOf(e.x.key)) ? ' · detecting…' : ''}</Warn>
         <Info label={`${U.Many} only`} section="probe-calls">{[...new Set(fs.map(onlyWarning))].map(w => <div key={w}>{w}</div>)}<div>A {U.one === 'bin' ? 'log-ratio' : 'probe'} file added without its table: its calls are the page's {U.one} calls, with the current settings and sex. Exported as a new .probe-calls.txt.</div></Info></div>; })()}
       <WcxLines listed={listed} />
       <ProbeCallsBar listed={listed} shown={s.shown} onShow={onShow} />
@@ -728,7 +729,7 @@ export function CghFrame({ onShow, dropping, loadersFor, scan }: { onShow: (c: C
                   : <><GenesCell c={c} v={v} />
                   <PanelCell v={v} />
                   <DosageCell c={c} v={v} /></>}
-                  {hasWcx && <td className="px-1.5 py-0.5 whitespace-nowrap text-[10.5px] text-slate-600" data-cgh-source title={fl.wcx ? `${WCX} aberrations file: ${fl.wcx.calls ?? ''}` : fl.name}>{fl.wcx ? `${WCX} aberrations` : isProbeOnly(fl) ? 'this page' : 'file'}</td>}
+                  {hasWcx && <td className="px-1.5 py-0.5 whitespace-nowrap text-[10.5px] text-slate-600" data-cgh-source title={fl.wcx ? `${WCX} aberrations file: ${fl.wcx.calls ?? ''}` : fl.name}>{pageCalls(fl) ? 'this page' : fl.wcx ? `${WCX} aberrations` : 'file'}</td>}
                   <td className={`px-1.5 py-0.5 whitespace-nowrap ${STICKY_PRIO}`} style={{ right: cols.prioRight }} data-cgh-priority>{na ? <button className="px-1 rounded border border-slate-300 bg-white text-[10px] font-semibold text-slate-600 hover:bg-slate-50" onClick={e => { e.stopPropagation(); annotateNow([c]); }} title="Annotate this call (genes, PanelApp, ClinGen, gnomAD, DGV Gold)">annotate</button> : <PriorityBadge v={v} />}</td>
                   <td data-cgh-class className="px-1.5 py-0.5 whitespace-nowrap sticky right-[72px] z-[1] bg-inherit" onClick={e => e.stopPropagation()}>
                     <select value={inList ? cls : ''} aria-label={`Classification of ${c.chrom}:${c.start}-${c.end}`} style={{ borderLeftColor: inList ? col ?? '#d3dbe5' : '#d3dbe5' }}
@@ -752,10 +753,10 @@ export function CghFrame({ onShow, dropping, loadersFor, scan }: { onShow: (c: C
             })}
             {!rows.length && (() => {
               // probes-only patients: an empty table is a result only when their segmentation completed
-              const po = listed.filter(e => isProbeOnly(e.f)), bad = po.map(e => ({ e, why: segProblem(e.x.key) })).filter(y => y.why);
+              const po = listed.filter(e => pageCalls(e.f)), bad = po.map(e => ({ e, why: segProblem(e.x.key) })).filter(y => y.why);
               if (bad.length) return <tr><td colSpan={SPAN} className="px-3 py-3" data-cgh-empty="not-performed"><div className="space-y-1">{bad.map(y => /being computed/.test(y.why!) ? <div key={y.e.x.key} className="text-slate-400">{listed.length > 1 ? `${y.e.x.name}: ` : ''}computing…</div>
                 : <Warn key={y.e.x.key} wide wrap level={segShort(cgh.probeCallsOf(y.e.x.key), cgh.probeErrorOf(y.e.x.key)) === 'Partial analysis' ? 'caution' : 'block'}>{listed.length > 1 ? `${y.e.x.name}: ` : ''}{y.why} — no result, not a normal one.</Warn>)}</div></td></tr>;
-              return <tr><td colSpan={SPAN} className="px-3 py-3 text-slate-400" data-cgh-empty>{po.length === listed.length && po.length > 0 && !all.length ? `${NO_CNV}.` : onlyWcx && !all.length ? (listed.some(e => !e.f.wcx!.calls) ? 'No call listed: no WisecondorX aberrations file was given for this patient (its bins are drawn below). Add its _aberrations.bed to list the calls.' : 'The WisecondorX aberrations file lists no call.') : 'No call passes the filter.'}</td></tr>;
+              return <tr><td colSpan={SPAN} className="px-3 py-3 text-slate-400" data-cgh-empty>{po.length === listed.length && po.length > 0 && !all.length ? `${NO_CNV}.` : onlyWcx && !all.length ? (listed.some(e => !e.f.wcx!.calls) ? 'No call: no WisecondorX aberrations file was given for this patient and this page detected none in its bins (drawn below).' : 'The WisecondorX aberrations file lists no call.') : 'No call passes the filter.'}</td></tr>;
             })()}
           </tbody>
         </table>

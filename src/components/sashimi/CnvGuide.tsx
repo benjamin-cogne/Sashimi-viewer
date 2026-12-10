@@ -54,7 +54,7 @@ const STEPS: Step[] = [
   { title: 'The calls table', target: () => q('[data-cgh-table]'), maxH: 260, enter: ensureLoaded,
     body: <>One tab per patient, one row per call: position, size, type, genes, <B>priority</B> (an order for the review, not a class). Click a row to open the call below, choose its class in <B>Classification</B>, then <B>Export classified table</B>.</> },
   { title: 'Whole genome and chromosome', target: () => q('[data-cgh-genome]'), maxH: 420, enter: genomeOpen,
-    body: <>The patient's probes (array) or bins (shallow WGS, read-depth scan) over every chromosome, its calls as bars above. Click a chromosome to open it, a bar to open its call.</> },
+    body: <>The patient's probes (array) or bins (sequencing: WisecondorX, bedGraph, .cnr, read-depth scan) over every chromosome, its calls as bars above. Click a chromosome to open it, a bar to open its call.</> },
   { title: "The call's probes or bins", target: () => q('[data-cgh-probes]'), enter: callOpen,
     body: <>The call centred with a margin: each probe or bin, the moving median, the ideogram. Drag, or Ctrl + wheel, to move and zoom: the genes below follow on the same window; <B>call</B> comes back. A table loaded without its probes has no such plot.</> },
   { title: 'The genes under the call', target: () => q('[data-cgh-svb]'), maxH: 340, enter: callOpen,

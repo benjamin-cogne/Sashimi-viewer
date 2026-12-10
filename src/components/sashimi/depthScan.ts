@@ -1,7 +1,7 @@
 /**
  * Read-depth scan: a sample's depth along the genome, from its index alone (LocalDataSource.indexDepth), made into the
  * log ratios of an array-CGH: one "probe" per bin, log2 of its depth over the expected one, then segmented and called
- * on the array-CGH page like any probe file. The approach is indexcov's (Pedersen BS, Collins RL, Talkowski ME, Quinlan
+ * on the CNVs page like any probe file. The approach is indexcov's (Pedersen BS, Collins RL, Talkowski ME, Quinlan
  * AR. GigaScience 2017;6:1-6): the compressed bytes per bp of each bin, normalised by the sample's own autosomal
  * median, or by other samples' depth at the same bins (which also takes out the GC and mappability waves, the same in
  * every sample of a protocol: the reference of a CNV caller such as CNVkit, Talevich E et al. PLoS Comput Biol 2016).
@@ -257,7 +257,7 @@ export function gcCurveLine(g: ScanGc, build: GenomeBuild): string | null {
 }
 
 /**
- * The bins as a CNVkit-like table (0-based starts, `log2`), the layout the array-CGH page reads probe log ratios from;
+ * The bins as a CNVkit-like table (0-based starts, `log2`), the layout the CNVs page reads probe log ratios from;
  * `#` lines first: what the scan was, the sample, the build.
  */
 export function scanTable(r: ScanResult, head: { sample: string; build: GenomeBuild; lines: string[] }): string {

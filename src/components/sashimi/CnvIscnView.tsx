@@ -4,7 +4,7 @@ import { cgh, useCgh, classOf, activeGroups, refMismatch, type CghState } from '
 import { groupIscn, type CnvGroup } from './cnvGroups';
 import type { CghCnv, CghSample } from './cnvIntervals';
 import { callIscn, patientIscnReport, incompleteIscn, normalIscn, iscnBandOf, type CallIscn } from './cnvIscn';
-import { isProbeOnly, iscnTechOfKey } from './cnvProbeOnly';
+import { iscnTechOfKey, pageCalls } from './cnvProbeOnly';
 import { segProblem } from './CnvProbeCalls';
 import { Info, Warn } from './CnvInfo';
 
@@ -51,7 +51,7 @@ export function PatientIscn({ x, build }: { x: CghSample; build: string }) {
   // the events chosen, written and left out (each with its reason): an omission is said beside the line, never silent
   const tech = iscnTechOfKey(s.files, x.key), rep = patientIscnReport(build, calls, tech), abn = rep.text, missing = rep.omitted.length;
   // a probes-only patient whose segmentation did not complete has no result: no normal line from it
-  const seg = s.files.some(f => isProbeOnly(f) && f.samples.some(y => y.key === x.key)) ? segProblem(x.key) : null;
+  const seg = s.files.some(f => pageCalls(f) && f.samples.some(y => y.key === x.key)) ? segProblem(x.key) : null;
   // the normal result only when no event was chosen: events chosen but none writable is not a normal result
   const sex = s.sex[x.key], normal = rep.selected || seg ? null : normalIscn(sex, tech), text = abn ?? normal;
   const note = missing ? incompleteIscn(missing) : '', omitTip = rep.omitted.map(o => `${o.label}: ${o.reason}`).join('\n');

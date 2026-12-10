@@ -90,7 +90,7 @@ export default function SvBrowserDialog({ build: sessionBuild, loaders: sessionL
   const [focus, setFocus] = useState<{ start: number; end: number; key: number } | null>(null);
   /** the genes the event changes, as the browser reads them (next to the nomenclature) */
   const [geneSum, setGeneSum] = useState<GeneSummary | null>(null);
-  /** the browser as on the array-CGH page: its known CNV region tracks (PanelApp Australia shown, ClinGen a toggle away), the event shaded through the tracks */
+  /** the browser as on the CNVs page: its known CNV region tracks (PanelApp Australia shown, ClinGen a toggle away), the event shaded through the tracks */
   const cnvTracks = useCnvRegionTracks(build);
   const [error, setError] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);

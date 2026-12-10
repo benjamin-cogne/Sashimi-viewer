@@ -52,8 +52,8 @@ export function iscnCopies(c: CghCnv, sex: CghSex | undefined, build?: string): 
 const norm = (t: string) => t.replace(/^\s*(arr|s?seq)\b/i, '').replace(/\b(hg19|GRCh37)\b/gi, 'GRCh37').replace(/\b(hg38|GRCh38)\b/gi, 'GRCh38').replace(/[\s,]/g, '').toLowerCase();
 
 /** a call's ISCN; `whole`: the call spans the whole chromosome (written `(21)x3`) */
-/** the ISCN prefix: `arr` for an array, `seq` for sequencing bins (a read-depth scan, WisecondorX files); the rest is written the same way */
-/** arr: an array; seq: a read-depth scan of an alignment; sseq: shallow sequencing (WisecondorX) */
+/** the ISCN prefix: `arr` for an array, `seq` for sequencing bins (a read-depth scan, a bedGraph / .cnr), `sseq` for WisecondorX files; the rest is written the same way */
+/** arr: an array; seq: a read-depth scan of an alignment or a sequencing log-ratio file; sseq: shallow sequencing (WisecondorX) */
 export type IscnTech = 'arr' | 'seq' | 'sseq';
 export function callIscn(c: CghCnv, build: string, band: string, sex: CghSex | undefined, whole = false, tech: IscnTech = 'arr'): CallIscn {
   const { copies, mosaic } = iscnCopies(c, sex, build), b = iscnBands(band);

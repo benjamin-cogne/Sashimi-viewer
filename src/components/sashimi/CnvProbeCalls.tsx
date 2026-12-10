@@ -45,8 +45,9 @@ export function ProbeSettings({ how = HOW }: { /** the method in the listed pati
   const edit = (p: Partial<SegOpts>) => setDraft({ ...o, ...p });
   const changed = !!draft && (Object.keys(draft) as (keyof SegOpts)[]).some(k => draft[k] !== saved[k]);
   const run = () => { if (changed) cgh.setProbeOpts(draft!); setDraft(null); };
-  // read-depth scans keep their own bins and log2 (cghStore optsOver): said here, where the page's values are set
+  // read-depth scans keep their own bins and log2 (cnvStore optsOver): said here, where the page's values are set
   const scans = st.files.filter(isScan).flatMap(f => f.samples.map(x => ({ x, o: probeOptsOf(x.key) })));
+  const owns = st.files.filter(f => pageCalls(f) && !isScan(f)).flatMap(f => f.samples.map(x => ({ x, o: probeOptsOf(x.key) })));
   // the page's minimums reach no one when every patient is a scan: not shown
   const mins = st.files.some(f => !isScan(f)), U = unitWords(st.files.filter(f => !isScan(f))), bins = U.one === 'bin';
   const isDef = (x: SegOpts) => x.minProbes === SEG_DEFAULTS.minProbes && x.minLr === SEG_DEFAULTS.minLr && x.t === SEG_DEFAULTS.t && !x.includeY, def = isDef(saved);
@@ -67,6 +68,7 @@ export function ProbeSettings({ how = HOW }: { /** the method in the listed pati
           className="h-[24px] px-2 rounded border border-accent-300 bg-accent-50 text-accent-800 font-semibold hover:bg-accent-100 disabled:border-slate-200 disabled:bg-white disabled:text-slate-400 disabled:font-normal">Run</button>
           {changed && <span className="text-[11px] text-amber-700">not applied</span>}</span>
         {scans.length > 0 && <span className="text-[11px] text-amber-800 leading-4" data-cgh-scan-settings-note>Read-depth scans keep their own minimums, set when scanning ({scans.map(y => `${y.x.name}: bins ≥ ${y.o.minProbes}, |log2| ≥ ${y.o.minLr}`).join('; ')}): <i>probes ≥</i> and <i>|log ratio| ≥</i> here do not change them; the sensitivity and the chrY option do.</span>}
+        {owns.length > 0 && <span className="text-[11px] text-amber-800 leading-4" data-cgh-own-min-note>Patients whose calls this page detects keep their own minimum of {unitWords(owns.map(y => st.files.find(f => f.samples.includes(y.x)))).many}, set in their tab ({owns.map(y => `${y.x.name}: ≥ ${y.o.minProbes}`).join('; ')}): <i>probes ≥</i> here does not change it.</span>}
         <span className="text-[11px] text-slate-500 leading-4" data-cgh-tuned>{TUNED}</span>
       </div>}
     </Popover>
@@ -82,7 +84,7 @@ export function ProbeCallsBar({ listed, shown, onShow }: { listed: { x: CghSampl
   // an array's probes, a read-depth scan's bins (both listed: "probes / bins")
   const U = unitWords(withProbes.map(e => e.f)), scan = U.one === 'bin', Calls = `${U.one[0].toUpperCase()}${U.one.slice(1)} calls`;
   // WisecondorX patients: their calls are the tool's; the page's own segmentation of their bins runs as for an array's probes, and its events can be added to the calls
-  const wx = withProbes.some(e => e.f.wcx);
+  const wx = withProbes.some(e => e.f.wcx && !pageCalls(e.f));
   const how = wx ? HOW.replace('of the probes', 'of the bins').replace('by their probes', 'by their bins').replace("A second opinion beside the file's calls.", "A second opinion beside WisecondorX's calls, computed for every WisecondorX patient (it can be switched off); its settings were tuned on arrays, not on sequencing bins. An event can be added to the patient's calls: it is then listed, annotated, classified and exported as the tool's, marked from CBS.")
     : scan ? HOW.replace('of the probes', 'of the bins').replace('by their probes', 'by their bins').replace("A second opinion beside the file's calls.", "A scan's bins and |log2| minimums are its own, set when scanning.") : HOW;
   return (

@@ -24,7 +24,7 @@ export function binsLine(f: CghFile, st: WcxStats | null, mask?: MaskState | nul
 }
 /** the bins' last positions against the two builds: said when they fit one only, or not the build chosen */
 export function buildFitText(f: CghFile, key: string): { text: string; bad: boolean } | null {
-  const pr = cgh.hasProbes(key) ? cgh.probes(key) : null, bin = f.wcx?.bin;
+  const pr = cgh.hasProbes(key) ? cgh.probes(key) : null, bin = f.wcx?.bin ?? (f.seq ? cgh.binSize(key) : null);
   if (!pr || !bin) return null;
   const fit = wcxBuildFit(pr.byChrom, bin);
   if (f.build && !fit[f.build]) return { text: `bins lie beyond the end of a chromosome on ${f.build}: another build?`, bad: true };
@@ -64,7 +64,7 @@ export function WcxLines({ listed, question }: { listed: { x: CghSample; f: CghF
       return <div key={x.key} className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[11.5px] text-slate-600" data-cgh-wcx-line={x.key}>
         <span className="font-semibold text-slate-800">{w ? WCX : 'Log-ratio bins'}{ws.length > 1 || listed.length > 1 ? ` · ${x.name}` : ''}:</span>
         <span className="tabular-nums" data-cgh-wcx-bins title={!w || w.bins ? `${mask?.on ? `Mask: ${mask.masked.toLocaleString('en-US')} bins overlap masked bands (${MASK_WORDS}); ${mask.maskedValued.toLocaleString('en-US')} of them have a value in the file and are left out, the others have none in the file.\n` : ''}${BIN_NOISE_TIP}` : undefined}>{binsLine(f, st, mask)}</span>
-        {w && !w.calls && <Warn title="No aberrations file of this patient was given: no call is listed. Add its _aberrations.bed (same name before the suffix) to list the tool's calls.">no aberrations file: no call listed</Warn>}
+        {w && !w.calls && <Warn title="No aberrations file of this patient was given: its calls are detected by this page from the bins (CBS, the settings of its tab), not by WisecondorX. Add its _aberrations.bed (same name before the suffix) to list the tool's calls instead.">no aberrations file: calls detected by this page</Warn>}
         {w && !f.build && <Warn title="WisecondorX's files do not state the genome build: choose it in the table above (nothing is assumed, nothing is lifted over)" data-cgh-wcx-nobuild>build not stated in the files: choose it</Warn>}
         {f.build && f.buildPicked && !question && <span className="text-slate-500" title="The files state no build: this one was chosen at import">· {f.build} (chosen at import)</span>}
         {fit && (fit.bad ? <Warn title={fit.text} data-cgh-wcx-fit="bad">{fit.text}</Warn> : <span className="text-amber-800" data-cgh-wcx-fit="hint">· {fit.text}</span>)}

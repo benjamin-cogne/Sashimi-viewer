@@ -104,7 +104,7 @@ const easeInOut = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t 
 export interface SvGeneLoaders {
   getTranscripts?: (chrom: string, start: number, end: number) => Promise<SvTranscript[]>;
   getAnnotations?: (chrom: string, start: number, end: number, symbols: string[]) => Promise<{ dosage: Map<string, DosageScore>; constraint: Map<string, Constraint>; notes: string[] }>;
-  /** ClinGen curated dosage regions (ISCA-…) overlapping a 0-based half-open window (used by the array-CGH page) */
+  /** ClinGen curated dosage regions (ISCA-…) overlapping a 0-based half-open window (used by the CNVs page) */
   getDosageRegions?: (chrom: string, start: number, end: number) => Promise<{ id: string; label: string; start: number; end: number; hi: number | null; ts: number | null }[]>;
   /** the cytogenetic bands of a chromosome (the ideogram, the ISCN of the event) */
   getCytobands?: (chrom: string) => Promise<Cytoband[]>;
@@ -142,7 +142,7 @@ interface Props {
   variant?: { start: number; end: number; key: string; label: string; lines: string[] };
   /** the genes the event changes, with their constraint and PanelApp readings, as they come in (null: no event) */
   onGeneSummary?: (s: GeneSummary | null) => void;
-  /** the event's losses and gains shaded through the tracks, its breakpoints drawn bolder (the array-CGH page) */
+  /** the event's losses and gains shaded through the tracks, its breakpoints drawn bolder (the CNVs page) */
   strongEvent?: boolean;
   /** tracks the caller draws under AChro-Puce, each with its toggle and legend (the known CNV regions: PanelApp, ClinGen) */
   extraTracks?: SvExtraTrack[];
@@ -400,7 +400,7 @@ export default function SvGenomeBrowser({ rec: eventRec, chrom, window: eventWin
   const [showClinSnv, setShowClinSnv] = useState<boolean>(() => store.get<boolean>('sashimi.svClinvarSnv') ?? true);
   /** the ClinVar SVs one by one (expanded), or summed up as a profile (the default) */
   // bars unless more than CLIN_SV_STACK_MAX are stacked over a point (then summed up), or every SV as bars when asked
-  // the SVG's ids made unique per browser: the array-CGH page draws a second browser over the SV browser's, and a shared
+  // the SVG's ids made unique per browser: the CNVs page draws a second browser over the SV browser's, and a shared
   // id={sid('clip')} resolved to the first one, whose shorter clip hid all below a grown track (ClinVar SV "all SVs")
   const svgUid = useId().replace(/[^a-zA-Z0-9_-]/g, '');
   const sid = (k: string) => `svb-${svgUid}-${k}`;

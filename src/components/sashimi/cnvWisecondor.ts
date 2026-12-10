@@ -262,7 +262,7 @@ export function exportWcx(file: CghFile, at: Date, o: { stats?: WcxStats | null;
   const cs = file.samples.flatMap(x => x.cnvs), grp = cell.group && cs.some(c => cell.group!(c)) ? cell.group : undefined;
   const out = [
     `# Source: ${WCX} files (shallow whole-genome sequencing)`,
-    `# Calls file: ${w.calls ? flat(w.calls) : 'none (bins only: no call listed)'}`,
+    `# Calls file: ${w.calls ? flat(w.calls) : `none (bins only): calls detected by this page from the bins (${o.cbs ?? 'settings not recorded'}), not by ${WCX}`}`,
     `# Bins file: ${w.bins ? flat(w.bins) : 'none'}`,
     `# Bin size: ${w.bin ? `${binSizeText(w.bin)}${w.bin >= 1000 ? ` (${w.bin} bp)` : ''}` : 'not known (no bins file)'}`,
     ...(st ? [`# Bins: ${st.n} (${st.noValue} without value); bin noise ${st.noise != null ? st.noise.toFixed(3) : 'N/A'}${st.noY ? '; no chrY bins' : ''}`] : []),
@@ -271,7 +271,7 @@ export function exportWcx(file: CghFile, at: Date, o: { stats?: WcxStats | null;
     `# Build: ${file.build ?? 'none chosen'}${file.build ? (file.buildPicked ? ' (chosen at import: the WisecondorX files state none)' : '') : ''}`,
     ...(o.sex ? [`# Sex: ${o.sex}`] : []),
     `# Date: ${at.toISOString().slice(0, 19).replace('T', ' ')}`,
-    `# ${WCX_WARNING}`,
+    ...(w.calls ? [`# ${WCX_WARNING}`] : []),
     `# Copies are estimated by this page from the ratio (log2), as for an array: indicative only.`,
   ];
   const nCbs = cs.filter(c => c.fromCbs).length;
@@ -281,7 +281,7 @@ export function exportWcx(file: CghFile, at: Date, o: { stats?: WcxStats | null;
   const xc = w.extraCols ?? [];
   out.push([...COLS, MASK_COL, SRC_COL, ...(grp ? [GROUP_COL] : []), ...xc].join('\t'));
   for (const c of cs) out.push([c.chrom, c.start, c.end, cell.band(c), c.sizeKb.toFixed(2), c.kind === 'loss' ? 'Loss' : 'Gain', c.probes ?? '', c.logRatio ?? '', c.z ?? '',
-    cell.copies(c), cell.iscn(c), flat(cell.cls(c)), flat(cell.note(c)), c.maskShare != null ? 'yes' : 'no', c.fromCbs ? CBS_WORDS : WCX, ...(grp ? [flat(grp(c))] : []), ...xc.map((_, j) => flat(c.extra?.[j] ?? ''))].join('\t'));
+    cell.copies(c), cell.iscn(c), flat(cell.cls(c)), flat(cell.note(c)), c.maskShare != null ? 'yes' : 'no', c.fromCbs || !w.calls ? CBS_WORDS : WCX, ...(grp ? [flat(grp(c))] : []), ...xc.map((_, j) => flat(c.extra?.[j] ?? ''))].join('\t'));
   return out.join('\n') + '\n';
 }
 export interface WcxExportRead extends WcxCalls { stem: string; build: GenomeBuild | null; bin: number | null; calls: string | null; sex: 'male' | 'female' | null;

@@ -7,7 +7,7 @@
  * coordinates of the same ISCA id are not used: the panel's boundaries differ from ClinGen's for about a third of them).
  *
  * useCnvRegionTracks: this track (shown by default) and the ClinGen one (off, a toggle away), the same in the SV
- * browser, the SV cartoon and the array-CGH page.
+ * browser, the SV cartoon and the CNVs page.
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { GenomeBuild } from '../../standalone/ensembl';
@@ -208,7 +208,7 @@ export function usePanelAppCnvTrack(build: GenomeBuild): SvExtraTrack {
 }
 
 /** The known-CNV tracks of every browser: PanelApp Australia and ClinGen, both shown by default (each a toggle away from
- * hidden). `clinGenOn`: the array-CGH page's browser, whose ClinGen on / off choice is kept under its own id, apart from
+ * hidden). `clinGenOn`: the CNVs page's browser, whose ClinGen on / off choice is kept under its own id, apart from
  * the other browsers' */
 export function useCnvRegionTracks(build: GenomeBuild, { clinGenOn = false }: { clinGenOn?: boolean } = {}): SvExtraTrack[] {
   const panelApp = usePanelAppCnvTrack(build), clinGen = useClinGenTrack(build);

@@ -1,5 +1,5 @@
 /**
- * The CNVs page (array-CGH), a page of its own opened from the Apps menu: the calls of the samples added (interval tables, BED, zips), one
+ * The CNVs page (array-CGH and sequencing), a page of its own opened from the Apps menu: the calls of the samples added (interval tables, BED, zips), one
  * tab per patient, and under them the SV browser's own browser drawing the call clicked (DEL / DUP on the file's build,
  * GRCh37), with its tracks. Esc folds what is open (back to the list, the whole genome folded); on that base view, Esc or
  * the bar's ← back asks before going back to where the page was opened from (the viewer).
@@ -25,7 +25,7 @@ import { CghCallPlots } from './CnvReadsTrack';
 import { DLRS_TIP, dlrsWord, dlrsNum } from './cnvProbes';
 import { estCopies, estTip, estWhyNot, parOf } from './cnvMosaic';
 import { subSegments } from './cnvSegment';
-import { isScan, unitOfKey } from './cnvProbeOnly';
+import { isScan, pageCalls, unitOfKey } from './cnvProbeOnly';
 import { CghGenomePanel } from './CnvGenome';
 import { CallIscnText, iscnOfCall } from './CnvIscnView';
 import { Info, Warn } from './CnvInfo';
@@ -91,7 +91,7 @@ function CghCallView({ c, plots, chromLen, segs, browser }: { c: CghCnv; plots: 
 }
 
 export type { CnvScreenLaunch };
-/** the page while the store says it is open: it listens to the array-CGH state by itself, so that its host is not redrawn when the calls are annotated */
+/** the page while the store says it is open: it listens to the CNVs state by itself, so that its host is not redrawn when the calls are annotated */
 export function CghPageSlot({ loadersFor, screen }: { loadersFor: (b: GenomeBuild) => Loaders; screen?: CnvScreenLaunch }) {
   const open = useCgh().open;
   return open ? <CghPage loadersFor={loadersFor} onBack={() => cgh.askLeave()} screen={screen} /> : null;
@@ -137,8 +137,8 @@ export default function CghPage({ loadersFor, onBack, screen }: { loadersFor: (b
   const cnvTracks = useCnvRegionTracks(drawn?.build ?? 'GRCh37', { clinGenOn: true });
   /** a call clicked: DEL / DUP over its positions, on the file's build (GRCh37 when it states none) */
   const show = (c: CghCnv, f: CghFile) => {
-    // a WisecondorX patient keeps its whole genome above the call window (both are read together); any other folds it
-    if (!f.wcx) setGenome(false);
+    // a sequencing patient (WisecondorX, a bedGraph / .cnr) keeps its whole genome above the call window (both are read together); any other folds it
+    if (!f.wcx && !f.seq) setGenome(false);
     try { setDrawn(drawOf(c, f)); setError(null); } catch (e) { setError(`${c.chrom}:${c.start}-${c.end}: ${(e as Error).message}`); }
   };
   const loaders = useMemo(() => (drawn ? loadersFor(drawn.build) : null), [drawn?.build, loadersFor]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -178,7 +178,7 @@ export default function CghPage({ loadersFor, onBack, screen }: { loadersFor: (b
   // bins of sequencing (WisecondorX, a bedGraph / .cnr, a CNV screen): their noise is the bin noise, never an array's DLRS and its quality word
   const binsN = c ? s.files.some(f => (f.wcx || f.seq || isScan(f)) && f.samples.some(x => x.key === c.sampleKey)) : false;
   // a probe event can be made one of the calls, except a probes-only patient's (its calls are those events)
-  const addable = c ? s.files.some(f => f.format !== 'probes' && f.samples.some(x => x.key === c.sampleKey)) : false;
+  const addable = c ? s.files.some(f => !pageCalls(f) && f.samples.some(x => x.key === c.sampleKey)) : false;
   const noIscn = !c ? '' : c.fromProbes ? 'From probes: not in the file, not exported. No ISCN: the band and the copy number are both needed to write one.' : mm ? "No ISCN: a normal male's X / Y against a female reference?" : 'The file gives no ISCN, and not both the band and the copy number to write one.';
   // a probe call's elementary segments (before merging), for its card; a file's call has none
   const subs = c && (c.fromProbes || c.id.startsWith('pc|')) ? subSegments(cgh.probeCallsOf(c.sampleKey), c) : [];

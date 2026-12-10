@@ -68,7 +68,7 @@ export interface CghState {
   dirty: boolean;
   /** the patients (sample keys) with classes or notes not exported yet */
   dirtyKeys: Record<string, true>;
-  /** the array-CGH page is open (its own page, over the viewer) */
+  /** the CNVs page is open (its own page, over the viewer) */
   open: boolean;
   /** what each call holds (genes, dosage, constraint, AChro-Puce), by call id; PanelApp's entries by gene */
   ann: Record<string, CnvAnn>;
@@ -133,6 +133,8 @@ export const CGH_MAX_ANNOTATED = 200;
 export const largestFirst = <T extends { sizeKb: number }>(cs: T[]) => cs.slice().sort((a, b) => b.sizeKb - a.sizeKb);
 /** a call is analysed (listed and annotated) when it has enough probes (a BED's calls have no count; a WisecondorX call in masked bands has its bins left out, so their count is not held against it) and is large enough */
 export const isAnalysed = (c: CghCnv, minProbes: number, minKb: number) => (c.probes == null || c.probes >= minProbes || c.maskShare != null) && c.sizeKb >= minKb;
+/** under the page's filter: a call this page detected already has its patient's own minimum of probes / bins */
+export const analysedBy = (c: CghCnv, f: { minProbes: number; minKb: number }) => isAnalysed(c, isPageCall(c) ? 1 : f.minProbes, f.minKb);
 const PROBE_OPTS_KEY = 'sashimi.cghProbeCalls';
 const loadProbeOpts = (): SegOpts => { try { return { ...SEG_DEFAULTS, ...(JSON.parse(localStorage.getItem(PROBE_OPTS_KEY) ?? 'null') as Partial<SegOpts> | null) }; } catch { return SEG_DEFAULTS; } };
 const loadFilter = (): CghFilter => {
@@ -322,7 +324,7 @@ const optsOver = new Map<string, Partial<SegOpts>>();
 export const probeOptsOf = (k: string): SegOpts => ({ ...state.probeOpts, ...(optsOver.get(k) ?? {}) });
 const callsKey = (k: string) => { const o = probeOptsOf(k); return `${state.sex[k] ?? ''}|${o.minProbes}|${o.minLr}|${o.t}${o.includeY ? '|Y' : ''}${probeBuild.get(k) ? '' : `|${fileBuildOf(k) ?? ''}`}${maskBandsOf(k) ? '|cen' : ''}`; };
 let callsQueue: string[] = [], callsBusy = false;
-/** the worker computing the probe calls (cghSegWorker.ts); null: none could be made, they are computed on the page */
+/** the worker computing the probe calls (cnvProbeWorker.ts); null: none could be made, they are computed on the page */
 let segWorker: Worker | null | undefined, segReq = 0;
 const segWaiting = new Map<number, (r: any, error?: string) => void>();
 function worker(): Worker | null {
@@ -547,7 +549,7 @@ export const cgh = {
   /** an event of the page's segmentation (a WisecondorX patient's bins, an array's probes) made one of the patient's calls (`fromCbs`):
    * listed, annotated, classified, exported; returned to be drawn. Not for a probes-only patient (its calls are those events). */
   addCbsCall(e: { chrom: string; start: number; end: number; kind: 'gain' | 'loss'; mean: number; n: number; noEst?: boolean }, key: string): CghCnv | null {
-    const f = fileOfKey(key); if (!f || isProbeOnly(f)) return null;
+    const f = fileOfKey(key); if (!f || pageCalls(f)) return null;
     // an array's added call has no line in its file until the export writes one (cbsRows)
     const x = f.samples.find(y => y.key === key)!, c = wcxCbsCall(key, x.name, f.wcx ? x.cnvs.length : -1, e);
     if (x.cnvs.some(y => y.id === c.id)) return x.cnvs.find(y => y.id === c.id)!;
@@ -757,7 +759,7 @@ export const cgh = {
           dropProbes([key]); putProbes(key, { bytes: w.bytes, spec: wcxBinsSpec(stem), name: w.name });
           swap(f, { ...f, wcx: { ...f.wcx!, bin: wcxBinSize(w.bytes), bins: leaf } });
           stale.push(key); wcxRead.push(key);
-          notes.push(had ? `${leaf}: WisecondorX bins kept for ${stem}` : `${leaf}: WisecondorX bins of "${stem}": a patient with its bins only until its aberrations file is added (no call listed)`); continue;
+          notes.push(had ? `${leaf}: WisecondorX bins kept for ${stem}` : `${leaf}: WisecondorX bins of "${stem}": a patient with its bins only until its aberrations file is added (calls detected by this page meanwhile)`); continue;
         }
         const text = decodeText(w.bytes);
         let f: CghFile | undefined, made = false;
@@ -772,7 +774,7 @@ export const cgh = {
         const replaced = !made && !!f0.wcx!.calls;
         swap(f0, { ...f0, build: f0.build ?? exp?.build ?? null, wcx: { ...f0.wcx!, calls: leaf, bin: f0.wcx!.bin ?? exp?.bin ?? null, extraCols: r.extraCols }, samples: [{ ...x0, cnvs, sex: x0.sex ?? exp?.sex ?? null }], skipped: r.skipped, firstSkip: r.firstSkip,
           warnings: [...f0.warnings.filter(t => !/not read \(/.test(t)), ...(r.skipped ? [`${r.skipped} row${r.skipped > 1 ? 's' : ''} of the calls not read (${r.firstSkip})`] : [])] });
-        notes.push(`${leaf}: ${exp ? 'a table of WisecondorX calls exported by this page' : 'WisecondorX aberrations'}, ${r.cnvs.length} call${r.cnvs.length === 1 ? '' : 's'}${made ? '' : replaced ? ` (replace the calls of ${x0.name}; classes and notes stay on the calls whose position is unchanged)` : ` for ${x0.name}`}`);
+        notes.push(`${leaf}: ${exp ? 'a table of WisecondorX calls exported by this page' : 'WisecondorX aberrations'}, ${r.cnvs.length} call${r.cnvs.length === 1 ? '' : 's'}${made ? '' : replaced ? ` (replace the calls of ${x0.name}; classes and notes stay on the calls whose position is unchanged)` : x0.cnvs.some(isPageCall) ? ` for ${x0.name} (they replace the calls this page detected in its bins, with their classes and notes)` : ` for ${x0.name}`}`);
       } catch (x) { errors.push(`${leaf}: ${(x as Error).message}`); }
     }
     // files dropped while the question is open join it
@@ -795,7 +797,7 @@ export const cgh = {
    * the page opened on it.
    */
   addComputed(p: { name: string; sample: string; build: GenomeBuild; text: string; sex: CghSex | null; meta?: [string, string][]; /** the chromosome to open in the whole-genome panel (a scan of one) */ chrom?: string;
-    /** its own detection settings over the page's */ opts?: Partial<SegOpts>; /** its bins' size (bp) */ bin?: number; /** the depth from the index, or from counted reads */ source?: 'index' | 'reads'; /** the array-CGH page opened on it (default); false: opened by the caller */ open?: boolean;
+    /** its own detection settings over the page's */ opts?: Partial<SegOpts>; /** its bins' size (bp) */ bin?: number; /** the depth from the index, or from counted reads */ source?: 'index' | 'reads'; /** the CNVs page opened on it (default); false: opened by the caller */ open?: boolean;
     /** of the patient replaced, a call's note is carried over only when this says so (a note the scan wrote itself is made again) */ keepNote?: (note: string) => boolean }): string {
     const bytes = new TextEncoder().encode(p.text), headerRow = p.text.split('\n').findIndex(l => l && l[0] !== '#');
     const spec: ProbeSpec = { delim: '\t', headerRow, chrom: 0, start: 1, end: 2, name: 3, lr: 5, sample: p.sample, zeroBased: true, build: p.build, layout: 'read depth', signal: 'log2' };
@@ -923,7 +925,7 @@ export const cgh = {
     // probe-only patients whose table came: taken off (their probes kept by the table)
     for (const k of p.replaces ?? []) cgh.remove(k);
     // the calls the page detects take the question's minimum as their patient's own (a scan keeps the one set when scanning)
-    for (const f of p.files) if (pageCalls(f) && !isScan(f)) for (const x of f.samples) if (probeOptsOf(x.key).minProbes !== minProbes) cgh.setOwnMin(x.key, minProbes);
+    for (const f of p.files) if (pageCalls(f) && !isScan(f)) for (const x of f.samples) cgh.setOwnMin(x.key, minProbes);
   },
   /**
    * The build chosen in the import question for a waiting file that states none (null: back to "GRCh37 assumed", or to the
@@ -1017,7 +1019,7 @@ export const noteOf = (s: CghState, c: CghCnv) => s.notes[c.id] ?? c.note;
 export function passes(s: CghState, c: CghCnv, belowToo = false): boolean {
   const f = s.filter;
   // a call the page detected already has its patient's own minimum of probes / bins
-  if (!belowToo && !isAnalysed(c, isPageCall(c) ? 1 : f.minProbes, f.minKb)) return false;
+  if (!belowToo && !analysedBy(c, f)) return false;
   if (f.kind !== 'all' && c.kind !== f.kind) return false;
   // a chrX row typed by copy number in a file without the sex: hidden when it is the normal one for the sex set (x1 male, x2 female)
   if (hiddenBySex(c, s.sex[c.sampleKey])) return false;
@@ -1049,7 +1051,7 @@ export function groupsOf(s: CghState): Map<string, CnvGroup[]> {
   const out = new Map<string, CnvGroup[]>(), man = new Map(Object.entries(s.manual));
   for (const fl of s.files) for (const x of fl.samples) {
     const sex = s.sex[x.key];
-    const gs = cnvGroups(x.cnvs, { build: fl.build ?? 'GRCh37', sex, probes: probeRead.get(x.key)?.byChrom, manual: man, eligible: c => isAnalysed(c, isPageCall(c) ? 1 : f.minProbes, f.minKb) && !hiddenBySex(c, sex) && !c.suppressed });
+    const gs = cnvGroups(x.cnvs, { build: fl.build ?? 'GRCh37', sex, probes: probeRead.get(x.key)?.byChrom, manual: man, eligible: c => analysedBy(c, f) && !hiddenBySex(c, sex) && !c.suppressed });
     if (gs.length) out.set(x.key, gs);
   }
   groupMemo = { files: s.files, sex: s.sex, manual: s.manual, minProbes: f.minProbes, minKb: f.minKb, gens, out };

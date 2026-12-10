@@ -9,7 +9,7 @@ import { estCopies, mosaicOf, parOf } from '../src/components/sashimi/cnvMosaic'
 import { guessLrMore, guessCols, OWN_ISCN_HEADER } from '../src/components/sashimi/cnvMapping';
 import { hiddenBySex } from '../src/components/sashimi/cnvSeries';
 import { exportProbeCalls, probeOnlyFile, probeOnlyCnvs, pageCalls, isPageCall } from '../src/components/sashimi/cnvProbeOnly';
-import { cgh, passes } from '../src/components/sashimi/cnvStore';
+import { cgh, passes, analysedBy } from '../src/components/sashimi/cnvStore';
 import { SEG_DEFAULTS } from '../src/components/sashimi/cnvSegment';
 import type { CghProbeChrom } from '../src/components/sashimi/cnvProbes';
 let bad = 0;
@@ -154,6 +154,8 @@ const chromOf = (n: number, ev: [number, number, number][]): CghProbeChrom => {
   const po = probeOnlyFile('x/S.txt', 'S', 'GRCh37'), [pc] = probeOnlyCnvs([{ chrom: 'chr1', start: 1, end: 50_000, kind: 'loss', n: 4, mean: -1 } as never], po.samples[0].key, 'S');
   const st = cgh.get(), fileCall = { ...pc, id: 'f|1' }, high = { ...st, filter: { ...st.filter, minProbes: 10, minKb: 0 } };
   eq('T1: page call kept under a higher filter minimum, file call hidden', [isPageCall(pc), passes(high, pc), passes(high, fileCall)], [true, true, false]);
+  // the 'under minimums' list uses the same rule: a page call is never listed twice (kept and below)
+  eq('T1: below-list rule matches the filter', [analysedBy(pc, high.filter), analysedBy(fileCall, high.filter)], [true, false]);
   eq('T1: WisecondorX bins without aberrations: page-called', [pageCalls(po), pageCalls({ ...po, format: 'cytogenomics', wcx: { stem: 's', bin: 5000, calls: null, bins: 's_bins.bed' } } as never), pageCalls({ ...po, format: 'cytogenomics', wcx: { stem: 's', bin: 5000, calls: 's_aberrations.bed', bins: 's_bins.bed' } } as never)], [true, true, false]);
 }
 console.log(bad ? `${bad} FAILED` : 'all ok');

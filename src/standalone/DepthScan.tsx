@@ -40,7 +40,7 @@ export const CHECK_NOTE = `reads MAPQ≥${CHECK_MAPQ}:`;
 
 /** a scan done: a probes-only patient of the CNVs store (cghKey), shown on the CNVs page with its own strip (CnvScanStrip.tsx) */
 export interface CnvScan {
-  /** its patient on the array-CGH store */
+  /** its patient on the CNVs store */
   cghKey: string;
   sample: LocalSample; refs: LocalSample[]; build: GenomeBuild; sex: ScanSex;
   /** the chromosome scanned alone, else the whole genome */
@@ -218,8 +218,6 @@ export function DepthScanButton({ ds, samples, build, chromOfView, onResult, ask
       };
       const v = variant(gcOn);
       if (!v.any) throw new Error(`${sample.name}: no read ${source === 'reads' ? `of MAPQ ${minMapq} or more` : 'in the index'}${sc === 'chrom' ? ` on ${chrom}` : ''}`);
-      // the array-CGH table hides calls of fewer probes than its filter: a scan asking for fewer bins lowers it
-      if (cgh.get().filter.minProbes > o.minProbes) cgh.setFilter({ minProbes: o.minProbes });
       // a scan run again replaces its patient: the classes and the notes typed stay on the calls of the same coordinates; the read check's own notes are made again
       const cghKey = cgh.addComputed({ name: `${sample.name}.depth-scan.tsv`, sample: name, build, text: v.text, sex, open: false, opts: o, bin: B, source, chrom: sc === 'chrom' ? chrom! : undefined, meta: v.meta,
         keepNote: n => !n.startsWith(CHECK_NOTE) });
