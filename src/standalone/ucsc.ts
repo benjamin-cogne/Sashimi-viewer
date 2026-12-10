@@ -89,11 +89,15 @@ const cdsLength = (g: GenePred) => isCoding(g) ? g.exons.reduce((a, e) => a + Ma
 const txLength = (g: GenePred) => g.exons.reduce((a, e) => a + e.end - e.start, 0);
 
 const trackCache = new Map<string, Promise<any[]>>();
-/** Raw items of a track over a 0-based half-open window (cached per exact window). */
-function trackWindow(build: GenomeBuild, track: string, chrom: string, start: number, end: number): Promise<any[]> {
+/**
+ * Raw items of a track over a 0-based half-open window (cached per exact window, unless `keep` is false: tracks read by
+ * the viewer's tiles, whose cache follows the view, are not kept here for the page's life).
+ */
+function trackWindow(build: GenomeBuild, track: string, chrom: string, start: number, end: number, keep = true): Promise<any[]> {
   const key = `${build}|${track}|${chrom}|${start}-${end}`;
   if (!trackCache.has(key)) {
     const url = `${UCSC_API}/getData/track?genome=${GENOME[build]};track=${track};chrom=${encodeURIComponent(ucscChrom(chrom))};start=${Math.max(0, start)};end=${end};maxItemsOutput=100000`;
+    if (!keep) return getJson(url).then(d => trackItems(d, track));
     trackCache.set(key, getJson(url).then(d => trackItems(d, track)).catch(e => { trackCache.delete(key); throw e; }));
   }
   return trackCache.get(key)!;
@@ -584,18 +588,18 @@ export async function getDgvGold(build: GenomeBuild, chrom: string, start: numbe
  * or more (clinvarCnv), `snv` from that of the shorter ones (clinvarMain); with `vus`, those of uncertain significance too.
  */
 export async function getClinvar(build: GenomeBuild, which: 'sv' | 'snv', chrom: string, start: number, end: number, opts?: { vus?: boolean }): Promise<ClinvarVariant[]> {
-  return (await trackWindow(build, which === 'sv' ? 'clinvarCnv' : 'clinvarMain', chrom, start, end)).map(it => parseClinvarItem(it, !!opts?.vus)).filter((v): v is ClinvarVariant => !!v);
+  return (await trackWindow(build, which === 'sv' ? 'clinvarCnv' : 'clinvarMain', chrom, start, end, false)).map(it => parseClinvarItem(it, !!opts?.vus)).filter((v): v is ClinvarVariant => !!v);
 }
 
 /**
  * ENCODE's candidate cis-regulatory elements (registry v4, UCSC `cCREregistry`) over [start, end): read in tiles of
- * CCRE_TILE bp (each kept for the page's life, so that panning and zooming reuse them), each element once. GRCh38 only.
+ * CCRE_TILE bp (kept by the viewer's tile cache, which asks for them one tile at a time), each element once. GRCh38 only.
  */
 const CCRE_TILE = 500_000;
 export async function getCcres(build: GenomeBuild, chrom: string, start: number, end: number): Promise<Ccre[]> {
   if (build !== 'GRCh38') throw new Error('the ENCODE cCRE registry is on GRCh38 only');
   const t0 = Math.floor(Math.max(0, start) / CCRE_TILE), t1 = Math.floor(Math.max(0, end - 1) / CCRE_TILE);
-  const tiles = await Promise.all(Array.from({ length: t1 - t0 + 1 }, (_, k) => trackWindow(build, 'cCREregistry', chrom, (t0 + k) * CCRE_TILE, (t0 + k + 1) * CCRE_TILE)));
+  const tiles = await Promise.all(Array.from({ length: t1 - t0 + 1 }, (_, k) => trackWindow(build, 'cCREregistry', chrom, (t0 + k) * CCRE_TILE, (t0 + k + 1) * CCRE_TILE, false)));
   const seen = new Set<string>(), out: Ccre[] = [];
   for (const it of tiles.flat()) {
     const c = parseCcreItem(it);

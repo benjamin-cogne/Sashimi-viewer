@@ -1,67 +1,116 @@
 /**
  * Data of a genome browser by tiles: the chromosome is cut into tiles of a size chosen from the span in view (1, 4, 16
- * or 64 Mb), each fetched once and kept while it is among the most recently used (a bounded cache, so a long walk
- * along a chromosome does not keep everything it saw). While a tile loads, the tiles of another size already loaded
- * over the same stretch stand in for it, so zooming never shows an empty track.
+ * or 64 Mb), each fetched once. The tiles in view are asked for first, the centre's before the edges', a few at a time;
+ * once all are in and the view rests, the tiles `ahead` of it on each side (one ring by default); a move drops what was
+ * not asked for yet (stop). The cache follows the view: the view, its ring and about two views' worth more to go back
+ * to, the tiles farthest from the view dropped first. While a tile loads, the tiles of another size already loaded over
+ * the same stretch stand in for it, so zooming never shows an empty track.
  */
 
 export const TILE_SIZES = [1_000_000, 4_000_000, 16_000_000, 64_000_000] as const;
 /** The tile size for a span in view: the smallest tile holding it (the view then touches two or three tiles). */
 export const tileSizeFor = (span: number): number => TILE_SIZES.find(s => s >= span) ?? TILE_SIZES[TILE_SIZES.length - 1];
 
-interface Entry<T> { size: number; i: number; items: T[] | null; error: string | null; used: number }
+interface Entry<T> { size: number; i: number; items: T[] | null; error: string | null }
 
 export class TileCache<T> {
   private entries = new Map<string, Entry<T>>();
-  private tick = 0;
+  private queue: { size: number; i: number }[] = [];
+  private busy = 0;
+  private view: { start: number; end: number; size: number; ahead: number } | null = null;
+  /** the ring is still to be asked for (the view rests and was not left) */
+  private ringDue = false;
   /** bumped whenever a tile arrives or fails: what a React memo can depend on */
   version = 0;
   constructor(
     private fetcher: (start: number, end: number, size: number) => Promise<T[]>,
     private length: number,
+    /** tiles kept at least (the view, its ring and two more views' worth are kept whatever this is) */
     private cap: number,
     private onChange: () => void,
+    private parallel = 3,
   ) {}
 
   private key = (size: number, i: number) => `${size}:${i}`;
+  /** the indices of the tiles of `size` over [start, end), the view's centre first */
+  private tiles(start: number, end: number, size: number): number[] {
+    const out: number[] = [];
+    for (let i = Math.max(0, Math.floor(start / size)); i * size < end && i <= Math.floor((this.length - 1) / size); i++) out.push(i);
+    const c = this.view ? (this.view.start + this.view.end) / 2 : (start + end) / 2;
+    return out.sort((a, b) => Math.abs((a + 0.5) * size - c) - Math.abs((b + 0.5) * size - c));
+  }
+  private ask(start: number, end: number, size: number): void {
+    for (const i of this.tiles(start, end, size)) if (!this.entries.has(this.key(size, i))) this.queue.push({ size, i });
+  }
 
-  /** The tiles of `size` over [start, end) and one more on each side (fetched ahead for panning). */
-  want(start: number, end: number, size: number): void {
-    const i0 = Math.max(0, Math.floor(start / size) - 1), i1 = Math.min(Math.floor((this.length - 1) / size), Math.floor(end / size) + 1);
-    for (let i = i0; i <= i1; i++) {
-      const k = this.key(size, i);
-      const e = this.entries.get(k);
-      if (e) { e.used = ++this.tick; continue; }
-      const entry: Entry<T> = { size, i, items: null, error: null, used: ++this.tick };
+  /** The view rests on [start, end) at `size`: its tiles asked for, centre first, then `ahead` bp more on each side. */
+  want(start: number, end: number, size: number, ahead = size): void {
+    this.view = { start, end, size, ahead };
+    this.queue = [];
+    this.ringDue = true;
+    this.ask(start, end, size);
+    this.evict();
+    this.pump();
+  }
+
+  /** The view moves: nothing more is asked for (what is on its way still lands) until the next `want`. */
+  stop(): void { this.queue = []; this.ringDue = false; }
+
+  /** The failed tiles asked for again. */
+  retry(): void {
+    for (const [k, e] of this.entries) if (e.error) this.entries.delete(k);
+    if (this.view) this.want(this.view.start, this.view.end, this.view.size, this.view.ahead);
+  }
+
+  private pump(): void {
+    const v = this.view;
+    if (!this.queue.length && this.ringDue && v && this.tiles(v.start, v.end, v.size).every(i => { const e = this.entries.get(this.key(v.size, i)); return e && (e.items || e.error); })) {
+      this.ringDue = false;
+      this.ask(v.start - v.ahead, v.end + v.ahead, v.size);
+    }
+    while (this.busy < this.parallel && this.queue.length) {
+      const { size, i } = this.queue.shift()!, k = this.key(size, i);
+      if (this.entries.has(k)) continue;
+      const entry: Entry<T> = { size, i, items: null, error: null };
       this.entries.set(k, entry);
+      this.busy++;
       this.fetcher(i * size, Math.min(this.length, (i + 1) * size), size)
         .then(items => { entry.items = items; }, err => { entry.error = String(err?.message || err); })
-        .finally(() => { if (this.entries.get(k) === entry) { this.version++; this.evict(); this.onChange(); } });
+        .finally(() => {
+          this.busy--;
+          if (this.entries.get(k) === entry) { this.version++; this.evict(); this.onChange(); }
+          this.pump();
+        });
     }
   }
 
-  /** Drop the least recently used tiles past the cap (never one still loading). */
+  /** Past the cap, the tiles farthest from the view dropped first (never one of the view or its ring, nor one loading). */
   private evict(): void {
-    if (this.entries.size <= this.cap) return;
-    const done = [...this.entries.entries()].filter(([, e]) => e.items || e.error).sort((a, b) => a[1].used - b[1].used);
-    for (const [k] of done.slice(0, this.entries.size - this.cap)) this.entries.delete(k);
+    const v = this.view;
+    if (!v) return;
+    const keep = new Set(this.tiles(v.start - v.ahead, v.end + v.ahead, v.size).map(i => this.key(v.size, i)));
+    const cap = Math.max(this.cap, 3 * keep.size);
+    if (this.entries.size <= cap) return;
+    const c = (v.start + v.end) / 2, far = (e: Entry<T>) => Math.abs((e.i + 0.5) * e.size - c);
+    const done = [...this.entries.entries()].filter(([k, e]) => (e.items || e.error) && !keep.has(k)).sort((a, b) => far(b[1]) - far(a[1]));
+    for (const [k] of done.slice(0, this.entries.size - cap)) this.entries.delete(k);
   }
 
   /**
    * The items over [start, end) at `size`, a tile not loaded yet replaced by the loaded tiles of other sizes over it.
-   * `loading`: some of the stretch is still on its way; `error`: the last failure met.
+   * `loading`: some of the stretch is still on its way (`gaps`: those tiles' stretches); `error`: the last failure met.
    */
-  collect(start: number, end: number, size: number): { items: T[]; loading: boolean; error: string | null } {
-    const out: T[] = [];
-    let loading = false, error: string | null = null;
+  collect(start: number, end: number, size: number): { items: T[]; loading: boolean; error: string | null; gaps: [number, number][] } {
+    const out: T[] = [], gaps: [number, number][] = [];
+    let error: string | null = null;
     const last = Math.floor((this.length - 1) / size);
     for (let i = Math.max(0, Math.floor(start / size)); i * size < end && i <= last; i++) {
       const e = this.entries.get(this.key(size, i));
       if (e?.items) { out.push(...e.items); continue; }
-      if (e?.error) error = e.error; else loading = true;
       const a = i * size, b = (i + 1) * size;
+      if (e?.error) error = e.error; else gaps.push([a, Math.min(b, this.length)]);
       for (const o of this.entries.values()) if (o.items && o.size !== size && o.i * o.size < b && (o.i + 1) * o.size > a) out.push(...o.items);
     }
-    return { items: out, loading, error };
+    return { items: out, loading: gaps.length > 0, error, gaps };
   }
 }
