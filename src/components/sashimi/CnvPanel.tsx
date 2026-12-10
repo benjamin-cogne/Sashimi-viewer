@@ -286,7 +286,7 @@ function ProbeQuestion({ p, init, initKb, loaded }: { p: NonNullable<CghState['p
           </div>}
           {probeOnly.length > 0 && <div className="flex flex-wrap items-center gap-x-2 gap-y-1" data-cgh-probeonly-question>
             {(() => { const fs = samples.filter(e => pageCalls(e.f)).map(e => e.f), U = unitWords(fs), ws = [...new Set(fs.map(onlyWarning))]; return <>
-              <Warn title={`${ws.join('\n')}\nNo call table; the calls are detected from the ${U.many} by this page (CBS) with these settings, again when they or the sex change.`}>{U.Many} only: calls detected by this page{fs.some(f => !f.seq && !f.wcx) ? ', not CytoGenomics' : ''}</Warn>
+              <Warn title={`${ws.join('\n')}\nNo call table; the calls are detected from the ${U.many} by this page (CBS) with these settings, again when they or the sex change.`}>{U.Many}: calls detected by this page only</Warn>
               <ProbeSettings />
               <Info label={`${U.Many} only`}><div>No call table: the calls are detected from the {U.many} by this page (CBS) with these settings, again when they or the sex change.</div>{ws.map(w => <div key={w}>{w}</div>)}</Info></>; })()}</div>}
           {(() => {
@@ -688,7 +688,7 @@ export function CghFrame({ onShow, dropping, loadersFor, scan }: { onShow: (c: C
       {/* a scan patient's own tab: its strip (summary, GC correction, read check), drawn by who made the scan */}
       {s.sample && cghScanExtras.of(s.sample) && listed.some(e => e.x.key === s.sample) && <div className="mx-5 mb-1.5" data-cgh-scan-strip>{cghScanExtras.of(s.sample)!.strip()}</div>}
       {(() => { const po = listed.filter(e => pageCalls(e.f) && !isScan(e.f)), fs = po.map(e => e.f), U = unitWords(fs); return po.length > 0 && <div className="mx-5 mb-1.5 flex items-center gap-1.5" data-cgh-probeonly-banner>
-        <Warn title={`${listed.length > 1 ? `${po.map(e => e.x.name).join(', ')}\n` : ''}${[...new Set(fs.map(onlyWarning))].join('\n')}`}>{U.Many} only{listed.length > 1 ? ` (${po.length} patient${po.length > 1 ? 's' : ''})` : ''}: calls detected by this page{fs.some(f => !f.seq && !f.wcx) ? ', not CytoGenomics' : ''}{po.some(e => !cgh.probeCallsOf(e.x.key)) ? ' · detecting…' : ''}</Warn>
+        <Warn title={`${listed.length > 1 ? `${po.map(e => e.x.name).join(', ')}\n` : ''}${[...new Set(fs.map(onlyWarning))].join('\n')}`}>{U.Many}{listed.length > 1 ? ` (${po.length} patient${po.length > 1 ? 's' : ''})` : ''}: calls detected by this page only{po.some(e => !cgh.probeCallsOf(e.x.key)) ? ' · detecting…' : ''}</Warn>
         <Info label={`${U.Many} only`} section="probe-calls">{[...new Set(fs.map(onlyWarning))].map(w => <div key={w}>{w}</div>)}<div>A {U.one === 'bin' ? 'log-ratio' : 'probe'} file added without its table: its calls are the page's {U.one} calls, with the current settings and sex. Exported as a new .probe-calls.txt.</div></Info></div>; })()}
       <WcxLines listed={listed} />
       <ProbeCallsBar listed={listed} shown={s.shown} onShow={onShow} />

@@ -679,8 +679,8 @@ plot (Tab, then Enter; Esc or a click elsewhere closes it) opens the few lines t
 that unfolds the **ⓘ Methods** panel card at the bottom of the page (smooth scroll) at the right section (Inputs, Calls & filters, Priority, ISCN,
 Probes & DLRS, Probe calls, Copies & mosaic, CNV groups, Array format, Drawing; a table of contents on top, the
 disclaimer always first). The plots carry a one-line legend of colour swatches instead of captions. Safety warnings stay
-in view, each on one short line with a ⚠ icon and its detail in the tooltip, amber for caution (*Probes only: calls
-detected by this page, not CytoGenomics*, *Bins only: calls detected by this page*, *Incomplete ISCN*, *Build assumed*, *Partial analysis*, *Female reference?*,
+in view, each on one short line with a ⚠ icon and its detail in the tooltip, amber for caution (*Probes*, *Bins* or *Probes / bins: calls
+detected by this page only*, *Incomplete ISCN*, *Build assumed*, *Partial analysis*, *Female reference?*,
 *n rows ignored*, *log10 → log2*), red when there is no result (*Segmentation not performed*, *Segmentation failed*).
 The count line reads *12 of 30 calls · 18 under minimums*; a call's card gives the patient, the ISCN (copy), the size,
 the probes, the log ratio and the copies, the rest (p-value, how it is drawn, DLRS) behind its **i**; a call's detail
@@ -690,7 +690,7 @@ array slide, or a log-ratio profile for sequencing), a status line under the tit
 when a sequencing file states none, else *5 samples · 11 of 11 calls will be analysed*, *calls being detected…* while
 the page segments), then one row per sample (name, file, build, sex, array format or bin size, DLRS or bin noise,
 calls, calls analysed), then the minimums on one line (*Analyse calls of* [probes / bins ≥] [size]), one line when the
-page detects the calls itself (*Probes only* / *Bins only: calls detected by this page*, with the detection
+page detects the calls itself (*Probes* / *Bins: calls detected by this page only*, with the detection
 *settings*), the file warnings and the reading's notes folded under *details (n)*. **Examples ▾** (on the empty page and in the frame's bar) adds
 invented patients through the import question, beside any patient loaded (× on a tab takes one off): EXAMPLE-DEL22Q11
 (22q11.2 LCR22A-D deletion, HIGH), EXAMPLE-PIEV-DUP (1q21.1 distal duplication, AChro-Puce PIEV, MODERATE),
@@ -930,9 +930,9 @@ its AMADID line (hg19 / hg38). Its calls are its probe calls with the current se
 the sex change (a class or a note stays on a call whose position is unchanged); they are the patient's table rows, with
 *Probes*, *Log R* (the segment's mean), copies from the log ratio (mosaic tag), the band from the UCSC bands, then the
 usual annotation, priority, ISCN, classification, note, filters, series, whole genome and probe panel. The question
-shows the patient with its sex, the detection *settings* and the DLRS, and one line *Probes only: calls detected by
-this page, not CytoGenomics*; its tab carries a *probes only* tag (*bins only* for a bedGraph or `.cnr`, see
-*Sequencing files*) and a banner: *Calls detected from the probes by this page (CBS), not by CytoGenomics: to confirm in the dedicated
+shows the patient with its sex, the detection *settings* and the DLRS, and one line *Probes: calls detected by
+this page only*; its tab carries a *probes only* tag (*bins only* for a bedGraph or `.cnr`, see
+*Sequencing files*) and a banner: *Calls detected from the probes by this page (CBS), not by the array software: to confirm in the dedicated
 software.* Its export is a new tab-separated file, `<name>.probe-calls.txt`: header lines (source probe file, build,
 detection settings, date), then Chromosome, Start, Stop, Cytoband, Size(kb), Type, #Probes, Mean Log Ratio, Copies,
 ISCN, Classification, Comment; the UCSC bands are read for every call before writing (a header line counts the rows left without one). A table of the same patient added later takes its probes and replaces the probes-only

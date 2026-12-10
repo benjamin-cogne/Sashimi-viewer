@@ -11,7 +11,7 @@ import type { IscnTech } from './cnvIscn';
 import type { ProbeSpec } from './cnvProbes';
 
 /** the banner of a probe-only patient (its tab and the export's header) */
-export const PROBE_ONLY_WARNING = 'Calls detected from the probes by this page (CBS), not by CytoGenomics: to confirm in the dedicated software.';
+export const PROBE_ONLY_WARNING = 'Calls detected from the probes by this page (CBS), not by the array software: to confirm in the dedicated software.';
 export const isProbeOnly = (f: CghFile) => f.format === 'probes';
 /** a patient whose calls this page detects (no call table): a probe / log-ratio file alone, a CNV screen, WisecondorX bins without aberrations file */
 export const pageCalls = (f: CghFile) => isProbeOnly(f) || (!!f.wcx && !f.wcx.calls);
