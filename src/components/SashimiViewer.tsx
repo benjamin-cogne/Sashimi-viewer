@@ -9233,7 +9233,7 @@ export default function SashimiViewer({
               button={<>
                 <span className={`w-6 h-6 rounded-md grid place-items-center shrink-0 ${gtexTracks.length ? 'bg-accent-50 text-accent-600' : 'bg-slate-100 text-slate-500'}`}><Icon name="globe" size={13} /></span>
                 <span className="flex-1 min-w-0"><span className="flex items-center gap-1.5 text-[12.5px] font-semibold text-slate-900">GTEx tissues{gtexTracks.length > 0 && <span className="text-[10px] font-bold leading-4 px-1.5 rounded-full bg-accent-600 text-white">{gtexTracks.length}</span>}</span>
-                  <span className="block text-[11px] text-slate-500 leading-snug">{gtexTracks.length ? gtexTracks.map(g => g.gtex?.tissue.name).filter(Boolean).join(', ') : 'add a tissue as a track (junctions, exon usage)'}</span></span>
+                  <span className="block text-[11px] text-slate-500 leading-snug" data-row-hint>{gtexTracks.length ? gtexTracks.map(g => g.gtex?.tissue.name).filter(Boolean).join(', ') : 'add a tissue as a track (junctions, exon usage)'}</span></span>
                 <Icon name="chev" size={13} className="text-slate-400 -rotate-90" /></>}>
               {(() => {
                 const q = gtexSearch.trim().toLowerCase();
@@ -9384,8 +9384,8 @@ export default function SashimiViewer({
           {alignView && <>
           <Category k="filters" label="Filters" tone="filters" order={6} width={340} summary={catSummary.filters} title="Which alignments are counted, in coverage, arcs and the reads track">
             <div className="px-2.5 py-2">
-              <span className="block text-[12.5px] font-semibold text-slate-900">Minimum MAPQ</span>
-              <span className="block text-[11.5px] text-slate-500 leading-snug mt-px mb-1.5">Alignments placed with a lower mapping quality are left out. ≥ 10 keeps the unique reads of STAR and HISAT2; bwa and minimap2 score 0–60.</span>
+              <span className="block text-[12.5px] font-semibold text-slate-900" data-row-hint>Minimum MAPQ</span>
+              <span className="block text-[11.5px] text-slate-500 leading-snug mt-px mb-1.5" data-row-hint>Alignments placed with a lower mapping quality are left out. ≥ 10 keeps the unique reads of STAR and HISAT2; bwa and minimap2 score 0–60.</span>
               <Segmented size="sm" prefix="MAPQ ≥" label="Minimum MAPQ" value={String(mapqThreshold(minMapq))} onChange={v => setMinMapq(Number(v))}
                 title="Minimum mapping quality (MAPQ) of the alignments counted in coverage, junction arcs, variant sites and the reads track. The scale is the aligner's: STAR gives 255 to unique reads and 3, 1, 0 to reads placed at 2, 3–4, 5 or more loci; HISAT2 gives 60 and 1 or 0; bwa and minimap2 estimate it from 0 to 60 (0: an equally good placement elsewhere). Coverage and arcs are recounted from the window already read; the reads track is read again."
                 options={[
@@ -9400,11 +9400,11 @@ export default function SashimiViewer({
               hint="The other placements of multi-mapped reads (flag 0x100), as IGV shows them. Most aligners give them a low MAPQ, so a threshold above leaves many out. The window is read again."
               title={`Count the secondary alignments too (flag 0x100: the other placements of a multi-mapped read, NH ≥ 2), in coverage, junction arcs, variant sites and the reads track, as IGV does by default. A variant in a paralogue or a pseudogene can then show at both copies. Off: primary and supplementary records only. The minimum MAPQ above applies to them as to the others: STAR gives them the read's multi-mapping MAPQ (3, 1 or 0), minimap2 and bwa 0, so any threshold of 1 or more leaves most out. Reads placed with MAPQ under ${LOW_MAPQ} are drawn hollow either way. The window is read again.`} />
             <div className="px-2.5 py-2 border-t border-slate-100">
-              <span className="block text-[12.5px] font-semibold text-slate-900">Minimum read length</span>
-              <span className="block text-[11.5px] text-slate-500 leading-snug mt-px mb-1.5">Only the reads at least this long, as sequenced (aligned, inserted and clipped bases), in coverage, junction and structural arcs, variant sites and the reads track. Empty: every read. The window is read again.</span>
+              <span className="block text-[12.5px] font-semibold text-slate-900" data-row-hint>Minimum read length</span>
+              <span className="block text-[11.5px] text-slate-500 leading-snug mt-px mb-1.5" data-row-hint>Only the reads at least this long, as sequenced (aligned, inserted and clipped bases), in coverage, junction and structural arcs, variant sites and the reads track. Empty: every read. The window is read again.</span>
               <MinLengthField value={minReadLength} onChange={setMinReadLength} />
             </div>
-            <div className="flex items-center gap-2 mx-2.5 mt-1 pt-2 pb-1 border-t border-slate-100 text-[11.5px] text-slate-500">
+            <div className="flex items-center gap-2 mx-2.5 mt-1 pt-2 pb-1 border-t border-slate-100 text-[11.5px] text-slate-500" data-row-hint>
               <span className="w-[22px] h-[9px] rounded-sm border border-slate-400 bg-white shrink-0" aria-hidden="true" />
               <span className="flex-1">Reads placed with MAPQ under {LOW_MAPQ} are drawn hollow</span>
             </div>

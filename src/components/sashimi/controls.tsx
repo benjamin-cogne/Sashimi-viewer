@@ -143,7 +143,9 @@ export function Pill({ on, onChange, label, title, icon, disabled, badge, size =
   hint?: string;
 }) {
   // in a category's card: a row with its name, a short hint from its tooltip and a switch
-  if (useContext(InCard)) return (
+  const inCard = useContext(InCard);
+  if (inCard === 'inline') size = 'sm';
+  if (inCard === 'rows') return (
     <button type="button" role="switch" aria-checked={on} aria-pressed={on} disabled={disabled} title={title} onClick={() => onChange(!on)} data-card-row
       className="w-full flex items-center gap-2.5 px-2 py-1.5 rounded-lg text-left hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed">
       {icon && <span className={`w-6 h-6 rounded-md grid place-items-center shrink-0 ${on ? 'bg-accent-50 text-accent-600' : 'bg-slate-100 text-slate-500'}`}><Icon name={icon} size={13} /></span>}
@@ -401,6 +403,8 @@ export function MenuItem({ icon, label, hint, onClick, disabled, title }: { icon
 
 /** An option of a popover: its name and what it does, and a switch. */
 export function SwitchRow({ on, onChange, label, hint, title, disabled }: { on: boolean; onChange: (v: boolean) => void; label: string; hint: string; title?: string; disabled?: boolean }) {
+  // in a pinned card's line: a pill
+  if (useContext(InCard) === 'inline') return <Pill on={on} onChange={onChange} label={label} title={title ?? hint} disabled={disabled} size="sm" />;
   return (
     <button type="button" role="switch" aria-checked={on} disabled={disabled} onClick={() => onChange(!on)} title={title}
       className="w-full flex items-center gap-3 px-2.5 py-2 rounded-lg text-left hover:bg-slate-50 disabled:opacity-45">
@@ -417,8 +421,9 @@ export function SwitchRow({ on, onChange, label, hint, title, disabled }: { on: 
 
 // ---- the category bar: a chip per category, its controls in a card that opens under it and can be pinned ----
 
-/** set inside a category's card: Pill draws itself as a switch row */
-const InCard = createContext(false);
+/** set inside a category's card: 'rows' in its popup card (Pill and SwitchRow as switch rows), 'inline' in a pinned
+ * card laid out in one line (compact pills, the long hints put away) */
+const InCard = createContext<false | 'rows' | 'inline'>(false);
 /** the category bar's shared state: the pinned categories, where their cards dock, the open one */
 const BarCtx = createContext<{ pinned: string[]; setPinned: (p: string[]) => void; dock: HTMLDivElement | null; open: string | null; setOpen: (k: string | null) => void } | null>(null);
 
@@ -444,7 +449,7 @@ export function CategoryBar({ pinned, onPinned, children, end, api }: {
   return (
     <BarCtx.Provider value={{ pinned, setPinned: onPinned, dock, open, setOpen }}>
       <div className="flex flex-wrap items-center gap-2" data-category-bar>{children}{end && <span className="ml-auto inline-flex items-center gap-2">{end}</span>}</div>
-      <div ref={setDock} className={`flex flex-wrap items-start gap-2.5 ${pinned.length ? 'mt-2.5' : ''}`} data-category-dock />
+      <div ref={setDock} className={`flex flex-wrap items-center gap-2 ${pinned.length ? 'mt-2' : ''}`} data-category-dock />
     </BarCtx.Provider>
   );
 }
@@ -490,7 +495,7 @@ export function Category({ k, label, tone, summary, title, width = 300, order = 
       </span>
     </div>
   );
-  const body = <InCard.Provider value={true}><div className="flex flex-col items-start gap-1 px-2 pb-2.5 [&>*:not([data-card-row])]:ml-2 [&>*:not([data-card-row])]:my-0.5" data-card-body={k}>{children}</div></InCard.Provider>;
+  const body = <InCard.Provider value="rows"><div className="flex flex-col items-start gap-1 px-2 pb-2.5 [&>*:not([data-card-row])]:ml-2 [&>*:not([data-card-row])]:my-0.5" data-card-body={k}>{children}</div></InCard.Provider>;
   const cardStyle = { borderTop: `3px solid ${t.ink}` };
   return (
     <>
@@ -512,9 +517,22 @@ export function Category({ k, label, tone, summary, title, width = 300, order = 
         </div>
       )}
       {pinned && bar.dock && createPortal(
+        // pinned: one line, as little height as it can (its name, its controls side by side, the pin and fold at its end);
+        // the hints and notes of the popup card are put away
         <div role="group" aria-label={label} data-category-card={k} data-pinned
-          className="bg-white border border-slate-200 rounded-[13px] shadow-[0_1px_2px_rgba(15,23,42,.06)]" style={{ ...cardStyle, width, order }}>
-          {head}{!folded && body}
+          className="max-w-full flex flex-wrap items-center gap-1.5 pl-2.5 pr-1 py-1 rounded-[10px] border [&_[data-row-hint]]:hidden [&_[data-card-row]]:w-auto [&_[data-card-body]>div]:p-0 [&_[data-card-body]>div]:m-0 [&_[data-card-body]>div]:border-0"
+          style={{ order, background: t.bg, borderColor: t.border, boxShadow: `inset 3px 0 0 ${t.ink}` }}>
+          <span className="inline-flex items-center gap-1.5 mr-0.5 text-[10px] font-bold tracking-[.08em] uppercase select-none" style={{ color: t.ink }} title={title}>{label}</span>
+          {!folded && <InCard.Provider value="inline"><div className="contents" data-card-body={k}>{children}</div></InCard.Provider>}
+          {folded && <span className="text-[11px] text-slate-500 truncate max-w-[240px]">{summary}</span>}
+          <span className="inline-flex items-center ml-0.5">
+            <button type="button" onClick={() => setFolded(f => !f)} aria-label={folded ? `Unfold ${label}` : `Fold ${label}`} title={folded ? 'Unfold' : 'Fold to its name'}
+              className="w-6 h-6 grid place-items-center rounded-md text-slate-400 hover:text-slate-700 hover:bg-white/70"><Icon name="chev" size={12} className={folded ? '-rotate-90' : 'rotate-90'} /></button>
+            <button type="button" onClick={() => pin(false)} aria-pressed={true} aria-label={`Unpin ${label}`} data-pin={k} title="Unpin: the line goes, the chip opens its card again"
+              className="w-6 h-6 grid place-items-center rounded-md hover:bg-white/70" style={{ color: t.ink }}>
+              <svg width="13" height="13" viewBox="0 0 20 20" fill="currentColor" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" strokeLinecap="round"><path d="M7.5 3h5l-.8 5 3.3 3H5l3.3-3zM10 11v6" /></svg>
+            </button>
+          </span>
         </div>, bar.dock)}
     </>
   );

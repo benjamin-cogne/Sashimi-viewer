@@ -284,9 +284,10 @@ A track's *reads* chip shows its reads; *★ make primary* promotes it. **⋯** 
 
 The toolbar shows **one chip per category**, each naming what it has on (*Show · Variants ≥ 10 %*,
 *Tracks · dbSNP, ClinVar*, *Filters · MAPQ ≥ 10*). A click on a chip opens its **card** under it: switches with a
-one-line hint, its numbers and choices; a click outside or *Esc* closes it. The **pin** keeps a card open, docked in
-a row under the chips beside the other pinned ones (in the bar's order); a click on a pinned chip folds its card to its
-title, the pin again unpins it. The pinned categories are remembered by the browser.
+one-line hint, its numbers and choices; a click outside or *Esc* closes it. The **pin** keeps a category open under
+the chips as **one compact line**: its name, its controls side by side as small pills (the hints of the card put away;
+their tooltips keep them), then a fold arrow (the line shrinks to its name and summary) and the pin to unpin it. Pinned
+lines sit side by side when they fit, in the bar's order; a click on a pinned chip folds its line. The pinned categories are remembered by the browser.
 
 | Category | Controls |
 |---|---|
