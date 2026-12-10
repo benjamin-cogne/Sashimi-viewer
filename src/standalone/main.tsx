@@ -749,8 +749,12 @@ function App() {
   const alignKnown = useCallback(async (v: KnownVariant, text = v.hgvsg ?? v.text): Promise<KnownVariant> => {
     const hb: GenomeBuild | null = isHumanBuild(build) ? build as GenomeBuild : null;
     const r = v.vcf ? { chrom: v.chrom, ...(await placeAllele(hb, v.chrom, v.vcf, refAt)) } : hb && /g\./i.test(text) ? await resolveGenomic(text, hb, refAt) : null;
-    return r && !('error' in r) && r.vcf ? { ...v, start: r.start, end: r.end, vcf: r.vcf, ...(r.hgvsg ? { hgvsg: r.hgvsg } : {}) } : v;
-  }, [build, refAt]);
+    const placed = r && !('error' in r) && r.vcf ? { ...v, start: r.start, end: r.end, vcf: r.vcf, ...(r.hgvsg ? { hgvsg: r.hgvsg } : {}) } : v;
+    // its gene(s), for the list of variants of interest (a transcript HGVS name already says it); none offline
+    if (placed.gene || !placed.chrom) return placed;
+    const names = [...new Set((await ds.getRegionGenes(placed.chrom, placed.start + 1, Math.max(placed.start + 1, placed.end)).catch(() => [])).map(g => g.gene_name).filter(Boolean))];
+    return names.length ? { ...placed, gene: names.length > 3 ? `${names.slice(0, 3).join(', ')} +${names.length - 3}` : names.join(', ') } : placed;
+  }, [build, refAt, ds]);
   const knownOfText = useCallback(async (text: string, label: string): Promise<KnownVariant | { error: string }> => {
     const id = `user${nextKnownId.current++}`;
     const hb: GenomeBuild | null = isHumanBuild(build) ? build as GenomeBuild : null;
@@ -1926,6 +1930,7 @@ function App() {
                                     <div className="truncate font-medium text-slate-900 group-hover:text-rose-800">{v.label}</div>
                                     <div className="truncate font-mono text-[10.5px] text-slate-500">{locus}{v.hgvsg ? ` · ${v.hgvsg}` : v.text !== v.label ? ` · ${v.text}` : ''}</div>
                                   </button>
+                                  {v.gene && <span className="shrink-0 max-w-[140px] truncate text-[11.5px] font-semibold italic text-slate-700" title={`Gene${v.gene.includes(',') ? 's' : ''} at the variant: ${v.gene}`} data-known-gene>{v.gene}</span>}
                                   <button onClick={() => removeKnown(v.id)} className="shrink-0 text-slate-300 hover:text-red-600" title="Remove" aria-label={`Remove ${v.label}`}><Icon name="x" size={12} /></button>
                                 </li>
                               );

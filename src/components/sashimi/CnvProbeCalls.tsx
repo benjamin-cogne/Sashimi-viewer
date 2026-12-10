@@ -91,7 +91,9 @@ export function ProbeCallsBar({ listed, shown, onShow, lead }: { listed: { x: Cg
     : scan ? HOW.replace('of the probes', 'of the bins').replace('by their probes', 'by their bins').replace("A second opinion beside the file's calls.", "A scan's bins and |log2| minimums are its own, set when scanning.") : HOW;
   return (
     <div className="px-5 pb-1.5 text-[11px] text-slate-600" data-cgh-probe-calls>
-      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+      {/* three columns: the line's content, the DLRS centred on the page's width, an empty match for the left */}
+      <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-x-2">
+        <div className="min-w-0 flex flex-wrap items-center gap-x-2 gap-y-1">
         {lead}
         <span className="font-semibold text-slate-800" title={how}>{Calls}</span>
         {withProbes.map(({ x, f }) => {
@@ -121,13 +123,15 @@ export function ProbeCallsBar({ listed, shown, onShow, lead }: { listed: { x: Cg
         })}
         <ProbeSettings how={how} />
         <Info label={Calls} section="probe-calls"><div>{how}</div>{(!scan || wx) && <div><b>n not in the file</b> lists the events the file does not call; a click draws one below. They are not exported unless added to the calls with <b>+ calls</b> (marked <i>from CBS</i>).</div>}{(!scan || wx) && <div>{TUNED}</div>}</Info>
-        {withProbes.some(({ f }) => !f.wcx && !isScan(f)) && <span className="mx-auto inline-flex items-center gap-1.5" data-cgh-dlrs-line>{withProbes.filter(({ f }) => !f.wcx && !isScan(f)).map(({ x, f }) => {
+        </div>
+        {withProbes.some(({ f }) => !f.wcx && !isScan(f)) && <span className="inline-flex items-center gap-1.5" data-cgh-dlrs-line>{withProbes.filter(({ f }) => !f.wcx && !isScan(f)).map(({ x, f }) => {
           // sequencing bins: the bin noise, as for WisecondorX (no DLRS: an array's measure, no quality word)
           if (f.seq) { const v = cgh.binStats(x.key)?.noise; return <span key={x.key} data-cgh-bin-noise-chip={x.key} title={BIN_NOISE_TIP} className="h-[20px] inline-flex items-center px-1.5 rounded border border-slate-300 bg-white text-[11px] tabular-nums text-slate-700">{many ? `${x.name}: ` : ''}bin noise {v != null ? v.toFixed(3) : 'N/A'}</span>; }
           const d = cgh.probes(x.key)?.dlrs;
           return <span key={x.key} data-cgh-dlrs-chip={x.key} title={`${DLRS_TIP}${d != null ? `\n${x.name}: ${dlrsNum(d)} (${dlrsWord(d)})` : ''}`}
             className={`h-[20px] inline-flex items-center px-1.5 rounded border text-[11px] tabular-nums ${DLRS_CHIP[d != null ? dlrsWord(d) : '']}`}>{many ? `${x.name}: ` : ''}DLRS {dlrsNum(d)}{d != null ? ` · ${dlrsWord(d)}` : ''}</span>;
         })}</span>}
+        <span />
       </div>
       {withProbes.filter(({ x, f }) => s.probeOpen[x.key] && !pageCalls(f)).map(({ x, f }) => {
         const r = cgh.probeCallsOf(x.key); if (!r) return null;
