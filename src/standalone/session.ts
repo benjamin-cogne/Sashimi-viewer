@@ -41,6 +41,8 @@ export interface SessionFile {
   annotations?: SessionAnnotation[];
   /** VCF files (variant tracks), in order: by name and path, or by URL (opened again from it) */
   vcfs?: SessionVcf[];
+  /** signal files (bedGraph, bigWig), in order, by name (and their index's) */
+  signals?: { file: string; index?: string }[];
   gene: SessionGene | null;
   viewer: SessionViewer | null;
   /** every registered view (tab), in order; `gene` / `viewer` above describe the active one (older readers use them) */
@@ -72,6 +74,7 @@ export function buildSession(args: {
   fasta?: { fa: Named; fai: Named; gzi?: Named; path?: string; indexPath?: string; gziPath?: string };
   annotations?: { file: Named; path?: string; index?: Named; indexPath?: string }[];
   vcfs?: { file: Named & { url?: string }; path?: string; index?: Named & { url?: string }; indexPath?: string }[];
+  signals?: { file: string; index?: string }[];
   /** the viewer's latest state (gene, window, options); null when no gene is open */
   state: ViewerState | null;
   /** every registered view with its own state (the active one included) */
@@ -91,7 +94,7 @@ export function buildSession(args: {
     groups: state.groups.map(g => ({ name: g.name, samples: g.sampleIds.map(nameOf).filter((n): n is string => !!n), color: g.color })),
     samples: state.shownSamples ? state.shownSamples.map(nameOf).filter((n): n is string => !!n) : undefined,
     knownVariants: state.knownVariants, hiddenJunctions: state.hiddenJunctions ?? [], labelScales: state.labelScales && Object.keys(state.labelScales).length ? state.labelScales : undefined, hiddenTranscripts: state.hiddenTranscripts?.length ? state.hiddenTranscripts : undefined, transcriptId: state.transcriptId,
-    hiddenAnnTracks: state.hiddenAnnTracks?.length ? state.hiddenAnnTracks : undefined, expandedAnnTracks: state.expandedAnnTracks?.length ? state.expandedAnnTracks : undefined,
+    hiddenAnnTracks: state.hiddenAnnTracks?.length ? state.hiddenAnnTracks : undefined, hiddenSignals: state.hiddenSignals?.length ? state.hiddenSignals : undefined, signalOpts: state.signalOpts && Object.keys(state.signalOpts).length ? state.signalOpts : undefined, expandedAnnTracks: state.expandedAnnTracks?.length ? state.expandedAnnTracks : undefined,
     vcfProtein: state.vcfProtein || undefined, proteinNoIntrons: state.proteinNoIntrons || undefined, spliceStudies: state.spliceStudies?.length ? state.spliceStudies : undefined, vcfOff: state.vcfOff?.length ? state.vcfOff : undefined, vcfMinVaf: state.vcfMinVaf || undefined, vcfMaxAf: state.vcfMaxAf ?? undefined, vcfMinCadd: state.vcfMinCadd ?? undefined, vcfGnomadApi: state.vcfGnomadApi === false ? false : undefined, vcfShown: state.vcfShown, vcfFiles: state.vcfFiles,
     consensusMode: state.consensusMode, longReadMinVafPct: state.longReadMinVafPct, coverageVariants: state.coverageVariants, rnaVariants: state.rnaVariants, methylation: state.methylation, methylIslands: state.methylIslands, pairs: state.pairs, haplotypes: state.haplotypes, phaseSource: state.phaseSource, readsGroup: state.readsGroup, clippedBases: state.clippedBases, insertedBases: state.insertedBases, readsWindow: state.readsWindow, secondary: state.secondary, strands: state.strands, readsColor: state.readsColor, minReadLength: state.minReadLength,
     // the panel order names its samples by name (ids are the page's own, renumbered at each load)
@@ -104,6 +107,7 @@ export function buildSession(args: {
     samples: samples.map(s => ({ name: s.name, file: s.file.name, index: s.index.name, size: s.file.size, kind: s.kind, path: s.path, indexPath: s.indexPath, url: s.file.url, indexUrl: s.index.url, library: s.lib && (s.lib.type !== 'unknown' || s.lib.strand) ? s.lib : undefined })),
     fasta: fasta ? { file: fasta.fa.name, index: fasta.fai.name, gzi: fasta.gzi?.name, path: fasta.path, indexPath: fasta.indexPath, gziPath: fasta.gziPath, size: fasta.fa.size } : null,
     annotations: args.annotations?.length ? args.annotations.map(a => ({ file: a.file.name, size: a.file.size ?? 0, path: a.path, index: a.index?.name, indexPath: a.indexPath })) : undefined,
+    signals: args.signals?.length ? args.signals : undefined,
     vcfs: args.vcfs?.length ? args.vcfs.map(v => ({ file: v.file.name, size: Number.isFinite(v.file.size) ? v.file.size ?? 0 : 0, path: v.path, index: v.index?.name, indexPath: v.indexPath, url: v.file.url, indexUrl: v.index?.url })) : undefined,
     gene: state ? geneOf(state) : null,
     viewer: state ? viewerOf(state) : null,
@@ -150,6 +154,10 @@ export function parseSession(text: string): SessionFile {
     labelScales: v.labelScales && typeof v.labelScales === 'object' ? Object.fromEntries(Object.entries(v.labelScales).filter(([, n]) => typeof n === 'number' && Number.isFinite(n) && n > 0)) as Record<string, number> : undefined,
     hiddenTranscripts: Array.isArray(v.hiddenTranscripts) ? v.hiddenTranscripts.filter((x: any) => typeof x === 'string') : undefined,
     hiddenAnnTracks: Array.isArray(v.hiddenAnnTracks) ? v.hiddenAnnTracks.filter((x: any) => typeof x === 'string') : undefined,
+    hiddenSignals: Array.isArray(v.hiddenSignals) ? v.hiddenSignals.filter((x: any) => typeof x === 'string') : undefined,
+    signalOpts: v.signalOpts && typeof v.signalOpts === 'object' ? Object.fromEntries(Object.entries(v.signalOpts as Record<string, any>).filter(([, o]) => o && typeof o === 'object').map(([k, o]) => [k, {
+      ...(['auto', 'fixed', 'shared'].includes(o.scale) ? { scale: o.scale } : {}), ...(['bar', 'line', 'heat'].includes(o.graph) ? { graph: o.graph } : {}), ...(Number.isFinite(o.height) && o.height >= 20 && o.height <= 400 ? { height: o.height } : {}) }]))
+      : undefined,
     expandedAnnTracks: Array.isArray(v.expandedAnnTracks) ? v.expandedAnnTracks.filter((x: any) => typeof x === 'string') : undefined,
     clinvar: v.clinvar === true ? true : undefined,
     conservation: v.conservation === true ? true : undefined,
@@ -180,6 +188,7 @@ export function parseSession(text: string): SessionFile {
     annotations: Array.isArray(raw.annotations) ? raw.annotations.filter((a: any) => a && typeof a.file === 'string').map((a: any) => ({ file: String(a.file), size: Number(a.size) || 0, path: typeof a.path === 'string' ? a.path : undefined, index: typeof a.index === 'string' ? a.index : undefined, indexPath: typeof a.indexPath === 'string' ? a.indexPath : undefined })) : undefined,
     vcfs: Array.isArray(raw.vcfs) ? raw.vcfs.filter((a: any) => a && typeof a.file === 'string').map((a: any) => ({ file: String(a.file), size: Number(a.size) || 0, path: typeof a.path === 'string' ? a.path : undefined,
       index: typeof a.index === 'string' ? a.index : undefined, indexPath: typeof a.indexPath === 'string' ? a.indexPath : undefined, url: httpUrl(a.url), indexUrl: httpUrl(a.indexUrl) })) : undefined,
+    signals: Array.isArray(raw.signals) ? raw.signals.filter((a: any) => a && typeof a.file === 'string').map((a: any) => ({ file: String(a.file), ...(typeof a.index === 'string' ? { index: a.index } : {}) })) : undefined,
     gene, viewer, views: views?.length ? views : undefined, activeView, knownVariants: knownVariants?.length ? knownVariants : undefined };
 }
 

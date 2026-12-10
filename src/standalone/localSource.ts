@@ -38,6 +38,7 @@ import { getCommonSnps } from './snps';
 import { getGtexProfile, getGtexTissues } from './gtex';
 import { caddBases, caddScores } from './cadd';
 import { conservation } from './conservation';
+import type { SignalFile, SignalInfo, SignalWindow } from './signal';
 
 export interface LocalSample { id: number; name: string; /** 'bam', 'cram', or a registered file kind (fileKinds.ts) */ kind: SampleKind; /** a file of this computer, or a file at a URL (remote.ts) */ file: SampleFile; index: SampleFile; /** paths relative to the run folder, when the files came from one */ path?: string; indexPath?: string; /** a sample of an exported page: no file, its regions are embedded in the page */ embedded?: boolean; /** RNA-seq or genomic DNA, and how that was decided */ lib?: LibraryEvidence; /** the file is being opened (header and index read) */ pending?: boolean; /** the build it was aligned on, from its header (assembly.ts); null: not told */ asm?: AssemblyCall | null }
 export interface ReferenceChoice { build: Assembly; fasta?: { fa: SampleFile; fai: SampleFile; gzi?: SampleFile } }
@@ -452,6 +453,15 @@ export class LocalDataSource implements SashimiDataSource {
     this.annotation.setReferenceNames(human ? null : this.contigNames(), human ? (c => (/^(chr)?([1-9]|1\d|2[0-2]|X|Y|M|MT)$/i.test(c) && !/^chr/i.test(c) ? `chr${c}` : c)) : undefined);
   }
   annotationTrackFiles(): string[] { return this.annotation?.trackFiles ?? []; }
+  /** the signal files of the page (signal.ts: bedGraph, bigWig), in the order added */
+  private signals: SignalFile[] = [];
+  setSignalFiles(files: SignalFile[]) { this.signals = files; }
+  signalTrackFiles(): SignalInfo[] { return this.signals.map(s => s.info); }
+  async getSignal(file: string, chrom: string, start: number, end: number, resolution: number, opts?: { signal?: AbortSignal }): Promise<SignalWindow | null> {
+    const s = this.signals.find(x => x.info.file === file);
+    if (!s) throw new Error(`${file}: not loaded`);
+    return s.window(chrom, Math.max(0, Math.floor(start)), Math.ceil(end), Math.max(1, resolution), opts?.signal);
+  }
   /** the VCF files of the page (vcf.ts), in the order added */
   private vcfs: VcfFile[] = [];
   setVcfFiles(files: VcfFile[]) { this.vcfs = files; }

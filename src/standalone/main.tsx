@@ -29,6 +29,7 @@ import { fromBase64, toBase64 } from './columnar';
 import type { ProteinDomain } from '../components/sashimi/types';
 import FileDetailsDialog from './FileDetailsDialog';
 import { VCF_EXT, VCF_MAX_RECORDS, VcfFile, pairVcfFiles, type VcfFileInfo } from './vcf';
+import { BIGWIG_EXT, SIGNAL_EXT, isBedGraph, openSignal, packSignal, type SignalFile, type SignalInfo } from './signal';
 import { CnvScanShortcut, registerScan } from './CnvScanStrip';
 import { registerScanReads } from './cnvReads';
 import { READS_PHASE_CAP } from './readsWindow';
@@ -267,6 +268,10 @@ function App() {
   const [annotLoading, setAnnotLoading] = useState(false);
   /** the VCF files added (vcf.ts): one variant track per sample under the transcript */
   const [vcfInfo, setVcfInfo] = useState<VcfFileInfo[]>([]);
+  /** signal files (bedGraph, bigWig) opened: a track each under the gene model */
+  const signalRef = useRef<SignalFile[]>([]);
+  const [signalInfo, setSignalInfo] = useState<SignalInfo[]>([]);
+  const [signalLoading, setSignalLoading] = useState(false);
   const vcfRef = useRef<VcfFile[]>([]);
   const [vcfLoading, setVcfLoading] = useState(false);
   /** the "From URL…" form of the Add menu is open, and what is typed in it */
@@ -346,6 +351,28 @@ function App() {
   const removeVcf = useCallback((name: string) => {
     const next = vcfRef.current.filter(v => v.info.name !== name);
     vcfRef.current = next; ds.setVcfFiles(next); setVcfInfo(next.map(v => v.info));
+  }, [ds]);
+  /** Signal files opened (signal.ts) and added; one of the same name replaces the one there. What fails is said, file by file. */
+  const addSignals = useCallback(async (items: { file: File; index?: File }[]) => {
+    if (!items.length) return;
+    setSignalLoading(true);
+    const msgs: string[] = [], refused: string[] = [];
+    const opened = await Promise.all(items.map(async it => {
+      try { return await openSignal(it.file, it.index ?? null); } catch (e: any) { refused.push(`${it.file.name} not added: ${e?.message || e}`); return null; }
+    }));
+    const ok = opened.filter((x): x is SignalFile => !!x);
+    for (const x of ok) msgs.push(`Signal: ${x.info.file} (${x.info.format === 'bigwig' ? 'bigWig' : 'bedGraph'}, ${x.info.mode === 'whole' ? `read whole, ${(x.info.intervals ?? 0).toLocaleString('en-US')} intervals` : x.info.mode === 'tabix' ? 'read by region through its index' : 'read through its index and zoom levels'}): ${x.info.profile.label}`);
+    const next = [...signalRef.current.filter(x => !ok.some(o => o.info.file === x.info.file)), ...ok];
+    signalRef.current = next; ds.setSignalFiles(next); setSignalInfo(next.map(x => x.info));
+    setSignalLoading(false);
+    if (msgs.length) setNotes(n => [...n, ...msgs]);
+    if (refused.length) setError(refused.join('\n'));
+  }, [ds]);
+  // an exported page: its signal files are the ones its views carry (listed in the header as on the page that made it)
+  useEffect(() => { if (EMBEDDED) setSignalInfo(ds.signalTrackFiles()); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const removeSignal = useCallback((file: string) => {
+    const next = signalRef.current.filter(x => x.info.file !== file);
+    signalRef.current = next; ds.setSignalFiles(next); setSignalInfo(next.map(x => x.info));
   }, [ds]);
   /** the screen recorder (Export menu) */
   const recorder = useRef<RecorderHandle>(null);
@@ -470,8 +497,17 @@ function App() {
     return added;
   }, [ds]);
 
-  const addFiles = useCallback((list: FileList | File[] | PathedFile[], opts: { bedFromFolder?: boolean } = {}) => {
-    const files = Array.from(list as ArrayLike<File | PathedFile>);
+  const addFiles = useCallback((list: FileList | File[] | PathedFile[], opts: { bedFromFolder?: boolean } = {}) => { void (async () => {
+    const given = Array.from(list as ArrayLike<File | PathedFile>);
+    // signal files: bedGraph / bigWig by their names, a .bed (.gz) that is a bedGraph by its content; each with its index
+    const fileOf = (x: File | PathedFile) => (x instanceof File ? x : x.file);
+    const bedCandidates = given.filter(x => /\.bed(\.gz)?$/i.test(fileOf(x).name));
+    const bedGraphs = new Set((await Promise.all(bedCandidates.map(async x => ((await isBedGraph(fileOf(x), fileOf(x).name).catch(() => false)) ? x : null)))).filter(Boolean));
+    const signalFiles = given.filter(x => SIGNAL_EXT.test(fileOf(x).name) || BIGWIG_EXT.test(fileOf(x).name) || bedGraphs.has(x));
+    const signalNames = new Set(signalFiles.map(x => fileOf(x).name));
+    const signalIndexes = given.filter(x => /\.(tbi|csi)$/i.test(fileOf(x).name) && signalNames.has(fileOf(x).name.replace(/\.(tbi|csi)$/i, '')));
+    void addSignals(signalFiles.map(x => ({ file: fileOf(x), index: signalIndexes.map(fileOf).find(i => i.name.replace(/\.(tbi|csi)$/i, '') === fileOf(x).name) })));
+    const files = given.filter(x => !signalFiles.includes(x) && !signalIndexes.includes(x));
     const { samples: paired, unmatched, fasta: fa, fastaMissing, annotations: annots, annotationIndexes } = pairFiles(files);
     // an index given on its own after its file: the file is read again through it
     for (const x of annotationIndexes) {
@@ -494,8 +530,8 @@ function App() {
     if (unmatched.length) msgs.push(`No index found for ${unmatched.join(', ')} (add the .bai / .crai file together with it)`);
     if (fa) { setFasta(fa); ds.setReference({ build, fasta: fa }); msgs.push(`Reference FASTA: ${fa.fa.name}`); }
     if (fastaMissing) msgs.push(`${fastaMissing} needs its .fai index${fastaMissing.toLowerCase().endsWith('.gz') ? ' and .gzi' : ''}`);
-    setNotes(msgs);
-  }, [ds, build, admit, applyAnnotations, addVcfs]);
+    setNotes(n => [...n.filter(x => x.startsWith('Signal: ')), ...msgs]);
+  })(); }, [ds, build, admit, applyAnnotations, addVcfs, addSignals]);
 
   /**
    * Alignment files at URLs (remote.ts), each with its index URL and sample name when given; without an index URL the
@@ -994,7 +1030,7 @@ function App() {
   // viewer being remounted (a sample added, the build changed)
   const viewerInit: Partial<ViewerSettings> | undefined = pendingSettingsRef.current ?? (viewerStateRef.current ? { ...viewerStateRef.current } : undefined);
   // order-independent: promoting another sample to primary keeps the viewer (and its view) mounted
-  const viewerKey = useMemo(() => `${activeId}|${opened?.geneName}|${opened?.view ? `${opened.view.start}-${opened.view.end}` : ''}|${opened?.mark ? `${opened.mark.start}-${opened.mark.end}` : ''}|${[...samples.map(s => s.id)].sort((a, b) => a - b).join(',')}|${build}|${fasta?.fa.name || ''}|${annotInfo.map(i => i.file).join(',')}|${vcfInfo.map(v => v.name).join(',')}|${sessionSeq}`, [activeId, opened, samples, build, fasta, annotInfo, vcfInfo, sessionSeq]);
+  const viewerKey = useMemo(() => `${activeId}|${opened?.geneName}|${opened?.view ? `${opened.view.start}-${opened.view.end}` : ''}|${opened?.mark ? `${opened.mark.start}-${opened.mark.end}` : ''}|${[...samples.map(s => s.id)].sort((a, b) => a - b).join(',')}|${build}|${fasta?.fa.name || ''}|${annotInfo.map(i => i.file).join(',')}|${vcfInfo.map(v => v.name).join(',')}|${signalInfo.map(x => x.file).join(',')}|${sessionSeq}`, [activeId, opened, samples, build, fasta, annotInfo, vcfInfo, signalInfo, sessionSeq]);
   /**
    * Where the viewer starts when it is mounted. A tab opened or reopened (or a loaded session) starts at its region. The
    * same tab's viewer remounted (a sample added or removed, the build or the FASTA changed) starts where it was: its gene,
@@ -1020,7 +1056,7 @@ function App() {
   // ---- Save / load a session (JSON) ----
   const saveSession = useCallback(() => {
     const { tabs, activeIndex } = currentViews();
-    const session = buildSession({ build, folder: runFolder?.name ?? null, samples, fasta, annotations, vcfs: vcfRef.current.map(v => ({ file: { name: v.file.name, size: v.file.size, url: isRemote(v.file) ? v.file.url : undefined }, path: v.path, index: v.index ? { name: v.index.name, url: isRemote(v.index) ? v.index.url : undefined } : undefined, indexPath: v.indexPath })), state: opened ? viewerStateRef.current : null, views: tabs.map(t => ({ label: t.label, state: t.state! })), activeView: activeIndex, knownVariants: knownVars });
+    const session = buildSession({ build, folder: runFolder?.name ?? null, samples, fasta, annotations, vcfs: vcfRef.current.map(v => ({ file: { name: v.file.name, size: v.file.size, url: isRemote(v.file) ? v.file.url : undefined }, path: v.path, index: v.index ? { name: v.index.name, url: isRemote(v.index) ? v.index.url : undefined } : undefined, indexPath: v.indexPath })), state: opened ? viewerStateRef.current : null, views: tabs.map(t => ({ label: t.label, state: t.state! })), activeView: activeIndex, knownVariants: knownVars, signals: signalRef.current.map(x => ({ file: x.info.file })) });
     if (hasFileSystemAccess()) {
       const entries = [...samples.flatMap(s => [s.file, s.index]), ...(fasta ? [fasta.fa, fasta.fai, ...(fasta.gzi ? [fasta.gzi] : [])] : []), ...annotations.flatMap(a => (a.index ? [a.file, a.index] : [a.file]))]
         .map(f => ({ name: f.name, size: f.size, handle: fileHandlesRef.current.get(f.name)! })).filter(e => e.handle);
@@ -1051,7 +1087,7 @@ function App() {
       const dnaSamples = samples.filter(s => s.lib?.type === 'dna');
       total = 1 + tabs.reduce((n, t) => n + 1 + samples.length + (t.state!.reads && t.state!.view.end - t.state!.view.start + 1 <= readsWindowOfView(t.state!) ? samples.length : 0) + (t.state!.methylation ? dnaSamples.length : 0), 0);
       progress('Preparing…');
-      const session = buildSession({ build, folder: null, samples, fasta, annotations, vcfs: vcfRef.current.map(v => ({ file: { name: v.file.name, size: v.file.size, url: isRemote(v.file) ? v.file.url : undefined }, path: v.path, index: v.index ? { name: v.index.name, url: isRemote(v.index) ? v.index.url : undefined } : undefined, indexPath: v.indexPath })), state: tabs[activeIndex].state, views: tabs.map(t => ({ label: t.label, state: t.state! })), activeView: activeIndex, knownVariants: knownVars });
+      const session = buildSession({ build, folder: null, samples, fasta, annotations, vcfs: vcfRef.current.map(v => ({ file: { name: v.file.name, size: v.file.size, url: isRemote(v.file) ? v.file.url : undefined }, path: v.path, index: v.index ? { name: v.index.name, url: isRemote(v.index) ? v.index.url : undefined } : undefined, indexPath: v.indexPath })), state: tabs[activeIndex].state, views: tabs.map(t => ({ label: t.label, state: t.state! })), activeView: activeIndex, knownVariants: knownVars, signals: signalRef.current.map(x => ({ file: x.info.file })) });
       const evs: EmbeddedView[] = [];
       for (const t of tabs) {
         const st = t.state!;
@@ -1071,6 +1107,19 @@ function App() {
           const all = await ds.getAnnotationTracks(st.gene.chrom, ws, we).catch(() => [] as NonNullable<EmbeddedView['annotationTracks']>);
           let room = EXPORT_ANN_MAX_ITEMS;
           annotationTracks = all.map(tr => { const items = tr.items.slice(0, Math.max(0, room)); room -= items.length; if (items.length < tr.items.length) annCut.push(`${t.label}: ${tr.file} (${(tr.items.length - items.length).toLocaleString('en-US')} entities past the first ${EXPORT_ANN_MAX_ITEMS.toLocaleString('en-US')})`); return { ...tr, items }; });
+        }
+        // the signal files' values over the window (each at most a value a 4th of the window's pixels apart: the view and
+        // a zoom in it keep their shape; past 200,000 intervals merged into bins keeping their extremes)
+        let signals: EmbeddedView['signals'];
+        if (signalRef.current.length) {
+          const res = Math.max(1, Math.floor((we - ws) / 16000));
+          signals = [];
+          for (const x of signalRef.current) {
+            try {
+              const w = await x.window(st.gene.chrom, ws, we, res);
+              if (w && w.starts.length) signals.push({ info: x.info, start: ws, end: we, binned: w.binned, bin: toBase64(packSignal(w)) });
+            } catch (e: any) { vcfCut.push(`${t.label}: ${x.info.file} not exported (${e?.message || e})`); }
+          }
         }
         // the VCF records over the window and the gene model (the protein view draws the whole protein): gathered by
         // file over the views, written as one columnar stream per file below
@@ -1210,7 +1259,7 @@ function App() {
             }
           }
         }
-        evs.push({ label: t.label, gene: { name: st.gene.name, id: st.gene.id, chrom: st.gene.chrom, start: st.gene.start, end: st.gene.end }, ...(transcript ? { transcript } : {}), allTranscripts, regionGenes, window: { chrom: st.gene.chrom, start: ws, end: we }, ...(referenceSeq ? { referenceSeq } : {}), ...(annotationTracks?.length ? { annotationTracks } : {}), ...(vcfModel ? { vcfModel } : {}), minMapq: st.minMapq, ...(st.secondary ? { secondary: true } : {}), ...(st.minReadLength ? { minReadLength: st.minReadLength } : {}), coverage, reads, ...(Object.keys(readsNotExported).length ? { readsNotExported } : {}), ...(phase ? { phase } : {}), ...(methylation ? { methylation } : {}) });
+        evs.push({ label: t.label, gene: { name: st.gene.name, id: st.gene.id, chrom: st.gene.chrom, start: st.gene.start, end: st.gene.end }, ...(transcript ? { transcript } : {}), allTranscripts, regionGenes, window: { chrom: st.gene.chrom, start: ws, end: we }, ...(referenceSeq ? { referenceSeq } : {}), ...(annotationTracks?.length ? { annotationTracks } : {}), ...(signals?.length ? { signals } : {}), ...(vcfModel ? { vcfModel } : {}), minMapq: st.minMapq, ...(st.secondary ? { secondary: true } : {}), ...(st.minReadLength ? { minReadLength: st.minReadLength } : {}), coverage, reads, ...(Object.keys(readsNotExported).length ? { readsNotExported } : {}), ...(phase ? { phase } : {}), ...(methylation ? { methylation } : {}) });
       }
       // each VCF file's records over every view, deduplicated, as a columnar stream (vcfColumnar.ts)
       const variants: NonNullable<EmbeddedExport['variants']> = [];
@@ -1345,7 +1394,9 @@ function App() {
     const annNote = annMissing.length ? ` Its gene models ${annMissing.join(', ')} ${annMissing.length === 1 ? 'is' : 'are'} not loaded here: add ${annMissing.length === 1 ? 'it' : 'them'} for the same genes.` : '';
     const vcfMissing = EMBEDDED ? [] : (session.vcfs ?? []).filter(v => !vcfRef.current.some(x => x.file.name === v.file)).map(v => v.file);
     const vcfNote = vcfMissing.length ? ` Its variant file${vcfMissing.length === 1 ? '' : 's'} ${vcfMissing.join(', ')} ${vcfMissing.length === 1 ? 'is' : 'are'} not loaded (yet): add ${vcfMissing.length === 1 ? 'it' : 'them'}${session.vcfs?.some(v => v.index && vcfMissing.includes(v.file)) ? ' with ' + (vcfMissing.length === 1 ? 'its index' : 'their indexes') : ''} for the same variant tracks.` : '';
-    setNotes(n => [`Session loaded: ${matched.length}/${session.samples.length} sample${session.samples.length === 1 ? '' : 's'}, ${tabs.length} view${tabs.length === 1 ? '' : 's'}.${faNote}${annNote}${vcfNote}`, ...n.filter(x => x.startsWith('Variants: '))]);
+    const sigMissing = EMBEDDED ? [] : (session.signals ?? []).filter(v => !signalRef.current.some(x => x.info.file === v.file)).map(v => v.file);
+    const sigNote = sigMissing.length ? ` Its signal file${sigMissing.length === 1 ? '' : 's'} ${sigMissing.join(', ')} ${sigMissing.length === 1 ? 'is' : 'are'} not loaded (yet): add ${sigMissing.length === 1 ? 'it' : 'them'} (a bgzipped bedGraph with its index) for the same signal tracks.` : '';
+    setNotes(n => [`Session loaded: ${matched.length}/${session.samples.length} sample${session.samples.length === 1 ? '' : 's'}, ${tabs.length} view${tabs.length === 1 ? '' : 's'}.${faNote}${annNote}${vcfNote}${sigNote}`, ...n.filter(x => x.startsWith('Variants: ') || x.startsWith('Signal: '))]);
   }, [samples, ds, realignKnown]);
 
   /**
@@ -1688,6 +1739,7 @@ function App() {
                 libBadge={libBadge} strandBadge={strandBadge} strandTitle={strandTitle} sizeLabel={sizeLabel}
                 vcfs={vcfInfo} vcfLoading={vcfLoading} vcfDetails={name => setDetails({ kind: 'vcf', name })} removeVcf={removeVcf}
                 annots={annotInfo} annotLoading={annotLoading} removeAnnotation={removeAnnotation}
+                signals={signalInfo} signalLoading={signalLoading} removeSignal={removeSignal}
                 reference={fasta ? { label: fasta.fa.name, title: `Reference FASTA: ${fasta.fa.name}${fasta.fai ? ` with ${fasta.fai.name}` : ''}` }
                   : (() => { const e = annotInfo.find(i => i.embedded?.length); return e ? { label: `##FASTA of ${e.file}`, title: `Reference bases from the ##FASTA section of ${e.file}: ${e.embedded!.map(x => `${x.name} (${x.length.toLocaleString('en-US')} bp)`).join(', ')}` } : null; })()} />
               <Popover width={300} title="Add alignment files, a run folder or a reference FASTA (or drop them anywhere on the page)"
@@ -1791,7 +1843,7 @@ function App() {
           </div>
         </div>
         <input ref={folderInputRef} type="file" className="hidden" {...({ webkitdirectory: '', directory: '' } as any)} onChange={e => { if (e.target.files) onFolderInput(e.target.files); e.target.value = ''; }} />
-        <input ref={fileInputRef} type="file" multiple className="hidden" accept={['.bam', '.bai', '.cram', '.crai', ...kindExtensions(), '.fa', '.fasta', '.fna', '.gz', '.fai', '.gzi', '.gff', '.gff3', '.gtf', '.bed', '.vcf', '.bgz', '.tbi', '.csi'].join(',')} onChange={e => { if (e.target.files) addFiles(e.target.files); e.target.value = ''; }} />
+        <input ref={fileInputRef} type="file" multiple className="hidden" accept={['.bam', '.bai', '.cram', '.crai', ...kindExtensions(), '.fa', '.fasta', '.fna', '.gz', '.fai', '.gzi', '.gff', '.gff3', '.gtf', '.bed', '.vcf', '.bgz', '.tbi', '.csi', '.bedgraph', '.bdg', '.bg', '.bw', '.bigwig'].join(',')} onChange={e => { if (e.target.files) addFiles(e.target.files); e.target.value = ''; }} />
         {!panelHidden && (
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-5 pb-2.5">
             {(views.length > 1 || !!cnvTab || !!sigTab) && (

@@ -32,6 +32,7 @@
   },
   "dependencies": {
     "@gmod/bam": "^9.0.1",
+    "@gmod/bbi": "12.2.0",
     "@gmod/bgzf-filehandle": "^6.8.4",
     "@gmod/cram": "^14.0.0",
     "@gmod/indexedfasta": "^5.0.11",

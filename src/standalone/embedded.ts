@@ -12,6 +12,7 @@
  * the original files, which the reader can still add. Gene lookups, common SNPs and GTEx go to the network as usual
  * when it is available.
  */
+import { unpackSignal, windowOf, type SignalInfo, type SignalWindow } from './signal';
 import type { TrackData } from './annotation';
 import { parseVcfHeader, parseVcfRecord, type GnomadFreq, type VcfHeader, type VcfRecord } from '../components/sashimi/vcfModel';
 import { readVcfBlock, readVcfStream, type VcfBlock, type VcfStream } from './vcfColumnar';
@@ -108,6 +109,8 @@ export interface EmbeddedView {
   referenceSeq?: { chrom: string; start: number; seq: string };
   /** each annotation file's entities over the window, for its track (version 5) */
   annotationTracks?: TrackData[];
+  /** each signal file's values over the window (signal.ts packSignal, base64), with what it is */
+  signals?: { info: SignalInfo; start: number; end: number; binned: boolean; bin: string }[];
   /** with variants: the reference bases around the exons of the model (its consequences computed offline) and its protein's domains */
   vcfModel?: { chrom: string; parts: { start: number; seq: string }[]; transcriptId: string; domains?: ProteinDomain[] };
   /** minimum MAPQ of the alignments counted (0 = all) */
@@ -385,6 +388,36 @@ export class EmbeddedDataSource extends LocalDataSource {
     }
     for (const t of await super.getAnnotationTracks(chrom, start, end)) if (!byFile.has(t.file)) byFile.set(t.file, t);
     return [...byFile.values()].map(t => ({ ...t, items: [...t.items].sort((a, b) => a.start - b.start) }));
+  }
+  /** the signal files of the views, then the reader's own */
+  override signalTrackFiles(): SignalInfo[] {
+    const out: SignalInfo[] = [];
+    for (const v of this.payload.views) for (const x of v.signals ?? []) if (!out.some(o => o.file === x.info.file)) out.push(x.info);
+    for (const f of super.signalTrackFiles()) if (!out.some(o => o.file === f.file)) out.push(f);
+    return out;
+  }
+  private signalCache = new Map<string, ReturnType<typeof unpackSignal>>();
+  /** a signal file's values from the view holding the window (else the reader's file) */
+  override async getSignal(file: string, chrom: string, start: number, end: number, resolution: number, opts?: { signal?: AbortSignal }): Promise<SignalWindow | null> {
+    for (const [vi, v] of this.payload.views.entries()) {
+      if (!sameChrom(v.window.chrom, chrom)) continue;
+      const e = v.signals?.find(x => x.info.file === file);
+      if (!e || e.start > start || e.end < end) continue;
+      const k = `${vi}|${file}`;
+      let d = this.signalCache.get(k);
+      if (!d) this.signalCache.set(k, d = unpackSignal(fromBase64(e.bin)));
+      return windowOf(chrom, start, end, resolution, d.starts, d.ends, d.mean, d.min, d.max, e.binned);
+    }
+    // a window past what was exported: the part the closest view holds, else the reader's own file
+    const v = this.payload.views.find(x => sameChrom(x.window.chrom, chrom) && x.signals?.some(s => s.info.file === file) && x.window.end > start && x.window.start < end);
+    const e = v?.signals?.find(x => x.info.file === file);
+    if (v && e) {
+      const k = `${this.payload.views.indexOf(v)}|${file}`;
+      let d = this.signalCache.get(k);
+      if (!d) this.signalCache.set(k, d = unpackSignal(fromBase64(e.bin)));
+      return windowOf(chrom, start, end, resolution, d.starts, d.ends, d.mean, d.min, d.max, e.binned);
+    }
+    return super.signalTrackFiles().some(f => f.file === file) ? super.getSignal(file, chrom, start, end, resolution, opts) : null;
   }
   /** the exported VCF files: their header parsed, their stream's directory, the blocks inflated (as records) */
   private vcfStreams = new Map<string, { header: VcfHeader; stream: VcfStream; blocks: Map<VcfBlock, Promise<VcfRecord[]>> }>();

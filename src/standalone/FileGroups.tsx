@@ -5,6 +5,7 @@
  * the list of its files: each sample renamed in place (a click on its name), made primary, switched DNA / RNA or strand, its details opened,
  * removed; each VCF or gene file opened or removed. A long list has a filter.
  */
+import type { SignalInfo } from './signal';
 import { useState } from 'react';
 import { Icon, Popover } from '../components/sashimi/controls';
 import type { LibraryEvidence, StrandEvidence } from '../components/sashimi/types';
@@ -31,6 +32,8 @@ export interface FileGroupsProps {
   sizeLabel: (n: number) => string;
   vcfs: VcfFileInfo[]; vcfLoading: boolean; vcfDetails: (name: string) => void; removeVcf: (name: string) => void;
   annots: AnnotFileInfo[]; annotLoading: boolean; removeAnnotation: (file: string) => void;
+  /** signal files (bedGraph, bigWig): a pill a format */
+  signals: SignalInfo[]; signalLoading: boolean; removeSignal: (file: string) => void;
   /** the reference: its name and what it is, or null (the build's, from the network) */
   reference: { label: string; title: string } | null;
 }
@@ -43,6 +46,7 @@ export const PILL_TONES = {
   violet: { pill: 'bg-violet-50 border-violet-200 text-violet-950 hover:border-violet-400', tag: 'bg-violet-600 text-white' },
   sky: { pill: 'bg-sky-50 border-sky-200 text-sky-950 hover:border-sky-400', tag: 'bg-sky-600 text-white' },
   emerald: { pill: 'bg-emerald-50 border-emerald-200 text-emerald-950 hover:border-emerald-400', tag: 'bg-emerald-600 text-white' },
+  amber: { pill: 'bg-amber-50 border-amber-200 text-amber-950 hover:border-amber-400', tag: 'bg-amber-600 text-white' },
 };
 /** a kind's pill: its tag, its summary, a caret; the list it opens */
 function Group({ tag, tone, summary, title, width = 470, children, busy, warn, testId }: {
@@ -194,6 +198,41 @@ export function FileGroups(p: FileGroupsProps) {
           </Group>
         );
       })()}
+      {(['bedgraph', 'bigwig'] as const).map(fmt => {
+        const list = p.signals.filter(s => s.format === fmt);
+        if (!list.length && !(p.signalLoading && fmt === 'bedgraph' && !p.signals.length)) return null;
+        const tag = fmt === 'bigwig' ? 'BIGWIG' : 'BEDGRAPH';
+        return (
+          <Group key={fmt} testId={fmt} tag={tag} tone="amber" busy={p.signalLoading}
+            title={`Signal tracks (${fmt === 'bigwig' ? 'bigWig' : 'bedGraph'}): ${plural(list.length, 'file')} · click to list them`}
+            summary={<span className="font-semibold">{plural(list.length, 'file')}<span className="font-normal text-[11px] text-amber-800"> · {[...new Set(list.map(s => s.profile.kind))].join(', ')}</span></span>}>
+            {() => (
+              <div data-file-list={fmt}>
+                <Head note="Each file is a track under the gene model, its kind of data and its scale told from its values (a track line's viewLimits wins)">{fmt === 'bigwig' ? 'bigWig' : 'bedGraph'} · {plural(list.length, 'file')}</Head>
+                {filterBox(list.length, 'files')}
+                <div className="max-h-[60vh] overflow-y-auto space-y-0.5">
+                  {filtered(list, s => `${s.file} ${s.profile.label}`).map(s => (
+                    <div key={s.file} data-file-row={s.file} className="group flex items-center gap-2 px-2 py-1 rounded-lg hover:bg-slate-50"
+                      title={`${s.file}\n${s.profile.label}: ${s.profile.why}\nvalues ${s.stats.min.toPrecision(3)} to ${s.stats.max.toPrecision(3)}, median ${s.stats.median.toPrecision(3)}`}>
+                      <span className="flex-1 min-w-0">
+                        <span className="block truncate text-[12.5px] font-medium text-slate-900">{s.track.name || s.file}</span>
+                        <span className="block truncate text-[10.5px] text-slate-500">
+                          {s.profile.label} · {s.profile.fixed ? `scale ${s.profile.fixed[0]} to ${s.profile.fixed[1]}` : s.profile.diverging ? 'scale ± the view\'s largest' : 'scale 0 to the view\'s largest'}
+                          {' · '}{s.mode === 'whole' ? `read whole, ${(s.intervals ?? 0).toLocaleString('en-US')} intervals` : s.mode === 'tabix' ? 'indexed (tabix)' : 'bigWig, zoom levels'}{s.track.name ? ` · ${s.file}` : ''}
+                        </span>
+                      </span>
+                      <span className="flex items-center opacity-60 group-hover:opacity-100">
+                        <IconBtn onClick={() => p.removeSignal(s.file)} title="Remove this signal track" danger><Icon name="x" size={13} /></IconBtn>
+                      </span>
+                    </div>
+                  ))}
+                  {p.signalLoading && <div className="px-2 py-1 text-[12px] text-amber-800 animate-pulse">reading signal…</div>}
+                </div>
+              </div>
+            )}
+          </Group>
+        );
+      })}
       {(p.annots.length > 0 || p.annotLoading) && (
         <Group testId="genes" tag="GENES" tone="sky" busy={p.annotLoading || p.annots.some(a => a.indexed && !a.indexed.namesReady && !a.indexed.error)} warn={p.annots.some(a => a.unmatched.length > 0)}
           title={`Gene models: ${plural(p.annots.length, 'file')} · click to list them`}

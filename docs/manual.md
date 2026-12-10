@@ -241,6 +241,41 @@ index also opens a file at once. Its chip says how it is read, its samples and i
   exon escaping it, c.301+1G>T read as the skipping of exon 5 (out of frame, NMD), c.5098_5100del p.(Thr1700del), and
   a VEP-annotated missense kept as the file writes it.
 
+### Signal tracks (bedGraph, bigWig)
+
+Add a **bedGraph** (`.bedGraph`, `.bedgraph`, `.bdg`, `.bg`, plain or gzipped; a `.bed` whose first rows are four
+columns with a number in the fourth, or with a `track type=bedGraph` line, is one too) or a **bigWig** (`.bw`,
+`.bigWig`) like the other files. Each is listed in the header, one pill a format (**BEDGRAPH**, **BIGWIG**, like
+**BAM** and **VCF**: the file, its kind of data, its scale and how it is read), and drawn as a track under the gene
+model; *Tracks* switches each on and off.
+
+- **Reading.** A bedGraph is read whole up to 5,000,000 intervals (about 60 MB held: its intervals sorted by contig);
+  past that, sort, bgzip and index it (`sort -k1,1 -k2,2n x.bedGraph | bgzip > x.bedGraph.gz && tabix -p bed
+  x.bedGraph.gz`) and add it with its `.tbi`: it is then read by region in 1-Mb tiles, never held whole. A bigWig is read
+  through its own index, and its zoom levels (each span's min, max and mean) for wide views: whole-chromosome views
+  stay instant. Coordinates are 0-based, end excluded, as bedGraph defines them; a stretch no row covers is **no data**
+  (a gap in the track), not 0. A `track` line's `name`, `color`, `altColor`, `viewLimits` and `autoScale` are read.
+- **The kind of data, told from the values.** A sample of the values (200,000 spread over the file; a bigWig's raw
+  values from a few stretches, as its zoom levels average them) says which kind it holds, and so its scale:
+
+  | Kind | Told by | Scale |
+  |---|---|---|
+  | fraction (methylation β, allele fraction) | every value between 0 and 1 | fixed 0–1 |
+  | percentage (Bismark methylation) | between 0 and 100, with 0 and 100 piling up or a name saying methylation | fixed 0–100 |
+  | log2 ratio (CNV, fold change) | both signs, centred on 0, 99 % within ±8, a tight bulk (robust SD < 0.6) | fixed ± a round bound (±1, ±2, ±2.5, ±5) |
+  | signed score (z-score, conservation) | both signs, wider than a log2 ratio | ± the view's largest |
+  | −log10 p / q-value | positive, a name saying p- or q-value | 0 to the view's highest |
+  | counts (depth) | positive whole numbers | 0 to the view's highest |
+  | positive signal (CPM, fold enrichment) | positive values | 0 to the view's highest |
+
+  A `track` line's `viewLimits` wins. Log2 ratios draw gains blue and losses red, as the CNV tracks of the page.
+- **Drawing.** Each pixel column shows the mean of the values under it from the zero line, and their range (min to max)
+  lighter behind it, so a peak or a dip narrower than a pixel stays seen (as the coverage draws its extremes); a value
+  past a fixed scale is cut with a dark tick. Hover a column for its position and values. The track's grip menu sets
+  its **scale** (*view*; the kind's *fixed* range; *shared* with the shown tracks of the same kind, for comparable
+  heights), its **graph** (*bars*, *line*, *heatmap* strip) and its **height**; sessions keep them, and list the
+  files (a session loaded without one says so). An exported page carries each file's values over its views' windows.
+
 ## The screen
 
 **App bar**: logo · **Apps** (the 9-dot button) · the **files**, one pill per kind · **+ Add** · search box with the *GRCh 38 | 37* build
@@ -303,7 +338,7 @@ lines sit side by side when they fit, in the bar's order; a click on a pinned ch
 | **Arcs** (RNA) | *Reads \| Usage* labels · *min* reads (3) or *min* % (1 %) · *Retention* |
 | **Structure** (all DNA) | *min* reads for a structural hint: 3, or 20 on tracks deeper than 200× (*auto*) · *Read marks* |
 | **Show** | *Reads* · *Strands* · *Variants* + *min VAF* (RNA) · *All transcripts* · *Equal introns* (on DNA: *All transcripts*, *Equal introns*; the reads are a layer) |
-| **Tracks** | *dbSNP* + *AF ≥* · *phyloP 100 vert.* · *CADD* · *Regulatory* (ENCODE cCREs, GRCh38) · *ClinVar* · *ClinVar VUS* · *Genome \| Protein* (with ClinVar and no VCF; with a VCF, in the VCF category) · *GTEx tissues* (the tissues added named under it) · *Known variants* + *go to…* |
+| **Tracks** | *dbSNP* + *AF ≥* · *phyloP 100 vert.* · *CADD* · *Regulatory* (ENCODE cCREs, GRCh38) · one switch a signal file (bedGraph, bigWig) · *ClinVar* · *ClinVar VUS* · *Genome \| Protein* (with ClinVar and no VCF; with a VCF, in the VCF category) · *GTEx tissues* (the tissues added named under it) · *Known variants* + *go to…* |
 | **Layers** (DNA) | **C** Coverage · **V** Variants · **M** Methylation · **R** Reads, for all DNA samples; *CpG islands only*; *min VAF* |
 | **VCF** | *Genome \| Protein* · *Consequences* · *min VAF* · *gnomAD AF* · *CADD ≥* · *gnomAD API* |
 | **Filters** | *Minimum MAPQ*, *Secondary alignments*, *Minimum read length* |

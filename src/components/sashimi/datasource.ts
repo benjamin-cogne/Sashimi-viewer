@@ -2,6 +2,7 @@ import type { TrackData } from '../../standalone/annotation';
 import type { ClinvarVariant } from './clinvar';
 import type { SvTranscript, DosageScore, Constraint } from './svGenes';
 import type { MethylWindow } from '../../standalone/methylation';
+import type { SignalInfo, SignalWindow } from '../../standalone/signal';
 import type { PopulationSv } from './svPopulation';
 import type { ArcSupport } from '../../standalone/arcSupport';
 /**
@@ -152,6 +153,10 @@ export interface SashimiDataSource {
   visitBamRecords?(sampleId: number, chrom: string, start: number, end: number, visit: (start: number, flags: number, nh: number | null, ops: Uint32Array, n: number) => void, opts?: { signal?: AbortSignal }): Promise<boolean>;
   /** base-wise conservation (phyloP, 100 vertebrates) of [start, end), a value a base (NaN: none); the track read */
   getConservation?(chrom: string, start: number, end: number, opts?: { signal?: AbortSignal }): Promise<{ start: number; values: Float32Array; track: string }>;
+  /** the signal files (bedGraph, bigWig) of the page: each a track under the gene model */
+  signalTrackFiles?(): SignalInfo[];
+  /** a signal file's values over a window, at `resolution` bases (merged into bins of it past ~200,000 intervals) */
+  getSignal?(file: string, chrom: string, start: number, end: number, resolution: number, opts?: { signal?: AbortSignal }): Promise<SignalWindow | null>;
   /** reads a sample's alignments over a window ahead of the coverage request that will ask for them (a gene being opened) */
   warmCoverage?(sampleId: number, chrom: string, start: number, end: number, opts?: { structural?: boolean | 'rna'; secondary?: boolean; strands?: boolean; minReadLength?: number }): Promise<void>;
   /** ENCODE's candidate cis-regulatory elements (registry v4, UCSC) over a window; GRCh38 only */
