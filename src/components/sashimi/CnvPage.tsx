@@ -213,7 +213,7 @@ export default function CghPage({ loadersFor, onBack, screen }: { loadersFor: (b
             CNVs module implemented by Wallid Deb (CHU Nantes) · <ContactLink email="wallid.deb@chu-nantes.fr" subject="Sashimi viewer — CNVs" className="hover:text-bar-text" />
           </span>
           <span className="text-[11px] text-bar-muted">·</span>
-          <span className="text-[11px] text-bar-muted whitespace-nowrap" data-cgh-esc-hint title={`Esc folds what is open (the call, its detail, the whole genome) back to the list; Esc again asks to go back to ${s.back ? `${backTo}` : 'the viewer'}`}>Esc: clear, then go back</span>
+          <span className="text-[11px] text-bar-muted whitespace-nowrap" data-cgh-esc-hint title={`Esc folds what is open (the call, its detail, the whole genome) back to the list; Esc again asks to go back to ${s.back ? `${backTo}` : 'the viewer'}`}>Esc: fold, then back</span>
           {(() => { const dirty = s.files.flatMap(f => f.samples).filter(x => s.dirtyKeys[x.key]).map(x => x.name);
             return <ClearButton onClear={cgh.clear} disabled={!s.files.length && !s.pending} lose={dirty.length ? `${dirty.join(', ')}: the classes and notes given here are not exported yet and will be lost.` : undefined} />; })()}
         </div>
@@ -227,7 +227,7 @@ export default function CghPage({ loadersFor, onBack, screen }: { loadersFor: (b
             <section className={`rounded-xl border-2 border-dashed ${over ? 'border-accent-400 bg-accent-50' : 'border-slate-300 bg-white'} px-6 py-6 flex flex-col items-center justify-center text-center`} data-cgh-empty-files>
               <div className="text-[14px] font-semibold leading-[30px] text-slate-900" data-cgh-empty-title>CNV samples</div>
               <p className="mt-1 text-xs leading-5 text-slate-600"><b className="font-semibold text-slate-800">Array-CGH</b>: CytoGenomics interval tables and probe files</p>
-              <p className="text-xs leading-5 text-slate-600"><b className="font-semibold text-slate-800">Sequencing</b>: WisecondorX bins and aberrations files, bedGraph of log2 ratios</p>
+              <p className="text-xs leading-5 text-slate-600"><b className="font-semibold text-slate-800">Sequencing</b>: WisecondorX bins and aberrations files, bedGraph or CNVkit .cnr of log2 ratios</p>
               <div className="mt-3 flex flex-wrap justify-center gap-2"><AddInline /><CghExamplesMenu /></div>
               <p className="mt-2 text-[11px] text-slate-500 inline-flex items-center gap-1.5">Or drop them anywhere on this page. Read here, never uploaded.
                 <Info label="Accepted files" section="inputs" width={380}><div>{CGH_FILES_TEXT[0].toUpperCase() + CGH_FILES_TEXT.slice(1)}.</div></Info></p>

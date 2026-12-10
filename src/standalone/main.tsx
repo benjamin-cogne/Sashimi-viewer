@@ -303,6 +303,13 @@ function App() {
   const [knownLabel, setKnownLabel] = useState('');
   const [knownError, setKnownError] = useState<string | null>(null);
   const [exportDialog, setExportDialog] = useState<ExportOptions | null>(null);
+  // Esc closes the export and build dialogs, as it closes every other dialog
+  useEffect(() => {
+    if (!exportDialog && !buildAsk) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && !e.defaultPrevented) { setExportDialog(null); setBuildAsk(null); } };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [exportDialog, buildAsk]);
   /** A running export (HTML or SVG): what it is doing and how far it is, shown in a blocking overlay. */
   const [exportProgress, setExportProgress] = useState<{ title: string; step: string; done: number; total: number } | null>(null);
   // ---- Sessions: the viewer's latest state (options + navigation), a loaded session waiting for its files ----
@@ -1656,7 +1663,7 @@ function App() {
         data: patients ? `${pl(patients, 'patient')} loaded: ${cghNow.files.flatMap(f => f.samples.map(x => x.name)).slice(0, 4).join(', ')}${patients > 4 ? '…' : ''}` : undefined,
         status: patients ? `${pl(patients, 'patient')} loaded` : undefined,
         actions: [
-          { label: 'Open', primary: true, disabled: !human, title: 'The CNVs page: load array-CGH tables, WisecondorX files, bedGraph, BED or VCF', run: () => cnvOpenFromViewer(null) },
+          { label: 'Open', primary: true, disabled: !human, title: 'The CNVs page: load array-CGH tables, WisecondorX files, bedGraph, CNVkit .cnr, BED or VCF', run: () => cnvOpenFromViewer(null) },
           ...(cnvScan ? [{ label: 'Last scan', title: 'The patient of the last CNV screen', run: () => cnvOpenPage(cnvScan) }] : []),
         ] },
       (() => {
@@ -2097,7 +2104,7 @@ function App() {
                   <div className="font-bold text-sm">{b} with {views.length} view{views.length === 1 ? '' : 's'} open on {build}</div>
                   <div className="text-[11px] text-gray-500 mt-0.5">The views are drawn on {build} ({filesSay}). Choose what {b} should change.</div>
                 </div>
-                <button onClick={() => setBuildAsk(null)} className="text-gray-400 hover:text-gray-700 text-lg leading-none px-1" title="Close">×</button>
+                <button onClick={() => setBuildAsk(null)} className="text-gray-400 hover:text-gray-700 text-lg leading-none px-1" title="Close (Esc)">×</button>
               </div>
               <div className="px-4 py-3 space-y-2.5">
                 <button onClick={() => { setLiftTo(lifted ? null : b); setBuildAsk(null); }} autoFocus
@@ -2129,7 +2136,7 @@ function App() {
                 <div className="font-bold text-sm">Export HTML</div>
                 <div className="text-[11px] text-gray-500 mt-0.5">One file, this viewer with the data of the {views.length || 1} registered view{views.length === 1 ? '' : 's'} embedded: gene models, and for every sample the coverage, junctions and retention counts of each view's window with its margins. The recipient opens it in a browser without the alignment files.</div>
               </div>
-              <button onClick={() => setExportDialog(null)} className="text-gray-400 hover:text-gray-700 text-lg leading-none px-1" title="Close">×</button>
+              <button onClick={() => setExportDialog(null)} className="text-gray-400 hover:text-gray-700 text-lg leading-none px-1" title="Close (Esc)">×</button>
             </div>
             <div className="px-4 py-3 space-y-3">
               <fieldset className="space-y-1">

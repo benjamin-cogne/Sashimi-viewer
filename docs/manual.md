@@ -669,7 +669,7 @@ or stutter, not decided). Categories: FMR1 by ACMG (≤ 44, 45–54, 55–200, >
 **lower bounds**: long alleles are spanned less often. Evidence, not a diagnostic call.
 
 **CNVs (array-CGH and sequencing).** (Implemented by Wallid Deb, CHU Nantes: [wallid.deb@chu-nantes.fr](mailto:wallid.deb@chu-nantes.fr).) The **CNVs** tile of the Apps menu opens a page of its own, over the viewer. Esc
-first clears the view (no call selected, its detail and call window closed, the whole genome folded back to its strip;
+first folds the view (no call selected, its detail and call window closed, the whole genome folded back to its strip;
 filters, tab, sort and the table's scroll kept). The call window follows the tab: a patient's tab shows that patient's
 last call clicked, or none; *All patients* keeps the call clicked; Esc again, or the bar's **← back** control, asks *Leave CNVs and go back to the
 view …?* (**Cancel** focused, Esc = Cancel; it counts the patients with unexported changes). The samples, classes and

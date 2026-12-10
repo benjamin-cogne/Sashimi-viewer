@@ -62,12 +62,12 @@ const STEPS: Step[] = [
   { title: 'Reads at the breakpoints', target: () => q('[data-cgh-reads]'), maxH: 420, enter: callOpen,
     body: <>Only for a patient made by a <B>read-depth scan</B> of an alignment (the viewer's CNV screen): under the bins, the depth and the junctions the reads show, the breakpoints, the chromosome rebuilt from the junctions (<B>details ▸</B>) and the reads at each end. <B>Open in the viewer</B> opens the reads viewer at the call, with every alignment loaded for the patient. Imported files have no reads.</> },
   { title: 'Methods', target: () => q('[data-cgh-disclaimer]'), enter: () => { const d = q<HTMLDetailsElement>('[data-cgh-methods]'); if (d) d.open = true; },
-    body: <><B>ⓘ Methods</B>, the last card of the page: every formula, threshold and reference, in sections; each <B>i</B> button of the page opens its section. A complementary tool: check everything in the reference software.</> },
+    body: <><B>ⓘ Methods</B>, the last card of the page: every formula, threshold and reference, in sections; each <B>i</B> button of the page opens its section. This page is a complementary tool: check everything in the reference software.</> },
 ];
 
 /** "? Quick guide" in the page's bar: starts the tour */
 export function CghGuideButton() {
-  return <button onClick={() => cgh.setHelp(true)} className="ml-auto inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg text-xs font-medium border bg-bar-ctrl border-bar-line text-bar-text hover:border-accent-300" title={'A short tour of this page\'s blocks, on the patients loaded (an invented example when none is).\nEsc on the page: first clears the view (call, detail, whole genome), then asks to go back to where it was opened from.'}>? Quick guide</button>;
+  return <button onClick={() => cgh.setHelp(true)} className="ml-auto inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg text-xs font-medium border bg-bar-ctrl border-bar-line text-bar-text hover:border-accent-300" title={'A short tour of this page\'s blocks, on the patients loaded (an invented example when none is).\nEsc on the page: first folds the view (call, detail, whole genome), then asks to go back to where it was opened from.'}>? Quick guide</button>;
 }
 
 type Box = { x: number; y: number; w: number; h: number };

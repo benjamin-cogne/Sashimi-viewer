@@ -263,13 +263,14 @@ export default function SplicingSignaturePage({ ds, makeCounter, samples, build,
   return (
     <div ref={pageRef} className="fixed inset-0 z-40 bg-page overflow-y-auto text-[12.5px] text-slate-800 accent-accent-600" data-splice-signature>
       <header className="sticky top-0 z-10 flex items-center gap-3 px-5 py-2.5 bg-bar text-bar-text border-b border-bar-line">
-        <button onClick={() => { abort.current?.abort(); onClose(); }} className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg border border-bar-line bg-bar-ctrl hover:bg-bar-line text-xs font-semibold" data-sig-back title="Back to the viewer (Esc; the scorings stay: the Signature tab and the Apps menu reopen them)">← {back}</button>
+        <button onClick={() => { abort.current?.abort(); onClose(); }} className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg text-xs font-medium border bg-bar-ctrl border-bar-line text-bar-text hover:border-accent-300" data-sig-back title="Back to the Sashimi viewer (Esc; the scorings stay: the Signature tab and the Apps menu reopen them)">← {back}</button>
         <span className="w-8 h-8 rounded-lg grid place-items-center" style={{ background: 'linear-gradient(135deg,#7c3aed,#db2777)' }} aria-hidden="true"><ClassifierIcon size={20} /></span>
         <div className="min-w-0">
           <div className="flex items-center gap-2"><b className="text-[15px]">Splicing signature</b><span className="text-[10px] font-bold rounded px-1.5 py-px bg-violet-500/20 text-violet-200">beta</span></div>
           <div className="text-[11px] text-bar-muted truncate">Validated splicing signatures scored in RNA-seq: events counted as rMATS-turbo counts them, centred on controls of the same run, scored by their LASSO models. Research use.</div>
         </div>
-        <span className="ml-auto"><ClearButton onClear={() => { abort.current?.abort(); onClear(); }}
+        <span className="ml-auto text-[11px] text-bar-muted whitespace-nowrap">Esc: back to the viewer</span>
+        <span><ClearButton onClear={() => { abort.current?.abort(); onClear(); }}
           lose={runs.length ? `The ${runs.length} scoring${runs.length === 1 ? '' : 's'} (counts and scores) will be lost unless downloaded.` : undefined} /></span>
       </header>
 

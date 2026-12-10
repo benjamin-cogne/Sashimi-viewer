@@ -50,7 +50,7 @@ const KIND = { loss: { color: '#dc2626', bg: '#fee2e2', word: 'del' }, gain: { c
 export type CnvScreenLaunch = { need?: string; title: string; run: () => void; panel: React.ReactNode };
 export const SCAN_WHAT = 'Read-depth scan for deletions and duplications, added here as a patient.';
 export const SCAN_NEEDS = 'Needs a BAM or CRAM with its index, loaded in the viewer (human build).';
-export const CGH_FORMATS = '.txt, .csv, .xlsx, .bed, .vcf, .zip';
+export const CGH_FORMATS = '.txt, .csv, .xlsx, .bed, .bedgraph, .cnr, .vcf, .zip';
 export function ScanLauncher({ scan, big, onRun }: { scan: CnvScreenLaunch; big?: boolean; onRun?: () => void }) {
   const on = !scan.need;
   return (

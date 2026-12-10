@@ -10357,7 +10357,7 @@ export default function SashimiViewer({
                 <div className="font-bold text-sm">Sample groups</div>
                 <details className="text-[11px] text-gray-500 group"><summary className="cursor-pointer list-none hover:text-gray-700">Each group becomes one pooled track in the Groups view: coverage and junction reads summed over its samples, every arc labelled with a percentage instead of a read count. <span className="text-accent-700 group-open:hidden">▸ how the percentages are made</span></summary><div className="mt-0.5">At each intron of the reference model the events using its donor or acceptor compete, and every arc shows its share of their reads, so the labels of one intron add up to 100 %: canonical C, alternative site n, pseudo-exon (A + B) / 2 on both arcs, exon skipping S, intron retention (R5 + R3) / 2 from the unspliced reads through both boundaries. A skipping arc shows 2·S over the totals of the two introns it spans, the rMATS value 2·S / (I₁ + I₂ + 2·S) when nothing else competes there. Tooltips also give each event against the canonical junction alone.</div></details>
               </div>
-              <button onClick={() => setShowGroupsDialog(false)} className="text-gray-400 hover:text-gray-700 text-lg leading-none px-1" title="Close">×</button>
+              <button onClick={() => setShowGroupsDialog(false)} className="text-gray-400 hover:text-gray-700 text-lg leading-none px-1" title="Close (Esc)">×</button>
             </div>
             <div className="px-4 py-3 space-y-3 max-h-[60vh] overflow-y-auto">
               {groups.length === 0 && <div className="text-xs text-gray-500">No group yet. Create one and add samples to it; a sample belongs to one group at a time.</div>}
