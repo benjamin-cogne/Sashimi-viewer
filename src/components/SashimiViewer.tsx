@@ -79,6 +79,8 @@ interface SashimiViewerProps {
   darkMode: boolean;
   onClose: () => void;
   embedded?: boolean;
+  /** a red × at the top right that closes the view, embedded too (the page's only view has no tab to close it from) */
+  closable?: boolean;
   /** Called with a PNG of the current plot and the viewer context when the user clicks the basket camera. */
   onSnapshot?: (png: Blob, context: SashimiSnapshotContext) => Promise<void>;
   /** Where the data comes from: the application backend (apiDataSource) or local files (standalone). */
@@ -1397,7 +1399,7 @@ function renderFrameGlyph(cx: number, cy: number, f: FrameInfo, key: string): JS
 // ======================== Component ========================
 
 export default function SashimiViewer({
-  geneName, geneId, chrom, geneStart, geneEnd, sampleId, sampleName, runId, onClose, embedded, onSnapshot,
+  geneName, geneId, chrom, geneStart, geneEnd, sampleId, sampleName, runId, onClose, embedded, closable, onSnapshot,
   dataSource, toolbarExtra, onNavigator, hideSamplePicker, allowPrimarySwitch, onPrimaryChange, initialView, initialMark, initialReads, sampleNames, knownVariantsVersion, onAddKnown, isoformFocus, sampleTypes, sampleStrands, onStrandEvidence, onLibraryEvidence, initialSettings, onStateChange, svHints = true, liftover = null, build = 'GRCh38', bare = false, idPrefix = '',
 }: SashimiViewerProps) {
   const init = initialSettings ?? {};
@@ -9272,7 +9274,7 @@ export default function SashimiViewer({
                 </>
               )}
             </Popover>
-            {!embedded && <button onClick={onClose} className="w-[30px] h-[30px] grid place-items-center rounded-[6px] text-slate-400 hover:text-red-500 hover:bg-red-50" title="Close" aria-label="Close"><Icon name="x" /></button>}
+            {(!embedded || closable) && <button onClick={onClose} data-close-view className="w-[30px] h-[30px] grid place-items-center rounded-[6px] border border-red-200 bg-red-50 text-red-600 hover:bg-red-100 hover:border-red-300 hover:text-red-700" title="Close this view (the files stay loaded; open a gene or a locus to start another)" aria-label="Close this view"><Icon name="x" /></button>}
           </div>
         </div>
 

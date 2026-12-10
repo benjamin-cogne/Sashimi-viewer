@@ -319,7 +319,7 @@ for gene models, their counts and warnings, ×. A list of more than eight has a 
   and ClinVar; the FORMAT fields (where the allele fraction comes from, phasing); the FILTER values.
 
 **Views.** Each gene or locus opened is a tab with its own window, tracks and options. Searching one that has a view
-switches to it; **Shift+Enter** (or Shift+click on *Open*) opens a second view on purpose. × forgets a view.
+switches to it; **Shift+Enter** (or Shift+click on *Open*) opens a second view on purpose. × forgets a view; a lone view (no tabs shown) has a red × at the top right of its toolbar instead, which closes it (the files stay loaded).
 
 **Samples and groups.** **n / N shown** shows or hides each loaded sample (*Show all*, *Hide all*, *Primary only*).
 A track's *reads* chip shows its reads; *★ make primary* promotes it. **⋯** › *Sample groups…* defines groups; the
