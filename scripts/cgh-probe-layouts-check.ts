@@ -5,6 +5,7 @@ import { readFileSync } from 'node:fs';
 import { parseProbes, probeLayoutOf, needsSignal, lrColumnSample, guessProbeCols } from '../src/components/sashimi/cghProbes';
 import { detect, SEG_DEFAULTS } from '../src/components/sashimi/cghSegment';
 import { splitDelimited } from '../src/components/sashimi/cghMapping';
+import { probeOnlyFile, iscnTechOfKey, unitWords } from '../src/components/sashimi/cghProbeOnly';
 let bad = 0;
 const eq = (name: string, got: unknown, want: unknown) => { const ok = JSON.stringify(got) === JSON.stringify(want); if (!ok) bad++; console.log(ok ? 'ok  ' : 'FAIL', name, '|', JSON.stringify(got), ok ? '' : `| want ${JSON.stringify(want)}`); };
 const [lay, po] = process.argv.slice(2);
@@ -58,5 +59,16 @@ eq('Agilent-like: 2,500 probes, 500 NaN', (() => { const p = parseProbes(agil, a
 // header names
 for (const [h, s] of [['Log R Ratio', ''], ['S1.Log R Ratio', 'S1'], ['log2', ''], ['Log2Ratio', ''], ['WeightedLog2Ratio', ''], ['Normalized log ratio(X 1)', 'X 1'], ['PAT-A_log2ratio', 'PAT-A'], ['logR', ''], ['LRR', ''], ['log_ratio', ''], ['Log Ratio (B)', 'B'], ['B Allele Freq', null], ['depth', null], ['gene', null]] as [string, string | null][])
   eq(`header "${h}"`, lrColumnSample(h), s);
+// a bedGraph of the same probes (0-based starts, a track line naming it): one sample, log2 by its name, the same probes; unnamed: its type asked
+{
+  const rows = [...ref.byChrom].flatMap(([c, x]) => [...x.start].map((s, i) => `${c}\t${s - 1}\t${x.end[i]}\t${x.lr[i]}`)).join('\n');
+  const b = new TextEncoder().encode(`track type=bedGraph name="DEMO02_log2ratio" viewLimits=-2.0:2.0\n${rows}\n`), specs = probeLayoutOf(b, 'x/DEMO02.txt');
+  eq('bedGraph: sample, layout, signal', specs?.map(s => [s.sample, s.layout, s.signal]), [['DEMO02_log2ratio', 'bedGraph', 'log2']]);
+  eq('bedGraph: probes as the reference', [...parseProbes(b, specs![0]).byChrom].map(([c, x]) => `${c}:${x.start.length}:${x.start[0]}`).join(), refStarts);
+  // its probes-only patient is sequencing bins (ISCN seq, bins), an array's is not
+  const bf = probeOnlyFile('x/DEMO02.bedgraph', 'DEMO02_log2ratio', null, specs![0]), af = probeOnlyFile('x/DEMO02.txt', 'DEMO02', null, as![0]);
+  eq('bedGraph patient: sequencing bins', [bf.seq, iscnTechOfKey([bf], bf.samples[0].key), unitWords([bf]).one, af.seq, iscnTechOfKey([af], af.samples[0].key), unitWords([af]).one], [true, 'seq', 'bin', undefined, 'arr', 'probe']);
+  eq('bedGraph not naming log2: its type asked', needsSignal(probeLayoutOf(new TextEncoder().encode(rows), 'x/S1.bedgraph') ?? []), true);
+}
 console.log(bad ? `${bad} FAILED` : 'all ok');
 process.exit(bad ? 1 : 0);

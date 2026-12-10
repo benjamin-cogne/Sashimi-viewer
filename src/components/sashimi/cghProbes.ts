@@ -127,7 +127,7 @@ const CALL_COLS = new Set(['type', 'cnvtype', 'aberrationtype', 'call', 'calls',
 export const PROBE_MIN_ROWS = 2000;
 const countRows = (b: Uint8Array) => { let n = 0; for (let i = 0; i < b.length; i++) if (b[i] === 10) n++; return n; };
 /** the file name without folders and extensions: a probe file's sample when nothing else names one */
-const baseName = (fileName: string) => leafOf(fileName).replace(/(\.gz)?$/i, '').replace(/\.(txt|tsv|csv|cnr|cnn|tab|dat)$/i, '');
+const baseName = (fileName: string) => leafOf(fileName).replace(/(\.gz)?$/i, '').replace(/\.(txt|tsv|csv|cnr|cnn|tab|dat|bedgraph|bdg|bg)$/i, '');
 
 /**
  * The samples of a probe-level file other than CytoGenomics' CGH_Log_Ratio.txt: the columns chosen once in the mapping
@@ -139,6 +139,8 @@ export function probeLayoutOf(bytes: Uint8Array, fileName: string): ProbeSpec[] 
   const lines = decodeText(bytes.subarray(0, 65536)).replace(/^\uFEFF/, '').split(/\r\n|\n|\r/).slice(0, 80);
   const kept = findProbeMap(lines, fileName);
   if (kept) return kept;
+  const bg = bedGraphSpec(lines, fileName);
+  if (bg) return [bg];
   if (countRows(bytes) < PROBE_MIN_ROWS) return null;
   for (let hi = 0; hi < lines.length - 1; hi++) {
     const l = lines[hi];
@@ -157,6 +159,26 @@ export function probeLayoutOf(bytes: Uint8Array, fileName: string): ProbeSpec[] 
       const layout = cnvkit ? 'CNVkit (.cnr)' : raw.some(x => /log\s*r\s*ratio/i.test(x)) ? 'Illumina-like (Log R Ratio)' : raw.some(x => /log2\s*ratio/i.test(x)) && h.some(x => x.startsWith('probeset')) ? 'Affymetrix ChAS-like' : h.includes('probename') ? 'Agilent-like' : 'generic (chromosome, position, log ratio)';
       return specsOf(lines, hi, delim, raw, { chrom, start, end, name, zeroBased, layout }, lrs, fileName);
     }
+  }
+  return null;
+}
+/**
+ * A bedGraph of log ratios (UCSC: chrom, start 0-based, end, value; `track` / `browser` lines first), told by its `track
+ * type=bedGraph` line or its extension: one sample (the track's name, else the file's), its bins read as probes. The value
+ * is log2 when the track or the file names it (log2, log ratio); otherwise its type is asked, as for any unnamed column.
+ * shortcut: tab-separated only (UCSC also allows spaces), add a space delimiter if such files turn up.
+ */
+function bedGraphSpec(lines: string[], fileName: string): ProbeSpec | null {
+  let hi = -1, track = '';
+  for (let i = 0; i < lines.length; i++) {
+    const l = lines[i];
+    if (!l.trim() || l[0] === '#') continue;
+    if (/^(track|browser)\b/.test(l)) { hi = i; if (l.startsWith('track')) track = l; continue; }
+    const f = l.split('\t');
+    if (!(/\btype=bedGraph\b/i.test(track) || /\.(bedgraph|bdg|bg)(\.gz)?$/i.test(fileName)) || f.length !== 4 || !/^\d+$/.test(f[1]) || !/^\d+$/.test(f[2])) return null;
+    const m = track.match(/\bname=(?:"([^"]*)"|(\S+))/), named = (m?.[1] ?? m?.[2] ?? '').trim();
+    return { delim: '\t', headerRow: hi, chrom: 0, start: 1, end: 2, lr: 3, name: -1, sample: named || baseName(fileName), zeroBased: true, build: cghBuild(track),
+      layout: 'bedGraph', ...(/log[\s_-]?2|log[\s_-]?r(atio)?\b/i.test(`${named} ${fileName}`) ? { signal: 'log2' as const } : {}) };
   }
   return null;
 }

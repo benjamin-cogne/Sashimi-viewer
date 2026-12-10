@@ -8,10 +8,16 @@ import type { GenomeBuild } from '../../standalone/ensembl';
 import { cghBuild, nextFileId, leafOf, type CghCnv, type CghFile } from './cghIntervals';
 import type { ProbeEvent, SegOpts } from './cghSegment';
 import type { IscnTech } from './cghIscn';
+import type { ProbeSpec } from './cghProbes';
 
 /** the banner of a probe-only patient (its tab and the export's header) */
 export const PROBE_ONLY_WARNING = 'Calls detected from the probes by this page (CBS), not by CytoGenomics: to confirm in the dedicated software.';
 export const isProbeOnly = (f: CghFile) => f.format === 'probes';
+/** the banner of a probes-only patient of sequencing bins (a bedGraph or CNVkit .cnr of log2 ratios) */
+export const SEQ_ONLY_WARNING = 'Calls detected by this page from the bins of a sequencing log-ratio file (CBS), not by the pipeline that made it: to confirm by another method.';
+/** a probes-only patient's banner and tag: an array's probes or sequencing bins */
+export const onlyWarning = (f: CghFile) => f.seq ? SEQ_ONLY_WARNING : PROBE_ONLY_WARNING;
+export const onlyTag = (f: CghFile) => f.seq ? 'bins only' : 'probes only';
 /** a probes-only patient made by a read-depth scan (cgh.addComputed): its "probes" are bins of an alignment's depth, not an array's */
 export const isScan = (f: CghFile) => f.format === 'probes' && !!f.scan;
 /** the banner of a read-depth scan patient (its tab and the export's header) */
@@ -24,13 +30,13 @@ export interface UnitWords { one: string; many: string; Many: string }
 export const PROBE_WORDS: UnitWords = { one: 'probe', many: 'probes', Many: 'Probes' }, BIN_WORDS: UnitWords = { one: 'bin', many: 'bins', Many: 'Bins' },
   MIXED_WORDS: UnitWords = { one: 'probe / bin', many: 'probes / bins', Many: 'Probes / bins' };
 export const unitWords = (files: (CghFile | undefined)[]): UnitWords => {
-  const fs = files.filter((f): f is CghFile => !!f), n = fs.filter(f => isScan(f) || !!f.wcx).length;
+  const fs = files.filter((f): f is CghFile => !!f), n = fs.filter(f => isScan(f) || !!f.wcx || !!f.seq).length;
   return !n ? PROBE_WORDS : n === fs.length ? BIN_WORDS : MIXED_WORDS;
 };
-/** the ISCN prefix of one patient: `seq` for sequencing bins (a read-depth scan, WisecondorX files), `arr` for an array */
+/** the ISCN prefix of one patient: `seq` for sequencing bins (a read-depth scan, WisecondorX files, a bedGraph / .cnr), `arr` for an array */
 export const iscnTechOfKey = (files: CghFile[], key: string | null | undefined): IscnTech => {
   const f = files.find(y => y.samples.some(x => x.key === key));
-  return f?.wcx ? 'sseq' : f && isScan(f) ? 'seq' : 'arr';
+  return f?.wcx ? 'sseq' : f && (isScan(f) || f.seq) ? 'seq' : 'arr';
 };
 /** the words of one patient (its key in the store) */
 export const unitOfKey = (files: CghFile[], key: string | null | undefined): UnitWords => unitWords([files.find(f => f.samples.some(x => x.key === key))]);
@@ -42,13 +48,14 @@ export function probeBuildOf(head: string): GenomeBuild | null {
 }
 
 /** a patient made from a probe file alone: no line, no call until the probe calls are computed */
-export function probeOnlyFile(fileName: string, sample: string, build: GenomeBuild | null, generic = false): CghFile {
-  const id = nextFileId('probes'), name = sample || leafOf(fileName).replace(/\.(txt|tsv|csv|cnr)(\.gz)?$/i, '');
+export function probeOnlyFile(fileName: string, sample: string, build: GenomeBuild | null, spec: ProbeSpec | null = null): CghFile {
+  const generic = !!spec, seq = !!spec && (spec.layout === 'bedGraph' || spec.layout.startsWith('CNVkit')), id = nextFileId('probes'), name = sample || leafOf(fileName).replace(/\.(txt|tsv|csv|cnr|bedgraph|bdg|bg)(\.gz)?$/i, '');
   return {
     id, name: leafOf(fileName), saveAs: `${name.replace(/[\\/:*?"<>|]+/g, '_')}.probe-calls.txt`, format: 'probes', build, buildText: build ? (build === 'GRCh37' ? 'hg19' : 'hg38') : null,
     meta: [['Source probe file', leafOf(fileName)]], lines: [], eol: '\n', classCol: null, classSuffix: '', headerLine: null, commentCol: null,
     samples: [{ key: `${id}:${name}`, name, fileId: id, declaredCalls: null, cnvs: [], sex: null }],
-    warnings: build ? [] : [`the probe file names no build (${generic ? 'no hg19 / hg38 line' : 'AMADID line'}): read as GRCh37`], delim: '\t', spec: null, skipped: 0, firstSkip: null,
+    warnings: build ? [] : [`the ${seq ? 'log-ratio' : 'probe'} file names no build (${generic ? 'no hg19 / hg38 line' : 'AMADID line'}): read as GRCh37`], delim: '\t', spec: null, skipped: 0, firstSkip: null,
+    ...(seq ? { seq: true as const } : {}),
   };
 }
 
@@ -71,10 +78,10 @@ export function exportProbeCalls(file: CghFile, o: SegOpts, at: Date, cell: { ba
     ...(scan ? [`# Source: read-depth scan (${leafOf(file.name)})`, ...file.meta.filter(([k]) => k !== 'Bins table' && k !== 'Calls').map(([k, v]) => `# ${flat(k)}: ${flat(v)}`)] : [`# Source probe file: ${leafOf(file.name)}`]),
     `# Sample: ${file.samples.map(x => x.name).join(', ')}`,
     `# Build: ${file.build ?? 'GRCh37 (none stated)'}`,
-    `# Detection: ${optsText(o, scan)}`,
+    `# Detection: ${optsText(o, scan || !!file.seq)}`,
     ...(seg ? [`# Segmentation: ${flat(seg)}`] : []),
     `# Date: ${at.toISOString().slice(0, 19).replace('T', ' ')}`,
-    `# ${scan ? SCAN_WARNING : PROBE_ONLY_WARNING}`,
+    `# ${scan ? SCAN_WARNING : onlyWarning(file)}`,
   ];
   const cs = file.samples.flatMap(x => x.cnvs), grp = cell.group && cs.some(c => cell.group!(c)) ? cell.group : undefined;
   out.push(['Chromosome', 'Start', 'Stop', 'Cytoband', 'Size(kb)', 'Type', '#Probes', 'Mean Log Ratio', 'Copies', 'ISCN', 'Classification', 'Comment', ...(grp ? ['CNV group'] : [])].join('\t'));

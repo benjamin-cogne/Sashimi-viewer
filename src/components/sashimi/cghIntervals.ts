@@ -101,6 +101,8 @@ export interface CghFile {
   fallback?: string;
   /** rows not read (unreadable, or a Type value set to ignore) and the first reason; whether a remembered mapping was used */
   skipped: number; firstSkip: string | null; remembered?: boolean;
+  /** a probes-only patient whose "probes" are sequencing bins (a bedGraph or CNVkit .cnr of log2 ratios): not an array's */
+  seq?: true;
   /** a patient made by a read-depth scan (cgh.addComputed), not from a probe file: its bin size (bp) and its own detection settings */
   scan?: { bin: number | null; minProbes?: number; minLr?: number; /** the depth from the index (its chromosome view opens at ±0.2), or from counted reads (shallow sequencing) */ source?: 'index' | 'reads' };
   /** a patient read from WisecondorX's files (cghWisecondor.ts): the stem its files share, its bin size (bp, null without a bins file), the names of its aberrations and bins files, the tool's segments when given */

@@ -221,7 +221,7 @@ export default function CghPage({ loadersFor, onBack, screen }: { loadersFor: (b
             <section className={`rounded-xl border-2 border-dashed ${over ? 'border-accent-400 bg-accent-50' : 'border-slate-300 bg-white'} px-6 py-6 flex flex-col items-center justify-center text-center`} data-cgh-empty-files>
               <div className="text-[14px] font-semibold leading-[30px] text-slate-900" data-cgh-empty-title>CNV samples</div>
               <p className="mt-1 text-xs leading-5 text-slate-600"><b className="font-semibold text-slate-800">Array-CGH</b>: CytoGenomics interval tables and probe files</p>
-              <p className="text-xs leading-5 text-slate-600"><b className="font-semibold text-slate-800">Shallow WGS</b>: WisecondorX bins and aberrations files</p>
+              <p className="text-xs leading-5 text-slate-600"><b className="font-semibold text-slate-800">Sequencing</b>: WisecondorX bins and aberrations files, bedGraph of log2 ratios</p>
               <div className="mt-3 flex flex-wrap justify-center gap-2"><AddInline /><CghExamplesMenu /></div>
               <p className="mt-2 text-[11px] text-slate-500 inline-flex items-center gap-1.5">Or drop them anywhere on this page. Read here, never uploaded.
                 <Info label="Accepted files" section="inputs" width={380}><div>{CGH_FILES_TEXT[0].toUpperCase() + CGH_FILES_TEXT.slice(1)}.</div></Info></p>

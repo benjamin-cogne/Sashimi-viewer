@@ -150,8 +150,8 @@ const set = (patch: Partial<CghState>) => {
 };
 
 export type CghTech = 'all' | 'cgh' | 'wgs' | 'scan';
-export const CGH_TECHS: [CghTech, string][] = [['all', 'All'], ['cgh', 'Array-CGH'], ['wgs', 'Shallow WGS'], ['scan', 'CNV screen']];
-export const techOf = (f: CghFile): CghTech => f.wcx ? 'wgs' : isScan(f) ? 'scan' : 'cgh';
+export const CGH_TECHS: [CghTech, string][] = [['all', 'All'], ['cgh', 'Array-CGH'], ['wgs', 'Sequencing'], ['scan', 'CNV screen']];
+export const techOf = (f: CghFile): CghTech => f.wcx || f.seq ? 'wgs' : isScan(f) ? 'scan' : 'cgh';
 export type CghEntry = { x: CghSample; f: CghFile };
 export const entriesOf = (s: CghState, t: CghTech = 'all'): CghEntry[] => s.files.flatMap(f => f.samples.map(x => ({ x, f }))).filter(e => t === 'all' || techOf(e.f) === t);
 /**
@@ -176,9 +176,9 @@ if (typeof window !== 'undefined') window.addEventListener('beforeunload', onUnl
 /** the files a zip's entries are read from (a .xls may be a text export, or an old binary refused with a message) */
 const TABLE = /\.(txt|tsv|csv|cnr|xlsx?|bed|vcf)(\.gz)?$/i;
 /** the file pickers' list (kept in step with what `add` reads) */
-export const CGH_ACCEPT = '.txt,.tsv,.csv,.cnr,.bed,.xls,.xlsx,.vcf,.gz,.zip,text/plain,application/zip';
+export const CGH_ACCEPT = '.txt,.tsv,.csv,.cnr,.bed,.bedgraph,.bdg,.bg,.xls,.xlsx,.vcf,.gz,.zip,text/plain,application/zip';
 /** what the pickers take, in words (the page's help and the buttons' tooltips) */
-export const CGH_FILES_TEXT = 'the interval table of each patient exported by CytoGenomics (.txt, or its automated IntervalBasedReport .xls), any other table of calls (.txt, .tsv, .csv, .xlsx: its columns are asked when not recognised; a position in one cell such as chr1:72523846-72667555 or an ISCN is read), BED files, SV / CNV VCF files (.vcf, .vcf.gz: DEL, DUP, CNV), probe log ratios (CytoGenomics CGH_Log_Ratio.txt, or any table of chromosome, position and log ratio(s) per probe: Agilent-like, Illumina Log R Ratio, ChAS-like, CNVkit .cnr; its columns asked when not recognised), or zip files of them (one patient per zip); shallow whole-genome sequencing as the files WisecondorX writes (<name>_bins.bed, <name>_aberrations.bed, optionally <name>_segments.bed; recognised by their header line, put together by <name>; alone, together or zipped, several patients in one zip too; the build is asked). Text in UTF-8, UTF-16 or Windows-1252; an old binary .xls must be saved as .xlsx, .csv or tab-separated text first';
+export const CGH_FILES_TEXT = 'the interval table of each patient exported by CytoGenomics (.txt, or its automated IntervalBasedReport .xls), any other table of calls (.txt, .tsv, .csv, .xlsx: its columns are asked when not recognised; a position in one cell such as chr1:72523846-72667555 or an ISCN is read), BED files, SV / CNV VCF files (.vcf, .vcf.gz: DEL, DUP, CNV), probe log ratios (CytoGenomics CGH_Log_Ratio.txt, or any table of chromosome, position and log ratio(s) per probe: Agilent-like, Illumina Log R Ratio, ChAS-like, CNVkit .cnr, a bedGraph of log2 ratios; its columns asked when not recognised), or zip files of them (one patient per zip); shallow whole-genome sequencing as the files WisecondorX writes (<name>_bins.bed, <name>_aberrations.bed, optionally <name>_segments.bed; recognised by their header line, put together by <name>; alone, together or zipped, several patients in one zip too; the build is asked). Text in UTF-8, UTF-16 or Windows-1252; an old binary .xls must be saved as .xlsx, .csv or tab-separated text first';
 /** a file's text read with the mapping remembered for its header when there is one, else by its header's names */
 function readTable(text: string, name: string, fallback?: string): CghFile {
   const recs = splitRecords(text);
@@ -402,7 +402,7 @@ function applyProbeOnly(k: string) {
   let changed = false;
   const upd = (fs: CghFile[]) => fs.map(f => (!isProbeOnly(f) || !f.samples.some(x => x.key === k) ? f : { ...f, samples: f.samples.map(x => {
     if (x.key !== k) return x;
-    const cnvs = probeOnlyCnvs(r.events, k, x.name, !!f.scan);
+    const cnvs = probeOnlyCnvs(r.events, k, x.name, !!f.scan || !!f.seq);
     if (cnvs.length === x.cnvs.length && cnvs.every((c, i) => c.id === x.cnvs[i].id && c.logRatio === x.cnvs[i].logRatio && c.probes === x.cnvs[i].probes && !!c.noEst === !!x.cnvs[i].noEst)) return x;
     changed = true; return { ...x, cnvs };
   }) }));
@@ -428,7 +428,7 @@ function looseOf(name: string, bytes: Uint8Array, specs: ProbeSpec[], notes: str
 }
 /** a probe file with no table: a probes-only patient, its probes kept */
 function probeOnlyOf(p: LooseProbes): CghFile {
-  const po = probeOnlyFile(p.name, p.sample, p.spec ? p.spec.build : probeBuildOf(decodeText(p.bytes.subarray(0, 8192))), !!p.spec);
+  const po = probeOnlyFile(p.name, p.sample, p.spec ? p.spec.build : probeBuildOf(decodeText(p.bytes.subarray(0, 8192))), p.spec ?? null);
   dropProbes([po.samples[0].key]); putProbes(po.samples[0].key, p);
   if (p.clash) po.warnings.push(p.clash);
   return po;
@@ -931,7 +931,7 @@ export const cgh = {
         if (held && cgh.hasProbes(held) && !buildClash(probeBuild.get(held), build)) { copyProbes(held, x.key); dropProbes([held]); delete probeCalls[held]; gone.push(held); detached.delete(x.key); }
         const pb = probeBuild.get(x.key);
         if (cgh.hasProbes(x.key) && buildClash(pb, build)) {
-          const po = probeOnlyFile(probeName.get(x.key) ?? `${x.name} (probe file)`, x.name, pb ?? null, probeSpec.has(x.key)), k = po.samples[0].key;
+          const po = probeOnlyFile(probeName.get(x.key) ?? `${x.name} (probe file)`, x.name, pb ?? null, probeSpec.get(x.key) ?? null), k = po.samples[0].key;
           po.warnings.push(`build mismatch: this probe file is on ${pb}, the build chosen for the table of "${x.name}" is ${build}: not attached, kept as a separate probes-only patient (no liftover, nothing computed across builds)`);
           copyProbes(x.key, k); dropProbes([x.key]); detached.set(x.key, k); made.push(po); run.push(k);
           warnings.push(`its probe file is on ${pb}, the build chosen is ${build}: the probes of ${x.name} are not attached while the builds differ (kept as a separate probes-only patient; choose ${pb} again to attach them)`);
