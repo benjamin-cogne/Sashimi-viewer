@@ -16,10 +16,11 @@ export function WcxChip({ f }: { f: CghFile }) {
 }
 /** the bins in words: 120,000 bins of 25 kb (4,100 without value) · bin noise 0.120 */
 export function binsLine(f: CghFile, st: WcxStats | null, mask?: MaskState | null): string {
-  const w = f.wcx!;
-  if (!w.bins) return 'no bins file: calls only (no plot of the bins, no bin count)';
-  if (!st) return `bins of ${w.bin ? binSizeText(w.bin) : 'unknown size'}: being read…`;
-  return `${st.n.toLocaleString('en-US')} bins${w.bin ? ` of ${binSizeText(w.bin)}` : ''} (${st.noValue.toLocaleString('en-US')} without value${mask?.on ? ` · ${mask.maskedValued.toLocaleString('en-US')} more left out by the mask` : ''}) · bin noise ${st.noise != null ? st.noise.toFixed(3) : 'N/A'}${st.noY ? ' · no chrY bins' : ''}`;
+  // a bedGraph / .cnr (f.seq): bins of varying size, no bins file of its own
+  const w = f.wcx, bin = w?.bin, size = bin ? ` of ${binSizeText(bin)}` : f.seq ? ' of varying size' : '';
+  if (w && !w.bins) return 'no bins file: calls only (no plot of the bins, no bin count)';
+  if (!st) return `bins${size || ' of unknown size'}: being read…`;
+  return `${st.n.toLocaleString('en-US')} bins${size} (${st.noValue.toLocaleString('en-US')} without value${mask?.on ? ` · ${mask.maskedValued.toLocaleString('en-US')} more left out by the mask` : ''}) · bin noise ${st.noise != null ? st.noise.toFixed(3) : 'N/A'}${st.noY ? ' · no chrY bins' : ''}`;
 }
 /** the bins' last positions against the two builds: said when they fit one only, or not the build chosen */
 export function buildFitText(f: CghFile, key: string): { text: string; bad: boolean } | null {
@@ -54,16 +55,17 @@ function MaskSwitch({ mask, build, first }: { mask: MaskState | null; build: Cgh
 /** one line per WisecondorX patient: the import question (`question`), and under the filters of its tab */
 export function WcxLines({ listed, question }: { listed: { x: CghSample; f: CghFile }[]; question?: boolean }) {
   const raw = useCgh().view.wgsRaw;
-  const ws = listed.filter(e => e.f.wcx);
+  // WisecondorX patients and sequencing log-ratio files (bedGraph, .cnr): one mask and one way of drawing the bins for all
+  const ws = listed.filter(e => e.f.wcx || e.f.seq);
   if (!ws.length) return null;
   return <div className={question ? 'space-y-1' : 'mx-5 mb-1.5 space-y-1'} data-cgh-wcx-banner>
     {ws.map(({ x, f }, i) => {
-      const st = cgh.hasProbes(x.key) && cgh.probes(x.key) ? cgh.binStats(x.key) : null, fit = buildFitText(f, x.key), w = f.wcx!, mask = cgh.maskOf(x.key);
+      const st = cgh.hasProbes(x.key) && cgh.probes(x.key) ? cgh.binStats(x.key) : null, fit = buildFitText(f, x.key), w = f.wcx, mask = cgh.maskOf(x.key);
       return <div key={x.key} className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[11.5px] text-slate-600" data-cgh-wcx-line={x.key}>
-        <span className="font-semibold text-slate-800">{WCX}{ws.length > 1 || listed.length > 1 ? ` · ${x.name}` : ''}:</span>
-        <span className="tabular-nums" data-cgh-wcx-bins title={w.bins ? `${mask?.on ? `Mask: ${mask.masked.toLocaleString('en-US')} bins overlap masked bands (${MASK_WORDS}); ${mask.maskedValued.toLocaleString('en-US')} of them have a value in the file and are left out, the others have none in the file.\n` : ''}${BIN_NOISE_TIP}` : undefined}>{binsLine(f, st, mask)}</span>
-        {!w.calls && <Warn title="No aberrations file of this patient was given: no call is listed. Add its _aberrations.bed (same name before the suffix) to list the tool's calls.">no aberrations file: no call listed</Warn>}
-        {!f.build && <Warn title="WisecondorX's files do not state the genome build: choose it in the table above (nothing is assumed, nothing is lifted over)" data-cgh-wcx-nobuild>build not stated in the files: choose it</Warn>}
+        <span className="font-semibold text-slate-800">{w ? WCX : 'Log-ratio bins'}{ws.length > 1 || listed.length > 1 ? ` · ${x.name}` : ''}:</span>
+        <span className="tabular-nums" data-cgh-wcx-bins title={!w || w.bins ? `${mask?.on ? `Mask: ${mask.masked.toLocaleString('en-US')} bins overlap masked bands (${MASK_WORDS}); ${mask.maskedValued.toLocaleString('en-US')} of them have a value in the file and are left out, the others have none in the file.\n` : ''}${BIN_NOISE_TIP}` : undefined}>{binsLine(f, st, mask)}</span>
+        {w && !w.calls && <Warn title="No aberrations file of this patient was given: no call is listed. Add its _aberrations.bed (same name before the suffix) to list the tool's calls.">no aberrations file: no call listed</Warn>}
+        {w && !f.build && <Warn title="WisecondorX's files do not state the genome build: choose it in the table above (nothing is assumed, nothing is lifted over)" data-cgh-wcx-nobuild>build not stated in the files: choose it</Warn>}
         {f.build && f.buildPicked && !question && <span className="text-slate-500" title="The files state no build: this one was chosen at import">· {f.build} (chosen at import)</span>}
         {fit && (fit.bad ? <Warn title={fit.text} data-cgh-wcx-fit="bad">{fit.text}</Warn> : <span className="text-amber-800" data-cgh-wcx-fit="hint">· {fit.text}</span>)}
         <MaskSwitch mask={mask} build={f.build} first={i === 0} />
@@ -72,8 +74,8 @@ export function WcxLines({ listed, question }: { listed: { x: CghSample; f: CghF
           <span className="inline-flex rounded border border-slate-300 overflow-hidden divide-x divide-slate-300">{([[false, 'pooled'], [true, 'raw']] as const).map(([v, word]) => <button key={word} type="button" aria-pressed={raw === v} data-cgh-wgs-raw-set={word} onClick={() => cgh.setView({ wgsRaw: v })}
             className={`px-1.5 h-[18px] text-[10.5px] font-semibold leading-none ${raw === v ? 'bg-accent-600 text-white' : 'bg-white text-slate-600 hover:bg-slate-50'}`}>{word}</button>)}</span>
         </span>}
-        {i === 0 && <Info label={`${WCX} files`} section="wgs">
-          <div>{WCX_WARNING}</div>
+        {i === 0 && <Info label={w ? `${WCX} files` : 'Log-ratio bins'} section="wgs">
+          {w ? <div>{WCX_WARNING}</div> : <div>A bedGraph / CNVkit .cnr of log2 ratios: its bins as the file gives them (normalised upstream), the calls detected by this page.</div>}
           <div>Bins are pooled for the drawings only, unless <i>Bins drawn</i> is set to <i>raw</i> (fixed blocks: {binSizeText(POOL_GENOME)} on the whole genome, {binSizeText(POOL_CHROM)} on a chromosome, {binSizeText(POOL_CALL)} in the call window, with the raw bins in grey there).</div>
           <div>{BIN_NOISE_TIP}</div>
           <div>Copies and mosaic fractions are estimated from the ratio as for an array: indicative only.</div>

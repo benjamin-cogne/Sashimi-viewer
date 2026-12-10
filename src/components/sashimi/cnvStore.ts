@@ -230,7 +230,8 @@ function zipEntries(data: Uint8Array, depth = 0): { entries: { path: string; byt
 
 /** a patient's classes or notes changed / exported: the patients still to export, and whether any is */
 /** the WisecondorX patients' keys */
-const wcxKeys = () => state.files.filter(f => f.wcx).flatMap(f => f.samples.map(x => x.key));
+// the patients whose bins the mask may leave out: WisecondorX's and sequencing log-ratio files'
+const wcxKeys = () => state.files.filter(f => f.wcx || f.seq).flatMap(f => f.samples.map(x => x.key));
 const touched = (key: string) => { const dirtyKeys = { ...state.dirtyKeys, [key]: true as const }; return { dirtyKeys, dirty: true }; };
 /**
  * The probes' log ratios of each patient (CGH_Log_Ratio.txt), by sample key: the file's bytes until first asked, then
@@ -271,11 +272,11 @@ const fileOfKey = (k: string): CghFile | undefined => [...state.files, ...(state
 // ---- WisecondorX patients: the mask of the centromeres and heterochromatin (cnvWisecondor.ts `maskBins`) ----
 /** the cytobands read per build (given by the page: the store reads nothing itself), each numbered for the memos */
 const bandsBy = new Map<GenomeBuild, MaskBands>(), bandsSeq = new Map<MaskBands, number>();
-/** the bands masking a patient's bins and calls now: a WisecondorX patient, the mask on, a build chosen, its cytobands read; else null */
+/** the bands masking a patient's bins and calls now: a WisecondorX or sequencing log-ratio patient, the mask on, a build chosen, its cytobands read; else null */
 function maskBandsOf(k: string): MaskBands | null {
   if (!state.view.cenMask) return null;
   const f = fileOfKey(k);
-  return (f?.wcx && f.build && bandsBy.get(f.build)) || null;
+  return ((f?.wcx || f?.seq) && f.build && bandsBy.get(f.build)) || null;
 }
 const maskMemo = new Map<string, { raw: CghProbes; bands: MaskBands; v: CghProbes; masked: number; maskedValued: number }>();
 function maskedOf(k: string, raw: CghProbes, bands: MaskBands) {
@@ -596,7 +597,7 @@ export const cgh = {
   setCenMask(on: boolean) { cgh.setView({ cenMask: on }); cgh.runProbeCalls(wcxKeys()); },
   /** a WisecondorX patient's mask as it stands (null: not such a patient) */
   maskOf(key: string): MaskState | null {
-    const f = fileOfKey(key); if (!f?.wcx) return null;
+    const f = fileOfKey(key); if (!f?.wcx && !f?.seq) return null;
     if (!state.view.cenMask) return { on: false, why: 'off' };
     if (!f.build) return { on: false, why: 'no-build' };
     const bands = bandsBy.get(f.build);

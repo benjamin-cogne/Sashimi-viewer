@@ -107,7 +107,7 @@ a bookmark to the run folder.
   review priority (HIGH / MODERATE / LOW, from listed rules: a prioritisation, not a classification), a
   classification entered by the reader, an ISCN 2024 line (`arr` for arrays, `seq` for sequencing bins), its CNV-Hub
   page, and its probes or bins drawn over the genes in one shared window; for a scan, the reads at both ends of the
-  call. The table is exported back with its Classification column. Details in [`ARRAY-CGH.md`](ARRAY-CGH.md) and in
+  call. The table is exported back with its Classification column. Details in [`CNV.md`](CNV.md) and in
   the page's Methods. Implemented by Wallid Deb (CHU Nantes,
   [wallid.deb@chu-nantes.fr](mailto:wallid.deb@chu-nantes.fr)).
 

@@ -1,4 +1,4 @@
-# Array-CGH module: what this branch adds, and how to merge it
+# CNV module: what this branch adds, and how to merge it
 
 Branch `dev-WD`. Base: `e0f80a4` (*SV browser: transcript HGVS placed by VariantValidator first, Ensembl as fallback*), which
 `dev` contains. The module is one new page, **one level under the SV browser** (SV browser → **CNVs ▸**; the page was first named Array-CGH). It adds
@@ -137,7 +137,7 @@ Also `scripts/cnv-probe-audit-check.ts` checks that every probe is taken into ac
 
 `scripts/cnv-groups-check.ts` checks the CNV groups on invented calls (arms, whole chromosomes, acrocentric, chrY on both builds, calls added by hand). Run: `npx esbuild scripts/cnv-groups-check.ts --bundle --platform=node --outfile=/tmp/g.cjs && node /tmp/g.cjs`.
 
-Also new: this file, `ARRAY-CGH.md`.
+Also new: this file, `CNV.md` (first named `ARRAY-CGH.md`).
 
 **Shared files changed (whole footprint: 4 files, about 75 lines):**
 

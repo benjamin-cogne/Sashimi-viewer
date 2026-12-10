@@ -19,7 +19,7 @@ export interface SegOpts {
   /** "Include chromosome Y regardless of declared sex" (off by default): chrY segmented for a patient not declared male too, its events listed without any copy-number or mosaic estimate */
   includeY?: boolean;
 }
-/** sensitivity → split threshold. 8 calibrated locally on real arrays against ADM-2 calls (ARRAY-CGH.md) */
+/** sensitivity → split threshold. 8 calibrated locally on real arrays against ADM-2 calls (CNV.md) */
 export const SENSITIVITY = { high: 6, normal: 8, low: 10 } as const;
 export type Sensitivity = keyof typeof SENSITIVITY;
 export const SEG_DEFAULTS: SegOpts = { minProbes: 3, minLr: 0.25, t: SENSITIVITY.normal, includeY: false };

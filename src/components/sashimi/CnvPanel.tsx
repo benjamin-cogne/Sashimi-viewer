@@ -375,7 +375,7 @@ export function CghFrame({ onShow, dropping, loadersFor, scan }: { onShow: (c: C
     annotate(s.files.flatMap(fl => fl.samples.flatMap(x => x.cnvs.filter(c => auto.has(c.id)).map(c => ({ c, build: fl.build ?? 'GRCh37' })))), loadersFor);
   }, [auto, loadersFor]); // eslint-disable-line react-hooks/exhaustive-deps
   // WisecondorX patients, the mask on: the cytobands of their builds, read once per build (the mask's bands; not read: said on the patient's line)
-  const wcxBuilds = [...new Set([...s.files, ...(s.pending?.files ?? [])].filter(fl => fl.wcx && fl.build).map(fl => fl.build!))].sort().join();
+  const wcxBuilds = [...new Set([...s.files, ...(s.pending?.files ?? [])].filter(fl => (fl.wcx || fl.seq) && fl.build).map(fl => fl.build!))].sort().join();
   useEffect(() => {
     if (!s.view.cenMask) return;
     for (const b of wcxBuilds.split(',').filter(Boolean) as GenomeBuild[]) {
