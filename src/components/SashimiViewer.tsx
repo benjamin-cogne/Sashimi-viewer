@@ -35,7 +35,7 @@ import { plainCopy } from './sashimi/SvNomenclatureBox';
 import { jointOf, jointReads, TEMPLATE_SPAN, type SvJoint } from './sashimi/svJoint';
 import { junctionsOfEvidence, type SvJunction } from './sashimi/svModel';
 import { fusionStory, fusionStoryPossible, fusionWindows, pickDomains, spliceEvent, spliceStory, storyWindows, type SpliceStory } from './sashimi/spliceModel';
-import { SNP_MAX_WINDOW, snpSourceLabel } from '../standalone/snps';
+import { SNP_CHUNK, SNP_MAX_WINDOW, snpSourceLabel } from '../standalone/snps';
 import { SPAN_EXON_ANCHOR, SPAN_INTRON_ANCHOR, SV_MIN_CLIP, SV_MIN_DELETION, breakpointsOf, clipConsensus, parseSa, hardClippedBases } from '../standalone/alignments';
 import { HET_MIN, HET_MAX } from '../standalone/phasing';
 import { READS_PHASE_CAP } from '../standalone/readsWindow';
@@ -1589,9 +1589,6 @@ export default function SashimiViewer({
   /** the gene names of the user's annotation files, for the gene box */
   const suggestFromFiles = useMemo(() => (ds.suggestGenes ? (q: string) => ds.suggestGenes!(q) : undefined), [ds]);
   const [snpMinAf, setSnpMinAf] = useState(init.snpMinAf ?? 0.01);
-  const [snps, setSnps] = useState<{ chrom: string; start: number; end: number; list: CommonSnp[] } | null>(null);
-  const [snpStatus, setSnpStatus] = useState<{ loading: boolean; error?: string }>({ loading: false });
-  const snpSeq = useRef(0);
   /** the variants (VCF tracks, ClinVar track) drawn on the protein of the transcript shown (its domains under them) instead of the genome */
   const [vcfProtein, setVcfProtein] = useState(!!init.vcfProtein);
   const [protNoIntrons, setProtNoIntrons] = useState(!!init.proteinNoIntrons);
@@ -2009,22 +2006,16 @@ export default function SashimiViewer({
   }, [altModels]);
   const altPanelH = showAllTx ? ALT_TX_HEADER_H + Math.max(1, altModels?.length ?? 1) * ALT_TX_ROW_H + 8 : 0;
 
-  // ---- Common SNPs of the window (browser-side, cached per 100 kb chunk) ----
-  useEffect(() => {
-    if (!showSnps) return;
-    if (viewEnd - viewStart > SNP_MAX_WINDOW) { setSnpStatus({ loading: false, error: `zoom in below ${formatBp(SNP_MAX_WINDOW)} to load common SNPs` }); return; }
-    if (snps && snps.chrom === currentChrom && snps.start <= viewStart && snps.end >= viewEnd) return;
-    const seq = ++snpSeq.current;
-    const margin = Math.min(200_000, viewEnd - viewStart);
-    const s0 = Math.max(0, viewStart - margin), e0 = viewEnd + margin;
-    const timer = window.setTimeout(() => {
-      setSnpStatus({ loading: true });
-      ds.getCommonSnps(currentChrom, s0, e0)
-        .then(list => { if (seq === snpSeq.current) { setSnps({ chrom: currentChrom, start: s0, end: e0, list }); setSnpStatus({ loading: false }); } })
-        .catch(e => { if (seq === snpSeq.current) setSnpStatus({ loading: false, error: errText(e) }); });
-    }, 250);
-    return () => window.clearTimeout(timer);
-  }, [showSnps, currentChrom, viewStart, viewEnd, snps]); // eslint-disable-line react-hooks/exhaustive-deps
+  // ---- Common SNPs of the window (browser-side, by SNP_CHUNK tiles): the view and up to 200 kb on each side ----
+  const [snpTiles, snpVer] = useViewTiles(showSnps, currentChrom, viewStart, viewEnd, SNP_MAX_WINDOW, SNP_CHUNK, Math.min(200_000, viewEnd - viewStart), (a, b) => ds.getCommonSnps(currentChrom, a, b));
+  const snps = useMemo(() => {
+    if (!snpTiles) return null;
+    const got = snpTiles.collect(viewStart, viewEnd, SNP_CHUNK), seen = new Set<string>();
+    // a variant across two tiles comes with both
+    const list = got.items.filter(v => { const k = `${v.id}:${v.start}`; return !seen.has(k) && !!seen.add(k); });
+    return { list, error: got.error, gaps: viewEnd - viewStart > SNP_MAX_WINDOW ? [] : got.gaps };
+  }, [snpTiles, snpVer, Math.floor(viewStart / SNP_CHUNK), Math.floor(viewEnd / SNP_CHUNK), viewEnd - viewStart > SNP_MAX_WINDOW]); // eslint-disable-line react-hooks/exhaustive-deps
+  const snpStatus = { loading: !!snps?.gaps.length, error: viewEnd - viewStart > SNP_MAX_WINDOW ? `zoom in below ${formatBp(SNP_MAX_WINDOW)} to load common SNPs` : snps?.error ? errText(snps.error) : undefined };
 
   /** the ClinVar variants of the tiles read over the window, each once; how many tiles are still being read, or failed */
   const clinvarView = useMemo(() => {
@@ -2039,9 +2030,9 @@ export default function SashimiViewer({
 
   /** Common SNPs in the window above the frequency threshold, and a position index for the read variant sites. */
   const visibleSnps = useMemo(() => {
-    if (!showSnps || !snps || snps.chrom !== currentChrom) return [];
+    if (!showSnps || !snps) return [];
     return snps.list.filter(v => v.maxAf >= snpMinAf && v.end > viewStart && v.start < viewEnd);
-  }, [showSnps, snps, currentChrom, snpMinAf, viewStart, viewEnd]);
+  }, [showSnps, snps, snpMinAf, viewStart, viewEnd]);
   const snpByPos = useMemo(() => {
     const m = new Map<number, CommonSnp[]>();
     for (const v of visibleSnps) m.set(v.start, [...(m.get(v.start) || []), v]);
@@ -7573,7 +7564,7 @@ export default function SashimiViewer({
           <tspan fill={snpStatus.error ? UNIQUE_COLOR : INK.muted}>{'  '}{snpSourceLabel()} · {status}</tspan>
         </text>
         <line x1={PLOT_LEFT} y1={base} x2={plotRight} y2={base} stroke={INK.grid} strokeWidth={1} />
-        <g clipPath={`url(#${idPrefix}sashimi-clip-snp)`}>{marks}</g>
+        <g clipPath={`url(#${idPrefix}sashimi-clip-snp)`}>{loadingBands(snps?.gaps, yOff + 17, SNP_PANEL_H - 19)}{marks}</g>
       </g>
     );
   };

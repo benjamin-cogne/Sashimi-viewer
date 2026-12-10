@@ -5,7 +5,7 @@
  * (track dbSnp155Common on hg38 / hg19: variants with a minor allele frequency ≥ 1 % in at least
  * one frequency project; the track carries one MAF per project). Fallback when that API refuses
  * the request: Ensembl variation features of the window with 1000 Genomes MAF fetched in batches.
- * Results are cached per 100 kb chunk.
+ * Read per 100 kb chunk; the viewer reads the track by these chunks (its tile cache keeps them).
  */
 import type { CommonSnp } from '../components/sashimi/types';
 import type { GenomeBuild } from './ensembl';
@@ -26,7 +26,6 @@ export const DBSNP_FREQ_SOURCES = ['1000Genomes', 'dbGaP_PopFreq', 'TOPMED', 'KO
   'ALSPAC', 'GENOME_DK', 'GnomAD', 'GoNL', 'Estonian', 'Vietnamese', 'Korea1K', 'HapMap', 'PRJEB36033', 'HGDP_Stanford', 'Daghestan', 'PAGE_STUDY',
   'Chileans', 'MGP', 'PRJEB37584', 'GnomAD_exomes', 'FINRISK', 'PharmGKB', 'PRJEB37766'];
 
-const cache = new Map<string, Promise<CommonSnp[]>>();
 let ucscBroken: string | null = null;   // set when the UCSC API refused the track, so later chunks go straight to Ensembl
 
 const numList = (v: unknown): number[] => Array.isArray(v) ? v.map(Number) : typeof v === 'string' ? v.split(',').filter(Boolean).map(Number) : typeof v === 'number' ? [v] : [];
@@ -96,19 +95,13 @@ async function ensemblChunk(build: GenomeBuild, chrom: string, idx: number): Pro
   return out;
 }
 
-function chunk(build: GenomeBuild, chrom: string, idx: number): Promise<CommonSnp[]> {
-  const key = `${build}|${chrom}|${idx}`;
-  if (!cache.has(key)) {
-    const run = async () => {
-      if (!ucscBroken) {
-        try { return await ucscChunk(build, chrom, idx); }
-        catch (e: any) { ucscBroken = e?.message || String(e); console.warn(`[sashimi] UCSC dbSnp155Common unavailable (${ucscBroken}); using Ensembl variation`); }
-      }
-      return ensemblChunk(build, chrom, idx);
-    };
-    cache.set(key, run().catch(e => { cache.delete(key); throw e; }));
+/** one chunk, from UCSC (else Ensembl once UCSC failed); not kept here: the viewer's tile cache keeps what it shows */
+async function chunk(build: GenomeBuild, chrom: string, idx: number): Promise<CommonSnp[]> {
+  if (!ucscBroken) {
+    try { return await ucscChunk(build, chrom, idx); }
+    catch (e: any) { ucscBroken = e?.message || String(e); console.warn(`[sashimi] UCSC dbSnp155Common unavailable (${ucscBroken}); using Ensembl variation`); }
   }
-  return cache.get(key)!;
+  return ensemblChunk(build, chrom, idx);
 }
 
 /** Common variants overlapping the 0-based half-open window (SNVs and indels ≤ SNP_MAX_INDEL bp), sorted by position. */
