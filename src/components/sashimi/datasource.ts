@@ -106,9 +106,12 @@ export interface CoverageOptions {
   onProgress?: (partial: SampleCoverage) => void;
 }
 
+/** A gene lookup's options: `onLocus` hears where the gene is as soon as the lookup knows it, before its models arrive. */
+export interface TranscriptLookupOptions { onLocus?: (locus: { chrom: string; start: number; end: number }) => void }
+
 export interface SashimiDataSource {
   /** Displayed model of a gene (MANE Select / RefSeq Select). `hint` is the gene span when already known (skips the symbol lookup). */
-  getTranscript(geneName: string, geneId?: string, hint?: RegionHint): Promise<TranscriptData>;
+  getTranscript(geneName: string, geneId?: string, hint?: RegionHint, opts?: TranscriptLookupOptions): Promise<TranscriptData>;
   getAllTranscripts(geneName: string, geneId?: string, hint?: RegionHint): Promise<AllTranscripts>;
   /** Coverage runs and junctions for a 0-based half-open window; `boundaries` asks for unspliced reads through those exon–intron boundaries too (junction ends are always counted). */
   getCoverage(sampleId: number, chrom: string, start: number, end: number, minMapq: number, boundaries?: BoundaryHint, opts?: CoverageOptions): Promise<SampleCoverage>;
@@ -149,6 +152,8 @@ export interface SashimiDataSource {
   visitBamRecords?(sampleId: number, chrom: string, start: number, end: number, visit: (start: number, flags: number, nh: number | null, ops: Uint32Array, n: number) => void, opts?: { signal?: AbortSignal }): Promise<boolean>;
   /** base-wise conservation (phyloP, 100 vertebrates) of [start, end), a value a base (NaN: none); the track read */
   getConservation?(chrom: string, start: number, end: number, opts?: { signal?: AbortSignal }): Promise<{ start: number; values: Float32Array; track: string }>;
+  /** reads a sample's alignments over a window ahead of the coverage request that will ask for them (a gene being opened) */
+  warmCoverage?(sampleId: number, chrom: string, start: number, end: number, opts?: { structural?: boolean | 'rna'; secondary?: boolean; strands?: boolean; minReadLength?: number }): Promise<void>;
   /** ENCODE's candidate cis-regulatory elements (registry v4, UCSC) over a window; GRCh38 only */
   getCcres?(chrom: string, start: number, end: number): Promise<import('./ccre').Ccre[]>;
   /** the CADD track: PHRED (v1.7) of every substitution of every base of [start, end), an array an alternate base (NaN: none) */

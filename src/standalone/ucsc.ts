@@ -187,13 +187,15 @@ const geneCache = new Map<string, Promise<GeneModels>>();
  * lookup is needed: the curated models of that region whose symbol matches are taken; when none
  * matches (symbol changed between annotation releases) the gene with the largest overlap is used.
  */
-function geneModels(build: GenomeBuild, geneName: string, geneId?: string, hint?: RegionHint): Promise<GeneModels> {
+function geneModels(build: GenomeBuild, geneName: string, geneId?: string, hint?: RegionHint, onLocus?: (l: { chrom: string; start: number; end: number }) => void): Promise<GeneModels> {
   const key = `${build}|${(geneId?.startsWith('ENSG') ? geneId : geneName).toUpperCase()}|${hint ? `${hint.chrom}:${hint.start}-${hint.end}` : ''}`;
   if (!geneCache.has(key)) {
     const run = async (): Promise<GeneModels> => {
       let locus: Locus;
       if (hint && hint.chrom && hint.end > hint.start) locus = { chrom: viewerChrom(hint.chrom), start: hint.start, end: hint.end, symbol: geneName };
       else locus = await locateGene(build, geneName, geneId);
+      // where the gene is, told before its models are fetched (two more rounds): the alignments can be read meanwhile
+      try { onLocus?.({ chrom: locus.chrom, start: locus.start - 1, end: locus.end }); } catch { /* the caller's business */ }
       const wanted = (locus.symbol || geneName).toUpperCase();
       // margin: a model may start a little before the span the tables carry
       const wStart = Math.max(0, locus.start - 1 - 5000), wEnd = locus.end + 5000;
@@ -273,8 +275,8 @@ async function withFallback<T>(ucsc: () => Promise<T>, fallback: () => Promise<T
   }
 }
 
-export function getTranscript(build: GenomeBuild, geneName: string, geneId?: string, hint?: RegionHint): Promise<TranscriptData> {
-  return withFallback(async () => toTranscriptData(await geneModels(build, geneName, geneId, hint)), () => ensembl.getTranscript(build, geneName, geneId));
+export function getTranscript(build: GenomeBuild, geneName: string, geneId?: string, hint?: RegionHint, onLocus?: (l: { chrom: string; start: number; end: number }) => void): Promise<TranscriptData> {
+  return withFallback(async () => toTranscriptData(await geneModels(build, geneName, geneId, hint, onLocus)), () => ensembl.getTranscript(build, geneName, geneId));
 }
 
 export function getAllTranscripts(build: GenomeBuild, geneName: string, geneId?: string, hint?: RegionHint): Promise<AllTranscripts> {

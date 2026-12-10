@@ -13,7 +13,7 @@ import { SignaturePool } from './signatureWorkers';
 import type { A5ssEvent } from './spliceSignature';
 import { svLoadersFor } from './svLoaders';
 import RecorderHost, { type RecorderHandle } from '../components/recorder/RecorderHost';
-import SashimiViewer, { DEFAULT_VIEWER_SETTINGS, type IsoformFocus, type ViewerSettings, type ViewerState } from '../components/SashimiViewer';
+import SashimiViewer, { DEFAULT_VIEWER_SETTINGS, defaultGeneView, splitsStrands, type IsoformFocus, type ViewerSettings, type ViewerState } from '../components/SashimiViewer';
 import { readsWindowOf } from '../components/sashimi/datasource';
 import { buildSession, defaultSessionName, matchSession, parseSession, viewerSettingsOf, type SessionFile } from './session';
 import { unreadableNote, FOLDER_MAX_FILES, fileInFolder, filesFromDrop, filesFromFolderInput, filesInFolder, hasFileSystemAccess, permitted, pickFiles, pickFolder, recallFile, recallFolder, rememberFiles, rememberFolder, type FSDirHandle, type FSHandle, type PathedFile } from './handles';
@@ -923,6 +923,23 @@ function App() {
   /** Shift held on the Enter or the click that submitted the search: a new view even when one shows that gene */
   const forceNewView = useRef(false);
 
+  /**
+   * A gene typed in the box: as soon as UCSC's search places it, the alignments of the samples its view will show (those
+   * the active view shows, else the first sample) are read over its default view (warmCoverage), while its transcript
+   * models are still on their way; the viewer mounted for it then finds them counted. With the counts that view will ask
+   * for: structural evidence by library type, the strand split, secondary alignments, the read length.
+   */
+  const readAhead = useCallback((l: { chrom: string; start: number; end: number }) => {
+    if (!ds.warmCoverage) return;
+    const st = viewerStateRef.current;
+    const ids = st?.shownSamples?.length ? st.shownSamples : samples[0] ? [samples[0].id] : [];
+    const [a, b] = defaultGeneView(l.start, l.end);
+    for (const sid of ids) {
+      if (!samples.some(x => x.id === sid)) continue;
+      void ds.warmCoverage(sid, l.chrom, a, b, { structural: sampleTypes[sid] === 'rna' ? 'rna' : true, secondary: !!st?.secondary,
+        strands: splitsStrands(!!st?.strands, sampleTypes[sid], sampleStrands[sid]), minReadLength: st?.minReadLength || undefined });
+    }
+  }, [ds, samples, sampleTypes, sampleStrands]);
   /** Opens the gene or locus typed in the search box, or `asked` (a known variant's locus from its list) */
   const open = useCallback(async (asked?: string) => {
     const q = (asked ?? gene).trim();
@@ -958,7 +975,7 @@ function App() {
         // no gene there: the region itself, drawn without a gene model
         else openSearched({ geneName: fmtLocus(locus.chrom, view.start, view.end), chrom: locus.chrom, start: view.start, end: view.end, view, mark }, force);
       } else {
-        const t = await ds.getTranscript(q, q.toUpperCase().startsWith('ENSG') ? q : undefined);
+        const t = await ds.getTranscript(q, q.toUpperCase().startsWith('ENSG') ? q : undefined, undefined, { onLocus: l => { if (latest()) readAhead(l); } });
         if (!latest()) return;
         openSearched({ geneName: t.gene_name, chrom: t.chrom, start: t.start, end: t.end }, force);
       }
@@ -971,7 +988,7 @@ function App() {
       // a superseded search leaves the box to the one that replaced it
       if (latest()) { searching.current = null; setBusy(false); }
     }
-  }, [gene, ds, openLink, openSearched, build]);
+  }, [gene, ds, openLink, openSearched, build, readAhead]);
 
   // Options the viewer starts with: a reopened tab's snapshot or a loaded session, else the live options of the
   // viewer being remounted (a sample added, the build changed)

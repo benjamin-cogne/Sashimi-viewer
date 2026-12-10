@@ -11,7 +11,7 @@ import { IndexedFasta, BgzipIndexedFasta } from '@gmod/indexedfasta';
 import { forgetRemote, handleOf, readBytes, sameSource, type SampleFile } from './remote';
 import { unzip, unzipChunkSlice } from '@gmod/bgzf-filehandle';
 import type { AlignedRead, AllTranscripts, BoundarySpanning, ExonUsageResponse, GeneModel, GtexProfile, GtexTissue, KnownVariant, LibraryEvidence, ProteinDomain, ProteinModelRef, ReadsResponse, RegionHint, SampleCoverage, BoundaryHint, SampleExonDepths, TranscriptData, VariantSite } from '../components/sashimi/types';
-import { READS_REGION_MAX_BP, type CoverageOptions, type ReadsOptions, type SashimiDataSource, type SampleRef, type VariantScan, type VariantScanOptions } from '../components/sashimi/datasource';
+import { type TranscriptLookupOptions, READS_REGION_MAX_BP, type CoverageOptions, type ReadsOptions, type SashimiDataSource, type SampleRef, type VariantScan, type VariantScanOptions } from '../components/sashimi/datasource';
 import type { Breakpoint, RescuedClips } from '../components/sashimi/types';
 import { OUTWARD_MIN_BP, RESCUE_MIN_CLIP, RESCUE_TOLERANCE_BP, SV_MIN_DELETION, clipEnds, cramCigar, cramMismatches, detectStrandness, encodeRead, exonDepth, hasRealignableClips, hasRescuableClips, keepFlags, keepFlagsWith, longestPlaceableInsertion, rescueClipEnds, strandKeeper, structuralEvidence, type RawRead, type StrandnessCall } from './alignments';
 import { CoverageState, Layer, mapqThreshold, packCigar, readSlice, strandSlices, type CoverageSlice } from './coverage';
@@ -94,6 +94,8 @@ const pgName = (pg: string[]): string => {
 };
 
 const MAX_REGION_BP = 5_000_000;
+/** a CRAM read without a FASTA: the reference of a stretch up to this long is asked at once before its slices (warmCramReference), with this margin on each side */
+const CRAM_REF_WARM_BP = 6_000_000, CRAM_REF_WARM_MARGIN = 64_000;
 const MAX_READS_REGION_BP = READS_REGION_MAX_BP;
 
 // ---------------- Deep regions ----------------
@@ -305,12 +307,14 @@ interface ScanOptions {
   bare?: boolean;
 }
 
-/** Rejects with the standard AbortError once the caller has given up on the request. */
 /** BGZF blocks inflated at a time when a splicing signature reads its windows (visitBamRecords): a batch past the window is the most inflated for nothing */
 const SIGNATURE_INFLATE_BLOCKS = 4;
+/** Rejects with the standard AbortError once the caller has given up on the request. */
 function throwIfAborted(signal?: AbortSignal): void {
   if (signal?.aborted) throw new DOMException('Request aborted', 'AbortError');
 }
+/** An error that only says the request was given up (ours, or a library's on the same signal). */
+const isAbortError = (e: unknown) => (e as { name?: string } | null)?.name === 'AbortError';
 /**
  * Hands the thread back to the browser between tiles, so a deep window keeps painting and the buttons
  * stay clickable while it is read. scheduler.yield() is Chromium-only (Chrome / Edge 129+), hence the fallback.
@@ -813,6 +817,7 @@ export class LocalDataSource implements SashimiDataSource {
       for (let a = 0; a < len; a += step) {
         throwIfAborted(opts.signal);
         const b = Math.min(len, a + step);
+        this.warmCramReference(loc, a, b);
         const recs: any[] = loc.o.kind === 'bam'
           ? await loc.o.bam.getRecordsForRange(loc.name, a, b, { signal: opts.signal })
           : await loc.o.cram.getRecordsForRange(loc.seqId, a, b, { signal: opts.signal });
@@ -842,6 +847,7 @@ export class LocalDataSource implements SashimiDataSource {
     if (!loc) return windows.map(() => ({ all: 0, hq: 0 }));
     const view: RecordView<any> = loc.o.kind === 'bam' ? BAM_VIEW : CRAM_VIEW;
     const out: { all: number; hq: number }[] = [];
+    for (const w of windows) this.warmCramReference(loc, w.start, w.end);
     for (const w of windows) {
       throwIfAborted(signal);
       const recs: any[] = loc.o.kind === 'bam'
@@ -874,6 +880,21 @@ export class LocalDataSource implements SashimiDataSource {
    * documented as up to 5.6× the bytes the query really reads, and that is exactly the window a reader
    * spends their time in. The sum stays as the fallback for an index the library did not expose.
    */
+  /**
+   * A CRAM decoded without a FASTA asks the reference of each slice from the web APIs as it reaches it, one slice after
+   * the other: the reference of the whole stretch about to be read is asked at once instead (its 128-kb chunks fetched
+   * side by side, six at a time, and cached), so that each slice finds its bases already there. A margin covers the
+   * slices that start before the stretch or end after it (a slice of 10,000 short reads spans about 35 kb at 30×).
+   * Nothing for a BAM, with a FASTA, past CRAM_REF_WARM_BP, or when the bases come from elsewhere; a failure is left to
+   * the slice's own request, which reports it.
+   */
+  private warmCramReference(loc: { o: Opened; name: string }, start: number, end: number): void {
+    if (loc.o.kind !== 'cram' || this.reference.fasta || this.annotation?.embeddedSequences?.size || !humanBuild(this.reference.build)) return;
+    const a = Math.max(0, start - CRAM_REF_WARM_MARGIN), b = end + CRAM_REF_WARM_MARGIN;
+    if (b - a > CRAM_REF_WARM_BP) return;
+    void this.getReferenceSeq(loc.name, a, b).catch(() => null);
+  }
+
   private async indexBytes(loc: { o: Opened; name: string; seqId: number }, start: number, end: number, signal?: AbortSignal): Promise<number> {
     throwIfAborted(signal);
     if (loc.o.kind === 'bam') {
@@ -927,6 +948,7 @@ export class LocalDataSource implements SashimiDataSource {
     let hashes: number[] = [];   // with `pairs`: the name hash of each kept read
     const bytes = await this.indexBytes(loc, start, end, signal);
     const tileBp = this.tileSize(id, start, end, bytes);
+    this.warmCramReference(loc, start, end);
     for (let ts = start; ts < end; ts += tileBp) {
       throwIfAborted(signal);
       const te = Math.min(end, ts + tileBp);
@@ -1350,13 +1372,13 @@ export class LocalDataSource implements SashimiDataSource {
     const o = await this.open(sampleId);
     return o.kind === 'bam' ? assemblyOfHeader('', (o.bam.indexToChr || []).map(r => ({ name: r.refName, length: r.length }))) : null;
   }
-  async getTranscript(geneName: string, geneId?: string, hint?: RegionHint): Promise<TranscriptData> {
+  async getTranscript(geneName: string, geneId?: string, hint?: RegionHint, opts?: TranscriptLookupOptions): Promise<TranscriptData> {
     const a = this.annotation;
     const m = a ? (await a.transcript(geneName, hint)) ?? (geneId ? await a.transcript(geneId, hint) : null) : null;
     if (m) return m;
     const b = humanBuild(this.reference.build);
     if (!b) throw this.noModel(geneName);
-    return getTranscript(b, geneName, geneId, hint);
+    return getTranscript(b, geneName, geneId, hint, opts?.onLocus);
   }
   async getAllTranscripts(geneName: string, geneId?: string, hint?: RegionHint): Promise<AllTranscripts> {
     const a = this.annotation;
@@ -1538,6 +1560,8 @@ export class LocalDataSource implements SashimiDataSource {
     let seen = 0;
     const calibrate = (bytes: number) => { if (seen >= 1000 && bytes > 0) this.bytesPerRead.set(id, bytes / seen); };
     if (st.empty) { st.ps = from; st.pe = from; }
+    if (to > st.pe) this.warmCramReference(loc, st.pe, to);
+    if (from < st.ps) this.warmCramReference(loc, from, st.ps);
     if (to > st.pe) {
       const a0 = st.pe, bytes = await this.indexBytes(loc, a0, to, signal);
       const tile = this.tileSize(id, a0, to, bytes);
@@ -1610,9 +1634,45 @@ export class LocalDataSource implements SashimiDataSource {
    * margins follow within `opts.maxReads` (an index estimate of what they cost) and the returned
    * `window` says how far they went. Everything counted stays with the sample for later requests.
    */
+  /** reading ahead of a coverage request (warmCoverage), by sample: what it reads for, and how to stop it */
+  private warming = new Map<number, { key: string; ctl: AbortController }>();
+  private static warmKey = (chrom: string, o: { structural?: boolean | 'rna'; secondary?: boolean; strands?: boolean; minReadLength?: number }) =>
+    `${chrom}|${o.structural || false}|${!!o.secondary}|${!!o.strands}|${o.minReadLength && o.minReadLength > 0 ? o.minReadLength : 0}`;
+  /**
+   * Reads a sample's alignments over [start, end) into its coverage counts ahead of the request that will ask for them:
+   * the viewer calls it as soon as a gene's place is known (UCSC's search answered), while its transcript models are
+   * still on their way, so that the request made once they are there finds the view counted and only slices it. The
+   * same counts as getCoverage's (coverageState, fill), under the same lock; a request asking for other counts (another
+   * chromosome, the strands, secondary alignments…) stops it first, as does the next warm-up of the sample. A sample read
+   * by a provider, or a stretch past MAX_REGION_BP, is not read ahead.
+   */
+  async warmCoverage(sampleId: number, chrom: string, start: number, end: number, opts: { structural?: boolean | 'rna'; secondary?: boolean; strands?: boolean; minReadLength?: number } = {}): Promise<void> {
+    if (!this.samples.has(sampleId) || this.providerOf(sampleId) || end - start > MAX_REGION_BP || end <= start) return;
+    this.warming.get(sampleId)?.ctl.abort();
+    const ctl = new AbortController(), key = LocalDataSource.warmKey(chrom, opts);
+    this.warming.set(sampleId, { key, ctl });
+    try {
+      const loc = await this.locate(sampleId, chrom);
+      if (!loc || ctl.signal.aborted) return;
+      await this.locked(this.coverageLocks, sampleId, async () => {
+        if (ctl.signal.aborted) return;
+        const st = this.coverageState(sampleId, loc.name, start, end, opts.structural || false, !!opts.secondary, !!opts.strands, opts.minReadLength && opts.minReadLength > 0 ? opts.minReadLength : 0);
+        if (!st.covers(start, end)) await this.fill(sampleId, st, loc, start, end, ctl.signal);
+        this.trimCoverage(sampleId);
+      });
+    } catch (e) {
+      if (!isAbortError(e)) console.warn('[sashimi] reading ahead failed (the request will read it):', e);
+    } finally {
+      if (this.warming.get(sampleId)?.ctl === ctl) this.warming.delete(sampleId);
+    }
+  }
+
   async getCoverage(sampleId: number, chrom: string, start: number, end: number, minMapq: number, boundaries?: BoundaryHint, opts?: CoverageOptions): Promise<SampleCoverage> {
     const s = this.samples.get(sampleId);
     if (!s) throw new Error('Sample not found');
+    // a read-ahead for other counts would only make this request wait for work it throws away
+    const w = this.warming.get(sampleId);
+    if (w && w.key !== LocalDataSource.warmKey(chrom, { structural: opts?.structural, secondary: opts?.secondary, strands: opts?.strands, minReadLength: opts?.minReadLength })) w.ctl.abort();
     if (end - start > MAX_REGION_BP) throw new Error(`Region too large (${(end - start).toLocaleString('en-US')} bp); maximum is ${MAX_REGION_BP.toLocaleString('en-US')} bp`);
     const k = this.providerOf(sampleId);
     if (k) return k.p.getCoverage(k.s, chrom, start, end, minMapq, boundaries, opts);

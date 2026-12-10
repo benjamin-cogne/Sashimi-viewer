@@ -278,6 +278,14 @@ export interface ViewerSettings {
   shownSamples?: number[];
 }
 /** The options a fresh viewer starts with (the same defaults as its state initialisers), for hosts that need a full state before the viewer has reported one. */
+/** A gene's default view: its span and a tenth of it on each side (500 bp at least). */
+export const defaultGeneView = (gs: number, ge: number): [number, number] => {
+  const p = Math.max(Math.round((ge - gs) * 0.1), 500);
+  return [Math.max(0, gs - p), ge + p];
+};
+/** Whether a sample's counts are split by transcript strand: the Strands option, on an RNA sample whose library orientation is known. */
+export const splitsStrands = (on: boolean, type: string | undefined, strand: string | undefined) => on && type !== 'dna' && (strand === 'reverse' || strand === 'forward');
+
 export const DEFAULT_VIEWER_SETTINGS: ViewerSettings = {
   equalIntrons: false, intronWidth: null, allTranscripts: false, commonSnps: false, snpMinAf: 0.01,
   depthAxis: 'relative', minMapq: 0,
@@ -1399,10 +1407,7 @@ export default function SashimiViewer({
   const [currentGeneStart, setCurrentGeneStart] = useState(geneStart - 1);
   const [currentGeneEnd, setCurrentGeneEnd] = useState(geneEnd);
 
-  const linearDefault = (gs: number, ge: number): [number, number] => {
-    const p = Math.max(Math.round((ge - gs) * 0.1), 500);
-    return [Math.max(0, gs - p), ge + p];
-  };
+  const linearDefault = defaultGeneView;
   const [viewStart, setViewStart] = useState(() => (initialView ? Math.max(0, initialView.start - 1) : linearDefault(geneStart - 1, geneEnd)[0]));
   const [viewEnd, setViewEnd] = useState(() => (initialView ? Math.max(initialView.end, initialView.start) : linearDefault(geneStart - 1, geneEnd)[1]));
   /** Locus the user asked for by coordinates, drawn as a band / line across the plot until the next gene search. */
@@ -1758,8 +1763,7 @@ export default function SashimiViewer({
 
   // ---- Strands ----
   /** a stranded RNA sample, when the strands are shown: its coverage is asked for split by strand */
-  const wantsStrands = useCallback((sid: number) => showStrands && sid > 0 && sampleTypes?.[sid] !== 'dna'
-    && (sampleStrands?.[sid] === 'reverse' || sampleStrands?.[sid] === 'forward'), [showStrands, sampleTypes, sampleStrands]);
+  const wantsStrands = useCallback((sid: number) => sid > 0 && splitsStrands(showStrands, sampleTypes?.[sid], sampleStrands?.[sid]), [showStrands, sampleTypes, sampleStrands]);
   const wantsStrandsRef = useRef(wantsStrands);
   wantsStrandsRef.current = wantsStrands;
   /**
@@ -1857,7 +1861,7 @@ export default function SashimiViewer({
         () => { if (!cancelled) setTranscriptMissing('the gene lookup could not be reached (network), so genes here are not shown'); });
       return () => { cancelled = true; };
     }
-    ds.getTranscript(currentGeneName, currentGeneId, hintRef.current)
+    ds.getTranscript(currentGeneName, currentGeneId, hintRef.current, { onLocus: l => { if (!cancelled) readAheadRef.current(l); } })
       .then(t => { if (!cancelled) setTranscript(t); })
       .catch(e => { if (!cancelled) { setTranscript(null); setTranscriptMissing(String(e?.message || e || 'lookup failed').replace(/^.*?(No transcript model|not found)/, '$1')); } });
     return () => { cancelled = true; };
@@ -2839,6 +2843,21 @@ export default function SashimiViewer({
    */
   const wantsStructuralRef = useRef((sid: number): true | 'rna' => (sampleTypes?.[sid] === 'rna' ? 'rna' : true));
   wantsStructuralRef.current = (sid: number) => (sampleTypes?.[sid] === 'rna' ? 'rna' : true);
+  /**
+   * A gene being opened: as soon as the lookup knows where it is (UCSC's search answered), each shown sample's
+   * alignments over the gene's default view are read ahead (warmCoverage), while the transcript models are still on
+   * their way; the coverage request made once they are there then finds the view counted. With the counts this view
+   * will ask for (MAPQ aside, applied when counting is sliced): structural evidence, strands, secondary, read length.
+   */
+  const readAheadRef = useRef<(l: { chrom: string; start: number; end: number }) => void>(() => {});
+  readAheadRef.current = (l: { chrom: string; start: number; end: number }) => {
+    if (!ds.warmCoverage || !(l.end > l.start)) return;
+    const [s, e] = linearDefault(l.start, l.end);
+    for (const t of tracksRef.current) {
+      if (t.sampleId <= 0 || t.gtex || t.group) continue;
+      void ds.warmCoverage(t.sampleId, l.chrom, Math.max(0, s), e, { structural: svHints && wantsStructuralRef.current(t.sampleId), secondary: showSecondary, strands: wantsStrandsRef.current(t.sampleId), minReadLength: minReadLength || undefined });
+    }
+  };
   const isDnaTrack = useCallback((t: TrackData) => !t.gtex && (t.group ? t.group.dna : isDnaSample(t.sampleId)), [isDnaSample]);
   // the genes at the far end of the long-range junctions shown (at most 20 lookups at a time; cached by the source)
   useEffect(() => {
@@ -3814,7 +3833,7 @@ export default function SashimiViewer({
       }
 
       const isEnsg = query.toUpperCase().startsWith('ENSG');
-      const txData = await ds.getTranscript(query, isEnsg ? query : undefined);
+      const txData = await ds.getTranscript(query, isEnsg ? query : undefined, undefined, { onLocus: l => readAheadRef.current(l) });
       const model = toTxModel(txData);
       hintRef.current = { chrom: txData.chrom, start: txData.start, end: txData.end };
       setLocusMark(null);

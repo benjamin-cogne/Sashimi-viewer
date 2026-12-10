@@ -18,7 +18,7 @@ import { readVcfBlock, readVcfStream, type VcfBlock, type VcfStream } from './vc
 import { seedGnomad } from './gnomadFreq';
 import { addSiteHaplotypesFromReads } from './haplotypes';
 import type { AlignedRead, PhaseResult, Breakpoint, AllTranscripts, BoundaryHint, ProteinDomain, ProteinModelRef, BoundarySpanning, ExonUsageResponse, GeneModel, KnownVariant, LibraryEvidence, ReadsResponse, RegionHint, SampleCoverage, StructuralEvidence, TranscriptData } from '../components/sashimi/types';
-import type { CoverageOptions, ReadsOptions, SampleRef, VariantScan, VariantScanOptions } from '../components/sashimi/datasource';
+import type { TranscriptLookupOptions, CoverageOptions, ReadsOptions, SampleRef, VariantScan, VariantScanOptions } from '../components/sashimi/datasource';
 import { LocalDataSource, type LocalSample, type ReferenceChoice } from './localSource';
 import { READS_PHASE_CAP, answerReads, supportAndCap, thinFragments } from './readsWindow';
 import { minLengthOf } from './readFilter';
@@ -463,10 +463,10 @@ export class EmbeddedDataSource extends LocalDataSource {
     const v = this.payload.views.find(x => x.vcfModel?.domains && x.vcfModel.transcriptId === model.transcriptId);
     return v ? structuredClone(v.vcfModel!.domains!) : super.getProteinDomains(model);
   }
-  override async getTranscript(geneName: string, geneId?: string, hint?: RegionHint): Promise<TranscriptData> {
+  override async getTranscript(geneName: string, geneId?: string, hint?: RegionHint, opts?: TranscriptLookupOptions): Promise<TranscriptData> {
     const v = this.viewsOfGene(geneName, geneId).find(x => x.transcript);
     if (v?.transcript) return structuredClone(v.transcript);
-    return super.getTranscript(geneName, geneId, hint);
+    return super.getTranscript(geneName, geneId, hint, opts);
   }
   override async getAllTranscripts(geneName: string, geneId?: string, hint?: RegionHint): Promise<AllTranscripts> {
     const v = this.viewsOfGene(geneName, geneId).find(x => x.allTranscripts);

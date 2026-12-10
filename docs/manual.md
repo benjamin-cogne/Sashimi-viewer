@@ -35,8 +35,16 @@ validation and references, are in [Methods and validation](algorithms.md).
 
 **Files.** Coordinate-sorted and indexed (the index is matched by name). RNA-seq must come from a spliced aligner
 (STAR, HISAT2, `minimap2 -ax splice`, DRAGEN RNA): junctions are CIGAR `N` gaps. **CRAM needs its FASTA** (`.fa` +
-`.fai`, or `.fa.gz` + `.gzi`) in the same drop; without one, bases come from the UCSC/Ensembl APIs. Unmapped,
+`.fai`, or `.fa.gz` + `.gzi`) in the same drop; without one, bases come from the UCSC/Ensembl APIs: the reference of
+the whole stretch about to be read is then asked at once (128-kb pieces fetched side by side, six at a time, cached),
+rather than slice after slice as each is decoded. The FASTA remains the fastest: nothing waits on the network. Unmapped,
 secondary, QC-fail and duplicate reads are left out, as by `samtools`; see [Filters](#filters).
+
+**Reading ahead.** A gene typed in a search box is first placed by UCSC's search (about a second), then its
+transcript models arrive (two more rounds). As soon as it is placed, the alignments of the samples its view will show
+are read over its default view, while the models are still on their way: the coverage is then drawn as soon as the
+gene model is, instead of starting to read only then. The counts are the very ones the view asks for (identical,
+checked against reading without it); a view asking for other counts (another option) stops the reading ahead first.
 
 ### Files from a URL
 
