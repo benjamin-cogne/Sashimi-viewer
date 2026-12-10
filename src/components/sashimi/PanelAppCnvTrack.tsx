@@ -12,7 +12,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { GenomeBuild } from '../../standalone/ensembl';
 import type { SvExtraTrack } from './SvGenomeBrowser';
-import { useClinGenTrack } from './CghClinGenTrack';
+import { useClinGenTrack } from './CnvClinGenTrack';
 
 export const PANELAPP_CNV = { id: '3443', base: 'https://panelapp-aus.org', name: 'Common deletion and duplication syndromes' };
 const API = `${PANELAPP_CNV.base}/api/v1/panels/${PANELAPP_CNV.id}/`;

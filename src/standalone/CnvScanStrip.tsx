@@ -1,6 +1,6 @@
 /**
  * What a CNV screen adds to its patient on the CNVs page (the only place a scan is shown): a strip on the patient's tab,
- * given to the module through its registry (cghScanExtras.ts), with the scan's summary (region, bins, normalisation,
+ * given to the module through its registry (cnvScanExtras.ts), with the scan's summary (region, bins, normalisation,
  * sex, noise, difficult bins, minimums, calls), the state of the GC correction with its switch (the same scan's bins
  * with / without it, from the raw depth bins kept: no new scan), and the check of the calls with their reads
  * (judgeCall: the reads of mapping quality 20 or more inside a call against its flanks, over the same in the reference
@@ -9,10 +9,10 @@
  */
 import { useSyncExternalStore } from 'react';
 import { Icon } from '../components/sashimi/controls';
-import { Info, Warn } from '../components/sashimi/CghInfo';
+import { Info, Warn } from '../components/sashimi/CnvInfo';
 import { GcCurvePlot, GcFigures } from './GcCurvePlot';
-import { cgh, noteOf, useCgh, type ComputedSnap } from '../components/sashimi/cghStore';
-import { cghScanExtras } from '../components/sashimi/cghScanExtras';
+import { cgh, noteOf, useCgh, type ComputedSnap } from '../components/sashimi/cnvStore';
+import { cghScanExtras } from '../components/sashimi/cnvScanExtras';
 import { CHECK_FLANK, CHECK_IN, CHECK_MAPQ, MASKED_STAINS, checkWindows, isHemi, judgeCall, type CallCheck } from '../components/sashimi/depthScan';
 import { CHECK_NOTE as NOTE, type CnvScan, type ScanVariant } from './DepthScan';
 import type { LocalDataSource } from './localSource';

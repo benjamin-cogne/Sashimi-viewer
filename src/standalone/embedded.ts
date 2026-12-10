@@ -192,7 +192,7 @@ export interface EmbeddedExport {
   knownVariants: KnownVariant[];
   /**
    * The apps' data: the SV browser's last search; the CNVs page's patients and all done on them (classes, notes, sexes,
-   * groups, annotations, probes and bins as columns: cghSnapshot.ts, gzip, base64), the CNV screen's scans among them.
+   * groups, annotations, probes and bins as columns: cnvSnapshot.ts, gzip, base64), the CNV screen's scans among them.
    */
   apps?: { sv?: { text: string; build: GenomeBuild }; cnvs?: string; /** the Splicing signature app's scorings (SplicingSignaturePage.tsx SplicingRun: counts per sample and event) */ splicing?: unknown[] };
 }

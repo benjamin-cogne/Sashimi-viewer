@@ -432,7 +432,7 @@ Sizes, BRCA1 (chr17, 81 kb), the records as the export writes them:
 SV browser and *Reopen* runs it again.
 
 `apps.cnvs`: the CNVs page (array-CGH, shallow WGS and the CNV screen's read-depth scans), packed by
-`src/components/sashimi/cghSnapshot.ts` and put back by `cgh.restore`; base64 of a gzip stream:
+`src/components/sashimi/cnvSnapshot.ts` and put back by `cgh.restore`; base64 of a gzip stream:
 
 ```
 "SVCGH1"            6 bytes

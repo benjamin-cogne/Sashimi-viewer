@@ -6,7 +6,7 @@
  */
 import { useEffect, useRef, useState } from 'react';
 import { Icon, Popover } from '../components/sashimi/controls';
-import { cgh } from '../components/sashimi/cghStore';
+import { cgh } from '../components/sashimi/cnvStore';
 import { CHECK_MAPQ, SCAN_MIN_BINS, depthProfile, gcCurveLine, scanOpts, scanTable, sexOfDepth, type Band, type DepthBins, type ScanGc, type ScanSex } from '../components/sashimi/depthScan';
 import { gcAssemblyMismatch, gcOfBuild } from '../components/sashimi/gcContent';
 import { GC_CELL } from '../components/sashimi/gcContentData';

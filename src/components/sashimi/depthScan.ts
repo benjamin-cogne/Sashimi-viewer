@@ -9,7 +9,7 @@
  * Pure: no React, no store.
  */
 import type { GenomeBuild } from '../../standalone/ensembl';
-import { parOf } from './cghMosaic';
+import { parOf } from './cnvMosaic';
 import { GC_CLASS, GC_MIN_CLASS, GC_MIN_POINTS, gcAt, gcFit, type GcCurve } from './gcContent';
 
 /** a sample's depth per bin: reads, compressed bytes or CRAM slices per bp (any unit: only ratios are used) */

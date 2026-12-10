@@ -50,8 +50,8 @@ import { safeFileName, serializePlotSvg, stackSvgs } from '../components/sashimi
 import { isTranscriptHgvs, placeAllele, resolveGenomic, resolveTranscriptHgvs } from './variantResolve';
 import { kindOfVcfAllele } from '../components/sashimi/knownVariants';
 import { describeLink, parseLink, parseLinkFiles, variantOfInterest, parseSvLink, parsePageLink, svLinkHref, type LinkFile } from './link';
-import { cgh, useCgh } from '../components/sashimi/cghStore';
-import { CghPageSlot } from '../components/sashimi/CghPage';
+import { cgh, useCgh } from '../components/sashimi/cnvStore';
+import { CghPageSlot } from '../components/sashimi/CnvPage';
 import { ClearButton, Icon, MenuItem, Popover, Segmented } from '../components/sashimi/controls';
 import ContactLink from '../components/ContactLink';
 import { GeneSuggest } from '../components/sashimi/GeneSuggest';

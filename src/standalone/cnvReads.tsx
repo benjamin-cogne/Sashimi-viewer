@@ -1,11 +1,11 @@
 /**
- * The reads source of a CNV screen's patient (cghReads.ts): the scanned sample's own alignment, read through the
+ * The reads source of a CNV screen's patient (cnvReads.ts): the scanned sample's own alignment, read through the
  * viewer's coverage request with its structural evidence (split reads, discordant pairs), so that the CNVs module can
  * draw the reads at a call's ends on the CNVs page. It also gives the
  * module the depth by the index (no read decoded), the reads themselves as panels of the reads viewer
  * (CnvEndReads.tsx), and the ways out to the viewer and to the SV browser.
  */
-import { cghReads, type IndexBins } from '../components/sashimi/cghReads';
+import { cghReads, type IndexBins } from '../components/sashimi/cnvReads';
 import { isHemi } from '../components/sashimi/depthScan';
 import type { CnvScan } from './DepthScan';
 import { CnvEndReads } from './CnvEndReads';

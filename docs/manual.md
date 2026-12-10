@@ -1214,7 +1214,7 @@ A sample name loaded twice (trimmed, any case) is one patient: never its own rec
   calls together; it is shown when one of them passes. The whole genome outlines its bars. The export adds a column
   *CNV group (Sashimi viewer)* to each call of a group (VCF: INFO `CGH_GROUP`). A suggestion, never a class.
 - **Priority**, a proposal for the order of review, not a class: **HIGH**, **MODERATE**, **LOW** or *none*, the highest
-  level among the rules the call meets (listed under the table and in `src/components/sashimi/cghScore.ts`). It is a
+  level among the rules the call meets (listed under the table and in `src/components/sashimi/cnvScore.ts`). It is a
   prioritisation score for the review, not a clinical interpretation nor a variant classification: a CNV's class does
   not depend on the patient's sex or referral, only its priority for this patient does (an X-linked recessive gene:
   HIGH in a male, MODERATE in a female carrier). Losses:
