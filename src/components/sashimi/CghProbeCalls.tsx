@@ -11,6 +11,7 @@ import { Stepper, Popover } from './controls';
 import { fmtBp as fmt, sizeText, type CghCnv, type CghFile, type CghSample } from './cghIntervals';
 import type { GenomeBuild } from '../../standalone/ensembl';
 import { isProbeOnly, isScan, unitWords } from './cghProbeOnly';
+import { BIN_NOISE_TIP } from './CghWcxLines';
 import { DLRS_TIP, dlrsNum, dlrsWord } from './cghProbes';
 import { Info, Warn } from './CghInfo';
 import { wcxSegText, wcxSegUnder } from './cghWisecondor';
@@ -113,7 +114,9 @@ export function ProbeCallsBar({ listed, shown, onShow }: { listed: { x: CghSampl
         })}
         <ProbeSettings how={how} />
         <Info label={Calls} section="probe-calls"><div>{how}</div>{(!scan || wx) && <div><b>n not in the file</b> lists the events the file does not call; a click draws one below. They are not exported unless added to the calls with <b>+ calls</b> (marked <i>from CBS</i>).</div>}{(!scan || wx) && <div>{TUNED}</div>}</Info>
-        {withProbes.some(({ f }) => !f.wcx && !isScan(f)) && <span className="mx-auto inline-flex items-center gap-1.5" data-cgh-dlrs-line>{withProbes.filter(({ f }) => !f.wcx && !isScan(f)).map(({ x }) => {
+        {withProbes.some(({ f }) => !f.wcx && !isScan(f)) && <span className="mx-auto inline-flex items-center gap-1.5" data-cgh-dlrs-line>{withProbes.filter(({ f }) => !f.wcx && !isScan(f)).map(({ x, f }) => {
+          // sequencing bins: the bin noise, as for WisecondorX (no DLRS: an array's measure, no quality word)
+          if (f.seq) { const v = cgh.binStats(x.key)?.noise; return <span key={x.key} data-cgh-bin-noise-chip={x.key} title={BIN_NOISE_TIP} className="h-[20px] inline-flex items-center px-1.5 rounded border border-slate-300 bg-white text-[11px] tabular-nums text-slate-700">{many ? `${x.name}: ` : ''}bin noise {v != null ? v.toFixed(3) : 'N/A'}</span>; }
           const d = cgh.probes(x.key)?.dlrs;
           return <span key={x.key} data-cgh-dlrs-chip={x.key} title={`${DLRS_TIP}${d != null ? `\n${x.name}: ${dlrsNum(d)} (${dlrsWord(d)})` : ''}`}
             className={`h-[20px] inline-flex items-center px-1.5 rounded border text-[11px] tabular-nums ${DLRS_CHIP[d != null ? dlrsWord(d) : '']}`}>{many ? `${x.name}: ` : ''}DLRS {dlrsNum(d)}{d != null ? ` · ${dlrsWord(d)}` : ''}</span>;

@@ -54,7 +54,7 @@ export function probeOnlyFile(fileName: string, sample: string, build: GenomeBui
     id, name: leafOf(fileName), saveAs: `${name.replace(/[\\/:*?"<>|]+/g, '_')}.probe-calls.txt`, format: 'probes', build, buildText: build ? (build === 'GRCh37' ? 'hg19' : 'hg38') : null,
     meta: [['Source probe file', leafOf(fileName)]], lines: [], eol: '\n', classCol: null, classSuffix: '', headerLine: null, commentCol: null,
     samples: [{ key: `${id}:${name}`, name, fileId: id, declaredCalls: null, cnvs: [], sex: null }],
-    warnings: build ? [] : [`the ${seq ? 'log-ratio' : 'probe'} file names no build (${generic ? 'no hg19 / hg38 line' : 'AMADID line'}): read as GRCh37`], delim: '\t', spec: null, skipped: 0, firstSkip: null,
+    warnings: build || seq ? [] : [`the probe file names no build (${generic ? 'no hg19 / hg38 line' : 'AMADID line'}): read as GRCh37`], delim: '\t', spec: null, skipped: 0, firstSkip: null,
     ...(seq ? { seq: true as const } : {}),
   };
 }

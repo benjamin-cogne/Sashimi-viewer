@@ -75,12 +75,12 @@ export function CghProbePanel({ c, at, chromLen, segs, calls, onCall, getBands, 
   const T = calls ? T0 + 22 : T0, H = H0 + T - T0;
   // a WisecondorX patient (its file as the store holds it: a segments file can be added meanwhile): its bins pooled in fixed blocks for the
   // drawing (50 kb around a call, 100 kb on a chromosome), the raw bins kept for the grey dots, the z-score lane and the means
-  const s0 = useCgh(), wx = s0.files.find(f => f.wcx && f.samples.some(x => x.key === sk)), pw = wx && !s0.view.wgsRaw ? poolWidth(c ? POOL_CALL : POOL_CHROM, wx.wcx!.bin) : 0;
+  const s0 = useCgh(), wx = s0.files.find(f => f.wcx && f.samples.some(x => x.key === sk)), wl = wx ?? s0.files.find(f => f.seq && f.samples.some(x => x.key === sk)), pw = wl && !s0.view.wgsRaw ? poolWidth(c ? POOL_CALL : POOL_CHROM, wx ? wx.wcx!.bin : cgh.binSize(sk)) : 0;
   // read on first view (61k probes: some tens of ms), then kept
   const gen = cgh.probeGen(sk), raw = useMemo(() => cgh.probes(sk)?.byChrom.get(chrom) ?? null, [sk, chrom, gen]); // eslint-disable-line react-hooks/exhaustive-deps
   const p = useMemo(() => (pw && raw ? cgh.pooled(sk, pw)?.get(chrom) ?? null : raw), [sk, chrom, gen, raw, pw]); // eslint-disable-line react-hooks/exhaustive-deps
   // the wide window of a WisecondorX call (10 Mb on whole megabases): the "context" button
-  const context = c && wx ? wcxWindow(c, chromLen) : null;
+  const context = c && wl ? wcxWindow(c, chromLen) : null;
   const home = (): [number, number] => (c ? link?.home() ?? around(c) : [0, chromLen]);
   const [ownWin, setOwnWin] = useState<[number, number]>(() => (c ? around(c) : [0, chromLen]));
   const win = winProp ?? ownWin, setWin = onWin ?? setOwnWin;
@@ -93,10 +93,10 @@ export function CghProbePanel({ c, at, chromLen, segs, calls, onCall, getBands, 
   // a read-depth scan's patient (bins): the plot takes the call window's gestures; its chromosome view, when the depth
   // comes from the index, has its own log-ratio range (±0.2 by default). An array's panel is as it was
   const scanFile = s.files.find(f => isScan(f) && f.samples.some(x => x.key === sk)), isScanPatient = !!scanFile;
-  const ownScale = !c && scanFile?.scan?.source === 'index', wgsScale = !!wx && !c, CLIP = ownScale ? s.view.scanChromScale : wgsScale ? s.view.wgsScale : s.view.scale;
+  const ownScale = !c && scanFile?.scan?.source === 'index', wgsScale = !!wl && !c, CLIP = ownScale ? s.view.scanChromScale : wgsScale ? s.view.wgsScale : s.view.scale;
   // the plots of a patient whose points are bins take the call window's gestures; a WisecondorX patient's points are blue above, red below (as its calls)
   // so do the plots that share the browser's window (its gestures)
-  const gest = isScanPatient || !!wx || !!link, UP = wx ? '#2563eb' : '#dc2626', DOWN = wx ? '#dc2626' : '#16a34a';
+  const gest = isScanPatient || !!wl || !!link, UP = wl ? '#2563eb' : '#dc2626', DOWN = wl ? '#dc2626' : '#16a34a';
   // the z-score lane under the call window (the raw bins' z-scores, as the bins file gives them)
   const zl = !!wx && !!c && !!raw?.z, ZH = 64, ZG = 8, HC = H + (zl ? ZG + ZH : 0);
   const box = useRef<HTMLDivElement>(null), cv = useRef<HTMLCanvasElement>(null), zone = useRef<HTMLDivElement>(null);
@@ -288,11 +288,11 @@ export function CghProbePanel({ c, at, chromLen, segs, calls, onCall, getBands, 
         <button type="button" className="text-accent-700 font-semibold hover:underline" data-cgh-cen-note-show title="Sets “Centromeres / heterochromatin” to shown, for every WisecondorX patient: every bin as the file gives it" onClick={() => cgh.setCenMask(false)}>show them</button>
       </div>}
       <div className="mt-1"><Legend data-cgh-probe-legend>
-        {pw && c ? <Swatch color="#cbd5e1" label={`${wx?.wcx?.bin ? binSizeText(wx.wcx.bin) : 'raw'} bins`} title="Every bin of the window, as the bins file gives it" /> : null}<DotSwatches wgs={!!wx} pooled={pw ? binSizeText(pw) : undefined} />{calls && <BarSwatches probeCalls={!wx || !!segs} U={U} />}<Swatch kind="line" color="#1e3a8a" label="median" title={pw ? `Moving median of ${k} pools` : `Moving median of ${k} ${U.many}`} />
+        {pw && c ? <Swatch color="#cbd5e1" label={`${wx?.wcx?.bin ? binSizeText(wx.wcx.bin) : 'raw'} bins`} title="Every bin of the window, as the bins file gives it" /> : null}<DotSwatches wgs={!!wl} pooled={pw ? binSizeText(pw) : undefined} />{calls && <BarSwatches probeCalls={!wx || !!segs} U={U} />}<Swatch kind="line" color="#1e3a8a" label="median" title={pw ? `Moving median of ${k} pools` : `Moving median of ${k} ${U.many}`} />
         {c && <Swatch kind="area" color="rgba(250, 204, 21, 0.3)" label="call" title="The call, shaded" />}{c && <Swatch kind="line" color="#ea580c" label="call mean" title={`The call's mean log ratio (${scan ? "its segment's" : "the file's, else the probes'"})`} />}
         {segs && <Swatch kind="line" color="#a21caf" label="segments" title={`The segments of the ${U.one} calls (the page's segmentation)`} />}{wx?.wcx?.segs && <Swatch kind="line" color="#0f766e" label={`${WCX} segments`} title="The segments of WisecondorX's segments file, at their ratio" />}{zl && <Swatch kind="bar" color="#2563eb" label="z ≥ 3" title="z-score lane under the plot: one bar per bin, blue at 3 and above, red at −3 and below, grey between (dashed lines at ±3; clipped at −8 and +20)" />}{zl && <Swatch kind="bar" color="#dc2626" label="z ≤ −3" />}<Swatch kind="dash" color="#64748b" label="±0.2" />
         <Info label={c ? `Log ratio (${U.many})` : 'Chromosome view'} section="drawing">
-          {wx ? <div>{pw ? `Each point is a pool of bins (fixed blocks of ${binSizeText(pw)}, the mean of the bins with a value; for the drawing only)` : 'Each bin of the window a dot'}: black within ±0.2 (dashed), blue above, red below{pw && c ? '; the raw bins in light grey' : ''}; the dark blue line is the moving median{pw ? ` of ${POOL_MEDIAN} pools` : ''}.{zl ? ' Under the plot, the z-score of each bin as WisecondorX gives it.' : ''}</div>
+          {wl ? <div>{pw ? `Each point is a pool of bins (fixed blocks of ${binSizeText(pw)}, the mean of the bins with a value; for the drawing only)` : 'Each bin of the window a dot'}: black within ±0.2 (dashed), blue above, red below{pw && c ? '; the raw bins in light grey' : ''}; the dark blue line is the moving median{pw ? ` of ${POOL_MEDIAN} pools` : ''}.{zl ? ' Under the plot, the z-score of each bin as WisecondorX gives it.' : ''}</div>
             : <div>Each {U.one} of the window a dot: black within ±0.2 (dashed), red above, green below; the dark blue line is the moving median.</div>}
           {c ? <div>The call is shaded, its mean log ratio an orange segment. {link ? ' One window with the genes below: moving or zooming either moves both, and a gene lies under its ' + U.many + '.' : ''}</div> : <div>Click a call bar to open the call.</div>}
           {segs && <div>Purple: the {U.one}-call segments.</div>}

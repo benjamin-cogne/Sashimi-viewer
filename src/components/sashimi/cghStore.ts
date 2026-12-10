@@ -560,11 +560,19 @@ export const cgh = {
   },
   /** a WisecondorX patient's bins pooled in fixed blocks of `width` bp, per chromosome, for the drawings (null: no bins read yet, or no bin size) */
   pooled(key: string, width: number): Map<string, PooledChrom> | null {
-    const pr = viewOf(key, probeRead.get(key) ?? null), bin = fileOfKey(key)?.wcx?.bin; if (!pr || !bin || !width) return null;
+    // a bedGraph / .cnr: bins of varying size, no nominal count per block: a block is kept with one valued bin
+    const f = fileOfKey(key), pr = viewOf(key, probeRead.get(key) ?? null), bin = f?.wcx?.bin ?? (f?.seq ? width : null); if (!pr || !bin || !width) return null;
     const gen = viewGen(key);
     let m = pooledMemo.get(key); if (!m || m.gen !== gen) pooledMemo.set(key, m = { gen, by: new Map() });
     let r = m.by.get(width); if (!r) { r = new Map([...pr.byChrom].map(([c, p]) => [c, poolBins(p, width, bin)])); m.by.set(width, r); }
     return r;
+  },
+  /** the bin size a patient's drawings pool from: WisecondorX's, else (a bedGraph / .cnr) the median width of its bins (one in 16 measured) */
+  binSize(key: string): number | null {
+    const f = fileOfKey(key); if (f?.wcx) return f.wcx.bin;
+    const pr = f?.seq ? probeRead.get(key) : null, w: number[] = []; if (!pr) return null;
+    for (const p of pr.byChrom.values()) for (let i = 0; i < p.start.length; i += 16) w.push(p.end[i] - p.start[i] + 1);
+    return w.length ? w.sort((a, b) => a - b)[w.length >> 1] : null;
   },
   /** a WisecondorX patient's bins in figures (their number, those without value, the bin noise), once read */
   binStats(key: string): WcxStats | null {
