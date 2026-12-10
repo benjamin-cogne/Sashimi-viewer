@@ -983,6 +983,12 @@ export const cgh = {
     const picked = state.picked.filter(k => k !== sampleKey);
     set({ files, probeCalls, picked, sample: picked.length === 1 ? picked[0] : state.sample !== sampleKey ? state.sample : picked.length ? null : left[0]?.key ?? null, ...exportedOf([sampleKey]) });
   },
+  /** the page's Clear: every patient off the list (and a file being read), the view back to its base */
+  clear() {
+    if (state.pending) cgh.cancel();
+    for (const k of state.files.flatMap(f => f.samples.map(x => x.key))) cgh.remove(k);
+    set({ shown: null, viewReset: state.viewReset + 1 });
+  },
   /** these patients' classes and notes written to a file */
   exported(keys: string[]) { set(exportedOf(keys)); },
 };
