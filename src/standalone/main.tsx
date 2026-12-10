@@ -52,7 +52,7 @@ import { kindOfVcfAllele } from '../components/sashimi/knownVariants';
 import { describeLink, parseLink, parseLinkFiles, variantOfInterest, parseSvLink, parsePageLink, svLinkHref, type LinkFile } from './link';
 import { cgh, useCgh } from '../components/sashimi/cghStore';
 import { CghPageSlot } from '../components/sashimi/CghPage';
-import { Icon, MenuItem, Popover, Segmented } from '../components/sashimi/controls';
+import { ClearButton, Icon, MenuItem, Popover, Segmented } from '../components/sashimi/controls';
 import ContactLink from '../components/ContactLink';
 import { GeneSuggest } from '../components/sashimi/GeneSuggest';
 import { rememberGene } from './geneSuggest';
@@ -799,7 +799,32 @@ function App() {
     setKnown([...ds.knownVariants, v]);
     return null;
   }, [ds, knownOfText, setKnown]);
-  const removeKnown = useCallback((id: string) => setKnown(knownVars.filter(v => v.id !== id)), [knownVars, setKnown]);
+  /**
+   * Variants of interest removed: a view pinned on one of them keeps its gene, the variant's locus unpinned (its label,
+   * the viewer shown and the other pages' back controls follow).
+   */
+  const forgetKnown = useCallback((keep: KnownVariant[]) => {
+    const gone = knownVars.filter(v => !keep.includes(v)), key = (c: string) => c.replace(/^chr/i, '').toUpperCase();
+    const pinned = (o: Opened) => !!o.mark && gone.some(v => key(v.chrom) === key(o.chrom) && v.start < o.mark!.end && v.end >= o.mark!.start);
+    setKnown(keep);
+    setViews(tabs => tabs.map(t0 => {
+      // the view shown as it is now; the others as left (an unpinned view is not remounted)
+      const t = t0.id === activeIdRef.current ? snapshot([t0])[0] : t0;
+      if (!pinned(t.opened)) return t0;
+      const opened = { ...t.opened, mark: null };
+      // the viewer shown mounts again on its window and options, without the mark
+      if (t.id === activeIdRef.current) { pendingSettingsRef.current = t.state ?? undefined; setGene(opened.geneName); }
+      return { ...t, opened, label: labelOf(opened), state: t.state && { ...t.state, mark: null } };
+    }));
+  }, [knownVars, setKnown, snapshot]);
+  const removeKnown = useCallback((id: string) => forgetKnown(knownVars.filter(v => v.id !== id)), [knownVars, forgetKnown]);
+  /** the viewer's Clear: every view and variant of interest forgotten, the search box emptied; the files stay (the other apps read them) */
+  const clearViewer = () => { setKnown([]); setViews([]); setActiveId(null); viewerStateRef.current = null; pendingSettingsRef.current = undefined; setGene(''); setError(null); };
+  /** what the other pages' back controls name: the view shown now (its gene, and the locus pinned), else the viewer */
+  const backLabel = (tab: number | null = activeIdRef.current) => {
+    const st = tab === activeIdRef.current ? viewerStateRef.current : null;
+    return st?.gene.chrom ? labelOf(openedOfState(st)) : viewsRef.current.find(v => v.id === tab)?.label ?? 'Sashimi viewer';
+  };
 
   const changeBuild = (b: Assembly) => { setBuild(b); ds.setReference({ build: b, fasta: fastaRef.current }); if (liftTo === b || !isHumanBuild(b)) setLiftTo(null); };
   /** The files whose header says another build than the page's, and the build they share when they agree (a custom genome: none asked). */
@@ -1575,7 +1600,7 @@ function App() {
   /** the CNVs page opened from the viewer (the Apps menu, a scan, #cgh): on a patient when given; its back control returns to the
    *  viewer (the view it was opened from) */
   const cnvOpenFromViewer = (cghKey: string | null, fromTab: number | null = activeIdRef.current) => {
-    const label = viewsRef.current.find(v => v.id === fromTab)?.label ?? 'Sashimi viewer';
+    const label = backLabel(fromTab);
     try { history.replaceState(history.state, '', svLinkHref(null, 'GRCh38', 'cgh')); } catch { /* a sandboxed frame */ }
     cgh.openFrom(cghKey, { label, go: () => {
       viewerAddress();
@@ -1589,6 +1614,8 @@ function App() {
   const [svLast, setSvLast] = useState<{ text: string; build: GenomeBuild } | null>(() => EMBEDDED?.apps?.sv ?? null);
   /** the Splicing signature app: open, and its scorings (counts kept, scores computed from them) */
   const [sigOpen, setSigOpen] = useState(false);
+  /** bumped by the page's Clear: the page mounted afresh */
+  const [sigKey, setSigKey] = useState(0);
   const [sigRuns, setSigRuns] = useState<SplicingRun[]>(() => (EMBEDDED?.apps?.splicing as SplicingRun[] | undefined) ?? []);
   /** the same, for the export (a callback made once) */
   const svLastRef = useRef(svLast); svLastRef.current = svLast;
@@ -1605,6 +1632,8 @@ function App() {
   useEffect(() => { if (PAGE_LINK === 'cgh') cnvOpenFromViewer(null); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   // the CNV screen's panel lives on the CNVs page: a request to open it is not replayed when the page opens again
   useEffect(() => { if (!cghNow.open) setScanAsk(null); }, [cghNow.open]);
+  // the CNVs page emptied (its Clear, or every patient closed): the scan's shortcut goes with its patient
+  useEffect(() => { if (!cghNow.files.length) setCnvScan(null); }, [cghNow.files.length]);
   /** the apps and their actions, on what is open now (read when the menu opens) */
   const scannable = samples.filter(x => (x.kind === 'bam' || x.kind === 'cram') && !x.embedded && !x.pending);
   const appsNow = (): AppEntry[] => {
@@ -1840,6 +1869,8 @@ function App() {
               title={panelHidden ? 'Show the upper panel again (files, session, known variants)' : 'Fold the panel away (files, session, known variants): the logo, the views and the search box stay on one line, so the plot takes the rest of the window'}>
               <Icon name={panelHidden ? 'panelDown' : 'panelUp'} size={16} />
             </button>
+            <ClearButton onClear={clearViewer} disabled={!views.length && !knownVars.length && !gene.trim()}
+              lose={(() => { const l = [views.length > 1 ? `the ${views.length} open views` : '', knownVars.length ? `the ${knownVars.length} variant${knownVars.length > 1 ? 's' : ''} of interest` : ''].filter(Boolean); return l.length ? `${l.join(' and ')} will be forgotten (Save session first to keep them).` : undefined; })()} />
           </div>
         </div>
         <input ref={folderInputRef} type="file" className="hidden" {...({ webkitdirectory: '', directory: '' } as any)} onChange={e => { if (e.target.files) onFolderInput(e.target.files); e.target.value = ''; }} />
@@ -1873,7 +1904,7 @@ function App() {
                               <input value={knownFilter} onChange={e => setKnownFilter(e.target.value)} placeholder="filter…" aria-label="Filter the known variants"
                                 className="ml-auto w-[150px] border border-slate-200 rounded-md px-2 py-0.5 outline-none focus:border-accent-300" />
                             )}
-                            <button onClick={() => { if (window.confirm(`Remove the ${knownVars.length} variants of interest?`)) setKnown([]); }}
+                            <button onClick={() => { if (window.confirm(`Remove the ${knownVars.length} variants of interest?`)) forgetKnown([]); }}
                               className={`${knownVars.length > 8 ? '' : 'ml-auto '}text-[11px] text-slate-400 hover:text-red-600`} title="Remove every variant of interest">clear all</button>
                           </div>
                           <ul className="max-h-[300px] overflow-y-auto py-1">
@@ -2025,8 +2056,8 @@ function App() {
         const v = vcfRef.current.find(x => x.info.name === details.name);
         return v ? <FileDetailsDialog onClose={() => setDetails(null)} target={{ kind: 'vcf', vcf: v, onRemove: () => removeVcf(v.info.name) }} /> : null;
       })()}
-      {sigOpen && <SplicingSignaturePage ds={ds} makeCounter={() => new SignaturePool(ds)} build={build} runs={sigRuns} onRuns={setSigRuns} onClose={() => setSigOpen(false)} onAddFiles={() => void chooseFiles()}
-        back={views.find(v => v.id === activeId)?.label ?? 'Sashimi viewer'}
+      {sigOpen && <SplicingSignaturePage key={sigKey} onClear={() => { setSigRuns([]); setSigKey(k => k + 1); }} ds={ds} makeCounter={() => new SignaturePool(ds)} build={build} runs={sigRuns} onRuns={setSigRuns} onClose={() => setSigOpen(false)} onAddFiles={() => void chooseFiles()}
+        back={backLabel()}
         samples={samples.filter(x => !x.embedded && !x.pending && x.kind !== 'vcf').map(x => ({ id: x.id, name: x.name, kind: x.kind, rna: x.lib?.type !== 'dna', strand: x.lib?.strand?.call }))}
         onOpenEvent={(smp, ctl, e, note) => void openSignatureEvent(smp, ctl, e, note)} />}
       {/* the CNVs page, its own page over the viewer; the CNV screen (its panel) is launched from its bar */}
@@ -2034,7 +2065,7 @@ function App() {
         need: !scannable.length ? 'needs BAM' : !isHumanBuild(build) ? 'human only' : undefined, panel: cnvScreen, run: () => setScanAsk({ key: Date.now() }),
         title: !scannable.length ? 'The CNV screen needs a BAM or CRAM: add one in the viewer first (Add files)' : !isHumanBuild(build) ? 'The CNV screen reads human builds only (GRCh38 / GRCh37)'
           : `The CNV screen's panel: choose the sample (${scannable.length > 1 ? `one of ${scannable.length}, or all the DNA ones` : 'the alignment loaded'}), the region and the depth's source` }} />
-      {svBrowser && <SvBrowserDialog key={svInit?.key ?? 'sv'} build={build} loaders={svLoaders} loadersFor={svLoadersFor} initial={svInit ?? undefined} onSearch={(text, b) => setSvLast({ text, build: b })} onClose={() => { setSvBrowser(false); setSvInit(null); }} />}
+      {svBrowser && <SvBrowserDialog key={svInit?.key ?? 'sv'} build={build} loaders={svLoaders} loadersFor={svLoadersFor} initial={svInit ?? undefined} onSearch={(text, b) => setSvLast(text ? { text, build: b } : null)} onClose={() => { setSvBrowser(false); setSvInit(null); }} />}
       {exportProgress && (
         <div className="fixed inset-0 z-[60] bg-black/40 flex items-start justify-center p-6" role="status" aria-live="polite" data-export-progress>
           <div className="bg-white rounded-xl shadow-2xl border border-gray-200 w-full max-w-md text-gray-900 text-xs mt-16" onMouseDown={e => e.stopPropagation()}>

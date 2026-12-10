@@ -51,7 +51,38 @@ const Disc = ({ color, z, size = 14, dashed = false }: { color: string; z: 'het'
 export const shortHgvs = (h: string | undefined) => (h ? h.replace(/^[^:]*:/, '') : undefined);
 const H = ({ children }: { children: React.ReactNode }) => <div className="text-[10.5px] font-bold tracking-[.08em] uppercase text-slate-500 mb-1.5">{children}</div>;
 
-export default function VcfVariantPanel({ sel, ds, tx, ts, chrom, build, apiFreq, apiCadd, splice, onSplice, onClose, onCartoon, onGo, geneTranscripts }: {
+type PanelProps = Parameters<typeof AllelePanel>[0];
+
+export default function VcfVariantPanel(p: PanelProps) {
+  return p.sel.clinvar && !p.sel.clinvar.vcf ? <ClinvarNoAllele {...p} /> : <AllelePanel {...p} />;
+}
+
+/** A ClinVar entry without an exact allele (UCSC's vcfDesc "chr17:-1:na>na": an insertion given by its length, a CNV):
+ *  ClinVar's record alone, nothing computed from an allele. */
+function ClinvarNoAllele({ sel, chrom, onClose, onGo }: PanelProps) {
+  const v = sel.clinvar!;
+  return (
+    <aside className="sticky top-2 self-start shrink-0 w-[400px] max-w-[45vw] max-h-[calc(100vh-1rem)] mr-2 mt-1 mb-2 flex flex-col rounded-xl border border-violet-200 bg-white shadow-md text-[12px] text-slate-800" data-vcf-panel aria-label="Variant details">
+      <div className="flex items-start gap-2 px-4 pt-3 pb-2 border-b border-slate-100">
+        <div className="min-w-0 flex-1">
+          <div className="font-mono text-[15px] font-semibold text-slate-900 break-all" data-vcf-panel-hgvs>{shortHgvs(v.hgvs ?? undefined) ?? `${chrom}:${v.start + 1}`}{v.protein && <span className="ml-2 text-[13px] font-medium text-slate-600">{v.protein}</span>}</div>
+          <div className="font-mono text-[11px] text-slate-500 truncate">{chrom}:{(v.start + 1).toLocaleString('en-US')}{v.end > v.start + 1 ? `-${v.end.toLocaleString('en-US')}` : ''} · no exact allele</div>
+        </div>
+        <button type="button" onClick={onClose} className="w-7 h-7 grid place-items-center rounded-md text-slate-400 hover:text-slate-700 hover:bg-slate-100 text-lg leading-none" title="Close the panel (Esc)" aria-label="Close the variant panel">×</button>
+      </div>
+      <div className="flex-1 overflow-y-auto px-4 py-3 space-y-4">
+        <ClinvarSection v={v} />
+        <div className="text-slate-500" data-clinvar-no-allele>Consequences, NMD test, splicing predictions (SpliceAI, Pangolin), frequencies and scores: not available, ClinVar gives no exact allele.</div>
+      </div>
+      <div className="flex flex-wrap gap-1.5 px-4 py-2.5 border-t border-slate-100">
+        <button type="button" onClick={() => onGo({ chrom, start: Math.max(1, v.start - 40), end: v.end + 40 })} className="h-7 px-3 rounded-md text-[12px] font-semibold bg-accent-600 text-white hover:bg-accent-700">Zoom to it</button>
+        <a className="h-7 px-3 rounded-md text-[12px] border border-slate-200 hover:bg-slate-50 inline-flex items-center" href={clinvarUrl(v)} target="_blank" rel="noreferrer" data-clinvar-link>ClinVar</a>
+      </div>
+    </aside>
+  );
+}
+
+function AllelePanel({ sel, ds, tx, ts, chrom, build, apiFreq, apiCadd, splice, onSplice, onClose, onCartoon, onGo, geneTranscripts }: {
   sel: VcfSelection; ds: SashimiDataSource; tx: TxModel | null; ts: TxSeq | null; chrom: string; build: string;
   /** the gene's transcripts as the viewer asks for them (its id and region: the same cached request), when it is the gene shown */
   geneTranscripts?: (geneName: string) => Promise<AllTranscripts> | null;
@@ -370,7 +401,7 @@ function ClinvarSection({ v }: { v: ClinvarVariant }) {
         {v.conseq && <div><span className="text-slate-500">Molecular consequence (ClinVar):</span> {v.conseq}</div>}
         {v.genes.length > 0 && <div><span className="text-slate-500">Gene:</span> {v.genes.join(', ')}{v.rsid ? <span className="text-slate-500"> · {v.rsid}</span> : null}</div>}
       </div>
-      <div className="text-[10.5px] text-slate-500 mt-1">From UCSC's ClinVar track; the consequences below are computed in the page from ClinVar's allele.</div>
+      <div className="text-[10.5px] text-slate-500 mt-1">From UCSC's ClinVar track{v.vcf ? '; the consequences below are computed in the page from ClinVar\'s allele' : ''}.</div>
     </section>
   );
 }

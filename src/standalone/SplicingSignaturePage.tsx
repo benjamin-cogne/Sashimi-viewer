@@ -12,7 +12,7 @@
  * A click on an event of a sample opens it in the viewer, with that sample and a control, its two forms drawn out.
  * The counts are kept (SplicingRun) and saved with the exported page; the scores are computed from them.
  */
-import { useInertBelow, isTextField } from '../components/sashimi/controls';
+import { useInertBelow, isTextField, ClearButton } from '../components/sashimi/controls';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { SashimiDataSource } from '../components/sashimi/datasource';
 import type { LibraryStrand } from '../components/sashimi/types';
@@ -86,7 +86,7 @@ export interface SignatureCounter {
   dispose(): void;
 }
 
-export default function SplicingSignaturePage({ ds, makeCounter, samples, build, runs, onRuns, onOpenEvent, back, onClose, onAddFiles }: {
+export default function SplicingSignaturePage({ ds, makeCounter, samples, build, runs, onRuns, onOpenEvent, back, onClose, onClear, onAddFiles }: {
   ds: SashimiDataSource; samples: SignatureSample[]; build: string;
   /** the samples counted in parallel (a pool of workers, made when the page opens, closed with it); without it, one after the other on the page */
   makeCounter?: () => SignatureCounter;
@@ -96,6 +96,8 @@ export default function SplicingSignaturePage({ ds, makeCounter, samples, build,
   /** what the back control returns to */
   back: string;
   onClose: () => void;
+  /** the Clear: the scorings forgotten, the page back to its start */
+  onClear: () => void;
   /** the page's file picker (the bar's Add files is under this page) */
   onAddFiles?: () => void;
 }) {
@@ -267,6 +269,8 @@ export default function SplicingSignaturePage({ ds, makeCounter, samples, build,
           <div className="flex items-center gap-2"><b className="text-[15px]">Splicing signature</b><span className="text-[10px] font-bold rounded px-1.5 py-px bg-violet-500/20 text-violet-200">beta</span></div>
           <div className="text-[11px] text-bar-muted truncate">Validated splicing signatures scored in RNA-seq: events counted as rMATS-turbo counts them, centred on controls of the same run, scored by their LASSO models. Research use.</div>
         </div>
+        <span className="ml-auto"><ClearButton onClear={() => { abort.current?.abort(); onClear(); }}
+          lose={runs.length ? `The ${runs.length} scoring${runs.length === 1 ? '' : 's'} (counts and scores) will be lost unless downloaded.` : undefined} /></span>
       </header>
 
       <div className="grid grid-cols-[minmax(0,370px)_minmax(0,1fr)] gap-4 p-4 max-w-[1500px] mx-auto">

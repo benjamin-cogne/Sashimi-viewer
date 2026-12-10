@@ -5,7 +5,7 @@
  * the bar's ← back asks before going back to where the page was opened from (the viewer).
  */
 import { AppMark, APP_LOOK } from '../../standalone/AppsMenu';
-import { useInertBelow, isTextField } from './controls';
+import { useInertBelow, isTextField, ClearButton } from './controls';
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import SvGenomeBrowser, { SV_PLOT_BOX, type SvGeneLoaders, type SvViewApi } from './SvGenomeBrowser';
 import { parseSv, type ParsedSv } from './svNomenclature';
@@ -214,6 +214,8 @@ export default function CghPage({ loadersFor, onBack, screen }: { loadersFor: (b
           </span>
           <span className="text-[11px] text-bar-muted">·</span>
           <span className="text-[11px] text-bar-muted whitespace-nowrap" data-cgh-esc-hint title={`Esc folds what is open (the call, its detail, the whole genome) back to the list; Esc again asks to go back to ${s.back ? `${backTo}` : 'the viewer'}`}>Esc: clear, then go back</span>
+          {(() => { const dirty = s.files.flatMap(f => f.samples).filter(x => s.dirtyKeys[x.key]).map(x => x.name);
+            return <ClearButton onClear={cgh.clear} disabled={!s.files.length && !s.pending} lose={dirty.length ? `${dirty.join(', ')}: the classes and notes given here are not exported yet and will be lost.` : undefined} />; })()}
         </div>
         {!s.files.length && (
           <div className={`mx-4 mt-3 grid gap-3 ${screen ? 'md:grid-cols-2' : ''}`} data-cgh-empty>

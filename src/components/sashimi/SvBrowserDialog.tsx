@@ -17,7 +17,7 @@ import { buildOfNc } from './knownVariants';
 import { chromLength } from '../../standalone/assembly';
 import type { GenomeBuild } from '../../standalone/ensembl';
 import { GeneSuggest } from './GeneSuggest';
-import { useInertBelow, isTextField, Segmented } from './controls';
+import { useInertBelow, isTextField, Segmented, ClearButton } from './controls';
 import { rememberGene } from '../../standalone/geneSuggest';
 import { svLinkHref } from '../../standalone/link';
 import { parseSmallGenomic, TRANSCRIPT_HGVS_RE, SMALL_KIND_WORD, SMALL_MAX, type SmallVariant } from './smallVariant';
@@ -66,7 +66,7 @@ export default function SvBrowserDialog({ build: sessionBuild, loaders: sessionL
   onClose: () => void;
   /** a search to run at once (a link: #sv=…), in its build when it gives one */
   initial?: { text: string; build?: GenomeBuild };
-  /** each search shown (its text as typed and its build): the page keeps the last, for its Apps menu and an exported page */
+  /** each search shown (its text as typed and its build): the page keeps the last, for its Apps menu and an exported page; '' once cleared */
   onSearch?: (text: string, build: GenomeBuild) => void;
 }) {
   const pageRef = useInertBelow<HTMLDivElement>();
@@ -184,6 +184,11 @@ export default function SvBrowserDialog({ build: sessionBuild, loaders: sessionL
       setShown({ kind: 'sv', parsed, text: t }); setFocus(null); setMark(null); save(KEY, t); setLink(raw, b);
     } catch (e) { const m = (e as Error).message; setError(/failed to fetch|networkerror|load failed/i.test(m) ? 'The lookup could not be reached (network). Coordinates work without it: chr20:10300000-11000000' : m); setNote(n => (n?.endsWith('…') ? null : n)); }
   };
+  /** the Clear: the box emptied, nothing drawn, the last search forgotten (here and by the page) */
+  const clear = () => {
+    setText(''); save(KEY, ''); setShown(null); setFocus(null); setMark(null); setError(null); setNote(null);
+    setLink(null, build); onSearch?.('', build);
+  };
   const switchBuild = (b: GenomeBuild) => {
     if (b === build) return;
     setBuild(b); setShown(null); setFocus(null);
@@ -229,6 +234,7 @@ export default function SvBrowserDialog({ build: sessionBuild, loaders: sessionL
             className="ml-auto inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg text-xs font-medium border bg-bar-ctrl border-bar-line text-bar-text hover:border-accent-300"
             title={'A link to this search: the page opens on the SV browser with it (#sv=… after the page\'s address; add it to the viewer\'s address to share it)'}>{linkCopied ? '✓ Link copied' : '🔗 Copy link'}</button>}
           <span className={`${shown ? '' : 'ml-auto '}text-[11px] text-bar-muted`}>Esc: back to the viewer</span>
+          <ClearButton onClear={clear} disabled={!shown && !text.trim()} />
         </div>
         <div className="mx-4 mt-3 bg-white border border-slate-200 rounded-xl shadow-sm">
         <div className="flex items-start justify-between px-5 pt-3 pb-2">
@@ -248,7 +254,7 @@ export default function SvBrowserDialog({ build: sessionBuild, loaders: sessionL
         <div className="px-5 pb-3">
           <form className="flex gap-2" onSubmit={e => { e.preventDefault(); void draw(); }}>
             {/* the Sashimi viewer's search box: gene names suggested from the third letter (HGNC, the recent genes first) */}
-            <GeneSuggest value={text} onChange={setText} width={420} autoFocus ariaLabel="Rearrangement, place or gene"
+            <GeneSuggest value={text} onChange={t => { if (t.trim()) setText(t); else clear(); }} width={420} autoFocus ariaLabel="Rearrangement, place or gene"
               placeholder="NC_000020.11:g.[10489766_10783340del;10783341_10807815inv;10807816_10808805del]  ·  chr20:10,300,000-11,000,000  ·  chr20  ·  JAG1"
               title={'A rearrangement (HGVS or ISCN sequence form), coordinates (chr20:10.3-11 Mb), a chromosome (chr3 or 3), or a gene symbol or ENSG id.\nGene names are suggested from the third letter (HGNC), with their previous symbols and aliases.'}
               className="flex-1 min-w-0 font-mono text-[12.5px] h-[34px] px-3 rounded-[6px] border border-slate-200 bg-white text-slate-800 placeholder:text-slate-400 focus:outline-none focus:border-accent-300 focus:ring-2 focus:ring-accent-100" />

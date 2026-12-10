@@ -401,6 +401,20 @@ export function MenuItem({ icon, label, hint, onClick, disabled, title }: { icon
   );
 }
 
+/**
+ * The one Clear of every app (the viewer, the SV browser, the CNVs page, the Splicing signature), at the right end of its
+ * bar: empties what the app holds, back to its start. Asks first only when `lose` says what would be lost.
+ */
+export function ClearButton({ onClear, lose, disabled }: { onClear: () => void; lose?: string; disabled?: boolean }) {
+  return (
+    <button type="button" onClick={() => { if (!lose || window.confirm(`Clear and start over?\n${lose}`)) onClear(); }} disabled={disabled} data-app-clear
+      className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg text-xs font-medium border bg-bar-ctrl border-bar-line text-bar-text hover:border-red-400 hover:text-red-300 disabled:opacity-40 disabled:pointer-events-none"
+      title={`Clear: empty this app and start over${lose ? ` (asks first: ${lose})` : ''}`}>
+      <Icon name="x" size={12} />Clear
+    </button>
+  );
+}
+
 /** An option of a popover: its name and what it does, and a switch. */
 export function SwitchRow({ on, onChange, label, hint, title, disabled }: { on: boolean; onChange: (v: boolean) => void; label: string; hint: string; title?: string; disabled?: boolean }) {
   // in a pinned card's line: a pill
