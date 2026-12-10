@@ -83,7 +83,7 @@ export async function pickFiles(): Promise<{ file: File; handle: FSHandle }[]> {
   return Promise.all(handles.map(async h => ({ file: await h.getFile(), handle: h })));
 }
 
-const KEEP = /\.(bam|bai|cram|crai|fa|fasta|fna|fai|gzi|gz|bgz|gff|gff3|gtf|bed|vcf|tbi|csi)$/i;
+const KEEP = /\.(bam|bai|cram|crai|fa|fasta|fna|fai|gzi|gz|bgz|gff|gff3|gtf|bed|vcf|tbi|csi|bedgraph|bdg|bg|bw|bigwig)$/i;
 /** a file the viewer reads: alignments, indexes, reference, gene models, variants (VCF), and the files of registered kinds (asked each time: plugins register at load) */
 const keep = (name: string) => KEEP.test(name) || kindExtensions().some(x => name.toLowerCase().endsWith(x));
 /**
