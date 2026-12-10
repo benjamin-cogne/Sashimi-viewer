@@ -39,18 +39,21 @@ export const SEG_NO_RESULT = 'No result to conclude from, and not a normal one.'
 export const segProblem = (key: string): string | null => { const r = cgh.probeCallsOf(key); return segWords(r, cgh.probeErrorOf(key)) ?? (r ? null : 'segmentation being computed'); };
 
 
-export function ProbeSettings({ how = HOW }: { /** the method in the listed patients' words (a scan's bins) */ how?: string }) {
+export function ProbeSettings({ how = HOW, files }: { /** the method in the listed patients' words (a scan's bins) */ how?: string;
+  /** the patients it is opened for (the tab's, the window's): what it shows depends on them, not on every file loaded */
+  files?: CghFile[] }) {
   // the settings are edited as a draft: the calls are computed again only on Run, or when the panel closes (each run is costly)
   const st = useCgh(), saved = st.probeOpts, [draft, setDraft] = useState<SegOpts | null>(null), o = draft ?? saved, sens = sensOf(o.t);
   const edit = (p: Partial<SegOpts>) => setDraft({ ...o, ...p });
   const changed = !!draft && (Object.keys(draft) as (keyof SegOpts)[]).some(k => draft[k] !== saved[k]);
   const run = () => { if (changed) cgh.setProbeOpts(draft!); setDraft(null); };
   // read-depth scans keep their own bins and log2 (cnvStore optsOver): said here, where the page's values are set
-  const scans = st.files.filter(isScan).flatMap(f => f.samples.map(x => ({ x, o: probeOptsOf(x.key) })));
-  const owns = st.files.filter(f => pageCalls(f) && !isScan(f)).flatMap(f => f.samples.map(x => ({ x, o: probeOptsOf(x.key) })));
+  const fs = files ?? st.files;
+  const scans = fs.filter(isScan).flatMap(f => f.samples.map(x => ({ x, o: probeOptsOf(x.key) })));
+  const owns = fs.filter(f => pageCalls(f) && !isScan(f)).flatMap(f => f.samples.map(x => ({ x, o: probeOptsOf(x.key) })));
   // the page's minimums reach no one when every patient is a scan: not shown
   // its minimum count reaches only the patients with a call table (the others keep their own, set in Filters): else not shown
-  const mins = st.files.some(f => !isScan(f)), tableMin = st.files.some(f => !isScan(f) && !pageCalls(f)), U = unitWords(st.files.filter(f => !isScan(f))), bins = U.one === 'bin';
+  const mins = fs.some(f => !isScan(f)), tableMin = fs.some(f => !isScan(f) && !pageCalls(f)), U = unitWords(fs.filter(f => !isScan(f))), bins = U.one === 'bin';
   const isDef = (x: SegOpts) => x.minProbes === SEG_DEFAULTS.minProbes && x.minLr === SEG_DEFAULTS.minLr && x.t === SEG_DEFAULTS.t && !x.includeY, def = isDef(saved);
   return (
     <Popover width={300} title={how} label="Probe calls settings" onOpenChange={v => { if (!v) run(); }}
@@ -122,7 +125,7 @@ export function ProbeCallsBar({ listed, shown, onShow, lead }: { listed: { x: Cg
             title={r ? `${r.events.length} events found in ${x.name}'s ${f.wcx ? 'bins' : 'probes'} (${Math.round(r.ms)} ms; noise ${r.sigma.toFixed(2)}), ${n} not in the file\n${coverageText(r)}` : f.wcx ? 'Being computed from the bins…' : 'Being computed from the probes…'}>
             {open ? '▾' : '▸'} {many ? `${x.name}: ` : ''}{n == null ? 'computing…' : !r!.events.length && r!.status === 'completed' ? NO_CNV : `${n} not in the file`}</button>{f.wcx && <button onClick={() => cgh.setBinCalls(x.key, false)} data-cgh-bin-calls-off={x.key} className="h-[22px] px-1.5 rounded border border-slate-200 bg-white text-[11px] text-slate-500 hover:border-slate-300" title="Switch off the page's own segmentation of this patient's bins (WisecondorX's calls, and those added from CBS, stay)">off</button>}</span>;
         })}
-        <ProbeSettings how={how} />
+        <ProbeSettings how={how} files={withProbes.map(e => e.f)} />
         <Info label={Calls} section="probe-calls"><div>{how}</div>{(!scan || wx) && <div><b>n not in the file</b> lists the events the file does not call; a click draws one below. They are not exported unless added to the calls with <b>+ calls</b> (marked <i>from CBS</i>).</div>}{(!scan || wx) && <div>{TUNED}</div>}</Info>
         </div>
         {withProbes.some(({ f }) => !f.wcx && !isScan(f)) && <span className="inline-flex items-center gap-1.5" data-cgh-dlrs-line>{withProbes.filter(({ f }) => !f.wcx && !isScan(f)).map(({ x, f }) => {

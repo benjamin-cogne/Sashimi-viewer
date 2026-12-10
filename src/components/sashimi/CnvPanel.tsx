@@ -287,7 +287,7 @@ function ProbeQuestion({ p, init, initKb, loaded }: { p: NonNullable<CghState['p
           {probeOnly.length > 0 && <div className="flex flex-wrap items-center gap-x-2 gap-y-1" data-cgh-probeonly-question>
             {(() => { const fs = samples.filter(e => pageCalls(e.f)).map(e => e.f), U = unitWords(fs), ws = [...new Set(fs.map(onlyWarning))]; return <>
               <Warn title={`${ws.join('\n')}\nNo call table; the calls are detected from the ${U.many} by this page (CBS) with these settings, again when they or the sex change.`}>{U.Many}: calls detected by this page only</Warn>
-              <ProbeSettings />
+              <ProbeSettings files={fs} />
               <Info label={`${U.Many} only`}><div>No call table: the calls are detected from the {U.many} by this page (CBS) with these settings, again when they or the sex change.</div>{ws.map(w => <div key={w}>{w}</div>)}</Info></>; })()}</div>}
           {(() => {
             const warns = [...(noCount && counted ? [{ k: 'nocount', t: 'A file gives no probe count (BED, VCF): its calls are all kept.' }] : []),
