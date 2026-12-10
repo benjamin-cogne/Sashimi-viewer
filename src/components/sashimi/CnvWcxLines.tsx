@@ -4,6 +4,7 @@
  */
 import { cgh, useCgh } from './cnvStore';
 import type { CghFile, CghSample } from './cnvIntervals';
+import type { GenomeBuild } from '../../standalone/ensembl';
 import { binSizeText, wcxChip, wcxBuildFit, WCX, WCX_WARNING, POOL_GENOME, POOL_CHROM, POOL_CALL, MASK_WORDS, MASK_CALL_SHARE, type WcxStats, type MaskState } from './cnvWisecondor';
 import { Info, Warn } from './CnvInfo';
 
@@ -23,12 +24,12 @@ export function binsLine(f: CghFile, st: WcxStats | null, mask?: MaskState | nul
   return `${st.n.toLocaleString('en-US')} bins${size} (${st.noValue.toLocaleString('en-US')} without value${mask?.on ? ` · ${mask.maskedValued.toLocaleString('en-US')} more left out by the mask` : ''}) · bin noise ${st.noise != null ? st.noise.toFixed(3) : 'N/A'}${st.noY ? ' · no chrY bins' : ''}`;
 }
 /** the bins' last positions against the two builds: said when they fit one only, or not the build chosen */
-export function buildFitText(f: CghFile, key: string): { text: string; bad: boolean } | null {
+export function buildFitText(f: CghFile, key: string): { text: string; bad: boolean; /** the one build the bins fit, when only one does */ fits?: GenomeBuild } | null {
   const pr = cgh.hasProbes(key) ? cgh.probes(key) : null, bin = f.wcx?.bin ?? (f.seq ? cgh.binSize(key) : null);
   if (!pr || !bin) return null;
   const fit = wcxBuildFit(pr.byChrom, bin);
   if (f.build && !fit[f.build]) return { text: `bins lie beyond the end of a chromosome on ${f.build}: another build?`, bad: true };
-  if (!f.build && fit.GRCh37 !== fit.GRCh38) return { text: `the bins' last positions fit ${fit.GRCh38 ? 'GRCh38' : 'GRCh37'}, not ${fit.GRCh38 ? 'GRCh37' : 'GRCh38'} (a hint: the choice is yours)`, bad: false };
+  if (!f.build && fit.GRCh37 !== fit.GRCh38) return { text: `the bins' last positions fit ${fit.GRCh38 ? 'GRCh38' : 'GRCh37'}, not ${fit.GRCh38 ? 'GRCh37' : 'GRCh38'} (a hint: the choice is yours)`, bad: false, fits: fit.GRCh38 ? 'GRCh38' : 'GRCh37' };
   return null;
 }
 export const MASK_TIP = `Bins overlapping a centromere or heterochromatin band (${MASK_WORDS}, on the build chosen for the patient) are left out: not drawn, not in the bin noise, not in the page's own segmentation, not counted in a call. The tool's calls stay listed as they are; one with ${MASK_CALL_SHARE * 100} % or more of its length in these bands carries the chip “centromeric band”. Nothing is removed: “shown” gives every bin back as the file gives it.`;

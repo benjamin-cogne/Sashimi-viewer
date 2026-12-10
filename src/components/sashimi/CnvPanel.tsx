@@ -34,7 +34,7 @@ import { MISMATCH_TIP, type CnvGroup } from './cnvGroups';
 import { bandSpan, callIscn, iscnBandOf } from './cnvIscn';
 import type { GenomeBuild } from '../../standalone/ensembl';
 import type { MoiClass } from '../../standalone/panelapp';
-import { WcxChip, WcxLines, BIN_NOISE_TIP } from './CnvWcxLines';
+import { WcxChip, WcxLines, BIN_NOISE_TIP, buildFitText, binsLine } from './CnvWcxLines';
 import { binSizeText, exportWcx, WCX, MASK_WORDS } from './cnvWisecondor';
 
 /** The exported file's name, led by the sample names it does not already carry. */
@@ -195,7 +195,7 @@ function ProbeQuestion({ p, init, initKb, loaded }: { p: NonNullable<CghState['p
   // every call of the tab (loaded and added): past the cap, the largest are annotated now and the others on demand
   const every = [...loaded, ...p.files].flatMap(f => f.samples.flatMap(x => x.cnvs));
   const kept = every.filter(c => isAnalysed(c, n, kb)).length;
-  const many = every.length > CGH_MAX_ANNOTATED, over = kept > CGH_MAX_ANNOTATED;
+  const over = kept > CGH_MAX_ANNOTATED;
   const [sexes, setSexes] = useState<Record<string, CghSex | null>>(() => Object.fromEntries(p.files.flatMap(f => f.samples.map(x => [x.key, x.sex]))));
   const samples = p.files.flatMap(f => f.samples.map(x => ({ x, f })));
   const noCount = p.files.some(f => f.format === 'bed' || f.format === 'vcf' || f.warnings.some(w => /no #Probes/.test(w)));
@@ -208,28 +208,23 @@ function ProbeQuestion({ p, init, initKb, loaded }: { p: NonNullable<CghState['p
   const QU = unitWords(p.files), anyWcx = p.files.some(f => f.wcx), allWcx = anyWcx && p.files.every(f => f.wcx), needBuild = p.files.some(f => (f.wcx || f.seq) && !f.build), anyBins = p.files.some(f => f.wcx || f.seq), allBins = anyBins && p.files.every(f => f.wcx || f.seq);
   // the files whose build is chosen here: one choice for all of them when there are several
   const pickable = p.files.filter(f => !(f.build && !f.buildPicked));
+  // the one line under the title: what blocks, else what will be analysed
+  const noBuild = samples.filter(e => (e.f.wcx || e.f.seq) && !e.f.build).length, detecting = samples.some(e => pageCalls(e.f) && !cgh.probeCallsOf(e.x.key) && !cgh.probeErrorOf(e.x.key));
+  const ours = samples.flatMap(e => e.x.cnvs), oursKept = ours.filter(c => isAnalysed(c, n, kb)).length;
   return (
     <div className="fixed inset-0 z-[80] bg-black/40 flex items-start justify-center p-6" role="dialog" aria-modal="true" aria-label="Minimum number of probes"
       onKeyDown={e => { if (e.key === 'Escape') { e.stopPropagation(); cgh.cancel(); } if (e.key === 'Enter' && samples.length && !/^(SELECT|BUTTON|A)$/.test((e.target as HTMLElement).tagName)) cgh.accept(n, sexes, kb); }}>
       <div data-cgh-question className="bg-white rounded-xl shadow-2xl border border-slate-200 w-full max-w-[760px] text-slate-900 text-xs mt-16 outline-none flex flex-col max-h-[calc(100vh-112px)]" tabIndex={-1} ref={el => { if (el && !el.contains(document.activeElement)) el.focus(); }}>
         <div className="px-4 pt-3 pb-2 border-b border-slate-200">
           <div className="font-bold text-sm">{allWcx ? `Shallow WGS samples (${WCX} files)` : samples.length && samples.every(e => e.f.wcx || e.f.seq) ? 'Sequencing samples' : !samples.length && p.notes.some(n => n.includes(WCX)) ? `${WCX} files` : samples.some(e => e.f.wcx || e.f.seq) ? 'Samples (arrays and sequencing)' : 'Array-CGH samples'}</div>
-          <div className="text-[11px] text-slate-500 mt-0.5 flex items-center gap-1.5">{!samples.length ? 'No new sample: see below.' : <>Calls under these minimums are not analysed.
-            <Info label="Minimums">{counted ? <div>Calls with fewer probes, or smaller, than this are not analysed: neither listed nor annotated (both can be changed in the list afterwards).</div> : <div>Calls smaller than this are not analysed: neither listed nor annotated (can be changed in the list afterwards). The file gives no probe count: no minimum of probes.</div>}<div>The sex changes the priority of X-linked genes and the copies read on chrX / chrY.</div><div>More in the page's Methods panel (Inputs).</div></Info></>}</div>
+          <div className={`text-[12px] mt-0.5 ${noBuild ? 'text-amber-800 font-semibold' : 'text-slate-600'}`} data-cgh-question-status>{!samples.length ? 'No new sample: see below.'
+            : noBuild ? `Choose the genome build of ${noBuild > 1 ? `${noBuild} samples` : 'the sequencing sample'}: ${p.files.some(f => f.wcx && !f.build) ? 'WisecondorX files state' : noBuild > 1 ? 'their files state' : 'its file states'} none.`
+            : <>{samples.length} sample{samples.length > 1 ? 's' : ''} · {detecting ? 'calls being detected…' : <><b className="tabular-nums">{oursKept.toLocaleString('en-US')}</b> of {ours.length.toLocaleString('en-US')} call{ours.length === 1 ? '' : 's'} will be analysed</>}
+              {over && <span title={`${every.length.toLocaleString('en-US')} calls in this tab's patients and these; ${kept.toLocaleString('en-US')} pass the minimums: the ${CGH_MAX_ANNOTATED} largest are annotated now (genes, PanelApp, ClinGen, gnomAD, DGV Gold), the others on demand.`} data-cgh-count> · the {CGH_MAX_ANNOTATED} largest annotated now, the others on demand</span>}</>}</div>
         </div>
         {/* the notes may be long (five examples, a zip): the body scrolls, the buttons stay in view */}
         <div className="px-4 py-3 space-y-3 overflow-y-auto min-h-0" data-cgh-question-body>
-          {counted && <div className="flex items-center gap-2">
-            <span className="font-semibold">Minimum number of {QU.many}</span>
-            <Stepper value={n} onChange={setN} min={1} max={500} title={`Calls with fewer ${QU.many} are not analysed`} ariaLabel={`Minimum number of ${QU.many}`} />
-            {n !== CGH_MIN_PROBES_DEFAULT && <button className="text-accent-700 hover:underline" onClick={() => setN(CGH_MIN_PROBES_DEFAULT)}>back to {CGH_MIN_PROBES_DEFAULT}</button>}
-          </div>}
-          {samples.length > 0 && <div className="flex items-center gap-2">
-            <span className="font-semibold">Minimum size</span>
-            <SizeSlider value={kb} onChange={setKb} delay={120} />
-          </div>}
-          {many && <Warn wide data-cgh-count title={`${every.length.toLocaleString('en-US')} calls in all (this tab's patients and these). The calls with ${n}+ probes${kb ? ` and of ${sizeWord(kb)} or more` : ''} are listed and annotated (genes, PanelApp, ClinGen, gnomAD, DGV Gold); the others are listed per patient on demand.${over ? ` ${kept.toLocaleString('en-US')} calls pass the minimums: the ${CGH_MAX_ANNOTATED} largest are annotated now, the others on demand.` : ` ${kept.toLocaleString('en-US')} will be.`}`}>
-            {every.length.toLocaleString('en-US')} calls · {kept.toLocaleString('en-US')} pass the minimums{over ? ` · the ${CGH_MAX_ANNOTATED} largest annotated now, the others on demand` : ''}</Warn>}
+          {p.errors.map(e => <Warn key={e} wide wrap level="block">{e}</Warn>)}
           {samples.length > 0 && <table className="w-full text-[11.5px]">
             <thead><tr className="text-left text-slate-500 border-b border-slate-200 [&>th]:pr-2 [&>th:last-child]:pr-0"><th className="py-1 font-medium">Sample</th><th className="font-medium">File</th><th className="font-medium">Build{pickable.length > 1 && <select value="" onChange={e => { const b = e.target.value as GenomeBuild; if (b) pickable.forEach(f => cgh.setPendingBuild(f.id, b)); }} aria-label="Genome build of every file" title="One build for every file below whose build is chosen here" data-cgh-build-all
                 className="ml-1.5 h-[20px] rounded border border-slate-300 bg-white text-[10.5px] font-normal text-slate-700 outline-none cursor-pointer"><option value="">all…</option><option value="GRCh37">GRCh37</option><option value="GRCh38">GRCh38</option></select>}</th><th className="font-medium">Sex</th><th className="font-medium" title={allBins ? 'Sequencing: the bin size (read from the WisecondorX bins file; for a bedGraph / .cnr, the median width of its bins)' : 'The array format deduced from the probe file (its probes), and the design ids the files give'}>{allBins ? 'Source' : 'Array'}</th><th className="font-medium text-right" title={allBins ? BIN_NOISE_TIP : DLRS_TIP}>{allBins ? 'Bin noise' : anyBins ? 'DLRS / bin noise' : 'DLRS'}</th><th className="font-medium text-right">Calls</th><th className="font-medium text-right">Analysed</th></tr></thead>
@@ -237,7 +232,7 @@ function ProbeQuestion({ p, init, initKb, loaded }: { p: NonNullable<CghState['p
               const kept = x.cnvs.filter(c => isAnalysed(c, n, kb)).length;
               const has = cgh.hasProbes(x.key), pr = has ? cgh.probes(x.key) : null, d = pr?.dlrs, bad = pr?.badCoords ?? 0, ai = f.wcx || f.seq ? null : arrayOfSample(x, f);
               return <tr key={x.key} className="border-b border-slate-100 align-middle [&>td]:py-1 [&>td]:pr-2 [&>td:last-child]:pr-0">
-                <td className="font-semibold [overflow-wrap:anywhere]">{x.name}{isProbeOnly(f) && <span className="ml-1 px-1 rounded bg-amber-100 text-amber-800 text-[10px] font-semibold whitespace-nowrap" title={onlyWarning(f)} data-cgh-probeonly-tag>{onlyTag(f)}</span>}
+                <td className="font-semibold [overflow-wrap:anywhere] min-w-[110px]">{x.name}{pageCalls(f) && <span className="ml-1 inline-block px-1 rounded bg-amber-100 text-amber-800 text-[10px] font-semibold whitespace-nowrap" title={onlyWarning(f)} data-cgh-probeonly-tag>{onlyTag(f)}</span>}
                   {(pr?.signal || bad > 0) && <span className="mt-0.5 flex flex-wrap gap-1 font-normal">
                     {pr?.signal && <Warn data-cgh-signal title={`Values given as ${signalWord(pr.signal)}, converted to log2 at reading`}>{signalWord(pr.signal)} → log2</Warn>}
                     {bad > 0 && <Warn data-cgh-bad-coords title="Rows whose start or end is empty, not a whole number, negative, after its end, or beyond the chromosome's end for the file's build: left out, never repaired">{bad.toLocaleString('en-US')} row{bad > 1 ? 's' : ''} ignored</Warn>}</span>}</td>
@@ -245,10 +240,11 @@ function ProbeQuestion({ p, init, initKb, loaded }: { p: NonNullable<CghState['p
                 <td className={f.build && !f.buildPicked ? '' : 'text-amber-700'} title={f.seq && !f.build ? 'The file states no genome build (no hg19 / hg38 in its track line): choose it. Nothing is assumed, nothing is lifted over.' : f.wcx ? (f.build && !f.buildPicked ? `the exported table says ${f.build}` : 'WisecondorX files do not state the genome build: choose the build of the reference set the sample was run against. Nothing is assumed, nothing is lifted over.') : f.buildText ? `the file says Genome ${f.buildText}` : f.buildFrom === 'probes' ? `The table states no build: ${f.build} is taken from its probe file, which states it. Change it here if it is wrong (nothing is lifted over; probes of another build are not attached: they are kept as a separate probes-only patient).` : 'The file states no build: GRCh37 is assumed, not known. Choose the build here if you know it (nothing is lifted over; a probe file of another build is not attached: it is kept as a separate probes-only patient).'}>
                   {f.build && !f.buildPicked ? f.build : <select value={f.build ?? ''} onChange={e => cgh.setPendingBuild(f.id, (e.target.value || null) as GenomeBuild | null)} aria-label={`Genome build of ${f.name}`} data-cgh-build-select
                     className="h-[22px] w-[116px] rounded border border-amber-300 bg-amber-50 text-[11px] text-amber-900 outline-none cursor-pointer"><option value="">{f.wcx || f.seq ? 'choose the build…' : f.samples.some(x => cgh.probeBuildOf(x.key)) ? 'as the probe file' : 'GRCh37 assumed'}</option><option value="GRCh37">GRCh37</option><option value="GRCh38">GRCh38</option></select>}
-                  {f.buildFrom === 'probes' && <div className="text-[10px] leading-tight text-amber-800 whitespace-nowrap" data-cgh-build-from>build taken from the probe file</div>}</td>
+                  {f.buildFrom === 'probes' && <div className="text-[10px] leading-tight text-amber-800 whitespace-nowrap" data-cgh-build-from>build taken from the probe file</div>}
+                  {(() => { const fit = f.wcx || f.seq ? buildFitText(f, x.key) : null; return fit && <div className={`mt-0.5 max-w-[116px] text-[10px] leading-tight ${fit.bad ? 'text-amber-800 font-semibold' : 'text-slate-500'}`} title={fit.text} data-cgh-build-fit={fit.bad ? 'bad' : 'hint'}>{fit.bad ? 'beyond chromosome ends: other build?' : `bins fit ${fit.fits} only`}</div>; })()}</td>
                 <td><SexSelect value={sexes[x.key] ?? null} onChange={v => setSexes(m => ({ ...m, [x.key]: v }))} title={x.sex ? `the file says ${x.sex}` : undefined} /></td>
                 <td className="whitespace-nowrap" title={f.wcx ? undefined : f.seq ? 'Sequencing bins: no array' : ai ? `${ai.text}\n${ai.how}` : 'No probe file and no design id: nothing to deduce the format from'} data-cgh-array-line>{f.wcx ? <WcxChip f={f} /> : ai?.chip ? <ArrayChipTag info={ai} /> : <span className="text-slate-400">{ai ? 'design only' : '–'}</span>}</td>
-                {f.wcx || f.seq ? <td className="text-right tabular-nums whitespace-nowrap" title={has ? BIN_NOISE_TIP : 'No bins file: no bin noise'} data-cgh-bin-noise>{!has ? <span className="text-slate-400">–</span> : pr ? <b>{cgh.binStats(x.key)?.noise?.toFixed(3) ?? 'N/A'}</b> : cgh.probesReading(x.key) ? <span className="text-slate-400">…</span> : <span className="text-amber-700" title="The bins file could not be read">unreadable</span>}</td> :
+                {f.wcx || f.seq ? <td className="text-right tabular-nums whitespace-nowrap" title={has ? `${pr ? `${binsLine(f, cgh.binStats(x.key))}\n` : ''}${BIN_NOISE_TIP}` : 'No bins file: no bin noise'} data-cgh-bin-noise>{!has ? <span className="text-slate-400">–</span> : pr ? <b>{cgh.binStats(x.key)?.noise?.toFixed(3) ?? 'N/A'}</b> : cgh.probesReading(x.key) ? <span className="text-slate-400">…</span> : <span className="text-amber-700" title="The bins file could not be read">unreadable</span>}</td> :
                 isScan(f) ? <td className="text-right text-slate-500" title="A read-depth scan: no DLRS (a measure of array probes)">–</td> :
                 <td className="text-right tabular-nums whitespace-nowrap" title={has ? `${DLRS_TIP}${d != null ? `\n${dlrsNum(d)}: ${dlrsWord(d)}` : ''}` : 'No probe file: no DLRS'} data-cgh-dlrs={has ? '' : undefined}>{!has ? <span className="text-slate-400">–</span> : pr ? <><b className={d != null && dlrsWord(d) === 'poor' ? 'text-amber-700' : ''}>{dlrsNum(d)}</b>{d != null && dlrsWord(d) === 'poor' ? ' poor' : ''}</> : cgh.probesReading(x.key) ? <span className="text-slate-400">…</span> : <span className="text-amber-700" title="The probe file could not be read">unreadable</span>}</td>}
                 {pageCalls(f) && !cgh.probeCallsOf(x.key) && !cgh.probeErrorOf(x.key) ? <td colSpan={2} className="text-right text-slate-400">detecting…</td>
@@ -257,7 +253,13 @@ function ProbeQuestion({ p, init, initKb, loaded }: { p: NonNullable<CghState['p
               </tr>;
             })}</tbody>
           </table>}
-          <WcxLines listed={samples} question />
+          {samples.length > 0 && <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5" data-cgh-minimums>
+            <span className="font-semibold">Analyse calls of</span>
+            {counted && <><Stepper value={n} onChange={setN} min={1} max={500} label={`${QU.many} ≥`} title={`Calls with fewer ${QU.many} are not analysed`} ariaLabel={`Minimum number of ${QU.many}`} />
+              {n !== CGH_MIN_PROBES_DEFAULT && <button className="text-accent-700 hover:underline" onClick={() => setN(CGH_MIN_PROBES_DEFAULT)}>back to {CGH_MIN_PROBES_DEFAULT}</button>}</>}
+            <SizeSlider value={kb} onChange={setKb} delay={120} />
+            <Info label="Minimums">{counted ? <div>Calls with fewer {QU.many}, or smaller, than this are not analysed: neither listed nor annotated (both can be changed in the list afterwards).</div> : <div>Calls smaller than this are not analysed: neither listed nor annotated (can be changed in the list afterwards). The file gives no probe count: no minimum of probes.</div>}<div>The sex changes the priority of X-linked genes and the copies read on chrX / chrY.</div><div>More in the page's Methods panel (Inputs).</div></Info>
+          </div>}
           {probeOnly.length > 0 && <div className="flex flex-wrap items-center gap-x-2 gap-y-1" data-cgh-probeonly-question>
             {(() => { const fs = samples.filter(e => pageCalls(e.f)).map(e => e.f), U = unitWords(fs), ws = [...new Set(fs.map(onlyWarning))]; return <>
               <Warn title={`${ws.join('\n')}\nNo call table; the calls are detected from the ${U.many} by this page (CBS) with these settings, again when they or the sex change.`}>{U.Many} only: calls detected by this page{fs.some(f => !f.seq && !f.wcx) ? ', not CytoGenomics' : ''}</Warn>
@@ -269,7 +271,6 @@ function ProbeQuestion({ p, init, initKb, loaded }: { p: NonNullable<CghState['p
               ...duplicateNames([...loaded.filter(f => !f.samples.some(x => p.replaces?.includes(x.key))), ...p.files]).map(e => ({ k: `dup${e}`, t: e, dup: true }))];
             return warns.length > 0 && <div className="space-y-1" data-cgh-question-warnings>{warns.map(w => <Warn key={w.k} wide title={w.t} {...('dup' in w ? { 'data-cgh-dup': '' } : {})}>{w.t}</Warn>)}</div>;
           })()}
-          {p.errors.map(e => <Warn key={e} wide wrap level="block">{e}</Warn>)}
           {p.files.some(f => f.spec) && <div className="text-[11px] text-slate-500 flex flex-wrap items-center gap-x-2" data-cgh-columns><span title="Read the table again with other columns">Columns:</span>
             {p.files.filter(f => f.spec).map(f => <button key={f.id + 'cols'} className="text-accent-700 hover:underline" onClick={() => cgh.remap(f)} title={f.remembered ? 'Columns as mapped before: change…' : 'Choose the columns…'}>{f.name.split(/[›/\\]/).pop()}{f.remembered ? ' (as mapped before)' : ''}</button>)}</div>}
           {p.notes.length > 0 && <details className="text-[11px] text-slate-500" data-cgh-question-notes open={!samples.length || undefined}>
@@ -278,7 +279,6 @@ function ProbeQuestion({ p, init, initKb, loaded }: { p: NonNullable<CghState['p
         </div>
         <div className="px-4 py-2.5 border-t border-slate-200 flex justify-end gap-2">
           <button onClick={() => cgh.cancel()} className="h-[30px] px-3 rounded-[6px] border border-slate-200 text-slate-700 hover:bg-slate-50">{samples.length ? 'Cancel' : 'OK'}</button>
-          {needBuild && <span className="self-center mr-auto text-[11.5px] font-semibold text-amber-800" data-cgh-need-build>Choose the genome build first (Build column): {p.files.some(f => f.wcx && !f.build) ? 'the WisecondorX files state' : p.files.filter(f => f.seq && !f.build).length > 1 ? 'the files state' : 'the file states'} none.</span>}
           {samples.length > 0 && <button data-cgh-analyse autoFocus disabled={needBuild} title={needBuild ? 'Choose the genome build first (Build column)' : undefined} onClick={() => cgh.accept(n, sexes, kb)} className="h-[30px] px-4 rounded-[6px] bg-accent-600 text-white font-semibold hover:bg-accent-700 disabled:opacity-40 disabled:cursor-not-allowed">Analyse {samples.length} sample{samples.length > 1 ? 's' : ''}</button>}
         </div>
       </div>
