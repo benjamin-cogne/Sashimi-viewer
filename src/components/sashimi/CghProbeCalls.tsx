@@ -10,7 +10,7 @@ import { estCopies, estTip, estWhyNot } from './cghMosaic';
 import { Stepper, Popover } from './controls';
 import { fmtBp as fmt, sizeText, type CghCnv, type CghFile, type CghSample } from './cghIntervals';
 import type { GenomeBuild } from '../../standalone/ensembl';
-import { isProbeOnly, isScan, unitWords } from './cghProbeOnly';
+import { isScan, pageCalls, unitWords } from './cghProbeOnly';
 import { BIN_NOISE_TIP } from './CghWcxLines';
 import { DLRS_TIP, dlrsNum, dlrsWord } from './cghProbes';
 import { Info, Warn } from './CghInfo';
@@ -104,7 +104,7 @@ export function ProbeCallsBar({ listed, shown, onShow }: { listed: { x: CghSampl
             title={`${bad}\nThe ${U.many} could not be segmented: no result, and not a normal one.${scan ? '' : " The file's own calls, if any, are untouched."}`}>{many ? `${x.name}: ` : ''}{segShort(r)}</Warn>;
           const part = bad && <Warn key={x.key + 'part'} data-cgh-seg-status="partial" title={`${bad}${r ? `\n${coverageText(r)}` : ''}`}>{many ? `${x.name}: ` : ''}{segShort(r)}</Warn>;
           // a probes-only patient: its probe calls are its table's rows
-          if (isProbeOnly(f)) return <span key={x.key} className="contents">{part}<span className="h-[22px] inline-flex items-center px-1.5 rounded border border-amber-200 bg-amber-50 text-amber-800" data-cgh-probe-toggle={x.key}
+          if (pageCalls(f)) return <span key={x.key} className="contents">{part}<span className="h-[22px] inline-flex items-center px-1.5 rounded border border-amber-200 bg-amber-50 text-amber-800" data-cgh-probe-toggle={x.key}
             title={`${isScan(f) ? `A read-depth scan: its calls are detected from its bins (bins ≥ ${probeOptsOf(x.key).minProbes}, |log2| ≥ ${probeOptsOf(x.key).minLr}: the scan's own, not the settings' probes ≥ and |log ratio| ≥), listed in the table` : 'No call table: the probe calls are this patient\'s calls, listed in the table'}${r ? `\n${coverageText(r)}` : ''}`}>{many ? `${x.name}: ` : ''}{!r ? 'computing…' : r.events.length ? `${r.events.length} call${r.events.length === 1 ? '' : 's'} (the table)` : r.status === 'completed' ? NO_CNV : 'no call in the chromosomes analysed'}</span></span>;
           const n = r ? extrasOf(r, x, f.build).length : null, open = !!s.probeOpen[x.key];
           return <span key={x.key} className="contents">{part}<button disabled={n == null} onClick={() => cgh.setProbeOpen(x.key, !open)} data-cgh-probe-toggle={x.key}
@@ -122,7 +122,7 @@ export function ProbeCallsBar({ listed, shown, onShow }: { listed: { x: CghSampl
             className={`h-[20px] inline-flex items-center px-1.5 rounded border text-[11px] tabular-nums ${DLRS_CHIP[d != null ? dlrsWord(d) : '']}`}>{many ? `${x.name}: ` : ''}DLRS {dlrsNum(d)}{d != null ? ` · ${dlrsWord(d)}` : ''}</span>;
         })}</span>}
       </div>
-      {withProbes.filter(({ x, f }) => s.probeOpen[x.key] && !isProbeOnly(f)).map(({ x, f }) => {
+      {withProbes.filter(({ x, f }) => s.probeOpen[x.key] && !pageCalls(f)).map(({ x, f }) => {
         const r = cgh.probeCallsOf(x.key); if (!r) return null;
         const ev = extrasOf(r, x, f.build);
         return <div key={x.key} className="mt-1 border border-slate-200 rounded-lg overflow-auto max-h-[180px]" data-cgh-probe-list={x.key}>

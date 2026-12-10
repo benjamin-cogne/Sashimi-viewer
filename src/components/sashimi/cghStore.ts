@@ -15,7 +15,7 @@ import { parseProbes, probeSampleOf, probeLayoutOf, needsSignal, type CghProbes,
 import { seriesOf, hiddenBySex } from './cghSeries';
 import { detect, SEG_DEFAULTS, type ProbeCalls, type ProbeEvent, type SegOpts } from './cghSegment';
 import ProbeWorker from './cghProbeWorker?worker&inline';
-import { isProbeOnly, isScan, probeBuildOf, probeOnlyCnvs, probeOnlyFile } from './cghProbeOnly';
+import { isPageCall, isProbeOnly, isScan, pageCalls, probeBuildOf, probeOnlyCnvs, probeOnlyFile } from './cghProbeOnly';
 import { labHits, loadStoredLab, storeLab, type LabBenign } from './cghLabBenign';
 import type { CnvAnn } from './cghAnnotate';
 import { cnvGroups, type CnvGroup } from './cghGroups';
@@ -400,9 +400,9 @@ async function nextCalls() {
 function applyProbeOnly(k: string) {
   const r = cgh.probeCallsOf(k); if (!r) return;
   let changed = false;
-  const upd = (fs: CghFile[]) => fs.map(f => (!isProbeOnly(f) || !f.samples.some(x => x.key === k) ? f : { ...f, samples: f.samples.map(x => {
+  const upd = (fs: CghFile[]) => fs.map(f => (!pageCalls(f) || !f.samples.some(x => x.key === k) ? f : { ...f, samples: f.samples.map(x => {
     if (x.key !== k) return x;
-    const cnvs = probeOnlyCnvs(r.events, k, x.name, !!f.scan || !!f.seq);
+    const cnvs = probeOnlyCnvs(r.events, k, x.name, !!f.scan || !!f.seq || !!f.wcx);
     if (cnvs.length === x.cnvs.length && cnvs.every((c, i) => c.id === x.cnvs[i].id && c.logRatio === x.cnvs[i].logRatio && c.probes === x.cnvs[i].probes && !!c.noEst === !!x.cnvs[i].noEst)) return x;
     changed = true; return { ...x, cnvs };
   }) }));
@@ -524,6 +524,8 @@ export const cgh = {
   probeCallsOf: (k: string): ProbeCalls | null => (state.probeCalls[k]?.key === callsKey(k) ? state.probeCalls[k] : null),
   /** why a patient's probe calls failed (for the current settings, sex and probes), else null */
   probeErrorOf: (k: string): string | null => { const e = state.probeErrors[k]; return e && e.key === callsKey(k) && e.gen === (probeGen.get(k) ?? 0) ? e.msg : null; },
+  /** a page-detected patient's own minimum of probes / bins (the filter row's box when it is the tab shown): its calls detected again */
+  setOwnMin(k: string, n: number) { optsOver.set(k, { ...optsOver.get(k), minProbes: n }); cgh.runProbeCalls([k]); set({}); },
   setProbeOpts(patch: Partial<SegOpts>) {
     const probeOpts = { ...state.probeOpts, ...patch };
     try { localStorage.setItem(PROBE_OPTS_KEY, JSON.stringify(probeOpts)); } catch { /* storage blocked */ }
@@ -908,8 +910,8 @@ export const cgh = {
   /** the files accepted with this minimum and the sexes chosen (by sample key; the file's own when not chosen) */
   accept(minProbes: number, sexes: Record<string, CghSex | null> = {}, minKb = state.filter.minKb) {
     const p = state.pending; if (!p) return;
-    // WisecondorX files state no build: none is assumed, the question must be answered first
-    if (p.files.some(f => f.wcx && !f.build)) return;
+    // WisecondorX and sequencing log-ratio files state no build: none is assumed, the question must be answered first
+    if (p.files.some(f => (f.wcx || f.seq) && !f.build)) return;
     const sex = { ...state.sex };
     for (const x of p.files.flatMap(f => f.samples)) { const v = x.key in sexes ? sexes[x.key] : x.sex; if (v) sex[x.key] = v; else delete sex[x.key]; }
     const filter = { ...state.filter, minProbes, minKb };
@@ -919,6 +921,8 @@ export const cgh = {
     set({ files, pending: null, filter, sex, sample: p.files[0]?.samples[0]?.key ?? state.sample });
     // probe-only patients whose table came: taken off (their probes kept by the table)
     for (const k of p.replaces ?? []) cgh.remove(k);
+    // the calls the page detects take the question's minimum as their patient's own (a scan keeps the one set when scanning)
+    for (const f of p.files) if (pageCalls(f) && !isScan(f)) for (const x of f.samples) if (probeOptsOf(x.key).minProbes !== minProbes) cgh.setOwnMin(x.key, minProbes);
   },
   /**
    * The build chosen in the import question for a waiting file that states none (null: back to "GRCh37 assumed", or to the
@@ -1005,7 +1009,8 @@ export const noteOf = (s: CghState, c: CghCnv) => s.notes[c.id] ?? c.note;
 /** whether a call is listed; `belowToo`: the minimums left aside (a patient's calls under them, revealed on demand) */
 export function passes(s: CghState, c: CghCnv, belowToo = false): boolean {
   const f = s.filter;
-  if (!belowToo && !isAnalysed(c, f.minProbes, f.minKb)) return false;
+  // a call the page detected already has its patient's own minimum of probes / bins
+  if (!belowToo && !isAnalysed(c, isPageCall(c) ? 1 : f.minProbes, f.minKb)) return false;
   if (f.kind !== 'all' && c.kind !== f.kind) return false;
   // a chrX row typed by copy number in a file without the sex: hidden when it is the normal one for the sex set (x1 male, x2 female)
   if (hiddenBySex(c, s.sex[c.sampleKey])) return false;
@@ -1037,7 +1042,7 @@ export function groupsOf(s: CghState): Map<string, CnvGroup[]> {
   const out = new Map<string, CnvGroup[]>(), man = new Map(Object.entries(s.manual));
   for (const fl of s.files) for (const x of fl.samples) {
     const sex = s.sex[x.key];
-    const gs = cnvGroups(x.cnvs, { build: fl.build ?? 'GRCh37', sex, probes: probeRead.get(x.key)?.byChrom, manual: man, eligible: c => isAnalysed(c, f.minProbes, f.minKb) && !hiddenBySex(c, sex) && !c.suppressed });
+    const gs = cnvGroups(x.cnvs, { build: fl.build ?? 'GRCh37', sex, probes: probeRead.get(x.key)?.byChrom, manual: man, eligible: c => isAnalysed(c, isPageCall(c) ? 1 : f.minProbes, f.minKb) && !hiddenBySex(c, sex) && !c.suppressed });
     if (gs.length) out.set(x.key, gs);
   }
   groupMemo = { files: s.files, sex: s.sex, manual: s.manual, minProbes: f.minProbes, minKb: f.minKb, gens, out };

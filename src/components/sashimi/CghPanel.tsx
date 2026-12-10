@@ -28,14 +28,14 @@ import { Info, Warn } from './CghInfo';
 import { DgvIcon, DGV_REL } from './CghMethods';
 import { coverageText } from './cghSegment';
 import { cghScanExtras } from './cghScanExtras';
-import { binsText, exportProbeCalls, iscnTechOfKey, isProbeOnly, isScan, optsText, unitWords, PROBE_WORDS, SCAN_WARNING, onlyTag, onlyWarning, type UnitWords } from './cghProbeOnly';
+import { binsText, exportProbeCalls, iscnTechOfKey, isProbeOnly, isScan, pageCalls, optsText, unitOfKey, unitWords, PROBE_WORDS, SCAN_WARNING, onlyTag, onlyWarning, type UnitWords } from './cghProbeOnly';
 import { CallIscnText, CopyButton, PatientIscn, iscnOfCall, iscnOfGroup, iscnTip } from './CghIscnView';
 import { MISMATCH_TIP, type CnvGroup } from './cghGroups';
 import { bandSpan, callIscn, iscnBandOf } from './cghIscn';
 import type { GenomeBuild } from '../../standalone/ensembl';
 import type { MoiClass } from '../../standalone/panelapp';
 import { WcxChip, WcxLines, BIN_NOISE_TIP } from './CghWcxLines';
-import { exportWcx, WCX, MASK_WORDS } from './cghWisecondor';
+import { binSizeText, exportWcx, WCX, MASK_WORDS } from './cghWisecondor';
 
 /** The exported file's name, led by the sample names it does not already carry. */
 const saveName = (fl: CghFile) => [...fl.samples.map(x => x.name.replace(/[\\/:*?"<>|]+/g, '_')).filter(n => n && !fl.saveAs.includes(n)), fl.saveAs].join('_');
@@ -67,7 +67,8 @@ export function ScanLauncher({ scan, big, onRun }: { scan: CnvScreenLaunch; big?
 }
 
 /** "Add samples ▾": the two ways in, as on the empty page: a CNV screen of a loaded BAM / CRAM, or files (picked, or dropped on the page) and the examples */
-function CghAddMenu({ scan }: { scan?: CnvScreenLaunch }) {
+/** the Add samples menu: in the app bar, an icon right of the patients */
+export function CghAddMenu({ scan }: { scan?: CnvScreenLaunch }) {
   const input = useRef<HTMLInputElement>(null);
   const note = 'text-[11px] leading-4 text-slate-600';
   return (
@@ -75,8 +76,8 @@ function CghAddMenu({ scan }: { scan?: CnvScreenLaunch }) {
       <input ref={input} data-cgh-input type="file" multiple accept={CGH_ACCEPT} className="hidden"
         onChange={e => { const fs = e.target.files; if (fs?.length) void cgh.add(fs); e.target.value = ''; }} />
       <Popover width={Math.min(scan ? 620 : 300, (typeof window !== 'undefined' ? window.innerWidth : 1200) - 16)} label="Add samples" title="Add patients: a CNV screen of a loaded BAM / CRAM, or files of CNV calls (files can also be dropped on the page)"
-        buttonClass="inline-flex items-center gap-1.5 h-[26px] px-2 rounded-lg border text-xs font-medium whitespace-nowrap bg-white border-slate-200 text-slate-700 hover:border-accent-300 hover:bg-accent-50"
-        button={<><Icon name="upload" size={13} />Add samples ▾</>}>
+        buttonClass="inline-flex items-center justify-center w-7 h-7 rounded-full border border-bar-line bg-bar-ctrl text-bar-text hover:border-accent-300"
+        button={<span className="relative" data-cgh-add-btn><Icon name="upload" size={14} /><span className="sr-only">Add samples</span></span>}>
         {close => <div className={`grid gap-2 ${scan ? 'sm:grid-cols-2' : ''}`} data-cgh-add-menu>
           {scan && <section className="rounded-lg border border-slate-200 px-3 py-2.5 flex flex-col items-center text-center gap-1" data-cgh-add-scan>
             <ScanLauncher scan={scan} onRun={close} />
@@ -566,7 +567,8 @@ export function CghFrame({ onShow, dropping, loadersFor, scan }: { onShow: (c: C
         <textarea autoFocus value={note} onChange={e => cgh.setGroupNote(g, e.target.value)} rows={1} placeholder="Note on the CNV group" className="w-full max-w-[640px] rounded border border-slate-200 px-1.5 py-0.5 text-[11.5px] outline-none focus:border-accent-300" /></td></tr>,
     ];
   };
-  const tab = (on: boolean) => `inline-flex items-center gap-1 h-7 pl-2.5 rounded-lg border text-xs whitespace-nowrap transition-colors ${on ? 'bg-accent-50 border-accent-500 text-accent-900 font-semibold' : 'bg-white border-slate-300 text-slate-700 hover:border-slate-400 hover:bg-slate-50'}`;
+  // browser-like tabs: the current one white and joined to the table below (over the strip's bottom line), the others darker
+  const tab = (on: boolean) => `inline-flex items-center gap-1 h-8 pl-3 rounded-t-lg border border-b-0 text-xs whitespace-nowrap transition-colors ${on ? 'relative top-px bg-white border-slate-300 text-slate-900 font-semibold' : 'bg-slate-200/80 border-transparent text-slate-600 hover:bg-slate-200 hover:text-slate-900'}`;
   const filesBuilds = [...new Set(listed.map(e => e.f.build ?? 'GRCh37'))];
   const { who, tip, rm, callsOf } = patientBits(s);
   return (
@@ -575,7 +577,6 @@ export function CghFrame({ onShow, dropping, loadersFor, scan }: { onShow: (c: C
       <div className="px-5 py-2 flex flex-wrap items-center gap-x-1.5 gap-y-2 border-b border-slate-200">
         <div className="text-base font-bold mr-2">CNVs</div>
         <span className="ml-auto self-center flex flex-wrap items-center justify-end gap-x-2 gap-y-1 py-1">
-          <CghAddMenu scan={scan} />
           <CghExamplesMenu compact />
           <LabBenignButton />
           <span className="text-[11px] text-slate-500 inline-flex items-center gap-1" title="The build the interval table states (Genome hg19); the calls are drawn on it" data-cgh-build>{filesBuilds.join(', ')}{listed.some(e => !e.f.build) && <Warn title={`No build stated in ${listed.filter(e => !e.f.build).map(e => e.f.name).filter((v, i, a) => a.indexOf(v) === i).join(', ')}: GRCh37 assumed, not known (nothing is lifted over)`} data-cgh-build-assumed>Build assumed</Warn>}</span>
@@ -599,7 +600,7 @@ export function CghFrame({ onShow, dropping, loadersFor, scan }: { onShow: (c: C
                 title={EXPORT_TITLE}>
                 <Icon name="download" size={13} />Export classified table{listedDirty ? ' •' : ''}</button>}
         </span>
-        <div className="basis-full flex flex-wrap items-center gap-1.5" role="tablist" aria-label="Patients">
+        <div className="basis-[calc(100%+2.5rem)] -mx-5 -mb-2 px-5 pt-1.5 flex flex-wrap items-end gap-1 bg-slate-100 border-t border-slate-200" role="tablist" aria-label="Patients">
           {shown.length > 1 && <span role="tab" aria-selected={listed.length > 1} className={`${tab(listed.length > 1)} pr-2.5`}>
             <button onClick={() => cgh.setSample(null)} title="These patients in one table, the sample as a column">All <span className="text-slate-500 font-normal tabular-nums">· {callsOf(shown)} calls</span></button>
           </span>}
@@ -615,7 +616,15 @@ export function CghFrame({ onShow, dropping, loadersFor, scan }: { onShow: (c: C
       <div className="pt-2" />
       <div className="px-5 pb-2 flex flex-wrap items-center gap-2 text-xs" data-cgh-filters>
         {listed.length === 1 && <SexSelect value={s.sex[listed[0].x.key] ?? null} onChange={v => cgh.setSex(listed[0].x.key, v)} />}
-        {hasProbeCol && <span className="[&>span]:!h-[26px] [&>span]:!rounded-lg [&>span]:!text-xs"><Stepper value={f.minProbes} onChange={v => cgh.setFilter({ minProbes: v })} min={1} max={500} label={`${U.many} ≥`} title={`Calls with fewer ${U.many} are not analysed (3 by default)`} ariaLabel={`Minimum number of ${U.many}`} /></span>}
+        {/* the filter's minimum for the calls of a table; a patient whose calls the page detects (its tab shown) has its own box: the detection's minimum */}
+        {hasProbeCol && listed.some(e => !pageCalls(e.f)) && <span className="[&>span]:!h-[26px] [&>span]:!rounded-lg [&>span]:!text-xs"><Stepper value={f.minProbes} onChange={v => cgh.setFilter({ minProbes: v })} min={1} max={500} label={`${U.many} ≥`} title={`Calls of a file with fewer ${U.many} are not analysed (3 by default)${listed.some(e => pageCalls(e.f)) ? `. The calls detected by this page have their patient's own minimum (its tab)` : ''}`} ariaLabel={`Minimum number of ${U.many}`} /></span>}
+        {(() => {
+          const e = listed.length === 1 && pageCalls(listed[0].f) ? listed[0] : null; if (!e) return null;
+          const o = probeOptsOf(e.x.key), W = unitOfKey(s.files, e.x.key), bin = e.f.scan?.bin ?? e.f.wcx?.bin ?? null;
+          return <span className="inline-flex items-center gap-1.5 [&>span]:!h-[26px] [&>span]:!rounded-lg [&>span]:!text-xs" data-cgh-own-min>
+            <Stepper value={o.minProbes} onChange={v => cgh.setOwnMin(e.x.key, v)} min={1} max={500} label={`${W.many} ≥`} title={`${e.x.name}'s calls are detected by this page with at least this many ${W.many}: a change detects them again, from the ${W.many} already read (this patient only)`} ariaLabel={`Minimum number of ${W.many} of ${e.x.name}'s calls`} />
+            {bin ? <span className="text-slate-500 tabular-nums" title={`${o.minProbes} ${W.many} of ${binSizeText(bin)}`} data-cgh-own-min-size>≈ {sizeText(o.minProbes * bin / 1000)}</span> : null}</span>;
+        })()}
         <Segmented size="sm" label="Type" title="Losses, gains or both" value={f.kind} onChange={v => cgh.setFilter({ kind: v })}
           options={[{ value: 'all', label: 'all', hint: 'Losses and gains' }, { value: 'loss', label: 'losses', hint: 'Deletions only' }, { value: 'gain', label: 'gains', hint: 'Gains and amplifications only' }]} />
         <SizeSlider value={f.minKb} onChange={v => cgh.setFilter({ minKb: v })} />
@@ -623,7 +632,8 @@ export function CghFrame({ onShow, dropping, loadersFor, scan }: { onShow: (c: C
           <select value={f.classed} onChange={e => cgh.setFilter({ classed: e.target.value as typeof f.classed })} className="bg-transparent font-medium text-slate-800 outline-none cursor-pointer">
             <option value="all">any</option><option value="unclassified">not classified</option><option value="classified">classified</option>
           </select></label>
-        <Popover width={300} title="Less used filters: lab list, series, suppressed calls" label="More filters"
+        {/* only with a filter inside: no lab list, one patient, nothing suppressed, it would open empty */}
+        {(s.lab || samples.length > 1 || anySuppressed) && <Popover width={300} title="Less used filters: lab list, series, suppressed calls" label="More filters"
           buttonClass="inline-flex items-center gap-1.5 h-[26px] px-2 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-700 hover:border-slate-300 whitespace-nowrap"
           button={<>More filters ▾{moreN > 0 && <span className="text-[10.5px] font-bold leading-4 px-1.5 rounded-full bg-accent-600 text-white">{moreN}</span>}</>}>
           <div className="flex flex-col items-start gap-2 p-1 text-xs">
@@ -640,7 +650,7 @@ export function CghFrame({ onShow, dropping, loadersFor, scan }: { onShow: (c: C
             <span>other{f.seriesN === 1 ? '' : 's'}</span></>}</label>}
         {anySuppressed && <Pill size="sm" label="hide suppressed" on={f.hideSuppressed} onChange={v => cgh.setFilter({ hideSuppressed: v })} title="Calls marked Suppress = true in CytoGenomics" />}
           </div>
-        </Popover>
+        </Popover>}
         <input value={f.query} onChange={e => cgh.setFilter({ query: e.target.value })} placeholder="gene, band (16p11), chromosome" aria-label="Filter the calls by gene, band or chromosome"
           className="h-[26px] w-[210px] px-2 rounded-lg border border-slate-200 text-xs placeholder:text-slate-400 focus:outline-none focus:border-accent-300" />
         <Segmented size="sm" label="Order" title="The calls in genomic order, or the highest priority first" value={f.sort} onChange={v => cgh.setFilter({ sort: v })}
@@ -649,16 +659,7 @@ export function CghFrame({ onShow, dropping, loadersFor, scan }: { onShow: (c: C
           {notAnn.length > 0 && <span data-cgh-notann> · {notAnn.length} not annotated · <button className="text-accent-700 hover:underline font-medium" onClick={() => annotateNow(notAnn)}
             title={`Annotate the listed calls not annotated yet (up to ${CGH_MAX_ANNOTATED} a click, the largest first)`}>annotate</button></span>}</span>
       </div>
-      {(() => {
-        // a read-depth scan has its own words: its "probes" are bins of an alignment, and no CytoGenomics table was ever expected
-        const sc = listed.filter(e => isScan(e.f));
-        if (!sc.length) return null;
-        return <div className="mx-5 mb-1.5 flex items-center gap-1.5" data-cgh-scan-banner>
-          <Warn title={`${listed.length > 1 ? `${sc.map(e => e.x.name).join(', ')}\n` : ''}${SCAN_WARNING}\n${sc.map(e => `${listed.length > 1 ? `${e.x.name}: ` : ''}${optsText(probeOptsOf(e.x.key), true)}`).join('\n')}`}>Read-depth scan{listed.length > 1 ? ` (${sc.length} patient${sc.length > 1 ? 's' : ''})` : ''}: calls detected by this page from the read depth; to confirm by another method{sc.some(e => !cgh.probeCallsOf(e.x.key)) ? ' · detecting…' : ''}</Warn>
-          <Info label="Read-depth scan" section="probe-calls"><div>{SCAN_WARNING}</div><div>Made by the CNV screen from an alignment's read depth: each bin has its log ratio, log2 of the depth over the expected depth. The tab's tooltip says how (source, bins, normalisation, GC correction, noise).</div>
-            {sc.map(e => <div key={e.x.key} data-cgh-scan-settings>{listed.length > 1 ? `${e.x.name}: ` : ''}Detected with {optsText(probeOptsOf(e.x.key), true)}. The bins and |log2| are the scan's own (set when scanning), not the <i>Probe calls</i> line's <i>probes ≥</i> and <i>|log ratio| ≥</i>; the sensitivity and the sex are the page's.</div>)}
-            <div>Exported as a new .probe-calls.txt, with these settings in its header.</div></Info></div>;
-      })()}
+      {/* a read-depth scan's warning: its tab's tag, its export's header and the CNV screen's methods (no line here) */}
       {/* a scan patient's own tab: its strip (summary, GC correction, read check), drawn by who made the scan */}
       {s.sample && cghScanExtras.of(s.sample) && listed.some(e => e.x.key === s.sample) && <div className="mx-5 mb-1.5" data-cgh-scan-strip>{cghScanExtras.of(s.sample)!.strip()}</div>}
       {(() => { const po = listed.filter(e => isProbeOnly(e.f) && !isScan(e.f)), fs = po.map(e => e.f), U = unitWords(fs); return po.length > 0 && <div className="mx-5 mb-1.5 flex items-center gap-1.5" data-cgh-probeonly-banner>

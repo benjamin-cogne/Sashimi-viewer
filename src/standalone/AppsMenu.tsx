@@ -41,6 +41,12 @@ export interface AppEntry {
   actions: AppAction[];
 }
 
+/** the look of the DNA apps' squares, shared by their tiles and their pages' app bars */
+export const APP_LOOK = { sv: { glyph: '🧬', colors: ['#7c3aed', '#4f46e5'] as [string, string] }, cnvs: { glyph: '▤', colors: ['#e11d48', '#be123c'] as [string, string] } };
+/** an app's square in a page's app bar (as the Splicing signature's) */
+export const AppMark = ({ glyph, colors }: { glyph: React.ReactNode; colors: [string, string] }) =>
+  <span className="w-8 h-8 shrink-0 rounded-lg grid place-items-center text-[17px] text-white" style={{ background: `linear-gradient(135deg, ${colors[0]}, ${colors[1]})` }} aria-hidden="true">{glyph}</span>;
+
 const LAST_KEY = 'sashimi.apps.last';
 const readLast = () => { try { return localStorage.getItem(LAST_KEY); } catch { return null; } };
 const writeLast = (id: string) => { try { localStorage.setItem(LAST_KEY, id); } catch { /* storage blocked */ } };
@@ -100,7 +106,7 @@ export function AppsMenu({ apps }: { apps: AppEntry[] }) {
                       <span className="text-[11px] text-slate-500">{sec.note}</span>
                     </div>
                     {here.length
-                      ? <div className="grid grid-cols-3 gap-2">{here.map(tile)}</div>
+                      ? <div className="grid gap-2" style={{ gridTemplateColumns: `repeat(${Math.min(3, here.length)}, minmax(0, 1fr))` }}>{here.map(tile)}</div>
                       : <div className="flex items-center gap-3 mx-1 my-1 px-3 py-2.5 rounded-[10px] border border-dashed border-slate-300 bg-slate-50/60 text-slate-500" data-apps-soon={sec.id}>
                           <span className="w-9 h-9 rounded-xl grid place-items-center text-[17px] text-white opacity-70 shrink-0" style={{ background: sec.color }} aria-hidden="true">⚙</span>
                           <span className="text-[12px] leading-snug"><b className="text-slate-700">In development</b><br />{sec.title} apps will appear here.</span>

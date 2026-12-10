@@ -13,6 +13,10 @@ import type { ProbeSpec } from './cghProbes';
 /** the banner of a probe-only patient (its tab and the export's header) */
 export const PROBE_ONLY_WARNING = 'Calls detected from the probes by this page (CBS), not by CytoGenomics: to confirm in the dedicated software.';
 export const isProbeOnly = (f: CghFile) => f.format === 'probes';
+/** a patient whose calls this page detects (no call table): a probe / log-ratio file alone, a CNV screen, WisecondorX bins without aberrations file */
+export const pageCalls = (f: CghFile) => isProbeOnly(f) || (!!f.wcx && !f.wcx.calls);
+/** a call this page detected for a patient without call table (its minimum is the patient's own, not the filter row's) */
+export const isPageCall = (c: { id: string }) => c.id.startsWith('pc|');
 /** the banner of a probes-only patient of sequencing bins (a bedGraph or CNVkit .cnr of log2 ratios) */
 export const SEQ_ONLY_WARNING = 'Calls detected by this page from the bins of a sequencing log-ratio file (CBS), not by the pipeline that made it: to confirm by another method.';
 /** a probes-only patient's banner and tag: an array's probes or sequencing bins */

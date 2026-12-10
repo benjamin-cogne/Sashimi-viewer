@@ -8,7 +8,8 @@ import { wcxCbsCall } from '../src/components/sashimi/cghWisecondor';
 import { estCopies, mosaicOf, parOf } from '../src/components/sashimi/cghMosaic';
 import { guessLrMore, guessCols, OWN_ISCN_HEADER } from '../src/components/sashimi/cghMapping';
 import { hiddenBySex } from '../src/components/sashimi/cghSeries';
-import { exportProbeCalls, probeOnlyFile } from '../src/components/sashimi/cghProbeOnly';
+import { exportProbeCalls, probeOnlyFile, probeOnlyCnvs, pageCalls, isPageCall } from '../src/components/sashimi/cghProbeOnly';
+import { cgh, passes } from '../src/components/sashimi/cghStore';
 import { SEG_DEFAULTS } from '../src/components/sashimi/cghSegment';
 import type { CghProbeChrom } from '../src/components/sashimi/cghProbes';
 let bad = 0;
@@ -147,6 +148,13 @@ const chromOf = (n: number, ev: [number, number, number][]): CghProbeChrom => {
   const vcf = ['##fileformat=VCFv4.2', '##reference=GRCh37', '#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS3', '1\t1000\t.\tN\t<DEL>\t.\t.\tSVTYPE=DEL;END=50000\tGT\t0/1', ''].join('\n');
   const { t: vt } = back('VCF', parseVcf(vcf, 'v.vcf'), t => parseVcf(t, 'v.classified.vcf'));
   eq('VCF: chromosome as the file writes it', vt.split('\n').at(-2)!.split('\t').slice(0, 2), ['7', '5000000']);
+}
+// T1: a call the page detected keeps its patient's own minimum: the filter row's (file calls) does not hide it
+{
+  const po = probeOnlyFile('x/S.txt', 'S', 'GRCh37'), [pc] = probeOnlyCnvs([{ chrom: 'chr1', start: 1, end: 50_000, kind: 'loss', n: 4, mean: -1 } as never], po.samples[0].key, 'S');
+  const st = cgh.get(), fileCall = { ...pc, id: 'f|1' }, high = { ...st, filter: { ...st.filter, minProbes: 10, minKb: 0 } };
+  eq('T1: page call kept under a higher filter minimum, file call hidden', [isPageCall(pc), passes(high, pc), passes(high, fileCall)], [true, true, false]);
+  eq('T1: WisecondorX bins without aberrations: page-called', [pageCalls(po), pageCalls({ ...po, format: 'cytogenomics', wcx: { stem: 's', bin: 5000, calls: null, bins: 's_bins.bed' } } as never), pageCalls({ ...po, format: 'cytogenomics', wcx: { stem: 's', bin: 5000, calls: 's_aberrations.bed', bins: 's_bins.bed' } } as never)], [true, true, false]);
 }
 console.log(bad ? `${bad} FAILED` : 'all ok');
 process.exit(bad ? 1 : 0);

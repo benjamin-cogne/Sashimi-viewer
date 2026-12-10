@@ -58,7 +58,7 @@ export function LrScale({ left = 2, top, U = PROBE_WORDS, own = false, wgs = fal
   const put = (x: number) => cgh.setView(own ? { scanChromScale: x } : wgs ? { wgsScale: x } : { scale: x });
   const pre = (v: number) => `${SB} ${S === v ? 'border-accent-300 bg-accent-50 text-accent-700 font-semibold' : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'}`;
   return <div className="absolute z-[5] flex flex-col gap-[2px]" style={{ left, top, width: LRS_W }} data-cgh-scale role="group" aria-label="Log-ratio range"
-    title={wgs ? 'Log-ratio axis range of the whole genome and chromosome views of a WisecondorX patient, whose points are pools of bins (their own, ±0.5 by default, kept as a setting; the call window keeps the shared range); points beyond it are drawn at the edge as small triangles; the colours stay at ±0.2'
+    title={wgs ? 'Log-ratio axis range of the whole genome and chromosome views of a sequencing patient (WisecondorX, bedGraph), whose points are pools of bins (their own, ±0.5 by default, kept as a setting; the call window keeps the shared range); points beyond it are drawn at the edge as small triangles; the colours stay at ±0.2'
       : own ? `Log-ratio axis range of the chromosome view of a read-depth scan (its own, ±0.2 by default, kept as a setting; the whole genome and the call's ${U.one} panel keep theirs); points beyond it are drawn at the edge as small triangles; the colours stay at ±0.2`
       : `Log-ratio axis range, shared by the whole genome, the chromosome and the call's ${U.one} panel (kept as a setting); points beyond it are drawn at the edge as small triangles; the colours stay at ±0.2`}
     onMouseDown={e => e.stopPropagation()} onClick={e => e.stopPropagation()} onMouseMove={e => e.stopPropagation()}>

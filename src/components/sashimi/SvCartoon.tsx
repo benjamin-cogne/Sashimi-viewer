@@ -5,6 +5,7 @@
  * on no chromosome struck out as lost, then the copy number each segment should have against the read depth. Pure SVG
  * on requestAnimationFrame, as the splicing cartoon.
  */
+import { AppMark, APP_LOOK } from '../../standalone/AppsMenu';
 import { useInertBelow } from './controls';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { CoverageRun } from './types';
@@ -264,7 +265,7 @@ export default function SvCartoon({ chrom, window: win, candidates, initialSelec
         {/* the Sashimi viewer's app bar */}
         <div className="sticky top-0 z-30 flex items-center gap-3 px-4 h-12 bg-bar border-b border-bar-line">
           <button onClick={onClose} className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg text-xs font-medium border bg-bar-ctrl border-bar-line text-bar-text hover:border-accent-300" title="Back to the Sashimi viewer (Esc)">← Sashimi viewer</button>
-          <span className="text-bar-muted">/</span>
+          <AppMark {...APP_LOOK.sv} />
           <span className="text-sm font-semibold text-bar-text">SV browser</span>
           <span className="text-sm text-bar-muted truncate">· rebuilt from <span className="inline-block w-2.5 h-2.5 rounded-full align-[-1px]" style={{ background: sample.color }} /> {sample.name}</span>
           <span className={`ml-auto px-3 py-1 rounded-full text-xs font-semibold ${verdictCls}`}>{verdictText}</span>

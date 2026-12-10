@@ -19,7 +19,7 @@ import { buildSession, defaultSessionName, matchSession, parseSession, viewerSet
 import { unreadableNote, FOLDER_MAX_FILES, fileInFolder, filesFromDrop, filesFromFolderInput, filesInFolder, hasFileSystemAccess, permitted, pickFiles, pickFolder, recallFile, recallFolder, rememberFiles, rememberFolder, type FSDirHandle, type FSHandle, type PathedFile } from './handles';
 import { LocalDataSource, METHYL_MAX_BP, type LocalSample } from './localSource';
 import { DepthScanButton, type CnvScan } from './DepthScan';
-import { AppsMenu, type AppEntry } from './AppsMenu';
+import { AppsMenu, APP_LOOK, type AppEntry } from './AppsMenu';
 import { FileGroups } from './FileGroups';
 import { formatVcfRecord } from '../components/sashimi/vcfModel';
 import { txWindows } from '../components/sashimi/vcfConsequence';
@@ -1613,7 +1613,7 @@ function App() {
     const patients = cghNow.files.flatMap(f => f.samples).length;
     const pl = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
     return [
-      { id: 'sv', section: 'dna', name: 'SV browser', glyph: '🧬', colors: ['#7c3aed', '#4f46e5'], description: 'A rearrangement as HGVS or ISCN, drawn on its chromosome with its genes',
+      { id: 'sv', section: 'dna', name: 'SV browser', ...APP_LOOK.sv, description: 'A rearrangement as HGVS or ISCN, drawn on its chromosome with its genes',
         badge: human ? undefined : { text: 'human only', tone: 'need' },
         data: svLast ? `Last search: ${svLast.text} (${svLast.build})` : undefined,
         actions: [
@@ -1622,12 +1622,12 @@ function App() {
           { label: 'View as deletion', disabled: !human || !v, title: v ? `The genes of the view deleted: ${v.chrom}:g.${v.start}_${v.end}del` : 'Open a gene or locus first', run: svAt('del') },
           { label: 'as duplication', disabled: !human || !v, title: v ? `The view duplicated in tandem: ${v.chrom}:g.${v.start}_${v.end}dup` : 'Open a gene or locus first', run: svAt('dup') },
         ] },
-      { id: 'cnvs', section: 'dna', name: 'CNVs', glyph: '▤', colors: ['#e11d48', '#be123c'], description: 'Array-CGH and shallow WGS calls, each classified and drawn',
+      { id: 'cnvs', section: 'dna', name: 'CNVs', ...APP_LOOK.cnvs, description: 'Array-CGH and sequencing calls, each classified and drawn',
         badge: human ? undefined : { text: 'human only', tone: 'need' },
         data: patients ? `${pl(patients, 'patient')} loaded: ${cghNow.files.flatMap(f => f.samples.map(x => x.name)).slice(0, 4).join(', ')}${patients > 4 ? '…' : ''}` : undefined,
         status: patients ? `${pl(patients, 'patient')} loaded` : undefined,
         actions: [
-          { label: 'Open', primary: true, disabled: !human, title: 'The CNVs page: load array-CGH tables, WisecondorX files, BED or VCF', run: () => cnvOpenFromViewer(null) },
+          { label: 'Open', primary: true, disabled: !human, title: 'The CNVs page: load array-CGH tables, WisecondorX files, bedGraph, BED or VCF', run: () => cnvOpenFromViewer(null) },
           ...(cnvScan ? [{ label: 'Last scan', title: 'The patient of the last CNV screen', run: () => cnvOpenPage(cnvScan) }] : []),
         ] },
       (() => {

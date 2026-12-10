@@ -4,6 +4,7 @@
  * GRCh37), with its tracks. Esc folds what is open (back to the list, the whole genome folded); on that base view, Esc or
  * the bar's ← back asks before going back to where the page was opened from (the viewer).
  */
+import { AppMark, APP_LOOK } from '../../standalone/AppsMenu';
 import { useInertBelow, isTextField } from './controls';
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import SvGenomeBrowser, { SV_PLOT_BOX, type SvGeneLoaders, type SvViewApi } from './SvGenomeBrowser';
@@ -11,7 +12,7 @@ import { parseSv, type ParsedSv } from './svNomenclature';
 import { segmentColors } from './svColors';
 import { chromLength } from '../../standalone/assembly';
 import type { GenomeBuild } from '../../standalone/ensembl';
-import { CghFrame, CghProbeDialog, CghExamplesMenu, CghTechPills, ScanLauncher, SCAN_WHAT, SCAN_NEEDS, CGH_FORMATS, type CnvScreenLaunch } from './CghPanel';
+import { CghFrame, CghProbeDialog, CghExamplesMenu, CghTechPills, CghAddMenu, ScanLauncher, SCAN_WHAT, SCAN_NEEDS, CGH_FORMATS, type CnvScreenLaunch } from './CghPanel';
 import { cgh, useCgh, refMismatch, displayed, CGH_ACCEPT, CGH_FILES_TEXT } from './cghStore';
 import { MISMATCH_TIP } from './cghGroups';
 import type { CghCnv, CghFile } from './cghIntervals';
@@ -24,7 +25,7 @@ import { CghCallPlots } from './CghReadsTrack';
 import { DLRS_TIP, dlrsWord, dlrsNum } from './cghProbes';
 import { estCopies, estTip, estWhyNot, parOf } from './cghMosaic';
 import { subSegments } from './cghSegment';
-import { unitOfKey } from './cghProbeOnly';
+import { isScan, unitOfKey } from './cghProbeOnly';
 import { CghGenomePanel } from './CghGenome';
 import { CallIscnText, iscnOfCall } from './CghIscnView';
 import { Info, Warn } from './CghInfo';
@@ -174,6 +175,8 @@ export default function CghPage({ loadersFor, onBack, screen }: { loadersFor: (b
   const U = unitOfKey(s.files, c?.sampleKey), scan = U.one === 'bin';
   // a WisecondorX patient: its bins' noise is not a DLRS (no quality word), its call has a z-score
   const wx = c ? s.files.some(f => f.wcx && f.samples.some(x => x.key === c.sampleKey)) : false;
+  // bins of sequencing (WisecondorX, a bedGraph / .cnr, a CNV screen): their noise is the bin noise, never an array's DLRS and its quality word
+  const binsN = c ? s.files.some(f => (f.wcx || f.seq || isScan(f)) && f.samples.some(x => x.key === c.sampleKey)) : false;
   // a probe event can be made one of the calls, except a probes-only patient's (its calls are those events)
   const addable = c ? s.files.some(f => f.format !== 'probes' && f.samples.some(x => x.key === c.sampleKey)) : false;
   const noIscn = !c ? '' : c.fromProbes ? 'From probes: not in the file, not exported. No ISCN: the band and the copy number are both needed to write one.' : mm ? "No ISCN: a normal male's X / Y against a female reference?" : 'The file gives no ISCN, and not both the band and the copy number to write one.';
@@ -199,11 +202,12 @@ export default function CghPage({ loadersFor, onBack, screen }: { loadersFor: (b
           {s.back
             ? <button onClick={() => cgh.leave()} className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg text-xs font-medium border bg-bar-ctrl border-bar-line text-bar-text hover:border-accent-300 max-w-[260px]" data-cgh-back title={`Back to ${backTo}, as it was left (the patients stay in this tab: their shortcut in the views bar brings this page back)`}><span className="truncate">← {s.back.label}</span></button>
             : <button onClick={onBack} className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg text-xs font-medium border bg-bar-ctrl border-bar-line text-bar-text hover:border-accent-300" title="Back to the Sashimi viewer (asks first; the patients stay in this tab)">← Sashimi viewer</button>}
-          <span className="text-bar-muted">/</span>
+          <AppMark {...APP_LOOK.cnvs} />
           <span className="text-sm font-semibold text-bar-text">CNVs</span>
           {/* the CNV screen's panel, opened by its launchers (the empty page's, Add samples'): one place, so that a scan running survives the page filling */}
           {screen && <span className="inline-flex -ml-3">{screen.panel}</span>}
           {s.files.length > 0 && <CghTechPills />}
+          {s.files.length > 0 && <CghAddMenu scan={screen ?? undefined} />}
           <span className="ml-auto flex items-center gap-3 whitespace-nowrap"><CghGuideButton /></span>
           <span className="text-[11px] text-bar-muted whitespace-nowrap">
             CNVs module implemented by Wallid Deb (CHU Nantes) · <ContactLink email="wallid.deb@chu-nantes.fr" subject="Sashimi viewer — CNVs" className="hover:text-bar-text" />
@@ -251,7 +255,7 @@ export default function CghPage({ loadersFor, onBack, screen }: { loadersFor: (b
               {est ? <span className="font-semibold text-slate-700" title={estTip(est, c.logRatio!)} data-cgh-est>· copies {est.text}</span>
                 : !mm && estNa ? <span className="font-semibold text-slate-500" title={`No copy number estimated from the log ratio: ${estNa}`} data-cgh-est-na>· copies N/A</span>
                 : !mm && c.copies != null ? <span className="font-semibold text-slate-700" title="The copy number the file gives" data-cgh-copies>· copies {copyText(c)}</span> : null}
-              {!wx && probes?.dlrs != null && dlrsWord(probes.dlrs) === 'poor' && <Warn title={DLRS_TIP} data-cgh-dlrs-poor>DLRS {dlrsNum(probes.dlrs)} poor</Warn>}
+              {!binsN && probes?.dlrs != null && dlrsWord(probes.dlrs) === 'poor' && <Warn title={DLRS_TIP} data-cgh-dlrs-poor>DLRS {dlrsNum(probes.dlrs)} poor</Warn>}
               <Info label="This call" section="drawing">
                 {c.pval != null && <div>p-value (the report's): <b>{c.pval.toExponential(1)}</b></div>}
                 <div>Drawn as a {c.kind === 'loss' ? 'deletion' : `tandem duplication (${scan ? 'the read depth' : 'array-CGH'} gives the copy number, not where the extra copy lies)`}{one ? ', with one copy (male, chrX / chrY outside the PARs)' : c.copies === 0 ? ', homozygous (x0)' : ''}.</div>
@@ -259,8 +263,8 @@ export default function CghPage({ loadersFor, onBack, screen }: { loadersFor: (b
                 {!est && !mm && estNa && <div>No copy number estimated from the log ratio: {estNa}.</div>}
                 {!iscn && <div>{noIscn}</div>}
                 {wx && c.z != null && <div>Ratio (log2) and z-score as WisecondorX gives them for this call; not recomputed.</div>}
-                {wx && probes && <div data-cgh-bin-noise title={BIN_NOISE_TIP}>Bin noise of the patient: <b>{cgh.binStats(c.sampleKey)?.noise?.toFixed(3) ?? 'N/A'}</b> (MAD of the differences between neighbouring bins × 1.4826 / √2).</div>}
-                {!wx && probes && <div data-cgh-dlrs title={DLRS_TIP}>DLRS of the patient: <b>{dlrsNum(probes.dlrs)}</b>{probes.dlrs != null ? ` (${dlrsWord(probes.dlrs)})` : ''}, {scan ? "the bins' noise" : "the array's noise"}.</div>}
+                {binsN && probes && <div data-cgh-bin-noise title={BIN_NOISE_TIP}>Bin noise of the patient: <b>{cgh.binStats(c.sampleKey)?.noise?.toFixed(3) ?? 'N/A'}</b> (MAD of the differences between neighbouring bins × 1.4826 / √2).</div>}
+                {!binsN && probes && <div data-cgh-dlrs title={DLRS_TIP}>DLRS of the patient: <b>{dlrsNum(probes.dlrs)}</b>{probes.dlrs != null ? ` (${dlrsWord(probes.dlrs)})` : ''}, the array's noise.</div>}
               </Info>
             </div>
             {/* a probe call made of several segments: listed (bounds, probes, mean), for the detail only */}

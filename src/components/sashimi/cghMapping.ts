@@ -61,7 +61,7 @@ export const toLog2 = (v: number, s?: SignalType | null) => (s === 'log10' ? v *
 
 /** what the values of a log-ratio column look like: the type to preselect, why (one line, shown beside the choice), and whether the clues were clear. A suggestion only: the user confirms it in the column dialog */
 export interface SignalGuess { type: SignalType; reason: string; confident: boolean }
-/** the limits of `guessSignal`. Probes: noise (SD of consecutive differences / √2, the DLRS formula) and the cluster of clearly negative values (below −`NEG_K` × noise). Calls: the typical loss and gain */
+/** the limits of `guessSignal`. Probes: noise (SD of consecutive differences / √2: a plain spread, not the DLRS's robust one) and the cluster of clearly negative values (below −`NEG_K` × noise). Calls: the typical loss and gain */
 export const SIGNAL_GUESS = {
   /** probes read at most, and needed at least */
   MAX_ROWS: 20000, MIN_PROBES: 50,

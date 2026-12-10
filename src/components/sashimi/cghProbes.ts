@@ -165,7 +165,7 @@ export function probeLayoutOf(bytes: Uint8Array, fileName: string): ProbeSpec[] 
 /**
  * A bedGraph of log ratios (UCSC: chrom, start 0-based, end, value; `track` / `browser` lines first), told by its `track
  * type=bedGraph` line or its extension: one sample (the track's name, else the file's), its bins read as probes. The value
- * is log2 when the track or the file names it (log2, log ratio); otherwise its type is asked, as for any unnamed column.
+ * is log2 when the track or the file names it (log2, L2R, LRR: a bare "log ratio" may be log10, as Agilent's); otherwise its type is asked, as for any unnamed column.
  * shortcut: tab-separated only (UCSC also allows spaces), add a space delimiter if such files turn up.
  */
 function bedGraphSpec(lines: string[], fileName: string): ProbeSpec | null {
@@ -178,7 +178,7 @@ function bedGraphSpec(lines: string[], fileName: string): ProbeSpec | null {
     if (!(/\btype=bedGraph\b/i.test(track) || /\.(bedgraph|bdg|bg)(\.gz)?$/i.test(fileName)) || f.length !== 4 || !/^\d+$/.test(f[1]) || !/^\d+$/.test(f[2])) return null;
     const m = track.match(/\bname=(?:"([^"]*)"|(\S+))/), named = (m?.[1] ?? m?.[2] ?? '').trim();
     return { delim: '\t', headerRow: hi, chrom: 0, start: 1, end: 2, lr: 3, name: -1, sample: named || baseName(fileName), zeroBased: true, build: cghBuild(track),
-      layout: 'bedGraph', ...(/log[\s_-]?2|log[\s_-]?r(atio)?\b/i.test(`${named} ${fileName}`) ? { signal: 'log2' as const } : {}) };
+      layout: 'bedGraph', ...(/log[\s_-]?2|\bl2r\b|\blrr\b/i.test(`${named} ${fileName}`) ? { signal: 'log2' as const } : {}) };
   }
   return null;
 }

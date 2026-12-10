@@ -4,6 +4,7 @@
  * the same chromosome, else the reference alone). GRCh38 by default, GRCh37 on demand: an `NC_` accession's version
  * picks its build by itself.
  */
+import { AppMark, APP_LOOK } from '../../standalone/AppsMenu';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import SvGenomeBrowser, { resetSvBrowserSettings, type SvGeneLoaders } from './SvGenomeBrowser';
 import SvNomenclatureBox, { useCytobands, plainCopy } from './SvNomenclatureBox';
@@ -222,7 +223,7 @@ export default function SvBrowserDialog({ build: sessionBuild, loaders: sessionL
         {/* the Sashimi viewer's app bar */}
         <div className="sticky top-0 z-30 flex items-center gap-3 px-4 h-12 bg-bar border-b border-bar-line">
           <button onClick={close} className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg text-xs font-medium border bg-bar-ctrl border-bar-line text-bar-text hover:border-accent-300" title="Back to the Sashimi viewer (Esc)">← Sashimi viewer</button>
-          <span className="text-bar-muted">/</span>
+          <AppMark {...APP_LOOK.sv} />
           <span className="text-sm font-semibold text-bar-text">SV browser</span>
           {shown && <button onClick={() => { void navigator.clipboard?.writeText(window.location.href).then(() => setLinkCopied(true), () => {}); }}
             className="ml-auto inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg text-xs font-medium border bg-bar-ctrl border-bar-line text-bar-text hover:border-accent-300"
