@@ -597,6 +597,8 @@ const PROT_INTRON_V = 40, PROT_PANEL_H = 54;
 const SPLICE_HEAD_H = 34, SPLICE_TITLE_H = 20, SPLICE_HALF = 32;
 /** SpliceAI's acceptor and donor, Pangolin's splice site */
 const SPLICE_ACC = '#0d9488', SPLICE_DON = '#2563eb', SPLICE_PAN = '#c2410c';
+/** a site's REF probability (the grey bar behind), and the colours of a gain and a loss of probability */
+const SPLICE_REF_GREY = '#b8c4d3', SPLICE_GAIN = '#16a34a', SPLICE_LOSS = '#dc2626';
 /** the Conservation track: its height, the widest window it reads (the API answers a value a base) */
 const CONS_PANEL_H = 86, CONS_MAX_BP = 100_000;
 /** the Regulatory track (ENCODE cCREs): its height, and the widest window it is read for (about 1,300 elements a Mb) */
@@ -5157,39 +5159,46 @@ export default function SashimiViewer({
   };
   const vcfLayout = (key: string) => { let l = vcfLayoutMemo.get(key); if (!l) vcfLayoutMemo.set(key, l = vcfLayoutOf(key)); return l; };
   /**
-   * The Splicing predictions track's layout: per variant a title line and a lane per model; in a lane, every change of
-   * splice-site probability drawn (|Δ| ≥ 0.02) as a bar, each named with its kind and Δ (SpliceAI AG / AL / DG / DL,
-   * Pangolin gain / loss) in a band above the bars (gains) or below them (losses), laid out by packNames (horizontal
-   * when they fit, else slanted; the largest Δ named first), the lane as tall as its bands.
+   * The Splicing predictions track's layout: per variant a title line and a lane per model; in a lane, each site of the
+   * models' profile drawn on its probability (0 to 1, upward): its probability with the REF allele as a grey bar behind,
+   * with the ALT allele as a narrower bar in the site's colour in front (SpliceAI acceptor teal, donor blue; Pangolin
+   * orange), so that a lost site is a tall grey bar with a short one inside and a new site a bar rising out of a small
+   * grey one. A site whose probability moves by 0.05 or more gets an arrowhead at its ALT level (green up, red down) and
+   * its name and Δ in a band above the bars (packNames: horizontal when they fit, else slanted; the largest Δ first).
+   * Sites below 0.05 with both alleles and unchanged are left out (the profile lists every base reaching 0.01).
    */
   const spliceLayout = (() => {
     const right = PLOT_LEFT + plotWidth;
-    type Bar = { x: number; d: number; color: string; name: string; tip: string; k: string };
+    type Site = { x: number; ref: number; alt: number; d: number; color: string; name: string; tip: string; k: string; off: number };
     let at = 0;
     const rows = spliceStudies.map((st, i) => {
       const r = st.result;
       const lanes = (['spliceai', 'pangolin'] as const).map(model => {
-        const bars: Bar[] = [];
+        const sites: Site[] = [];
         if (r) (model === 'spliceai' ? r.spliceai : r.pangolin).profile.forEach((p, k) => {
           const x = scale.x(p.pos - 1 + 0.5);
           if (x < PLOT_LEFT || x > right) return;
           const rel = `${p.pos - st.pos > 0 ? '+' : ''}${p.pos - st.pos} bp`;
-          const parts: [number, string, string, string][] = model === 'spliceai'
-            ? [[p.altA - p.refA, SPLICE_ACC, 'A', `acceptor ${p.refA.toFixed(2)} → ${p.altA.toFixed(2)}`], [p.altD - p.refD, SPLICE_DON, 'D', `donor ${p.refD.toFixed(2)} → ${p.altD.toFixed(2)}`]]
-            // Pangolin gives the site's probability twice, in the tissue where the gain is largest (SG_*) and where the loss
-            // is (SL_*): its gain is the first pair's increase only, its loss the second's decrease only (as its own DS_SG ≥ 0,
-            // DS_SL ≤ 0); a decrease of the first pair, or an increase of the second, is not drawn (else a loss twice)
-            : [[Math.max(0, p.altA - p.refA), SPLICE_PAN, '', `splice gain, in the tissue where it is largest: ${p.refA.toFixed(2)} → ${p.altA.toFixed(2)}`], [Math.min(0, p.altD - p.refD), SPLICE_PAN, '', `splice loss, in the tissue where it is largest: ${p.refD.toFixed(2)} → ${p.altD.toFixed(2)}`]];
-          parts.forEach(([d, color, ad, what], q) => {
-            if (Math.abs(d) < 0.02) return;
-            const kind = model === 'spliceai' ? `${ad}${d > 0 ? 'G' : 'L'}` : d > 0 ? 'gain' : 'loss';
-            bars.push({ x, d, color, name: `${kind} ${Math.abs(d).toFixed(2)}`, k: `${model}${i}${k}${q}`,
-              tip: `${model === 'spliceai' ? 'SpliceAI' : 'Pangolin'} at ${st.chrom}:${p.pos.toLocaleString('en-US')} (${rel} from the variant)\n${what} (Δ ${d >= 0 ? '+' : ''}${d.toFixed(2)})` });
+          // SpliceAI: the acceptor and the donor probability of the base. Pangolin gives the site's probability twice, in
+          // the tissue where the gain is largest (SG_*) and where the loss is (SL_*): its gain is the first pair's increase,
+          // its loss the second's decrease (as its own DS_SG ≥ 0, DS_SL ≤ 0); the pair that moves most is drawn
+          const pairs: [number, number, string, string, string][] = model === 'spliceai'
+            ? [[p.refA, p.altA, SPLICE_ACC, 'A', 'acceptor'], [p.refD, p.altD, SPLICE_DON, 'D', 'donor']]
+            : (() => { const g = Math.max(0, p.altA - p.refA), l = Math.min(0, p.altD - p.refD);
+                return [g >= -l ? [p.refA, p.altA, SPLICE_PAN, '', 'splice site (the tissue of the largest gain)'] : [p.refD, p.altD, SPLICE_PAN, '', 'splice site (the tissue of the largest loss)']] as [number, number, string, string, string][]; })();
+          const shown = pairs.filter(([ref, alt]) => Math.max(ref, alt) >= 0.05 || Math.abs(alt - ref) >= 0.02);
+          shown.forEach(([ref, alt, color, ad, what], q) => {
+            const d = alt - ref;
+            const kind = model === 'spliceai' ? `${ad}${d >= 0 ? 'G' : 'L'}` : d >= 0 ? 'gain' : 'loss';
+            sites.push({ x, ref, alt, d, color, name: `${kind} ${d >= 0 ? '+' : '−'}${Math.abs(d).toFixed(2)}`, k: `${model}${i}${k}${q}`,
+              // an acceptor and a donor at one base: side by side
+              off: shown.length > 1 ? (q ? 1 : -1) : 0,
+              tip: `${model === 'spliceai' ? 'SpliceAI' : 'Pangolin'} at ${st.chrom}:${p.pos.toLocaleString('en-US')} (${rel} from the variant)\n${what}: ${ref.toFixed(2)} with REF → ${alt.toFixed(2)} with ALT (Δ ${d >= 0 ? '+' : ''}${d.toFixed(2)})` });
           });
         });
-        const pack = (gain: boolean) => { const bs = bars.filter(b => (b.d > 0) === gain), pk = packNames(bs.map(b => ({ x: b.x, text: b.name, prio: Math.abs(b.d) })), PLOT_LEFT, right - 52); return { band: pk.band, names: pk.labels.map(l => [bs[l.i], l] as const) }; };
-        const up = pack(true), down = pack(false);
-        return { model, bars, names: new Map([...up.names, ...down.names]), bandUp: up.band, bandDown: down.band, h: 26 + up.band + 2 * SPLICE_HALF + down.band + 14 };
+        const named = sites.filter(t => Math.abs(t.d) >= 0.05);
+        const pk = packNames(named.map(t => ({ x: t.x, text: t.name, prio: Math.abs(t.d) })), PLOT_LEFT, right - 52);
+        return { model, sites, names: new Map(pk.labels.map(l => [named[l.i], l] as const)), band: pk.band, h: 26 + pk.band + 4 + 2 * SPLICE_HALF + 14 };
       });
       const row = { top: at, lanes, h: SPLICE_TITLE_H + lanes[0].h + lanes[1].h + 8 };
       at += row.h;
@@ -7697,45 +7706,58 @@ export default function SashimiViewer({
           </text>
         </g>,
       );
-      // one lane per model: Δ probability (ALT − REF) from −1 (below) to +1 (above), guides at ±0.5 and ±0.2
+      // one lane per model: each site's probability from 0 (bottom) to 1 (top), REF grey behind, ALT in front; guides at
+      // the usual cut-offs 0.2, 0.5, 0.8
       const lanes: { model: 'spliceai' | 'pangolin'; name: string; cite: string; color: string }[] = [
         { model: 'spliceai', name: 'SpliceAI', cite: 'Jaganathan 2019', color: DON },
         { model: 'pangolin', name: 'Pangolin', cite: 'Zeng & Li 2022', color: PAN },
       ];
-      // a lane's top, from the layout (each as tall as its bands of names)
+      // a lane's top, from the layout (each as tall as its band of names)
       const laneTop = (li: number) => top + SPLICE_TITLE_H + (li ? SR.lanes[0].h : 0);
       lanes.forEach((ln, li) => {
-        // the name plate (26 px), the band of the gains' names, the bars, the band of the losses' names (spliceLayout)
-        const LL = SR.lanes[li], lt = laneTop(li), half = SPLICE_HALF, mid = lt + 26 + LL.bandUp + 4 + half;
+        // the name plate (26 px), the band of names, the bars (0 at the bottom, 1 at the top: 2 × SPLICE_HALF)
+        const LL = SR.lanes[li], lt = laneTop(li), H = 2 * SPLICE_HALF, base = lt + 26 + LL.band + 4 + H;
+        const y = (v: number) => base - Math.max(0, Math.min(1, v)) * H;
         els.push(
           <g key={`lane${i}${li}`} data-splice-lane={ln.model}>
             <rect x={PLOT_LEFT + 1} y={lt + 1} width={plotWidth - 2} height={LL.h - 2} fill={li === 0 ? '#f8fafc' : '#fffbf5'} />
-            {[0.5, -0.5].map(g => <line key={g} x1={PLOT_LEFT} y1={mid - g * half} x2={right} y2={mid - g * half} stroke={INK.grid} strokeDasharray="3 4" />)}
-            <line x1={PLOT_LEFT} y1={mid} x2={right} y2={mid} stroke="#94a3b8" />
-            {[[1, '+1 gain'], [0.5, '+0.5'], [-0.5, '−0.5'], [-1, '−1 loss']].map(([g, t]) => <text key={t} x={right - 6} y={mid - (g as number) * half + 3} fontSize={9} textAnchor="end" fill={INK.muted}>{t}</text>)}
+            {[0.2, 0.5, 0.8].map(g => <line key={g} x1={PLOT_LEFT} y1={y(g)} x2={right} y2={y(g)} stroke={INK.grid} strokeDasharray="3 4" />)}
+            <line x1={PLOT_LEFT} y1={base} x2={right} y2={base} stroke="#94a3b8" />
+            {[[1, '1'], [0.8, '0.8'], [0.5, '0.5'], [0.2, '0.2'], [0, '0']].map(([g, t]) => <text key={t} x={right - 6} y={y(g as number) + 3} fontSize={9} textAnchor="end" fill={INK.muted}>{t}</text>)}
             {inView(vx) && <line x1={vx} x2={vx} y1={lt + 2} y2={lt + LL.h - 2} stroke="#7c3aed" strokeWidth={1} strokeDasharray="2 2" opacity={0.7} />}
           </g>,
         );
         if (!r) return;
-        for (const b of LL.bars) {
-          // as wide as most of a base at this zoom (3 px at least)
-          const bw = Math.max(3, Math.min(14, Math.abs(scale.x(1) - scale.x(0)) * 0.7)), hgt = Math.max(2, Math.abs(b.d) * half);
-          els.push(<rect key={b.k} x={b.x - bw / 2} y={b.d > 0 ? mid - hgt : mid} width={bw} height={hgt} fill={b.color} opacity={0.9}><title>{b.tip}</title></rect>);
-          // its name and Δ, in the band above (a gain) or below (a loss), joined to the bar's end by a dotted line
-          const l = LL.names.get(b);
+        // as wide as most of a base at this zoom: the grey bar 10 px at least (seen at any zoom), the ALT bar under half as wide
+        const bp = Math.abs(scale.x(1) - scale.x(0)), gw = Math.max(10, Math.min(22, bp * 0.9)), aw = Math.max(4, gw * 0.45);
+        for (const t of LL.sites) {
+          const x = t.x + t.off * (gw / 2 + 0.5), yr = y(t.ref), ya = y(t.alt), ch = Math.abs(t.d) >= 0.05, c = t.d > 0 ? SPLICE_GAIN : SPLICE_LOSS;
+          els.push(
+            <g key={t.k} data-splice-site={t.d >= 0.05 ? 'gain' : t.d <= -0.05 ? 'loss' : 'same'}>
+              <title>{t.tip}</title>
+              <rect x={x - gw / 2} y={yr} width={gw} height={Math.max(1, base - yr)} fill={SPLICE_REF_GREY} opacity={0.85} />
+              <rect x={x - aw / 2} y={ya} width={aw} height={Math.max(1, base - ya)} fill={t.color} />
+              {ch && (t.d > 0
+                ? <path d={`M${x - 5},${ya + 2} L${x + 5},${ya + 2} L${x},${ya - 7} Z`} fill={c} />
+                : <path d={`M${x - 5},${ya - 7} L${x + 5},${ya - 7} L${x},${ya + 2} Z`} fill={c} />)}
+            </g>,
+          );
+          // its name and Δ in the band above, in a pill of its colour, joined to the site's top by a dotted line
+          const l = LL.names.get(t);
           if (!l) continue;
-          const gain = b.d > 0, barEnd = gain ? mid - hgt : mid + hgt;
+          const topOf = Math.min(yr, ya) - (t.d > 0 ? 8 : 2);
           if (!l.slant) {
-            const ly = gain ? mid - half - 8 - l.row * 13 : mid + half + 4 + 10 + l.row * 13;
-            els.push(<g key={`n${b.k}`} pointerEvents="none">
-              <line x1={b.x} x2={b.x} y1={barEnd} y2={gain ? ly + 2 : ly - 9} stroke="#cbd5e1" strokeWidth={0.8} strokeDasharray="1.5 1.5" />
-              <text x={l.lx + l.w / 2} y={ly} fontSize={10.5} fontWeight={700} fill={b.color} textAnchor="middle" data-splice-name="h">{l.text}</text>
+            const ly = base - H - 8 - l.row * 15;
+            els.push(<g key={`n${t.k}`} pointerEvents="none">
+              <line x1={x} x2={x} y1={topOf} y2={ly + 4} stroke={c} strokeWidth={0.8} strokeDasharray="1.5 1.5" opacity={0.7} />
+              <rect x={l.lx - 3} y={ly - 10} width={l.w + 6} height={14} rx={7} fill={c} />
+              <text x={l.lx + l.w / 2} y={ly + 0.5} fontSize={10.5} fontWeight={700} fill="#ffffff" textAnchor="middle" data-splice-name="h">{l.text}</text>
             </g>);
           } else {
-            const ly = gain ? mid - half - 6 : mid + half + 4 + 9, ang = (gain ? -35 : 35) * (l.slant === 'back' ? -1 : 1);
-            els.push(<g key={`n${b.k}`} pointerEvents="none">
-              <line x1={b.x} x2={b.x} y1={barEnd} y2={gain ? ly + 1 : ly - 9} stroke="#cbd5e1" strokeWidth={0.8} strokeDasharray="1.5 1.5" />
-              <text x={b.x} y={ly} fontSize={10.5} fontWeight={700} fill={b.color} textAnchor={l.slant === 'back' ? 'end' : 'start'} transform={`rotate(${ang} ${b.x} ${ly})`} data-splice-name="slant">{l.text}</text>
+            const ly = base - H - 6, ang = -35 * (l.slant === 'back' ? -1 : 1);
+            els.push(<g key={`n${t.k}`} pointerEvents="none">
+              <line x1={x} x2={x} y1={topOf} y2={ly + 1} stroke={c} strokeWidth={0.8} strokeDasharray="1.5 1.5" opacity={0.7} />
+              <text x={x} y={ly} fontSize={10.5} fontWeight={700} fill={c} textAnchor={l.slant === 'back' ? 'end' : 'start'} transform={`rotate(${ang} ${x} ${ly})`} data-splice-name="slant">{l.text}</text>
             </g>);
           }
         }
@@ -7752,8 +7774,8 @@ export default function SashimiViewer({
           <g key={`plate${i}${li}`} data-splice-lane-head={ln.model}>
             <rect x={PLOT_LEFT + 4} y={lt + 4} width={plateW} height={20} rx={4} fill="#ffffff" fillOpacity={0.92} stroke={ln.color} strokeOpacity={0.35} />
             <text x={PLOT_LEFT + 10} y={lt + 18} fontSize={12} fontWeight={800} fill={ln.color}>{ln.name}<title>{ln.model === 'spliceai'
-              ? `SpliceAI (${ln.cite}): change in the probability that each base is a splice acceptor (teal) or donor (blue), ALT − REF; AG/AL acceptor gain/loss, DG/DL donor gain/loss. Cut-offs 0.2 · 0.5 · 0.8.`
-              : `Pangolin (${ln.cite}): change in the probability that each base is a splice site (acceptor or donor together), ALT − REF; gain above, loss below. Cut-offs as SpliceAI's.`}</title></text>
+              ? `SpliceAI (${ln.cite}): the probability that each base is a splice acceptor (teal) or donor (blue), 0 to 1: with the REF allele the grey bar behind, with the ALT allele the coloured bar in front. A lost site is a tall grey bar with a short one inside (red arrowhead down), a new site a bar rising out of a small grey one (green arrowhead up); Δ = ALT − REF in the pill above. AG/AL acceptor gain/loss, DG/DL donor gain/loss. Cut-offs 0.2 · 0.5 · 0.8.`
+              : `Pangolin (${ln.cite}): the probability that each base is a splice site (acceptor or donor together), 0 to 1, in the tissue where it changes most: REF the grey bar behind, ALT the orange bar in front; green arrowhead a gain, red a loss, Δ in the pill above. Cut-offs as SpliceAI's.`}</title></text>
             {err ? <text x={PLOT_LEFT + 4 + nameW} y={lt + 18} fontSize={10.5} fill={UNIQUE_COLOR}>{err.slice(0, 60)}</text>
               : r ? chips(`c${i}${li}`, PLOT_LEFT + 4 + nameW, lt + 18, items) : null}
           </g>,
@@ -7771,7 +7793,7 @@ export default function SashimiViewer({
           <tspan fill="#0c625b" fontWeight={600} textDecoration="underline" style={{ cursor: 'pointer' }} onClick={e => { e.stopPropagation(); setSpliceStudies([]); }}>{'   clear'}</tspan>
         </text>
         <text x={PLOT_LEFT + 8} y={yOff + 28} fontSize={10.5}>
-          <tspan fill={INK.muted}>bars: Δ splice-site probability ALT − REF at each base, gain up, loss down ·  </tspan>
+          <tspan fill={INK.muted}>each site's probability 0–1: </tspan><tspan fill="#94a3b8" fontWeight={700}>■ REF</tspan><tspan fill={INK.muted}> behind, ALT in front · </tspan><tspan fill={SPLICE_GAIN} fontWeight={700}>▲ gain</tspan><tspan fill={INK.muted}>{' '}</tspan><tspan fill={SPLICE_LOSS} fontWeight={700}>▼ loss</tspan><tspan fill={INK.muted}>{' ·  '}</tspan>
           <tspan fill={DON} fontWeight={700}>SpliceAI</tspan><tspan fill={INK.muted}> lane: </tspan><tspan fill={ACC} fontWeight={600}>■ acceptor</tspan><tspan fill={INK.muted}>{' '}</tspan><tspan fill={DON} fontWeight={600}>■ donor</tspan>
           <tspan fill={INK.muted}>{' ·  '}</tspan><tspan fill={PAN} fontWeight={700}>Pangolin</tspan><tspan fill={INK.muted}> lane: </tspan><tspan fill={PAN} fontWeight={600}>■ splice site</tspan>
           <tspan fill={INK.muted}>{' ·  Δ scores: '}</tspan>
