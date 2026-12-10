@@ -14,6 +14,7 @@
  * Ensembl payloads were, so the conversion happens here.
  */
 import { parseClinvarItem, type ClinvarVariant } from '../components/sashimi/clinvar';
+import { parseCcreItem, type Ccre } from '../components/sashimi/ccre';
 import type { TranscriptData, AllTranscripts, TranscriptModel, GeneModel, ProteinDomain, ProteinModelRef, RegionHint } from '../components/sashimi/types';
 import * as ensembl from './ensembl';
 import type { GenomeBuild } from './ensembl';
@@ -582,6 +583,24 @@ export async function getDgvGold(build: GenomeBuild, chrom: string, start: numbe
  */
 export async function getClinvar(build: GenomeBuild, which: 'sv' | 'snv', chrom: string, start: number, end: number, opts?: { vus?: boolean }): Promise<ClinvarVariant[]> {
   return (await trackWindow(build, which === 'sv' ? 'clinvarCnv' : 'clinvarMain', chrom, start, end)).map(it => parseClinvarItem(it, !!opts?.vus)).filter((v): v is ClinvarVariant => !!v);
+}
+
+/**
+ * ENCODE's candidate cis-regulatory elements (registry v4, UCSC `cCREregistry`) over [start, end): read in tiles of
+ * CCRE_TILE bp (each kept for the page's life, so that panning and zooming reuse them), each element once. GRCh38 only.
+ */
+const CCRE_TILE = 500_000;
+export async function getCcres(build: GenomeBuild, chrom: string, start: number, end: number): Promise<Ccre[]> {
+  if (build !== 'GRCh38') throw new Error('the ENCODE cCRE registry is on GRCh38 only');
+  const t0 = Math.floor(Math.max(0, start) / CCRE_TILE), t1 = Math.floor(Math.max(0, end - 1) / CCRE_TILE);
+  const tiles = await Promise.all(Array.from({ length: t1 - t0 + 1 }, (_, k) => trackWindow(build, 'cCREregistry', chrom, (t0 + k) * CCRE_TILE, (t0 + k + 1) * CCRE_TILE)));
+  const seen = new Set<string>(), out: Ccre[] = [];
+  for (const it of tiles.flat()) {
+    const c = parseCcreItem(it);
+    if (!c || c.end <= start || c.start >= end || seen.has(c.id)) continue;
+    seen.add(c.id); out.push(c);
+  }
+  return out.sort((a, b) => a.start - b.start);
 }
 
 /**

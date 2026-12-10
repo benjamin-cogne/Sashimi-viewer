@@ -27,7 +27,7 @@ import type { Annotation, TrackData } from './annotation';
 import { canonicalContig, resolveContig } from '../components/sashimi/geometry';
 import type { VcfFile } from './vcf';
 import { assemblyOfHeader, chromLength, type AssemblyCall } from './assembly';
-import { getAllTranscripts, getProteinDomains, getReference, getRegionGenes, getTranscript, getRegionTranscripts, getDosageScores, getCytobands, getDgvGold, getClinvar, getDifficultRegions } from './ucsc';
+import { getAllTranscripts, getProteinDomains, getReference, getRegionGenes, getTranscript, getRegionTranscripts, getDosageScores, getCytobands, getDgvGold, getClinvar, getDifficultRegions, getCcres } from './ucsc';
 import { parseDgvItem, type PopulationSv } from '../components/sashimi/svPopulation';
 import { getConstraint } from './gnomad';
 import { gnomadFrequencies } from './gnomadFreq';
@@ -457,6 +457,9 @@ export class LocalDataSource implements SashimiDataSource {
   }
   async getConservation(chrom: string, start: number, end: number, opts?: { signal?: AbortSignal }) {
     return conservation(this.human('Conservation'), chrom, start, end, opts?.signal);
+  }
+  async getCcres(chrom: string, start: number, end: number) {
+    return getCcres(this.human('ENCODE cCREs'), chrom, start, end);
   }
   async getCaddBases(chrom: string, start: number, end: number, opts?: { signal?: AbortSignal }) {
     return caddBases(this.human('CADD track'), chrom, start, end, opts?.signal);

@@ -21,6 +21,7 @@ import type { ExonPhase } from './sashimi/geometry';
 import { fusionFrame, fusionHgvs, fusionPeptide, type FusionEnd, type FusionPeptide } from './sashimi/fusionFrame';
 import SpliceCartoon from './sashimi/SpliceCartoon';
 import { clinvarUrl, type ClinvarVariant } from './sashimi/clinvar';
+import { CCRE_CLASSES, CCRE_CLASS, ccreTitle, type Ccre, type CcreClass } from './sashimi/ccre';
 import { deltaClass, mergedTranscripts, type SplicePrediction, type SpliceSite, type SpliceTx } from './sashimi/spliceLookup';
 import { predictNmd } from './sashimi/nmd';
 import VcfVariantPanel, { type VcfSelection } from './sashimi/VcfVariantPanel';
@@ -164,6 +165,8 @@ export interface ViewerSettings {
   conservation?: boolean;
   /** the CADD track: PHRED of every substitution of each base (default off; human builds) */
   caddTrack?: boolean;
+  /** the Regulatory track: ENCODE's candidate cis-regulatory elements (GRCh38) */
+  regulatory?: boolean;
   /** width of every intron in equal-introns mode, bp-equivalents; null = default (median exon length, 80–300) */
   intronWidth: number | null;
   depthAxis: DepthAxis;
@@ -579,6 +582,8 @@ const SPLICE_HEAD_H = 34, SPLICE_TITLE_H = 20, SPLICE_HALF = 32;
 const SPLICE_ACC = '#0d9488', SPLICE_DON = '#2563eb', SPLICE_PAN = '#c2410c';
 /** the Conservation track: its height, the widest window it reads (the API answers a value a base) */
 const CONS_PANEL_H = 86, CONS_MAX_BP = 100_000;
+/** the Regulatory track (ENCODE cCREs): its height, and the widest window it is read for (about 1,300 elements a Mb) */
+const REG_PANEL_H = 44, REG_MAX_BP = 3_000_000;
 /** an A5SS event's two forms (isoformFocus): the long form (inclusion, IJC) and the short form (skipping, SJC) */
 const ISOFORM_COLOR = { long: '#e11d48', short: '#2563eb' } as const;
 /** the CADD track: its height; the widest view it reads (a 10-kb tile is ~3 MB: four tracks a base) */
@@ -659,8 +664,8 @@ const READS_SUPPORT_MAX_ROWS = 1000;
 /** Widest view whose variants are scanned (every DNA track, while Variants is on): a whole gene such as DMD (2.2 Mb) fits. */
 const VARIANTS_MAX_VIEW_BP = 3_000_000;
 /** the annotation panels under the ruler, in their default order: gene model, sequence, known variants, SNPs, all transcripts */
-const ANNOT_KEYS = ['tx', 'seq', 'cons', 'cadd', 'known', 'snps', 'clinvar', 'prot', 'splice', 'alt'];
-const ANNOT_NAMES: Record<string, string> = { tx: 'the gene model', seq: 'the sequence strip', known: 'the known variants', snps: 'the common SNPs (dbSNP)', alt: 'all transcripts', cons: 'the conservation (phyloP)', cadd: 'the CADD track', clinvar: 'the ClinVar track', prot: 'the protein', splice: 'the splicing predictions' };
+const ANNOT_KEYS = ['tx', 'seq', 'reg', 'cons', 'cadd', 'known', 'snps', 'clinvar', 'prot', 'splice', 'alt'];
+const ANNOT_NAMES: Record<string, string> = { tx: 'the gene model', seq: 'the sequence strip', known: 'the known variants', snps: 'the common SNPs (dbSNP)', alt: 'all transcripts', cons: 'the conservation (phyloP)', cadd: 'the CADD track', reg: 'the regulatory elements (ENCODE cCREs)', clinvar: 'the ClinVar track', prot: 'the protein', splice: 'the splicing predictions' };
 /** a sample, group or GTEx track's key in the panel order */
 const panelKeyOf = (t: { sampleId: number; gtex?: { tissue: { id: string } }; group?: { id: number } }) => (t.gtex ? `gtex:${t.gtex.tissue.id}` : t.group ? `grp:${t.group.id}` : `s:${t.sampleId}`);
 /** a retained intron's bases are read for its stop codons up to this length */
@@ -1567,6 +1572,24 @@ export default function SashimiViewer({
     }, 250);
     return () => { window.clearTimeout(timer); ctl.abort(); };
   }, [showCons, currentChrom, viewStart, viewEnd]); // eslint-disable-line react-hooks/exhaustive-deps
+  // ---- Regulatory track: ENCODE's candidate cis-regulatory elements (registry v4, UCSC), GRCh38, windows up to REG_MAX_BP ----
+  const [showRegAsked, setShowReg] = useState(init.regulatory ?? false);
+  const showReg = showRegAsked && build === 'GRCh38' && !!ds.getCcres;
+  const [regData, setRegData] = useState<{ chrom: string; start: number; end: number; items: Ccre[] } | { chrom: string; start: number; end: number; error: string } | null>(null);
+  useEffect(() => {
+    if (!showReg || viewEnd - viewStart > REG_MAX_BP) return;
+    const s = Math.max(0, Math.floor(viewStart)), e = Math.ceil(viewEnd);
+    if (regData && regData.chrom === currentChrom && regData.start <= s && regData.end >= e && !('error' in regData)) return;
+    let off = false;
+    // the view and half of it on each side, so that a pan stays within what was read
+    const pad = Math.round((e - s) / 2), a = Math.max(0, s - pad), b = e + pad;
+    const timer = window.setTimeout(() => {
+      ds.getCcres!(currentChrom, a, b)
+        .then(items => { if (!off) setRegData({ chrom: currentChrom, start: a, end: b, items }); })
+        .catch(err => { if (!off) setRegData({ chrom: currentChrom, start: a, end: b, error: errText(err) }); });
+    }, 250);
+    return () => { off = true; window.clearTimeout(timer); };
+  }, [showReg, currentChrom, viewStart, viewEnd]); // eslint-disable-line react-hooks/exhaustive-deps
   // ---- CADD track: PHRED of the three substitutions of each base (CADD 1.7, UCSC), for windows up to CADD_MAX_BP ----
   const [showCaddAsked, setShowCadd] = useState(init.caddTrack ?? false);
   const showCadd = showCaddAsked && human && !!ds.getCaddBases;
@@ -5127,7 +5150,7 @@ export default function SashimiViewer({
     });
     return { rows, h: spliceStudies.length ? SPLICE_HEAD_H + at + 4 : 0 };
   })();
-  const annotH: Record<string, number> = { tx: transcriptPanelH, seq: seqPanelH, known: knownPanelH, cons: showCons ? CONS_PANEL_H : 0, cadd: showCadd ? CADD_PANEL_H : 0, snps: snpPanelH, clinvar: clinvarPanelH, prot: proteinShown ? PROT_PANEL_H : 0, splice: spliceLayout.h, alt: altPanelH, ...Object.fromEntries(annFiles.map(f => [`ann:${f}`, annPanelH(f)])),
+  const annotH: Record<string, number> = { tx: transcriptPanelH, seq: seqPanelH, known: knownPanelH, cons: showCons ? CONS_PANEL_H : 0, cadd: showCadd ? CADD_PANEL_H : 0, reg: showReg ? REG_PANEL_H : 0, snps: snpPanelH, clinvar: clinvarPanelH, prot: proteinShown ? PROT_PANEL_H : 0, splice: spliceLayout.h, alt: altPanelH, ...Object.fromEntries(annFiles.map(f => [`ann:${f}`, annPanelH(f)])),
     ...Object.fromEntries(vcfKeys.map(k => [k, vcfLayout(k).h])) };
   /**
    * The panels under the ruler in the order drawn: the stored order (panels dragged by their grips) of those shown, each
@@ -7780,6 +7803,65 @@ export default function SashimiViewer({
     );
   };
   /**
+   * The Regulatory track: ENCODE's cCREs in view as boxes in their class's colour (ENCODE's), the promoter-like ones
+   * drawn last (on top), each box its class code inside when it has room; the title counts them by class, a swatch a
+   * class. Past REG_MAX_BP it asks to zoom in.
+   */
+  const regLayout = useMemo(() => {
+    const d = regData && regData.chrom === currentChrom && 'items' in regData ? regData : null;
+    if (!showReg || !d || viewEnd - viewStart > REG_MAX_BP) return null;
+    const order = new Map(CCRE_CLASSES.map((c, i) => [c.k, i]));
+    const inView = d.items.filter(c => c.end > viewStart && c.start < viewEnd);
+    const counts = new Map<CcreClass, number>();
+    for (const c of inView) counts.set(c.cls, (counts.get(c.cls) ?? 0) + 1);
+    // the promoter-like last: drawn over the others where they touch at this zoom
+    const drawn = [...inView].sort((a, b) => (order.get(b.cls)! - order.get(a.cls)!) || a.start - b.start);
+    return { inView, counts, drawn };
+  }, [showReg, regData, currentChrom, viewStart, viewEnd]);
+  const renderReg = (yOff: number) => {
+    const H = REG_PANEL_H, plotRight = PLOT_LEFT + plotWidth, boxY = yOff + 21, boxH = 15;
+    const tooWide = viewEnd - viewStart > REG_MAX_BP;
+    const err = regData && regData.chrom === currentChrom && 'error' in regData ? regData.error : null;
+    const L = regLayout;
+    return (
+      <g fontFamily={FONT} data-reg-track>
+        <defs><clipPath id={`${idPrefix}sashimi-clip-reg`}><rect x={PLOT_LEFT} y={yOff} width={plotWidth} height={H} /></clipPath></defs>
+        <rect x={PLOT_LEFT} y={yOff} width={plotWidth} height={H} fill="none" stroke={INK.grid} strokeWidth={1} rx={4} />
+        <text x={PLOT_LEFT + 8} y={yOff + 13} fontSize={10} data-reg-title>
+          <tspan fill={INK.text} fontWeight={700}>Regulatory</tspan>
+          <tspan fill={INK.muted}>{'  ENCODE cCREs v4 (UCSC) · '}</tspan>
+          {tooWide ? <tspan fill={INK.muted}>{`zoom in below ${formatBp(REG_MAX_BP)} to read them`}</tspan>
+            : err ? <tspan fill={UNIQUE_COLOR}>{`not read: ${err.slice(0, 80)}`}</tspan>
+            : !L ? <tspan fill={INK.muted}>reading…</tspan>
+            : !L.inView.length ? <tspan fill={INK.muted}>no candidate element in view</tspan>
+            : <>
+              <tspan fill={INK.muted}>{`${L.inView.length.toLocaleString('en-US')} in view  `}</tspan>
+              {CCRE_CLASSES.filter(c => L.counts.has(c.k)).map(c => (
+                <React.Fragment key={c.k}><tspan fill={c.color} fontSize={11}>{'■'}</tspan><tspan fill={INK.text}>{` ${c.k} ${L.counts.get(c.k)}   `}</tspan></React.Fragment>
+              ))}
+            </>}
+          <title>{'ENCODE registry of candidate cis-regulatory elements, v4 (ENCODE Project Consortium, Nature 2020; SCREEN): DNase hypersensitive sites classed by their H3K4me3, H3K27ac and CTCF signals and their distance to an annotated TSS. '
+            + CCRE_CLASSES.map(c => `${c.k} (${c.name}): ${c.hint}`).join('; ')
+            + '. Each element\'s signals are its maxima over the biosamples ENCODE assayed: a candidate in some cell type, not necessarily active in the tissue studied. Hover an element for its accession and Z-scores.'}</title>
+        </text>
+        <g clipPath={`url(#${idPrefix}sashimi-clip-reg)`}>
+          {L?.drawn.map(c => {
+            const a = scale.x(c.start), b = scale.x(c.end), x = Math.min(a, b), w = Math.max(1.2, Math.abs(b - a));
+            if (x > plotRight || x + w < PLOT_LEFT) return null;
+            const k = CCRE_CLASS[c.cls], label = w > c.cls.length * 5.6 + 6;
+            return (
+              <g key={c.id} data-ccre={c.cls}>
+                <title>{ccreTitle(c, currentChrom)}</title>
+                <rect x={x} y={boxY} width={w} height={boxH} rx={w > 6 ? 2 : 0} fill={k.color} opacity={c.cls === 'PLS' || c.cls === 'pELS' || c.cls === 'dELS' ? 0.92 : 0.8} />
+                {label && <text x={x + w / 2} y={boxY + 10.5} textAnchor="middle" fontSize={9} fontWeight={700} fill={c.cls === 'PLS' || c.cls === 'CA-TF' ? '#ffffff' : '#1e293b'} pointerEvents="none">{c.cls}</text>}
+              </g>
+            );
+          })}
+        </g>
+      </g>
+    );
+  };
+  /**
    * The CADD track's shapes (caddBaseData: the PHRED of each base's three substitutions, CADD 1.7), up from its baseline,
    * PHRED 30 at the top (higher ones capped there, a dark tick on them): a bar a base as tall as its highest
    * substitution (the base's sensitivity to change), shared in the colours of the three new bases in proportion to their
@@ -8749,7 +8831,7 @@ export default function SashimiViewer({
   onStateChangeRef.current = onStateChange;
   useEffect(() => {
     onStateChangeRef.current?.({
-      equalIntrons, intronWidth, allTranscripts: showAllTx, commonSnps: showSnps, clinvar: showClinvar || undefined, clinvarVus: clinvarVus || undefined, conservation: showCons || undefined, caddTrack: showCadd || undefined, snpMinAf, depthAxis, minMapq,
+      equalIntrons, intronWidth, allTranscripts: showAllTx, commonSnps: showSnps, clinvar: showClinvar || undefined, clinvarVus: clinvarVus || undefined, conservation: showCons || undefined, caddTrack: showCadd || undefined, regulatory: showReg || undefined, snpMinAf, depthAxis, minMapq,
       reads: showReads, readsAll, readsSample: readsSampleId, collapseReads, minVafPct,
       minJunctionReads: minJunctionCount, minJunctionReadsSet: minReadsSet, minUsagePct, arcLabels: arcLabel, intronRetention: includeRetention,
       viewMode, groups: groups.map(g => ({ name: g.name, sampleIds: [...g.sampleIds], color: g.color })), knownVariants: showKnown, hiddenJunctions: hiddenArcs, labelScales, hiddenTranscripts, hiddenAnnTracks: hiddenAnnTracks.length ? hiddenAnnTracks : undefined, expandedAnnTracks: expandedAnnTracks.length ? expandedAnnTracks : undefined, vcfProtein: vcfProtein || undefined, proteinNoIntrons: protNoIntrons || undefined, spliceStudies: spliceStudies.some(x => x.status === 'done') ? spliceStudies.filter(x => x.status === 'done') : undefined, vcfOff: vcfOff.length ? vcfOff : undefined, vcfMinVaf: vcfMinVaf || undefined, vcfMaxAf: vcfMaxAf ?? undefined, vcfMinCadd: vcfMinCadd ?? undefined, vcfGnomadApi: vcfGnomadApi ? undefined : false, vcfShown: vcfSeenList.length ? vcfShownKeys : undefined, vcfFiles: vcfSeenList.length ? vcfSeenList : undefined, consensusMode, longReadMinVafPct, coverageVariants, rnaVariants, methylation: showMethyl, methylIslands, coverage: showCoverage, pairs: showPairs, haplotypes, phaseSource, readsGroup, clippedBases: showClipped, insertedBases: showInserted, clipMarks: showClipMarks, coverageHeight: (coverageAuto ? manualCoverageH.current : coverageH) === COVERAGE_H_DEFAULT ? undefined : coverageAuto ? manualCoverageH.current : coverageH, coverageAuto: coverageAuto || undefined, readsWindow, secondary: showSecondary, strands: showStrands, readsColor: readsColor === 'none' ? undefined : readsColor, minReadLength: minReadLength ?? undefined, panelOrder: panelOrder.length ? panelOrder : undefined,
@@ -8759,7 +8841,7 @@ export default function SashimiViewer({
       view: { chrom: currentChrom, start: viewStart + 1, end: viewEnd },
       mark: locusMark ? { start: locusMark.start + 1, end: locusMark.end } : null,
     });
-  }, [equalIntrons, intronWidth, showAllTx, showSnps, showClinvar, clinvarVus, showCons, showCadd, snpMinAf, depthAxis, minMapq, showReads, readsAll, readsSampleId, collapseReads, minVafPct, minJunctionCount, minReadsSet, minUsagePct, arcLabel, includeRetention, viewMode, groups, showKnown, hiddenArcs, labelScales, hiddenTranscripts, hiddenAnnTracks, expandedAnnTracks, vcfProtein, protNoIntrons, spliceStudies, vcfOff, vcfMinVaf, vcfMaxAf, vcfMinCadd, vcfGnomadApi, vcfShownKeys, vcfSeenList, consensusMode, minIndelBp, longReadMinVafPct, coverageVariants, rnaVariants, showMethyl, methylIslands, showCoverage, showPairs, haplotypes, phaseSource, readsGroup, showClipped, showInserted, showClipMarks, coverageH, coverageAuto, readsWindow, showSecondary, showStrands, readsColor, minReadLength, panelOrder, transcript, currentGeneName, currentGeneId, currentChrom, currentGeneStart, currentGeneEnd, viewStart, viewEnd, locusMark, shownKey, sampleId]);
+  }, [equalIntrons, intronWidth, showAllTx, showSnps, showClinvar, clinvarVus, showCons, showCadd, showReg, snpMinAf, depthAxis, minMapq, showReads, readsAll, readsSampleId, collapseReads, minVafPct, minJunctionCount, minReadsSet, minUsagePct, arcLabel, includeRetention, viewMode, groups, showKnown, hiddenArcs, labelScales, hiddenTranscripts, hiddenAnnTracks, expandedAnnTracks, vcfProtein, protNoIntrons, spliceStudies, vcfOff, vcfMinVaf, vcfMaxAf, vcfMinCadd, vcfGnomadApi, vcfShownKeys, vcfSeenList, consensusMode, minIndelBp, longReadMinVafPct, coverageVariants, rnaVariants, showMethyl, methylIslands, showCoverage, showPairs, haplotypes, phaseSource, readsGroup, showClipped, showInserted, showClipMarks, coverageH, coverageAuto, readsWindow, showSecondary, showStrands, readsColor, minReadLength, panelOrder, transcript, currentGeneName, currentGeneId, currentChrom, currentGeneStart, currentGeneEnd, viewStart, viewEnd, locusMark, shownKey, sampleId]);
 
   const t = {
     bg: 'bg-white', text: 'text-gray-900', muted: 'text-gray-500', border: 'border-gray-200',
@@ -8778,7 +8860,7 @@ export default function SashimiViewer({
       arcs: `${showUsage ? 'usage' : 'reads'} · min ${showUsage ? `${minUsagePct} %` : minJunctionCount}${showUsage && includeRetention ? ' · IR' : ''}`,
       structure: `min ${firstDna ? svMinReads(firstDna.sampleId) : minJunctionCount} reads${showClipMarks ? ' · marks' : ''}`,
       show: list([alignView && !anyDna && showReads && 'Reads', alignView && anyRna && showStrands && 'Strands', alignView && anyRna && rnaVariants && !!ds.getVariantSites && `Variants ≥ ${minVafPct} %`, showAllTx && 'All transcripts', equalIntrons && 'Equal introns']),
-      tracks: list([showSnps && 'dbSNP', showCons && 'phyloP', showCadd && 'CADD', showClinvar && (clinvarVus ? 'ClinVar + VUS' : 'ClinVar'), showClinvar && !vcfFiles.length && vcfProtein && 'on the protein', gtexTracks.length > 0 && `GTEx ${gtexTracks.length}`, knownOn && 'Known']),
+      tracks: list([showSnps && 'dbSNP', showCons && 'phyloP', showCadd && 'CADD', showReg && 'cCREs', showClinvar && (clinvarVus ? 'ClinVar + VUS' : 'ClinVar'), showClinvar && !vcfFiles.length && vcfProtein && 'on the protein', gtexTracks.length > 0 && `GTEx ${gtexTracks.length}`, knownOn && 'Known']),
       layers: [showCoverage && 'C', coverageVariants && 'V', showMethyl && !!ds.getMethylation && 'M', showReads && 'R'].filter(Boolean).join(' ') || 'none',
       vcf: list([vcfProtein ? 'protein' : 'genome', vcfOff.length > 0 && `${CONS_CATS.length - vcfOff.length}/${CONS_CATS.length} classes`, vcfMinVaf > 0 && `VAF ≥ ${vcfMinVaf} %`, vcfMaxAf != null && `AF ≤ ${vcfMaxAf * 100} %`, vcfMinCadd != null && `CADD ≥ ${vcfMinCadd}`]),
       depth: `${depthAxis === 'relative' ? '% max' : depthAxis} · ${coverageAuto ? 'auto' : `${coverageH} px`}`,
@@ -8805,13 +8887,13 @@ export default function SashimiViewer({
   const trackActions = (key: string) => {
     const L = !(key in annotH) ? layouts.find(l => panelKeyOf(l.track) === key) : undefined;
     const hide: (() => void) | null =
-      key === 'snps' ? () => setShowSnps(false) : key === 'cons' ? () => setShowCons(false) : key === 'cadd' ? () => setShowCadd(false)
+      key === 'snps' ? () => setShowSnps(false) : key === 'cons' ? () => setShowCons(false) : key === 'cadd' ? () => setShowCadd(false) : key === 'reg' ? () => setShowReg(false)
       : key === 'clinvar' ? () => setShowClinvar(false) : key === 'known' ? () => setShowKnown(false) : key === 'alt' ? () => setShowAllTx(false)
       : key === 'splice' ? () => setSpliceStudies([]) : key === 'prot' ? () => { setVcfProtein(false); setJunctionOffsets({}); }
       : key.startsWith('ann:') ? () => setHiddenAnnTracks(p => [...p, key.slice(4)])
       : key.startsWith('vcf:') ? () => setVcfShownKeys(p => p.filter(k => k !== key))
       : L && !L.track.group ? () => removeTrack(L.track.sampleId) : null;
-    const settings = ['snps', 'cons', 'cadd', 'clinvar', 'known', 'splice'].includes(key) || key.startsWith('gtex:') || key.startsWith('ann:') ? 'tracks'
+    const settings = ['snps', 'cons', 'cadd', 'reg', 'clinvar', 'known', 'splice'].includes(key) || key.startsWith('gtex:') || key.startsWith('ann:') ? 'tracks'
       : key.startsWith('vcf:') || key === 'prot' ? (vcfFiles.length ? 'vcf' : 'tracks')
       : key === 'tx' || key === 'alt' || key === 'seq' ? 'show'
       : L ? (isDnaTrack(L.track) ? 'layers' : 'show') : null;
@@ -9136,6 +9218,8 @@ export default function SashimiViewer({
               title="Track of each base's conservation: phyloP across 100 vertebrates (UCSC, via its API; views up to 100 kb). Zoomed in to the bases, each base is drawn as its letter, as tall as its conservation: conserved bases (phyloP > 0) stand above the line in their colour, accelerated ones (phyloP < 0) hang below it, faded; wider views draw a bar a pixel (the highest above, the lowest below)." />}
             {human && !!ds.getCaddBases && <Pill on={showCadd} onChange={setShowCadd} label="CADD" icon="depth" hint="highest CADD 1.7 PHRED of each base"
               title="Track of CADD 1.7 PHRED scores (UCSC, via its API; views up to 50 kb): zoomed in to the bases, each base is drawn as tall as its highest-scoring substitution (its sensitivity to change: mostly relevant away from coding sequence, where the three substitutions score alike), the bar shared between the colours of the three new bases in proportion to their scores, capped at PHRED 30 (top 0.1 % of all substitutions; higher ones carry a dark tick); hover a base for its three scores. Wider views: a bar a base, or a pixel's highest." />}
+            {build === 'GRCh38' && !!ds.getCcres && <Pill on={showReg} onChange={setShowReg} label="Regulatory" icon="tx" hint="ENCODE candidate regulatory elements (cCREs)"
+              title="Track of ENCODE's candidate cis-regulatory elements (registry v4, UCSC, via its API; GRCh38; views up to 3 Mb): promoter-like (PLS), proximal and distal enhancer-like (pELS, dELS), CTCF-bound and other accessible elements, in ENCODE's colours, each with its maximum DNase, H3K4me3, H3K27ac and CTCF Z-scores over the biosamples ENCODE assayed. A candidate in some cell type, not necessarily active in the tissue studied." />}
             {human && !!ds.getClinvar && <Pill on={showClinvar} onChange={setShowClinvar} label="ClinVar" icon="snp" hint="pathogenic and likely pathogenic, under 50 bp"
               title="Track of ClinVar's pathogenic and likely pathogenic short variants (under 50 bp; UCSC's ClinVar track, via its API), drawn as in the SV browser: loss of function (nonsense, frameshift, splice donor / acceptor, start lost) above the line, in orange when predicted to escape NMD on the transcript shown (50–55-nt rule), missense below it (triangles), the others on it; filled: pathogenic, hollow: likely pathogenic. A mark gathers the variants within 3 px (its tooltip lists them; a click opens the variant's ClinVar page, or zooms in to several). Too many for a mark each (or past 1 Mb): a histogram alone, loss of function above the line, missense below (log heights; a bin's tooltip counts it, a click zooms in). Off by default." />}
             {human && !!ds.getClinvar && <Pill on={clinvarVus} onChange={setClinvarVus} disabled={!showClinvar} label="ClinVar VUS" icon="snp" hint="uncertain significance too, in grey"
@@ -9533,6 +9617,7 @@ export default function SashimiViewer({
           {showClinvar && renderClinvar(clinvarY)}
           {showCons && renderCons(consY)}
           {showCadd && renderCadd(caddY)}
+          {showReg && renderReg(annotY.reg ?? RULER_H)}
           {proteinShown && renderProtein(annotY.prot ?? RULER_H)}
           {spliceStudies.length > 0 && renderSplice(annotY.splice ?? RULER_H)}
           {showAllTx && renderAltTranscripts(altY)}

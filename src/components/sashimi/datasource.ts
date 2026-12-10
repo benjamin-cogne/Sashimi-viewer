@@ -149,6 +149,8 @@ export interface SashimiDataSource {
   visitBamRecords?(sampleId: number, chrom: string, start: number, end: number, visit: (start: number, flags: number, nh: number | null, ops: Uint32Array, n: number) => void, opts?: { signal?: AbortSignal }): Promise<boolean>;
   /** base-wise conservation (phyloP, 100 vertebrates) of [start, end), a value a base (NaN: none); the track read */
   getConservation?(chrom: string, start: number, end: number, opts?: { signal?: AbortSignal }): Promise<{ start: number; values: Float32Array; track: string }>;
+  /** ENCODE's candidate cis-regulatory elements (registry v4, UCSC) over a window; GRCh38 only */
+  getCcres?(chrom: string, start: number, end: number): Promise<import('./ccre').Ccre[]>;
   /** the CADD track: PHRED (v1.7) of every substitution of every base of [start, end), an array an alternate base (NaN: none) */
   getCaddBases?(chrom: string, start: number, end: number, opts?: { signal?: AbortSignal }): Promise<{ start: number; values: Record<'A' | 'C' | 'G' | 'T', Float32Array> }>;
   /** CADD PHRED scores (v1.7) of alleles, by alleleKey (null: CADD has none for it), for those a VCF does not score */

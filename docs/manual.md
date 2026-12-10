@@ -294,7 +294,7 @@ title, the pin again unpins it. The pinned categories are remembered by the brow
 | **Arcs** (RNA) | *Reads \| Usage* labels · *min* reads (3) or *min* % (1 %) · *Retention* |
 | **Structure** (all DNA) | *min* reads for a structural hint: 3, or 20 on tracks deeper than 200× (*auto*) · *Read marks* |
 | **Show** | *Reads* · *Strands* · *Variants* + *min VAF* (RNA) · *All transcripts* · *Equal introns* (on DNA: *All transcripts*, *Equal introns*; the reads are a layer) |
-| **Tracks** | *dbSNP* + *AF ≥* · *phyloP 100 vert.* · *CADD* · *ClinVar* · *ClinVar VUS* · *Genome \| Protein* (with ClinVar and no VCF; with a VCF, in the VCF category) · *GTEx tissues* (the tissues added named under it) · *Known variants* + *go to…* |
+| **Tracks** | *dbSNP* + *AF ≥* · *phyloP 100 vert.* · *CADD* · *Regulatory* (ENCODE cCREs, GRCh38) · *ClinVar* · *ClinVar VUS* · *Genome \| Protein* (with ClinVar and no VCF; with a VCF, in the VCF category) · *GTEx tissues* (the tissues added named under it) · *Known variants* + *go to…* |
 | **Layers** (DNA) | **C** Coverage · **V** Variants · **M** Methylation · **R** Reads, for all DNA samples; *CpG islands only*; *min VAF* |
 | **VCF** | *Genome \| Protein* · *Consequences* · *min VAF* · *gnomAD AF* · *CADD ≥* · *gnomAD API* |
 | **Filters** | *Minimum MAPQ*, *Secondary alignments*, *Minimum read length* |
@@ -418,6 +418,17 @@ highest one's letter is under the line and each part carries its letter when it 
 strand, as the Conservation letters); hover a base for its three scores. Wider views draw the same shared bar a
 base, or a pixel's highest (grey) past a base a pixel. Read in 10-kb tiles, the four tracks in one request (about 1 s and 3 MB a tile),
 three at a time, kept for the page's life; saved with sessions.
+
+**Regulatory** (*Tracks › Regulatory*, off by default, GRCh38 only; views up to 3 Mb): ENCODE's **candidate
+cis-regulatory elements** (cCRE registry v4; ENCODE Project Consortium, *Nature* 2020;583:699-710), read from the UCSC
+Genome Browser's API (`cCREregistry`) in 500-kb tiles kept for the page's life. Each element is a box in ENCODE's colour
+for its class, its code inside when it has room: **PLS** promoter-like (within 200 bp of an annotated TSS, high DNase
+and H3K4me3), **pELS** / **dELS** proximal / distal enhancer-like (within / beyond 2 kb of a TSS, high DNase and
+H3K27ac), **CA-H3K4me3**, **CA-CTCF**, **CA-TF** (accessible, with that mark or binding), **TF** (TF-bound, low DNase),
+**CA** (accessible only); the promoter-like ones are drawn on top. The title counts the elements in view by class. A
+box's tooltip gives its accession (EH38E…), span and its maximum DNase, H3K4me3, H3K27ac and CTCF Z-scores over the
+biosamples ENCODE assayed: a cCRE is a candidate in some cell type, not necessarily active in the tissue studied. UCSC
+has no registry on GRCh37, where the switch is absent. Only window coordinates leave the page; saved with sessions.
 
 **GTEx** tissue tracks (v10, v8 fallback; hg38 only): the tissue's median junction reads as arcs and the usage (0–1)
 of each exon of **GTEx's own gene model** (its collapsed exons) and of the exons its junctions imply outside it, from
