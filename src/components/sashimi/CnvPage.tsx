@@ -30,6 +30,7 @@ import { CghGenomePanel } from './CnvGenome';
 import { CallIscnText, iscnOfCall } from './CnvIscnView';
 import { Info, Warn } from './CnvInfo';
 import { CghMethods } from './CnvMethods';
+import { CghViewerFiles, type CnvViewerFiles } from './CnvViewerFiles';
 import { copyText } from './cnvIntervals';
 import { BIN_NOISE_TIP } from './CnvWcxLines';
 
@@ -92,12 +93,12 @@ function CghCallView({ c, plots, chromLen, segs, browser }: { c: CghCnv; plots: 
 
 export type { CnvScreenLaunch };
 /** the page while the store says it is open: it listens to the CNVs state by itself, so that its host is not redrawn when the calls are annotated */
-export function CghPageSlot({ loadersFor, screen }: { loadersFor: (b: GenomeBuild) => Loaders; screen?: CnvScreenLaunch }) {
+export function CghPageSlot({ loadersFor, screen, viewerFiles }: { loadersFor: (b: GenomeBuild) => Loaders; screen?: CnvScreenLaunch; viewerFiles?: CnvViewerFiles }) {
   const open = useCgh().open;
-  return open ? <CghPage loadersFor={loadersFor} onBack={() => cgh.askLeave()} screen={screen} /> : null;
+  return open ? <CghPage loadersFor={loadersFor} onBack={() => cgh.askLeave()} screen={screen} viewerFiles={viewerFiles} /> : null;
 }
 
-export default function CghPage({ loadersFor, onBack, screen }: { loadersFor: (b: GenomeBuild) => Loaders; onBack: () => void; screen?: CnvScreenLaunch }) {
+export default function CghPage({ loadersFor, onBack, screen, viewerFiles }: { loadersFor: (b: GenomeBuild) => Loaders; onBack: () => void; screen?: CnvScreenLaunch; /** the viewer's files the page can use, in its bar */ viewerFiles?: CnvViewerFiles }) {
   const pageRef = useInertBelow<HTMLDivElement>();
   useEffect(() => {
     // Esc goes up one level: the questions (they answer it themselves), an open menu, a field typed in, then the view, then the question to leave
@@ -207,6 +208,7 @@ export default function CghPage({ loadersFor, onBack, screen }: { loadersFor: (b
           {/* the CNV screen's panel, opened by its launchers (the empty page's, Add samples'): one place, so that a scan running survives the page filling */}
           {screen && <span className="inline-flex -ml-3">{screen.panel}</span>}
           {s.files.length > 0 && <CghTechPills />}
+          {viewerFiles && <CghViewerFiles files={viewerFiles} />}
           {s.files.length > 0 && <CghAddMenu scan={screen ?? undefined} />}
           <span className="ml-auto flex items-center gap-3 whitespace-nowrap"><CghGuideButton /></span>
           <span className="text-[11px] text-bar-muted whitespace-nowrap">

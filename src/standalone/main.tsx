@@ -1632,6 +1632,14 @@ function App() {
   const svLastRef = useRef(svLast); svLastRef.current = svLast;
   /** the CNVs page's state, followed for the tiles' marks */
   const cghNow = useCgh();
+  // the viewer's files the CNVs page can use, listed in its bar: the DNA alignments (their CNV screen) and the bedGraphs of log2 ratios
+  const cnvViewerFiles = useMemo(() => EMBEDDED || build === 'custom' ? undefined : {
+    alignments: samples.filter(x => (x.kind === 'bam' || x.kind === 'cram') && !x.embedded && !x.pending && x.lib?.type !== 'rna').map(x => ({ id: x.id, name: x.name, kind: x.kind })),
+    bedgraphs: signalRef.current.filter(x => x.info.format === 'bedgraph' && x.info.profile.kind === 'log2' && x.source)
+      .map(x => ({ file: x.info.file, name: x.info.track.name || x.info.file, source: x.source! })),
+    scan: (id: number) => setScanAsk({ key: Date.now(), sampleId: id }),
+    scanOff: isHumanBuild(build) ? undefined : 'The CNV screen reads human builds only (GRCh38 / GRCh37)',
+  }, [samples, signalInfo, build]); // eslint-disable-line react-hooks/exhaustive-deps
   // an exported page: its CNVs page's patients put back (closed; the Apps menu shows them)
   useEffect(() => {
     const packed = EMBEDDED?.apps?.cnvs;
@@ -2073,7 +2081,7 @@ function App() {
         samples={samples.filter(x => !x.embedded && !x.pending && x.kind !== 'vcf').map(x => ({ id: x.id, name: x.name, kind: x.kind, rna: x.lib?.type !== 'dna', strand: x.lib?.strand?.call }))}
         onOpenEvent={(smp, ctl, e, note) => void openSignatureEvent(smp, ctl, e, note)} />}
       {/* the CNVs page, its own page over the viewer; the CNV screen (its panel) is launched from its bar */}
-      <CghPageSlot loadersFor={svLoadersFor} screen={{
+      <CghPageSlot loadersFor={svLoadersFor} viewerFiles={cnvViewerFiles} screen={{
         need: !scannable.length ? 'needs BAM' : !isHumanBuild(build) ? 'human only' : undefined, panel: cnvScreen, run: () => setScanAsk({ key: Date.now() }),
         title: !scannable.length ? 'The CNV screen needs a BAM or CRAM: add one in the viewer first (Add files)' : !isHumanBuild(build) ? 'The CNV screen reads human builds only (GRCh38 / GRCh37)'
           : `The CNV screen's panel: choose the sample (${scannable.length > 1 ? `one of ${scannable.length}, or all the DNA ones` : 'the alignment loaded'}), the region and the depth's source` }} />

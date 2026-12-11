@@ -307,6 +307,13 @@ tooltips say what (the SV browser's last search, the patients loaded, the scans 
 - The **CNV screen** has no tile: it is launched from the CNVs page's bar (*CNV screen*, greyed out with *needs BAM*
   until a BAM or CRAM is loaded), which opens its panel, where the sample (one, or *All DNA samples*), the
   region and the depth's source are chosen.
+- **The viewer's files in the CNVs page's bar.** The page lists, next to its own pills, what is loaded in the viewer
+  that it can use, in the viewer's pill style:
+  - **BAM / CRAM**: the DNA alignments. Each has **CNV screen**, which opens the scan panel on that sample.
+  - **BEDGRAPH**: the bedGraphs whose values are log2 ratios. Each is added as a patient when the page opens (the usual
+    import question asks its build and sex). A patient removed from the page is not added again, and its **Add**
+    button adds it back. Once added, **Show** opens it.
+  - The viewer's own bar and the *Apps* menu do not change.
 - **Splicing signature** (RNA, *beta*): *Open* (*Reopen* once scored) opens its page, full frame as the CNVs page;
   its last scores in its tooltip; once something is scored, a **Signature** tab after the views reopens it (*case-like*
   when a tested sample scores P(case) ≥ 0.5). See [Splicing signature](#splicing-signature).

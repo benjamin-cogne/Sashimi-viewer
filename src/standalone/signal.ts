@@ -240,7 +240,9 @@ export async function isBedGraph(file: Blob, name: string): Promise<boolean> {
   return rows > 0 && numeric === rows;
 }
 
-export interface SignalFile { info: SignalInfo; window(chrom: string, start: number, end: number, resolution: number, signal?: AbortSignal): Promise<SignalWindow | null> }
+export interface SignalFile { info: SignalInfo; window(chrom: string, start: number, end: number, resolution: number, signal?: AbortSignal): Promise<SignalWindow | null>;
+  /** the file it was opened from (handed on as it is: the CNVs page reads a bedGraph of log2 ratios itself) */
+  source?: File }
 
 /** A bedGraph read whole. */
 async function openWhole(file: File, name: string): Promise<SignalFile> {
@@ -373,7 +375,6 @@ export function unpackSignal(bytes: Uint8Array): { starts: Int32Array; ends: Int
 
 /** Opens a bedGraph (whole, or by region with its index) or a bigWig. */
 export async function openSignal(file: File, index?: File | null): Promise<SignalFile> {
-  if (BIGWIG_EXT.test(file.name)) return openBigWig(file, file.name);
-  if (index) return openTabix(file, index, file.name);
-  return openWhole(file, file.name);
+  const s = BIGWIG_EXT.test(file.name) ? await openBigWig(file, file.name) : index ? await openTabix(file, index, file.name) : await openWhole(file, file.name);
+  return { ...s, source: file };
 }
