@@ -38,7 +38,8 @@ export interface FileGroupsProps {
    * The CNVs page is open: the files it can use carry its actions (a BAM / CRAM sample its CNV screen, a bedGraph its
    * reading as a CNVs patient), the other kinds' pills are dimmed (the page does not read them).
    */
-  cnv?: { scan: (id: number) => void; useSignal: (file: string) => void; inCnvs: (file: string) => boolean };
+  cnv?: { /** the CNVs page is open (else the actions open it) */ onPage: boolean; /** why the CNV screen cannot run (not a human build) */ scanOff?: string;
+    scan: (id: number) => void; useSignal: (file: string) => void; inCnvs: (file: string) => boolean; /** the page opened on the patient read from that file */ openIn: (file: string) => void };
   /** the reference: its name and what it is, or null (the build's, from the network) */
   reference: { label: string; title: string } | null;
 }
@@ -133,10 +134,10 @@ export function FileGroups(p: FileGroupsProps) {
             )}
           </>}
         {s.asm && <span className="text-amber-600" title={s.asm.note}>⚠</span>}
-        {p.cnv && !s.pending && !s.embedded && (s.kind === 'bam' || s.kind === 'cram') && (
-          <button type="button" onClick={() => { close?.(); p.cnv!.scan(s.id); }} data-cnv-scan={s.name}
+        {p.cnv && !s.pending && !s.embedded && (s.kind === 'bam' || s.kind === 'cram') && s.lib?.type !== 'rna' && (
+          <button type="button" onClick={() => { close?.(); p.cnv!.scan(s.id); }} data-cnv-scan={s.name} disabled={!!p.cnv.scanOff}
             className="px-2 h-6 rounded-md text-[11px] font-semibold border border-accent-300 bg-white text-accent-700 hover:bg-accent-50 whitespace-nowrap"
-            title="The CNV screen of this sample: its read depth along the genome, from its index (or its reads), against references; its calls become a CNVs patient">CNV screen</button>
+            title={p.cnv.scanOff ?? `The CNV screen of this sample${p.cnv.onPage ? '' : ' (opens the CNVs page)'}: its read depth along the genome, from its index (or its reads), against references; its calls become a CNVs patient`}>CNV screen</button>
         )}
         <span className="flex items-center opacity-60 group-hover:opacity-100">
           <IconBtn onClick={() => p.setRenaming({ id: s.id, value: s.name })} title="Rename">✎</IconBtn>
@@ -183,7 +184,7 @@ export function FileGroups(p: FileGroupsProps) {
       {(p.vcfs.length > 0 || p.vcfLoading) && (() => {
         const n = p.vcfs.reduce((t, v) => t + v.samples.length, 0);
         return (
-          <Group testId="vcf" tag="VCF" tone="violet" busy={p.vcfLoading} dim={p.cnv ? 'Not used by the CNVs page: drop a CNV call VCF on the page to read it as a patient.' : undefined}
+          <Group testId="vcf" tag="VCF" tone="violet" busy={p.vcfLoading} dim={p.cnv?.onPage ? 'Not used by the CNVs page: drop a CNV call VCF on the page to read it as a patient.' : undefined}
             title={`Variants: ${plural(p.vcfs.length, 'file')}${n ? `, ${plural(n, 'sample')}` : ''} · click to list them`}
             summary={<span className="font-semibold">{plural(p.vcfs.length, 'file')}{n ? <span className="font-normal text-[11px] text-violet-700"> · {plural(n, 'sample')}</span> : null}</span>}>
             {() => (
@@ -215,7 +216,7 @@ export function FileGroups(p: FileGroupsProps) {
         if (!list.length && !(p.signalLoading && fmt === 'bedgraph' && !p.signals.length)) return null;
         const tag = fmt === 'bigwig' ? 'BIGWIG' : 'BEDGRAPH';
         return (
-          <Group key={fmt} testId={fmt} tag={tag} tone="amber" busy={p.signalLoading} dim={p.cnv && fmt === 'bigwig' ? 'Not read by the CNVs page: a bedGraph of log2 ratios is.' : undefined}
+          <Group key={fmt} testId={fmt} tag={tag} tone="amber" busy={p.signalLoading} dim={p.cnv?.onPage && fmt === 'bigwig' ? 'Not read by the CNVs page: a bedGraph of log2 ratios is.' : undefined}
             title={fmt === 'bigwig' ? `Signal tracks (bigWig): ${plural(list.length, 'file')} · click to list them` : `bedGraph samples: ${plural(list.length, 'sample')}, each drawn with the samples · click to list them`}
             summary={<span className="font-semibold">{plural(list.length, fmt === 'bigwig' ? 'file' : 'sample')}<span className="font-normal text-[11px] text-amber-800"> · {[...new Set(list.map(s => s.profile.kind))].join(', ')}</span></span>}>
             {close => (
@@ -234,10 +235,12 @@ export function FileGroups(p: FileGroupsProps) {
                         </span>
                       </span>
                       {p.cnv && s.format === 'bedgraph' && (p.cnv.inCnvs(s.file)
-                        ? <span className="px-2 h-6 inline-flex items-center rounded-md text-[11px] font-semibold bg-accent-50 text-accent-700 whitespace-nowrap" title="Read by the CNVs page as a patient">✓ in CNVs</span>
+                        ? <button type="button" onClick={() => { close(); p.cnv!.openIn(s.file); }} data-cnv-in={s.file}
+                          className="px-2 h-6 inline-flex items-center rounded-md text-[11px] font-semibold bg-accent-50 text-accent-700 hover:bg-accent-100 whitespace-nowrap"
+                          title={p.cnv.onPage ? 'Read by the CNVs page as a patient: click to show it' : 'Read by the CNVs page as a patient: click to open the page on it'}>✓ in CNVs</button>
                         : <button type="button" onClick={() => { close(); p.cnv!.useSignal(s.file); }} data-cnv-use={s.file}
                           className="px-2 h-6 rounded-md text-[11px] font-semibold border border-accent-300 bg-white text-accent-700 hover:bg-accent-50 whitespace-nowrap"
-                          title={`Read it on the CNVs page as a patient${s.profile.kind === 'log2' ? ' (its values are log2 ratios)' : `: the page reads a bedGraph of log2 ratios; this one looks like ${s.profile.label}`}`}>Use in CNVs</button>)}
+                          title={`${p.cnv.onPage ? 'Read it on the CNVs page' : 'Open the CNVs page and read it there'} as a patient${s.profile.kind === 'log2' ? ' (its values are log2 ratios)' : `: the page reads a bedGraph of log2 ratios; this one looks like ${s.profile.label}`}`}>{p.cnv.onPage ? 'Use in CNVs' : 'Open in CNVs'}</button>)}
                       <span className="flex items-center opacity-60 group-hover:opacity-100">
                         <IconBtn onClick={() => p.removeSignal(s.file)} title="Remove this signal track" danger><Icon name="x" size={13} /></IconBtn>
                       </span>
@@ -251,7 +254,7 @@ export function FileGroups(p: FileGroupsProps) {
         );
       })}
       {(p.annots.length > 0 || p.annotLoading) && (
-        <Group testId="genes" tag="GENES" tone="sky" dim={p.cnv ? 'Not used by the CNVs page (its genes come from RefSeq).' : undefined} busy={p.annotLoading || p.annots.some(a => a.indexed && !a.indexed.namesReady && !a.indexed.error)} warn={p.annots.some(a => a.unmatched.length > 0)}
+        <Group testId="genes" tag="GENES" tone="sky" dim={p.cnv?.onPage ? 'Not used by the CNVs page (its genes come from RefSeq).' : undefined} busy={p.annotLoading || p.annots.some(a => a.indexed && !a.indexed.namesReady && !a.indexed.error)} warn={p.annots.some(a => a.unmatched.length > 0)}
           title={`Gene models: ${plural(p.annots.length, 'file')} · click to list them`}
           summary={<span className="font-semibold">{plural(p.annots.length, 'file')}<span className="font-normal text-[11px] opacity-75"> · {p.annots.reduce((t, a) => t + a.genes, 0).toLocaleString('en-US')} genes</span></span>}>
           {() => (

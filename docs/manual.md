@@ -307,6 +307,13 @@ tooltips say what (the SV browser's last search, the patients loaded, the scans 
 - The **CNV screen** has no tile: it is launched from the CNVs page's bar (*CNV screen*, greyed out with *needs BAM*
   until a BAM or CRAM is loaded), which opens its panel, where the sample (one, or *All DNA samples*), the
   region and the depth's source are chosen.
+- **Launched from the files already loaded.** The CNVs page doesn't need its files added again.
+  - In the viewer, each DNA BAM or CRAM of the BAM/CRAM pill has **CNV screen**. It opens the CNVs page with the scan
+    panel on that sample.
+  - Each bedGraph has **Open in CNVs**. It opens the page and reads the file there as a patient of log2 ratios.
+  - Once read, the button becomes **✓ in CNVs**, which opens the page on that patient.
+  - The *CNVs* tile of *Apps* has the same actions: **CNV screen** (on the DNA alignments loaded, or all of them when
+    there are several) and **bedGraph** (the log2 bedGraphs not read yet).
 - While the CNVs page is open, the **viewer's bar stays above it**: the logo, *Apps*, the file pills and *Add*. The gene
   search, the session and export buttons and the views wait until you go back. The pills offer what the page can use.
   - Each BAM or CRAM sample has a **CNV screen** button, which opens the scan panel on that sample.

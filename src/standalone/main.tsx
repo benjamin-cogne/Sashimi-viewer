@@ -1642,12 +1642,23 @@ function App() {
     const ro = new ResizeObserver(() => setHeadH(el.getBoundingClientRect().height));
     ro.observe(el); return () => ro.disconnect();
   }, [cnvMode]);
-  // the files the CNVs page can take from the bar: an alignment's CNV screen, a bedGraph of log2 ratios
-  const cnvLinks = useMemo(() => !cnvMode ? undefined : {
-    scan: (id: number) => setScanAsk({ key: Date.now(), sampleId: id }),
-    useSignal: (file: string) => { const f = signalRef.current.find(x => x.info.file === file)?.source; if (f) void cgh.add([f]); },
+  // the files the CNVs page can take from the bar: an alignment's CNV screen, a bedGraph of log2 ratios; from the viewer, each opens the page first
+  const cnvLinks = EMBEDDED || build === 'custom' ? undefined : {
+    onPage: cnvMode,
+    scanOff: isHumanBuild(build) ? undefined : 'The CNV screen reads human builds only (GRCh38 / GRCh37)',
+    scan: (id: number) => { if (!cghNow.open) cnvOpenFromViewer(null); setScanAsk({ key: Date.now(), sampleId: id }); },
+    useSignal: (file: string) => {
+      const f = signalRef.current.find(x => x.info.file === file)?.source;
+      if (!f) return;
+      if (!cghNow.open) cnvOpenFromViewer(null);
+      void cgh.add([f]);
+    },
     inCnvs: (file: string) => cghNow.files.some(f => f.name === file),
-  }, [cnvMode, cghNow.files]);
+    openIn: (file: string) => {
+      const key = cghNow.files.find(f => f.name === file)?.samples[0]?.key ?? null;
+      if (!cghNow.open) cnvOpenFromViewer(key); else if (key) cgh.setSample(key);
+    },
+  };
   // an exported page: its CNVs page's patients put back (closed; the Apps menu shows them)
   useEffect(() => {
     const packed = EMBEDDED?.apps?.cnvs;
@@ -1684,6 +1695,14 @@ function App() {
         status: patients ? `${pl(patients, 'patient')} loaded` : undefined,
         actions: [
           { label: 'Open', primary: true, disabled: !human, title: 'The CNVs page: load array-CGH tables, WisecondorX files, bedGraph, CNVkit .cnr, BED or VCF', run: () => cnvOpenFromViewer(null) },
+          // from the files already loaded: the CNV screen of the alignments (the panel opens on the page), the bedGraphs of log2 ratios not read yet
+          ...(scannable.some(x => x.lib?.type !== 'rna') ? [{ label: 'CNV screen', disabled: !human, title: `The CNVs page with the CNV screen's panel, on ${scannable.filter(x => x.lib?.type !== 'rna').length > 1 ? 'the DNA samples loaded' : 'the alignment loaded'}`,
+            run: () => { cnvOpenFromViewer(null); setScanAsk({ key: Date.now(), ...(scannable.filter(x => x.lib?.type !== 'rna').length > 1 ? { all: true } : { sampleId: scannable.find(x => x.lib?.type !== 'rna')!.id }) }); } }] : []),
+          ...((() => {
+            const log2 = signalRef.current.filter(x => x.info.format === 'bedgraph' && x.info.profile.kind === 'log2' && x.source && !cghNow.files.some(f => f.name === x.info.file));
+            return log2.length ? [{ label: log2.length > 1 ? `${log2.length} bedGraphs` : 'bedGraph', disabled: !human, title: `Open the CNVs page and read ${log2.map(x => x.info.file).join(', ')} there (log2 ratios), each as a patient`,
+              run: () => { cnvOpenFromViewer(null); void cgh.add(log2.map(x => x.source!)); } }] : [];
+          })()),
           ...(cnvScan ? [{ label: 'Last scan', title: 'The patient of the last CNV screen', run: () => cnvOpenPage(cnvScan) }] : []),
         ] },
       (() => {
