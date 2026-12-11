@@ -1632,33 +1632,6 @@ function App() {
   const svLastRef = useRef(svLast); svLastRef.current = svLast;
   /** the CNVs page's state, followed for the tiles' marks */
   const cghNow = useCgh();
-  // the CNVs page keeps the bar's first row above it (logo, Apps, the file pills, Add): its height places the page under it
-  const cnvMode = cghNow.open && !EMBEDDED;
-  const headRef = useRef<HTMLElement>(null);
-  const [headH, setHeadH] = useState(0);
-  useEffect(() => {
-    const el = headRef.current;
-    if (!cnvMode || !el) return;
-    const ro = new ResizeObserver(() => setHeadH(el.getBoundingClientRect().height));
-    ro.observe(el); return () => ro.disconnect();
-  }, [cnvMode]);
-  // the files the CNVs page can take from the bar: an alignment's CNV screen, a bedGraph of log2 ratios; from the viewer, each opens the page first
-  const cnvLinks = EMBEDDED || build === 'custom' ? undefined : {
-    onPage: cnvMode,
-    scanOff: isHumanBuild(build) ? undefined : 'The CNV screen reads human builds only (GRCh38 / GRCh37)',
-    scan: (id: number) => { if (!cghNow.open) cnvOpenFromViewer(null); setScanAsk({ key: Date.now(), sampleId: id }); },
-    useSignal: (file: string) => {
-      const f = signalRef.current.find(x => x.info.file === file)?.source;
-      if (!f) return;
-      if (!cghNow.open) cnvOpenFromViewer(null);
-      void cgh.add([f]);
-    },
-    inCnvs: (file: string) => cghNow.files.some(f => f.name === file),
-    openIn: (file: string) => {
-      const key = cghNow.files.find(f => f.name === file)?.samples[0]?.key ?? null;
-      if (!cghNow.open) cnvOpenFromViewer(key); else if (key) cgh.setSample(key);
-    },
-  };
   // an exported page: its CNVs page's patients put back (closed; the Apps menu shows them)
   useEffect(() => {
     const packed = EMBEDDED?.apps?.cnvs;
@@ -1695,14 +1668,6 @@ function App() {
         status: patients ? `${pl(patients, 'patient')} loaded` : undefined,
         actions: [
           { label: 'Open', primary: true, disabled: !human, title: 'The CNVs page: load array-CGH tables, WisecondorX files, bedGraph, CNVkit .cnr, BED or VCF', run: () => cnvOpenFromViewer(null) },
-          // from the files already loaded: the CNV screen of the alignments (the panel opens on the page), the bedGraphs of log2 ratios not read yet
-          ...(scannable.some(x => x.lib?.type !== 'rna') ? [{ label: 'CNV screen', disabled: !human, title: `The CNVs page with the CNV screen's panel, on ${scannable.filter(x => x.lib?.type !== 'rna').length > 1 ? 'the DNA samples loaded' : 'the alignment loaded'}`,
-            run: () => { cnvOpenFromViewer(null); setScanAsk({ key: Date.now(), ...(scannable.filter(x => x.lib?.type !== 'rna').length > 1 ? { all: true } : { sampleId: scannable.find(x => x.lib?.type !== 'rna')!.id }) }); } }] : []),
-          ...((() => {
-            const log2 = signalRef.current.filter(x => x.info.format === 'bedgraph' && x.info.profile.kind === 'log2' && x.source && !cghNow.files.some(f => f.name === x.info.file));
-            return log2.length ? [{ label: log2.length > 1 ? `${log2.length} bedGraphs` : 'bedGraph', disabled: !human, title: `Open the CNVs page and read ${log2.map(x => x.info.file).join(', ')} there (log2 ratios), each as a patient`,
-              run: () => { cnvOpenFromViewer(null); void cgh.add(log2.map(x => x.source!)); } }] : [];
-          })()),
           ...(cnvScan ? [{ label: 'Last scan', title: 'The patient of the last CNV screen', run: () => cnvOpenPage(cnvScan) }] : []),
         ] },
       (() => {
@@ -1796,7 +1761,7 @@ function App() {
           <button onClick={hideDevBanner} className="w-5 h-5 grid place-items-center rounded hover:bg-white/20" title="Hide this banner (for this build, in this browser; the version pill still says dev)" aria-label="Hide the DEV banner"><Icon name="x" size={12} /></button>
         </div>
       )}
-      <header ref={headRef} className={`bg-bar border-b border-bar-line${cnvMode ? ' fixed top-0 inset-x-0 z-[73]' : ''}`} data-keep-live={cnvMode ? '' : undefined}>
+      <header className="bg-bar border-b border-bar-line">
         {/* Row 1: brand, samples (or the views when the panel is folded), search, session and export. Row 2: views, known variants, the clinical note. */}
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2 px-5 py-2.5">
           <div className="flex items-center gap-2.5 shrink-0" title={brandNote}>
@@ -1806,7 +1771,7 @@ function App() {
             {/* the CNV screen's panel opens here, under the Apps button (its own button hidden) */}
             <AppsMenu apps={appsNow()} />
           </div>
-          {!panelHidden || cnvMode ? (
+          {!panelHidden ? (
             <div className="flex flex-wrap items-center gap-1.5 min-w-0" aria-label="Samples">
               {/* the files, one pill per kind (FileGroups): each opens the list of its files */}
               <FileGroups samples={samples} renaming={renaming} setRenaming={setRenaming} renameSample={renameSample} removeSample={removeSample}
@@ -1814,7 +1779,7 @@ function App() {
                 libBadge={libBadge} strandBadge={strandBadge} strandTitle={strandTitle} sizeLabel={sizeLabel}
                 vcfs={vcfInfo} vcfLoading={vcfLoading} vcfDetails={name => setDetails({ kind: 'vcf', name })} removeVcf={removeVcf}
                 annots={annotInfo} annotLoading={annotLoading} removeAnnotation={removeAnnotation}
-                signals={signalInfo} signalLoading={signalLoading} removeSignal={removeSignal} cnv={cnvLinks}
+                signals={signalInfo} signalLoading={signalLoading} removeSignal={removeSignal}
                 reference={fasta ? { label: fasta.fa.name, title: `Reference FASTA: ${fasta.fa.name}${fasta.fai ? ` with ${fasta.fai.name}` : ''}` }
                   : (() => { const e = annotInfo.find(i => i.embedded?.length); return e ? { label: `##FASTA of ${e.file}`, title: `Reference bases from the ##FASTA section of ${e.file}: ${e.embedded!.map(x => `${x.name} (${x.length.toLocaleString('en-US')} bp)`).join(', ')}` } : null; })()} />
               <Popover width={300} title="Add alignment files, a run folder or a reference FASTA (or drop them anywhere on the page)"
@@ -1868,8 +1833,8 @@ function App() {
               {views.length === 0 ? <span className="text-xs text-bar-muted">no view yet: open a gene or a locus</span> : viewTabs}
             </div>
           )}
-          {!cnvMode && searchForm}
-          {!cnvMode && <div className="flex items-center gap-2 ml-auto shrink-0">
+          {searchForm}
+          <div className="flex items-center gap-2 ml-auto shrink-0">
             {!panelHidden && <>
               {/* a session file (JSON) records the files by name, the samples, the FASTA, the views and every option: saved and loaded with one button each */}
               <Popover width={340} label="Save session"
@@ -1917,11 +1882,11 @@ function App() {
             </button>
             <ClearButton onClear={clearViewer} disabled={!views.length && !knownVars.length && !gene.trim()}
               lose={(() => { const l = [views.length > 1 ? `the ${views.length} open views` : '', knownVars.length ? `the ${knownVars.length} variant${knownVars.length > 1 ? 's' : ''} of interest` : ''].filter(Boolean); return l.length ? `${l.join(' and ')} will be forgotten (Save session first to keep them).` : undefined; })()} />
-          </div>}
+          </div>
         </div>
         <input ref={folderInputRef} type="file" className="hidden" {...({ webkitdirectory: '', directory: '' } as any)} onChange={e => { if (e.target.files) onFolderInput(e.target.files); e.target.value = ''; }} />
         <input ref={fileInputRef} type="file" multiple className="hidden" accept={['.bam', '.bai', '.cram', '.crai', ...kindExtensions(), '.fa', '.fasta', '.fna', '.gz', '.fai', '.gzi', '.gff', '.gff3', '.gtf', '.bed', '.vcf', '.bgz', '.tbi', '.csi', '.bedgraph', '.bdg', '.bg', '.bw', '.bigwig'].join(',')} onChange={e => { if (e.target.files) addFiles(e.target.files); e.target.value = ''; }} />
-        {!panelHidden && !cnvMode && (
+        {!panelHidden && (
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-5 pb-2.5">
             {(views.length > 1 || !!cnvTab || !!sigTab) && (
               <div className="flex flex-wrap items-center gap-1.5" title="Registered views: each gene or locus opened from the search box is kept as a tab with its own options. Click one to reopen it, × to forget it. Views are saved with the session and in the HTML export.">
@@ -2108,7 +2073,7 @@ function App() {
         samples={samples.filter(x => !x.embedded && !x.pending && x.kind !== 'vcf').map(x => ({ id: x.id, name: x.name, kind: x.kind, rna: x.lib?.type !== 'dna', strand: x.lib?.strand?.call }))}
         onOpenEvent={(smp, ctl, e, note) => void openSignatureEvent(smp, ctl, e, note)} />}
       {/* the CNVs page, its own page over the viewer; the CNV screen (its panel) is launched from its bar */}
-      <CghPageSlot loadersFor={svLoadersFor} top={cnvMode ? headH : 0} onOtherFiles={files => addFiles(files)} screen={{
+      <CghPageSlot loadersFor={svLoadersFor} screen={{
         need: !scannable.length ? 'needs BAM' : !isHumanBuild(build) ? 'human only' : undefined, panel: cnvScreen, run: () => setScanAsk({ key: Date.now() }),
         title: !scannable.length ? 'The CNV screen needs a BAM or CRAM: add one in the viewer first (Add files)' : !isHumanBuild(build) ? 'The CNV screen reads human builds only (GRCh38 / GRCh37)'
           : `The CNV screen's panel: choose the sample (${scannable.length > 1 ? `one of ${scannable.length}, or all the DNA ones` : 'the alignment loaded'}), the region and the depth's source` }} />

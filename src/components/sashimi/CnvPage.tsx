@@ -92,15 +92,12 @@ function CghCallView({ c, plots, chromLen, segs, browser }: { c: CghCnv; plots: 
 
 export type { CnvScreenLaunch };
 /** the page while the store says it is open: it listens to the CNVs state by itself, so that its host is not redrawn when the calls are annotated */
-/** `top`: the host's bar kept above the page; `onOtherFiles`: what a drop holds that the page does not read (alignments, a reference, their indexes) */
-interface CghHost { top?: number; onOtherFiles?: (files: File[]) => void }
-const HOST_FILES = /\.(bam|bai|cram|crai|csi|fa|fasta|fna|fai|gzi|bw|bigwig)$/i;
-export function CghPageSlot({ loadersFor, screen, top, onOtherFiles }: { loadersFor: (b: GenomeBuild) => Loaders; screen?: CnvScreenLaunch } & CghHost) {
+export function CghPageSlot({ loadersFor, screen }: { loadersFor: (b: GenomeBuild) => Loaders; screen?: CnvScreenLaunch }) {
   const open = useCgh().open;
-  return open ? <CghPage loadersFor={loadersFor} onBack={() => cgh.askLeave()} screen={screen} top={top} onOtherFiles={onOtherFiles} /> : null;
+  return open ? <CghPage loadersFor={loadersFor} onBack={() => cgh.askLeave()} screen={screen} /> : null;
 }
 
-export default function CghPage({ loadersFor, onBack, screen, top = 0, onOtherFiles }: { loadersFor: (b: GenomeBuild) => Loaders; onBack: () => void; screen?: CnvScreenLaunch } & CghHost) {
+export default function CghPage({ loadersFor, onBack, screen }: { loadersFor: (b: GenomeBuild) => Loaders; onBack: () => void; screen?: CnvScreenLaunch }) {
   const pageRef = useInertBelow<HTMLDivElement>();
   useEffect(() => {
     // Esc goes up one level: the questions (they answer it themselves), an open menu, a field typed in, then the view, then the question to leave
@@ -195,11 +192,10 @@ export default function CghPage({ loadersFor, onBack, screen, top = 0, onOtherFi
     reset0.current = s.viewReset; setGenome(false); setDrawn(null); setError(null); last.current.clear();
   }, [s.viewReset]);
   return (
-    <div ref={pageRef} className="fixed inset-0 z-[72] bg-page overflow-y-auto text-slate-900" style={{ fontFamily: FONT, scrollPaddingTop: 56, top }} data-cgh-page
+    <div ref={pageRef} className="fixed inset-0 z-[72] bg-page overflow-y-auto text-slate-900" style={{ fontFamily: FONT, scrollPaddingTop: 56 }} data-cgh-page
       onDragOver={e => { e.preventDefault(); e.stopPropagation(); if (!over) setOver(true); }}
       onDragLeave={e => { if (e.currentTarget === e.target) setOver(false); }}
-      onDrop={e => { e.preventDefault(); e.stopPropagation(); setOver(false); const all = Array.from(e.dataTransfer.files), other = onOtherFiles ? all.filter(f => HOST_FILES.test(f.name)) : [], mine = all.filter(f => !other.includes(f));
-        if (other.length) onOtherFiles!(other); if (mine.length) void cgh.add(mine); }}>
+      onDrop={e => { e.preventDefault(); e.stopPropagation(); setOver(false); if (e.dataTransfer.files.length) void cgh.add(e.dataTransfer.files); }}>
       <div className="w-full min-h-full pb-4">
         {/* the app bar */}
         <div className="sticky top-0 z-30 flex flex-wrap items-center gap-x-3 gap-y-1.5 px-4 py-2 min-h-12 bg-bar border-b border-bar-line">

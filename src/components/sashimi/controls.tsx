@@ -63,7 +63,6 @@ const ICON_PATHS: Record<string, string> = {
 /**
  * A full-screen page over the app: what lies under it (the app, the page it was opened from) is made `inert` while it is
  * shown, so Tab and screen readers stay on it; given back as it was when the page goes. The ref goes on the page's root.
- * An element marked `data-keep-live` (a host's bar kept above the page) stays usable.
  */
 /** a field that takes typing: Esc leaves it before it leaves the page */
 export const isTextField = (t: EventTarget | null): t is HTMLElement => t instanceof HTMLElement && (t.tagName === 'TEXTAREA' || t.isContentEditable
@@ -75,7 +74,7 @@ export function useInertBelow<T extends HTMLElement>(on = true) {
     const set: Element[] = [];
     if (!on) return;
     for (let el: Element | null = ref.current; el && el !== document.body; el = el.parentElement)
-      for (const sib of Array.from(el.parentElement?.children ?? [])) if (sib !== el && !sib.hasAttribute('inert') && !sib.hasAttribute('data-keep-live') && sib.tagName !== 'SCRIPT') { sib.setAttribute('inert', ''); set.push(sib); }
+      for (const sib of Array.from(el.parentElement?.children ?? [])) if (sib !== el && !sib.hasAttribute('inert') && sib.tagName !== 'SCRIPT') { sib.setAttribute('inert', ''); set.push(sib); }
     return () => { for (const e of set) e.removeAttribute('inert'); };
   }, [on]);
   return ref;
