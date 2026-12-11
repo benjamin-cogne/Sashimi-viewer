@@ -1835,6 +1835,8 @@ export default function SashimiViewer({
   );
   // ---- Signal tracks (bedGraph, bigWig): a track a file, read at the view's finest resolution ----
   const signalFiles = useMemo<SignalInfo[]>(() => ds.signalTrackFiles?.() ?? [], [ds]);
+  /** a bedGraph is a sample (a patient's coverage, log2 ratios, methylation): drawn with the samples, in a sample's colour; a bigWig is a track under the gene model */
+  const isSigSample = (f: SignalInfo) => f.format === 'bedgraph';
   const [hiddenSignals, setHiddenSignals] = useState<string[]>(() => [...(init.hiddenSignals ?? [])]);
   const [signalOpts, setSignalOpts] = useState<Record<string, { scale?: SignalScale; graph?: SignalGraph; height?: number }>>(() => ({ ...(init.signalOpts ?? {}) }));
   const shownSignals = useMemo(() => signalFiles.filter(f => !hiddenSignals.includes(f.file)), [signalFiles, hiddenSignals]);
@@ -5213,7 +5215,8 @@ export default function SashimiViewer({
    * one it does not name at its default place, after the panel that comes before it by default.
    */
   const orderKeys = useMemo(() => {
-    const def = [...ANNOT_KEYS, ...annFiles.map(f => `ann:${f}`), ...signalFiles.map(f => `sig:${f.file}`), ...vcfKeys, ...displayTracks.map(panelKeyOf)];
+    const def = [...ANNOT_KEYS, ...annFiles.map(f => `ann:${f}`), ...signalFiles.filter(f => !isSigSample(f)).map(f => `sig:${f.file}`), ...vcfKeys, ...displayTracks.map(panelKeyOf),
+      ...signalFiles.filter(isSigSample).map(f => `sig:${f.file}`)];
     const present = new Set(def);
     const out = panelOrder.filter(k => present.has(k));
     const have = new Set(out);
@@ -5237,16 +5240,19 @@ export default function SashimiViewer({
    * primary included), so that the second track on screen is never orange or yellow (see TRACK_COLORS). Groups and
    * GTEx tissues keep their own colours.
    */
-  const sampleColor = useMemo(() => {
+  const { sampleColor, signalColor } = useMemo(() => {
     const byKey = new Map(displayTracks.map(t => [panelKeyOf(t), t]));
-    const m = new Map<number, string>();
+    const m = new Map<number, string>(), sig = new Map<string, string>();
+    const sigSamples = new Set(signalFiles.filter(isSigSample).map(f => `sig:${f.file}`));
     for (const key of orderKeys) {
+      // a bedGraph sample takes the next colour too, where it stands among the samples
+      if (sigSamples.has(key)) { sig.set(key.slice(4), TRACK_COLORS[(m.size + sig.size) % TRACK_COLORS.length]); continue; }
       const t = byKey.get(key);
       if (!t || t.gtex || t.group || m.has(t.sampleId)) continue;
-      m.set(t.sampleId, TRACK_COLORS[m.size % TRACK_COLORS.length]);
+      m.set(t.sampleId, TRACK_COLORS[(m.size + sig.size) % TRACK_COLORS.length]);
     }
-    return m;
-  }, [orderKeys, displayTracks]);
+    return { sampleColor: m, signalColor: sig };
+  }, [orderKeys, displayTracks, signalFiles]); // eslint-disable-line react-hooks/exhaustive-deps
   const colorOfSample = (sid: number) => sampleColor.get(sid) ?? TRACK_COLORS[Math.max(0, tracks.findIndex(t => t.sampleId === sid)) % TRACK_COLORS.length];
 
   /** Per-sample usage events (arc labels in %), same computation as the group tracks on the sample's own junctions. */
@@ -5805,7 +5811,7 @@ export default function SashimiViewer({
 
   /** Each panel shown, in its order, with its extent (a sample with its reads track): what the grips move. */
   const panelSpans = orderKeys.map(k => {
-    if (k in annotH) return annotH[k] ? { key: k, top: annotY[k], bottom: annotY[k] + annotH[k], name: ANNOT_NAMES[k] ?? (k.startsWith('ann:') ? `the track of ${k.slice(4)}` : k.startsWith('sig:') ? `the signal ${signalFiles.find(f => `sig:${f.file}` === k)?.track.name || k.slice(4)}` : k.startsWith('vcf:') ? `the variants of ${vcfKeyParts(k).sample || vcfKeyParts(k).file}` : k) } : null;
+    if (k in annotH) return annotH[k] ? { key: k, top: annotY[k], bottom: annotY[k] + annotH[k], name: ANNOT_NAMES[k] ?? (k.startsWith('ann:') ? `the track of ${k.slice(4)}` : k.startsWith('sig:') ? (() => { const f = signalFiles.find(x => `sig:${x.file}` === k); return `the ${f && isSigSample(f) ? 'sample' : 'signal'} ${f?.track.name || k.slice(4)}`; })() : k.startsWith('vcf:') ? `the variants of ${vcfKeyParts(k).sample || vcfKeyParts(k).file}` : k) } : null;
     const L = layouts.find(l => panelKeyOf(l.track) === k);
     if (!L) return null;
     const rt = readsPlacements.find(p => p.sid === L.track.sampleId);
@@ -7887,7 +7893,9 @@ export default function SashimiViewer({
     const o = sigOpt(f), H = o.height, plotRight = PLOT_LEFT + plotWidth, key = `sig:${f.file}`;
     const d = sigData[f.file], c = sigCols.cols[f.file];
     const err = d && 'error' in d && d.chrom === currentChrom ? d.error : null;
-    const prof = f.profile, colors = f.track.color ? { pos: f.track.color, neg: f.track.altColor ?? f.track.color } : SIGNAL_COLORS[prof.kind];
+    const prof = f.profile, asSample = isSigSample(f), own = signalColor.get(f.file);
+    // a sample in its sample colour, unless its values are signed (gains and losses keep their two colours) or its track line sets one
+    const colors = f.track.color ? { pos: f.track.color, neg: f.track.altColor ?? f.track.color } : asSample && own && !prof.diverging ? { pos: own, neg: own } : SIGNAL_COLORS[prof.kind];
     const ext = o.scale === 'shared' ? sigCols.kinds[prof.kind] ?? null : c ? columnsExtent(c) : null;
     const [lo, hi] = signalRange(prof, o.scale, ext);
     const top = yOff + 17, bottom = yOff + H - 3, h = Math.max(4, bottom - top);
@@ -7920,15 +7928,21 @@ export default function SashimiViewer({
       <g key={key} fontFamily={FONT} data-signal-track={f.file} data-signal-kind={prof.kind}>
         <defs><clipPath id={`${idPrefix}sashimi-clip-${key.replace(/[^\w-]/g, '_')}`}><rect x={PLOT_LEFT} y={yOff} width={plotWidth} height={H} /></clipPath></defs>
         <rect x={PLOT_LEFT} y={yOff} width={plotWidth} height={H} fill="none" stroke={INK.grid} strokeWidth={1} rx={4} />
-        <text x={PLOT_LEFT + 8} y={yOff + 12} fontSize={10} data-signal-title>
-          <tspan fill={INK.text} fontWeight={700}>{name}</tspan>
-          <tspan fill={INK.muted}>{`  ${prof.label} · ${f.format === 'bigwig' ? 'bigWig' : 'bedGraph'} · scale ${fmtSignal(lo)} to ${fmtSignal(hi)} (${o.scale === 'fixed' ? 'fixed' : o.scale === 'shared' ? 'shared with its kind' : 'the view'})`}</tspan>
+        {asSample && own && <rect x={PLOT_LEFT + 8} y={yOff + 4} width={9} height={9} rx={2} fill={own} />}
+        <text x={PLOT_LEFT + (asSample && own ? 22 : 8)} y={yOff + 12} fontSize={10} data-signal-title>
+          <tspan fill={asSample && own ? own : INK.text} fontWeight={700}>{name}</tspan>
+          <tspan fill={INK.muted}>{`  ${prof.label} · ${f.format === 'bigwig' ? 'bigWig' : 'bedGraph sample'} · scale ${fmtSignal(lo)} to ${fmtSignal(hi)} (${o.scale === 'fixed' ? 'fixed' : o.scale === 'shared' ? 'shared with its kind' : 'the view'})`}</tspan>
           {status && <tspan fill={err ? UNIQUE_COLOR : INK.muted}>{`  · ${status}`}</tspan>}
           <title>{`${f.file}\n${prof.label}: told from its values (${prof.why})\nvalues in the file: ${fmtSignal(f.stats.min)} to ${fmtSignal(f.stats.max)}, median ${fmtSignal(f.stats.median)}\n${o.graph === 'heat' ? 'heatmap: each pixel coloured by the mean of the values under it' : 'each pixel: the mean of the values under it, their range (min to max) lighter behind it'}; a gap is a stretch with no data. Scale, graph and height: click the track's grip.`}</title>
         </text>
+        {o.graph !== 'heat' && asSample && <>
+          {/* a sample's axis: in the margin, as the depth axis of the alignments, with the kind written along it */}
+          {[hi, ...(lo < 0 && hi > 0 ? [0] : []), lo].map(v => <text key={v} x={PLOT_LEFT - 7} y={y(v) + 3} textAnchor="end" fontSize={9} fill={INK.muted}>{fmtSignal(v)}</text>)}
+          {h >= 30 && <text transform={`translate(12, ${top + h / 2}) rotate(-90)`} textAnchor="middle" fill={INK.faint} fontSize={8.5} letterSpacing={0.3}>{prof.kind === 'log2' ? 'log2 ratio' : prof.kind === 'counts' ? 'depth' : prof.kind === 'fraction' || prof.kind === 'percent' ? 'methylation' : 'signal'}</text>}
+        </>}
         {o.graph !== 'heat' && <>
-          <text x={plotRight - 4} y={top + 7} textAnchor="end" fontSize={8.5} fill={INK.faint}>{fmtSignal(hi)}</text>
-          <text x={plotRight - 4} y={bottom - 1} textAnchor="end" fontSize={8.5} fill={INK.faint}>{fmtSignal(lo)}</text>
+          {!asSample && <text x={plotRight - 4} y={top + 7} textAnchor="end" fontSize={8.5} fill={INK.faint}>{fmtSignal(hi)}</text>}
+          {!asSample && <text x={plotRight - 4} y={bottom - 1} textAnchor="end" fontSize={8.5} fill={INK.faint}>{fmtSignal(lo)}</text>}
           {lo < 0 && hi > 0 && <line x1={PLOT_LEFT} y1={y0} x2={plotRight} y2={y0} stroke={INK.grid} />}
         </>}
         <g clipPath={`url(#${idPrefix}sashimi-clip-${key.replace(/[^\w-]/g, '_')})`}>
@@ -9012,7 +9026,7 @@ export default function SashimiViewer({
       arcs: `${showUsage ? 'usage' : 'reads'} · min ${showUsage ? `${minUsagePct} %` : minJunctionCount}${showUsage && includeRetention ? ' · IR' : ''}`,
       structure: `min ${firstDna ? svMinReads(firstDna.sampleId) : minJunctionCount} reads${showClipMarks ? ' · marks' : ''}`,
       show: list([alignView && !anyDna && showReads && 'Reads', alignView && anyRna && showStrands && 'Strands', alignView && anyRna && rnaVariants && !!ds.getVariantSites && `Variants ≥ ${minVafPct} %`, showAllTx && 'All transcripts', equalIntrons && 'Equal introns']),
-      tracks: list([showSnps && 'dbSNP', showCons && 'phyloP', showCadd && 'CADD', showReg && 'cCREs', shownSignals.length > 0 && `${shownSignals.length} signal${shownSignals.length === 1 ? '' : 's'}`, showClinvar && (clinvarVus ? 'ClinVar + VUS' : 'ClinVar'), showClinvar && !vcfFiles.length && vcfProtein && 'on the protein', gtexTracks.length > 0 && `GTEx ${gtexTracks.length}`, knownOn && 'Known variants']),
+      tracks: list([showSnps && 'dbSNP', showCons && 'phyloP', showCadd && 'CADD', showReg && 'cCREs', shownSignals.some(f => !isSigSample(f)) && `${shownSignals.filter(f => !isSigSample(f)).length} signal${shownSignals.filter(f => !isSigSample(f)).length === 1 ? '' : 's'}`, showClinvar && (clinvarVus ? 'ClinVar + VUS' : 'ClinVar'), showClinvar && !vcfFiles.length && vcfProtein && 'on the protein', gtexTracks.length > 0 && `GTEx ${gtexTracks.length}`, knownOn && 'Known variants']),
       layers: [showCoverage && 'C', coverageVariants && 'V', showMethyl && !!ds.getMethylation && 'M', showReads && 'R'].filter(Boolean).join(' '),
       vcf: list([vcfProtein ? 'protein' : 'genome', vcfOff.length > 0 && `${CONS_CATS.length - vcfOff.length}/${CONS_CATS.length} classes`, vcfMinVaf > 0 && `VAF ≥ ${vcfMinVaf} %`, vcfMaxAf != null && `AF ≤ ${vcfMaxAf * 100} %`, vcfMinCadd != null && `CADD ≥ ${vcfMinCadd}`]),
       depth: `${depthAxis === 'relative' ? '% max' : depthAxis} · ${coverageAuto ? 'auto' : `${coverageH} px`}`,
@@ -9046,7 +9060,8 @@ export default function SashimiViewer({
       : key.startsWith('sig:') ? () => setHiddenSignals(p => [...p, key.slice(4)])
       : key.startsWith('vcf:') ? () => setVcfShownKeys(p => p.filter(k => k !== key))
       : L && !L.track.group ? () => removeTrack(L.track.sampleId) : null;
-    const settings = ['snps', 'cons', 'cadd', 'reg', 'clinvar', 'known', 'splice'].includes(key) || key.startsWith('gtex:') || key.startsWith('ann:') || key.startsWith('sig:') ? 'tracks'
+    const settings = ['snps', 'cons', 'cadd', 'reg', 'clinvar', 'known', 'splice'].includes(key) || key.startsWith('gtex:') || key.startsWith('ann:') || (key.startsWith('sig:') && !signalFiles.some(f => isSigSample(f) && `sig:${f.file}` === key)) ? 'tracks'
+      : key.startsWith('sig:') ? 'show'
       : key.startsWith('vcf:') || key === 'prot' ? (vcfFiles.length ? 'vcf' : 'tracks')
       : key === 'tx' || key === 'alt' || key === 'seq' ? 'show'
       : L ? (isDnaTrack(L.track) ? 'layers' : 'show') : null;
@@ -9338,6 +9353,9 @@ export default function SashimiViewer({
             );
           })()}
           <Category k="show" label="Show" tone="show" order={1} summary={catSummary.show} title="What the sample tracks and the gene model show">
+            {signalFiles.filter(isSigSample).map(f => <Pill key={f.file} on={!hiddenSignals.includes(f.file)} onChange={v => setHiddenSignals(p => (v ? p.filter(x => x !== f.file) : [...p, f.file]))}
+              label={f.track.name || f.file} icon="depth" hint={`bedGraph sample · ${f.profile.label}`}
+              title={`${f.file}: a bedGraph sample, ${f.profile.label} (told from its values: ${f.profile.why}). Off hides its track. Scale, graph and height: click its track's grip.`} />)}
             {!anyDna && alignView && (
               <Pill on={showReads} onChange={setShowReads} label="Reads" icon="reads" hint="alignments under the coverage, IGV-style"
                 title={`Show the alignments of the primary sample (or of every sample) in a track below its coverage, IGV-style: base mismatches against the reference genome, insertions, deletions and splice gaps. Loads when the window is below ${formatBp(readsWindow)} (the reads window, set in the reads strip).`} />
@@ -9392,7 +9410,7 @@ export default function SashimiViewer({
               title="Track of CADD 1.7 PHRED scores (UCSC, via its API; views up to 50 kb): zoomed in to the bases, each base is drawn as tall as its highest-scoring substitution (its sensitivity to change: mostly relevant away from coding sequence, where the three substitutions score alike), the bar shared between the colours of the three new bases in proportion to their scores, capped at PHRED 30 (top 0.1 % of all substitutions; higher ones carry a dark tick); hover a base for its three scores. Wider views: a bar a base, or a pixel's highest." />}
             {build === 'GRCh38' && !!ds.getCcres && <Pill on={showReg} onChange={setShowReg} label="Regulatory" icon="tx" hint="ENCODE candidate regulatory elements (cCREs)"
               title="Track of ENCODE's candidate cis-regulatory elements (registry v4, UCSC, via its API; GRCh38; views up to 3 Mb): promoter-like (PLS), proximal and distal enhancer-like (pELS, dELS), CTCF-bound and other accessible elements, in ENCODE's colours, each with its maximum DNase, H3K4me3, H3K27ac and CTCF Z-scores over the biosamples ENCODE assayed. A candidate in some cell type, not necessarily active in the tissue studied." />}
-            {signalFiles.map(f => <Pill key={f.file} on={!hiddenSignals.includes(f.file)} onChange={v => setHiddenSignals(p => (v ? p.filter(x => x !== f.file) : [...p, f.file]))}
+            {signalFiles.filter(f => !isSigSample(f)).map(f => <Pill key={f.file} on={!hiddenSignals.includes(f.file)} onChange={v => setHiddenSignals(p => (v ? p.filter(x => x !== f.file) : [...p, f.file]))}
               label={f.track.name || f.file} icon="depth" hint={`${f.format === 'bigwig' ? 'bigWig' : 'bedGraph'} · ${f.profile.label}`}
               title={`${f.file}: ${f.profile.label}, told from its values (${f.profile.why}). Scale, graph and height: click its track's grip.`} />)}
             {human && !!ds.getClinvar && <Pill on={showClinvar} onChange={setShowClinvar} label="ClinVar" icon="snp" hint="pathogenic and likely pathogenic, under 50 bp"

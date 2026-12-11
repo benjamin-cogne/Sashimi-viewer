@@ -249,8 +249,18 @@ index also opens a file at once. Its chip says how it is read, its samples and i
 Add a **bedGraph** (`.bedGraph`, `.bedgraph`, `.bdg`, `.bg`, plain or gzipped; a `.bed` whose first rows are four
 columns with a number in the fourth, or with a `track type=bedGraph` line, is one too) or a **bigWig** (`.bw`,
 `.bigWig`) like the other files. Each is listed in the header, one pill a format (**BEDGRAPH**, **BIGWIG**, like
-**BAM** and **VCF**: the file, its kind of data, its scale and how it is read), and drawn as a track under the gene
-model; *Tracks* switches each on and off.
+**BAM** and **VCF**: the file, its kind of data, its scale and how it is read).
+
+- **A bedGraph is a sample.** It holds a patient's own data: depth, log2 ratios, methylation. Its pill counts samples
+  (*BEDGRAPH 2 samples*).
+  - Its track is drawn with the samples, after the alignments by default.
+  - It takes the next sample colour (a coloured square before its name), except for log2 ratios and signed scores,
+    which keep their two colours.
+  - Its axis is in the margin, like the depth axis, with the kind written along it.
+  - *Show* switches each bedGraph sample on and off.
+- **A bigWig is a track** under the gene model, as a reference signal (ENCODE, a consortium's fold enrichment).
+  *Tracks* switches each on and off.
+- Either can be moved anywhere with its grip.
 
 - **Reading.** A bedGraph is read whole up to 5,000,000 intervals (about 60 MB held: its intervals sorted by contig);
   past that, sort, bgzip and index it (`sort -k1,1 -k2,2n x.bedGraph | bgzip > x.bedGraph.gz && tabix -p bed

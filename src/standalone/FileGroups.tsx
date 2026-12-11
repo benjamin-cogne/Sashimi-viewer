@@ -216,11 +216,11 @@ export function FileGroups(p: FileGroupsProps) {
         const tag = fmt === 'bigwig' ? 'BIGWIG' : 'BEDGRAPH';
         return (
           <Group key={fmt} testId={fmt} tag={tag} tone="amber" busy={p.signalLoading} dim={p.cnv && fmt === 'bigwig' ? 'Not read by the CNVs page: a bedGraph of log2 ratios is.' : undefined}
-            title={`Signal tracks (${fmt === 'bigwig' ? 'bigWig' : 'bedGraph'}): ${plural(list.length, 'file')} · click to list them`}
-            summary={<span className="font-semibold">{plural(list.length, 'file')}<span className="font-normal text-[11px] text-amber-800"> · {[...new Set(list.map(s => s.profile.kind))].join(', ')}</span></span>}>
+            title={fmt === 'bigwig' ? `Signal tracks (bigWig): ${plural(list.length, 'file')} · click to list them` : `bedGraph samples: ${plural(list.length, 'sample')}, each drawn with the samples · click to list them`}
+            summary={<span className="font-semibold">{plural(list.length, fmt === 'bigwig' ? 'file' : 'sample')}<span className="font-normal text-[11px] text-amber-800"> · {[...new Set(list.map(s => s.profile.kind))].join(', ')}</span></span>}>
             {close => (
               <div data-file-list={fmt}>
-                <Head note="Each file is a track under the gene model, its kind of data and its scale told from its values (a track line's viewLimits wins)">{fmt === 'bigwig' ? 'bigWig' : 'bedGraph'} · {plural(list.length, 'file')}</Head>
+                <Head note={fmt === 'bigwig' ? "Each file is a track under the gene model, its kind of data and its scale told from its values" : "Each file is a sample, drawn with the samples in a sample's colour: its kind of data and its scale told from its values (a track line's viewLimits wins)"}>{fmt === 'bigwig' ? 'bigWig' : 'bedGraph'} · {plural(list.length, fmt === 'bigwig' ? 'file' : 'sample')}</Head>
                 {filterBox(list.length, 'files')}
                 <div className="max-h-[60vh] overflow-y-auto space-y-0.5">
                   {filtered(list, s => `${s.file} ${s.profile.label}`).map(s => (
