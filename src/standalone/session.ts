@@ -25,7 +25,9 @@ export interface SessionGene {
   mark: { start: number; end: number } | null;
 }
 /** Viewer options with samples referred to by name (ids are per page load). */
-export type SessionViewer = Omit<ViewerSettings, 'groups' | 'readsSample' | 'shownSamples'> & { groups: { name: string; samples: string[]; color?: string }[]; readsSample: string | null; /** the samples shown as tracks, by name, in order */ samples?: string[] };
+export type SessionViewer = Omit<ViewerSettings, 'groups' | 'readsSample' | 'shownSamples' | 'links'> & { groups: { name: string; samples: string[]; color?: string }[];
+  /** RNA-seq samples linked as the conditions of one analysis, by name (the reference first), and their condition labels by name */
+  links?: { samples: string[]; labels?: Record<string, string> }[]; readsSample: string | null; /** the samples shown as tracks, by name, in order */ samples?: string[] };
 export interface SessionFile {
   app: typeof SESSION_APP;
   version: number;
@@ -92,6 +94,10 @@ export function buildSession(args: {
     minJunctionReads: state.minJunctionReads, minJunctionReadsSet: state.minJunctionReadsSet, minUsagePct: state.minUsagePct, arcLabels: state.arcLabels, intronRetention: state.intronRetention,
     viewMode: state.viewMode,
     groups: state.groups.map(g => ({ name: g.name, samples: g.sampleIds.map(nameOf).filter((n): n is string => !!n), color: g.color })),
+    links: state.links?.length ? state.links.map(l => ({
+      samples: l.sampleIds.map(nameOf).filter((n): n is string => !!n),
+      ...(l.labels ? { labels: Object.fromEntries(Object.entries(l.labels).map(([id, t]) => [nameOf(Number(id)), t]).filter(([n]) => !!n)) } : {}),
+    })).filter(l => l.samples.length > 1) : undefined,
     samples: state.shownSamples ? state.shownSamples.map(nameOf).filter((n): n is string => !!n) : undefined,
     knownVariants: state.knownVariants, hiddenJunctions: state.hiddenJunctions ?? [], labelScales: state.labelScales && Object.keys(state.labelScales).length ? state.labelScales : undefined, hiddenTranscripts: state.hiddenTranscripts?.length ? state.hiddenTranscripts : undefined, transcriptId: state.transcriptId,
     hiddenAnnTracks: state.hiddenAnnTracks?.length ? state.hiddenAnnTracks : undefined, hiddenSignals: state.hiddenSignals?.length ? state.hiddenSignals : undefined, signalOpts: state.signalOpts && Object.keys(state.signalOpts).length ? state.signalOpts : undefined, expandedAnnTracks: state.expandedAnnTracks?.length ? state.expandedAnnTracks : undefined,
@@ -149,6 +155,10 @@ export function parseSession(text: string): SessionFile {
     // sessions saved before the MAPQ threshold had "uniqueOnly" (NH:1, or MAPQ ≥ 30 without NH): MAPQ ≥ 30 keeps the same reads with the usual aligners (STAR 255, HISAT2 60 for NH:1)
     minMapq: typeof v.minMapq === 'number' && Number.isFinite(v.minMapq) ? Math.max(0, v.minMapq) : v.uniqueOnly === true ? 30 : 0,
     readsSample: typeof v.readsSample === 'string' ? v.readsSample : null,
+    links: Array.isArray(v.links) ? v.links.filter((x: any) => x && Array.isArray(x.samples)).map((x: any) => ({
+      samples: x.samples.map(String),
+      ...(x.labels && typeof x.labels === 'object' ? { labels: Object.fromEntries(Object.entries(x.labels).filter(([, t]) => typeof t === 'string')) as Record<string, string> } : {}),
+    })) : undefined,
     samples: Array.isArray(v.samples) ? v.samples.filter((x: any) => typeof x === 'string') : undefined,
     hiddenJunctions: Array.isArray(v.hiddenJunctions) ? v.hiddenJunctions.filter((x: any) => typeof x === 'string') : [],
     labelScales: v.labelScales && typeof v.labelScales === 'object' ? Object.fromEntries(Object.entries(v.labelScales).filter(([, n]) => typeof n === 'number' && Number.isFinite(n) && n > 0)) as Record<string, number> : undefined,
@@ -211,7 +221,7 @@ export function viewerSettingsOf(session: SessionFile | { viewer: SessionViewer 
   const v = session.viewer;
   if (!v) return undefined;
   const idOf = (name: string) => samples.find(s => s.name === name)?.id;
-  const { groups, readsSample, samples: shown, ...rest } = v;
+  const { groups, readsSample, samples: shown, links, ...rest } = v;
   // none of the view's samples loaded: the view starts as a new one does rather than empty
   const shownIds = shown?.map(idOf).filter((id): id is number => id != null);
   return {
@@ -219,6 +229,11 @@ export function viewerSettingsOf(session: SessionFile | { viewer: SessionViewer 
     readsSample: readsSample ? idOf(readsSample) ?? null : null,
     ...(shown && shownIds && (shownIds.length || !shown.length) ? { shownSamples: shownIds } : {}),
     groups: groups.map(g => ({ name: g.name, sampleIds: g.samples.map(idOf).filter((id): id is number => id != null), color: g.color })),
+    ...(links ? { links: links.map(l => {
+      const ids = l.samples.map(idOf).filter((id): id is number => id != null);
+      const labels = Object.fromEntries(Object.entries(l.labels ?? {}).map(([n, t]) => [String(idOf(n)), t]).filter(([id]) => id !== 'undefined'));
+      return { sampleIds: ids, ...(Object.keys(labels).length ? { labels } : {}) };
+    }).filter(l => l.sampleIds.length > 1) } : {}),
     ...(v.panelOrder ? { panelOrder: v.panelOrder.map(k => (k.startsWith('s:') ? (idOf(k.slice(2)) != null ? `s:${idOf(k.slice(2))}` : null) : k)).filter((k): k is string => !!k) } : {}),
   };
 }

@@ -345,6 +345,22 @@ switches to it; **Shift+Enter** (or Shift+click on *Open*) opens a second view o
 A track's *reads* chip shows its reads; *★ make primary* promotes it. **⋯** › *Sample groups…* defines groups; the
 *⋯ › Draw › Groups* (RNA) draws one pooled track per group. RNA and DNA can share a view, not a group.
 
+**Linked conditions (RNA-seq).** Several RNA-seq samples of one patient (untreated and cycloheximide, fibroblasts and
+blood…) can be linked as the conditions of one analysis.
+- **Link:** drag a sample by its grip and drop it on the middle of another sample's track ("⛓ link … as a condition").
+  The sample dropped on is the **reference condition**; a sample dropped on any condition joins that analysis after
+  the others. Dropping between two tracks still only moves the track.
+- **Display:** the conditions are drawn together, the reference first, joined by a bracket in the margin and sharing
+  the analysis's colour. Each track says *⛓ reference · n conditions* or *⛓ condition of …*. Showing one condition, or
+  making it primary, shows the others with it (the reference leads).
+- **Unique junctions:** when the primary sample is linked, its whole analysis is judged against the samples *outside*
+  it: a junction is red in each of its conditions that has it, when no other sample has it. Its own conditions never
+  count against it (a junction found in both untreated and CHX stays red). Junctions found in one condition and not in
+  another of the same patient are not marked.
+- **Grip menu of a linked track:** *Rename the condition* (by default, the sample's name), *Unlink this condition*
+  (*Unlink the reference*: the next condition leads), *Unlink every condition*.
+- Sessions, new views and exported pages keep the links and the condition names.
+
 The toolbar shows **one chip per category**, each naming what it has on (*Show · Variants ≥ 10 %*,
 *Tracks · dbSNP, ClinVar*, *Filters · MAPQ ≥ 10*). A click on a chip opens its **card** under it: switches with a
 one-line hint, its numbers and choices; a click outside or *Esc* closes it. The **pin** keeps a category open under
