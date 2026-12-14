@@ -11,6 +11,7 @@ import { Icon, Popover } from '../components/sashimi/controls';
 import type { LibraryEvidence, StrandEvidence } from '../components/sashimi/types';
 import { kindLabel } from './fileKinds';
 import type { LocalSample } from './localSource';
+import type { SampleLink } from '../components/sashimi/sampleLinks';
 
 export interface VcfFileInfo { name: string; samples: string[]; mode: string; annotation?: string | null }
 export interface AnnotFileInfo { file: string; format: string; genes: number; transcripts: number; contigs: string[]; unmatched: string[]; indexed?: { index: string; namesReady: boolean; namesRead: number; error?: string } | null }
@@ -36,6 +37,14 @@ export interface FileGroupsProps {
   signals: SignalInfo[]; signalLoading: boolean; removeSignal: (file: string) => void;
   /** the reference: its name and what it is, or null (the build's, from the network) */
   reference: { label: string; title: string } | null;
+  /**
+   * RNA-seq samples linked as the conditions of one analysis: a sample dragged onto another in the list is linked to it
+   * (the one dropped on is the reference condition); each condition renamed, or unlinked, from its row.
+   */
+  links?: SampleLink[];
+  link?: (sid: number, onto: number) => void;
+  unlink?: (sid: number) => void;
+  renameCondition?: (sid: number, text: string) => void;
 }
 
 const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
@@ -81,6 +90,22 @@ const IconBtn = ({ onClick, title, children, danger }: { onClick: () => void; ti
 
 export function FileGroups(p: FileGroupsProps) {
   const [filter, setFilter] = useState('');
+  // a sample dragged in the list (to be linked to the one it is dropped on), the row under it, a condition label being typed
+  const [dragId, setDragId] = useState<number | null>(null);
+  const [overId, setOverId] = useState<number | null>(null);
+  const [condEdit, setCondEdit] = useState<{ id: number; value: string } | null>(null);
+  const linkOf = (id: number) => p.links?.find(l => l.sampleIds.includes(id));
+  const linkable = (s: LocalSample) => !!p.link && !s.pending && s.lib?.type !== 'dna';
+  /** the list in its order, each analysis's conditions right after its reference (where the first of them stands) */
+  const linkedOrder = (list: LocalSample[]) => {
+    const out: LocalSample[] = [], done = new Set<number>();
+    for (const s of list) {
+      if (done.has(s.id)) continue;
+      const l = linkOf(s.id), mine = l ? l.sampleIds.map(id => list.find(x => x.id === id)).filter((x): x is LocalSample => !!x) : [s];
+      for (const m of mine) { out.push(m); done.add(m.id); }
+    }
+    return out;
+  };
   const primaryId = p.samples[0]?.id;
   // the alignments by kind (BAM, CRAM, and the kinds registered by plugins), in the order first loaded
   const kinds = [...new Set(p.samples.map(s => s.kind))];
@@ -88,10 +113,24 @@ export function FileGroups(p: FileGroupsProps) {
     const dna = list.filter(s => s.lib?.type === 'dna').length, rna = list.filter(s => s.lib?.type === 'rna').length;
     return { dna, rna, other: list.length - dna - rna };
   };
-  const sampleRow = (s: LocalSample) => {
+  const sampleRow = (s: LocalSample, close?: () => void) => {
     const primary = s.id === primaryId, editing = p.renaming?.id === s.id;
+    const l = linkOf(s.id), ref = l?.sampleIds[0] === s.id, condition = l && !ref;
+    const refName = l ? p.samples.find(x => x.id === l.sampleIds[0])?.name ?? '' : '';
+    const label = l?.labels?.[String(s.id)] ?? s.name;
+    const canDrag = linkable(s) && !editing && condEdit?.id !== s.id;
+    const target = dragId != null && dragId !== s.id && linkable(s);
     return (
-      <div key={s.id} data-file-row={s.name} className={`group flex items-center gap-1.5 px-2 py-1 rounded-lg ${primary ? 'bg-accent-50/70' : 'hover:bg-slate-50'}`}>
+      <div key={s.id} data-file-row={s.name} data-linked={l ? (ref ? 'reference' : 'condition') : undefined}
+        draggable={canDrag}
+        onDragStart={e => { if (!canDrag) return; e.dataTransfer.setData('application/x-sashimi-sample', String(s.id)); e.dataTransfer.effectAllowed = 'link'; setDragId(s.id); }}
+        onDragEnd={() => { setDragId(null); setOverId(null); }}
+        onDragOver={e => { if (!target) return; e.preventDefault(); e.stopPropagation(); e.dataTransfer.dropEffect = 'link'; if (overId !== s.id) setOverId(s.id); }}
+        onDragLeave={e => { if (overId === s.id && !(e.currentTarget as HTMLElement).contains(e.relatedTarget as Node)) setOverId(null); }}
+        onDrop={e => { e.preventDefault(); e.stopPropagation(); const from = dragId; setDragId(null); setOverId(null); if (from != null && target) p.link!(from, s.id); }}
+        title={canDrag ? 'Drag it onto another RNA-seq sample to link them as conditions of one analysis (the one dropped on is the reference)' : undefined}
+        className={`group relative flex items-center gap-1.5 px-2 py-1 rounded-lg ${condition ? 'ml-6 border-l-2 border-accent-300 rounded-l-none' : ''} ${overId === s.id ? 'bg-accent-100 ring-2 ring-accent-400' : primary ? 'bg-accent-50/70' : 'hover:bg-slate-50'} ${dragId === s.id ? 'opacity-50' : ''} ${canDrag ? 'cursor-grab active:cursor-grabbing' : ''}`}>
+        {overId === s.id && <span className="absolute -top-2.5 right-2 px-1.5 rounded bg-accent-600 text-white text-[10px] font-semibold leading-4 pointer-events-none" data-link-drop>⛓ link as a condition of {l ? refName : s.name}</span>}
         <button type="button" onClick={() => !primary && p.makePrimary(s.id)} title={primary ? 'The primary sample: drawn first, its reads and variants by default' : 'Make it the primary sample'}
           className={`w-5 h-5 grid place-items-center rounded ${primary ? 'text-accent-600' : 'text-slate-300 hover:text-accent-600'}`} aria-label={primary ? 'primary sample' : 'make primary'}>
           <Icon name="star" size={13} />
@@ -109,6 +148,17 @@ export function FileGroups(p: FileGroupsProps) {
               {s.name !== s.file.name && <span className="block truncate text-[10.5px] text-slate-400">{s.file.name}</span>}
             </button>
           )}
+          {l && (condEdit?.id === s.id ? (
+            <input autoFocus value={condEdit.value} onChange={e => setCondEdit({ id: s.id, value: e.target.value })} placeholder={s.name} data-condition-input
+              onBlur={() => { p.renameCondition?.(s.id, condEdit.value); setCondEdit(null); }}
+              onKeyDown={e => { if (e.key === 'Enter') { p.renameCondition?.(s.id, condEdit.value); setCondEdit(null); } else if (e.key === 'Escape') setCondEdit(null); }}
+              className="mt-0.5 w-full px-1.5 py-0.5 text-[11px] rounded border border-accent-300 bg-white text-slate-900 outline-none" aria-label="Condition label" title="Enter to confirm, Esc to cancel; empty: the sample's name" />
+          ) : (
+            <button type="button" onClick={() => setCondEdit({ id: s.id, value: label })} data-condition={label}
+              className="block max-w-full truncate text-left text-[10.5px] text-accent-700 hover:underline" title="The condition's label in the viewer (by default, the sample's name): click to rename it">
+              ⛓ {ref ? `reference · ${l.sampleIds.length} conditions` : `condition of ${refName}`} · <b className="font-semibold">{label}</b>
+            </button>
+          ))}
         </div>
         {s.pending
           ? <span className="inline-block w-3 h-3 rounded-full border-2 border-accent-500 border-t-transparent animate-spin" title="Opening the file: reading its header and index…" />
@@ -128,7 +178,9 @@ export function FileGroups(p: FileGroupsProps) {
         {s.asm && <span className="text-amber-600" title={s.asm.note}>⚠</span>}
         <span className="flex items-center opacity-60 group-hover:opacity-100">
           <IconBtn onClick={() => p.setRenaming({ id: s.id, value: s.name })} title="Rename">✎</IconBtn>
-          <IconBtn onClick={() => p.sampleDetails(s.id)} title="Details: reference, tools, parameters">ⓘ</IconBtn>
+          {l && p.unlink && <IconBtn onClick={() => p.unlink!(s.id)} title={ref && l.sampleIds.length > 2 ? 'Unlink it from its analysis (the next condition becomes the reference)' : 'Unlink it from its analysis'}><span data-unlink>⛓̸</span></IconBtn>}
+          {/* the details open over the page: the list closes first, so the dialog is not left behind it */}
+          <IconBtn onClick={() => { close?.(); p.sampleDetails(s.id); }} title="Details: reference, tools, parameters">ⓘ</IconBtn>
           <IconBtn onClick={() => p.removeSample(s.id)} title="Remove" danger><Icon name="x" size={13} /></IconBtn>
         </span>
       </div>
@@ -156,13 +208,14 @@ export function FileGroups(p: FileGroupsProps) {
               {lc.dna > 0 && <span className="px-1.5 rounded-md bg-slate-200/80 text-slate-800 text-[12.5px] font-bold leading-5" data-file-lib-count="dna">{lc.dna} DNA</span>}
               {lc.rna > 0 && <span className="px-1.5 rounded-md bg-emerald-100 text-emerald-800 text-[12.5px] font-bold leading-5" data-file-lib-count="rna">{lc.rna} RNA</span>}
             </>}>
-            {() => (
+            {close => (
               <div data-file-list={kind}>
                 <Head note={<>★ the primary sample (drawn first), a click on another star makes it primary · a click on a name renames it · DNA / RNA and the strand: a click switches them · ⓘ details</>}>
                   {label} · {plural(list.length, 'sample')}{lc.dna || lc.rna ? <span className="font-normal text-slate-500"> · {[lc.dna && `${lc.dna} DNA`, lc.rna && `${lc.rna} RNA`, lc.other && `${lc.other} undetermined`].filter(Boolean).join(', ')}</span> : null}
                 </Head>
                 {filterBox(list.length, 'samples')}
-                <div className="max-h-[60vh] overflow-y-auto space-y-0.5">{filtered(list, s => `${s.name} ${s.file.name}`).map(sampleRow)}</div>
+                <div className="max-h-[60vh] overflow-y-auto space-y-0.5">{filtered(linkedOrder(list), s => `${s.name} ${s.file.name}`).map(s => sampleRow(s, close))}</div>
+                {p.link && list.filter(linkable).length > 1 && <div className="px-2 pt-1.5 text-[11px] text-slate-500" data-link-hint>⛓ Drag an RNA-seq sample onto another to link them as conditions of one analysis (the one dropped on is the reference). Linked samples are drawn together, and their junctions are judged against the samples outside the analysis.</div>}
               </div>
             )}
           </Group>

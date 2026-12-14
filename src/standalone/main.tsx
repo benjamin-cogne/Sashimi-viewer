@@ -15,12 +15,13 @@ import { svLoadersFor } from './svLoaders';
 import RecorderHost, { type RecorderHandle } from '../components/recorder/RecorderHost';
 import SashimiViewer, { DEFAULT_VIEWER_SETTINGS, defaultGeneView, splitsStrands, type IsoformFocus, type ViewerSettings, type ViewerState } from '../components/SashimiViewer';
 import { readsWindowOf } from '../components/sashimi/datasource';
-import { buildSession, defaultSessionName, matchSession, parseSession, viewerSettingsOf, type SessionFile } from './session';
+import { buildSession, defaultSessionName, matchSession, parseSession, viewerSettingsOf, linksOf, type SessionFile } from './session';
 import { unreadableNote, FOLDER_MAX_FILES, fileInFolder, filesFromDrop, filesFromFolderInput, filesInFolder, hasFileSystemAccess, permitted, pickFiles, pickFolder, recallFile, recallFolder, rememberFiles, rememberFolder, type FSDirHandle, type FSHandle, type PathedFile } from './handles';
 import { LocalDataSource, METHYL_MAX_BP, type LocalSample } from './localSource';
 import { DepthScanButton, type CnvScan } from './DepthScan';
 import { AppsMenu, APP_LOOK, type AppEntry } from './AppsMenu';
 import { FileGroups } from './FileGroups';
+import { linkSamples, unlinkSample, type SampleLink } from '../components/sashimi/sampleLinks';
 import { formatVcfRecord } from '../components/sashimi/vcfModel';
 import { txWindows } from '../components/sashimi/vcfConsequence';
 import { encodeVcf } from './vcfColumnar';
@@ -727,7 +728,15 @@ function App() {
   })), []);
   const libBadge = (lib: LibraryEvidence | undefined) => (lib?.type === 'rna' ? 'RNA' : lib?.type === 'dna' ? 'DNA' : '?');
 
-  const removeSample = useCallback((id: number) => { ds.removeSample(id); setSamples(prev => prev.filter(s => s.id !== id)); }, [ds]);
+  /** RNA-seq samples linked as the conditions of one analysis (dragged onto each other in the header's sample list) */
+  const [links, setLinks] = useState<SampleLink[]>([]);
+  const removeSample = useCallback((id: number) => { ds.removeSample(id); setSamples(prev => prev.filter(s => s.id !== id)); setLinks(prev => unlinkSample(prev, id)); }, [ds]);
+  const renameCondition = useCallback((sid: number, text: string) => setLinks(prev => prev.map(l => {
+    if (!l.sampleIds.includes(sid)) return l;
+    const name = samplesRef.current.find(x => x.id === sid)?.name, { [String(sid)]: _, ...rest } = l.labels ?? {};
+    const labels = text.trim() && text.trim() !== name ? { ...rest, [String(sid)]: text.trim() } : rest;
+    return { sampleIds: l.sampleIds, ...(Object.keys(labels).length ? { labels } : {}) };
+  })), []);
 
   /** Sets the variants of interest: the data source serves them for every sample and the viewer fetches them again. */
   const setKnown = useCallback((list: KnownVariant[]) => { ds.knownVariants = list; knownSeq.current++; setKnownVars(list); }, [ds]);
@@ -1092,7 +1101,7 @@ function App() {
   // ---- Save / load a session (JSON) ----
   const saveSession = useCallback(() => {
     const { tabs, activeIndex } = currentViews();
-    const session = buildSession({ build, folder: runFolder?.name ?? null, samples, fasta, annotations, vcfs: vcfRef.current.map(v => ({ file: { name: v.file.name, size: v.file.size, url: isRemote(v.file) ? v.file.url : undefined }, path: v.path, index: v.index ? { name: v.index.name, url: isRemote(v.index) ? v.index.url : undefined } : undefined, indexPath: v.indexPath })), state: opened ? viewerStateRef.current : null, views: tabs.map(t => ({ label: t.label, state: t.state! })), activeView: activeIndex, knownVariants: knownVars, signals: signalRef.current.map(x => ({ file: x.info.file })) });
+    const session = buildSession({ links, build, folder: runFolder?.name ?? null, samples, fasta, annotations, vcfs: vcfRef.current.map(v => ({ file: { name: v.file.name, size: v.file.size, url: isRemote(v.file) ? v.file.url : undefined }, path: v.path, index: v.index ? { name: v.index.name, url: isRemote(v.index) ? v.index.url : undefined } : undefined, indexPath: v.indexPath })), state: opened ? viewerStateRef.current : null, views: tabs.map(t => ({ label: t.label, state: t.state! })), activeView: activeIndex, knownVariants: knownVars, signals: signalRef.current.map(x => ({ file: x.info.file })) });
     if (hasFileSystemAccess()) {
       const entries = [...samples.flatMap(s => [s.file, s.index]), ...(fasta ? [fasta.fa, fasta.fai, ...(fasta.gzi ? [fasta.gzi] : [])] : []), ...annotations.flatMap(a => (a.index ? [a.file, a.index] : [a.file]))]
         .map(f => ({ name: f.name, size: f.size, handle: fileHandlesRef.current.get(f.name)! })).filter(e => e.handle);
@@ -1123,7 +1132,7 @@ function App() {
       const dnaSamples = samples.filter(s => s.lib?.type === 'dna');
       total = 1 + tabs.reduce((n, t) => n + 1 + samples.length + (t.state!.reads && t.state!.view.end - t.state!.view.start + 1 <= readsWindowOfView(t.state!) ? samples.length : 0) + (t.state!.methylation ? dnaSamples.length : 0), 0);
       progress('Preparing…');
-      const session = buildSession({ build, folder: null, samples, fasta, annotations, vcfs: vcfRef.current.map(v => ({ file: { name: v.file.name, size: v.file.size, url: isRemote(v.file) ? v.file.url : undefined }, path: v.path, index: v.index ? { name: v.index.name, url: isRemote(v.index) ? v.index.url : undefined } : undefined, indexPath: v.indexPath })), state: tabs[activeIndex].state, views: tabs.map(t => ({ label: t.label, state: t.state! })), activeView: activeIndex, knownVariants: knownVars, signals: signalRef.current.map(x => ({ file: x.info.file })) });
+      const session = buildSession({ links, build, folder: null, samples, fasta, annotations, vcfs: vcfRef.current.map(v => ({ file: { name: v.file.name, size: v.file.size, url: isRemote(v.file) ? v.file.url : undefined }, path: v.path, index: v.index ? { name: v.index.name, url: isRemote(v.index) ? v.index.url : undefined } : undefined, indexPath: v.indexPath })), state: tabs[activeIndex].state, views: tabs.map(t => ({ label: t.label, state: t.state! })), activeView: activeIndex, knownVariants: knownVars, signals: signalRef.current.map(x => ({ file: x.info.file })) });
       const evs: EmbeddedView[] = [];
       for (const t of tabs) {
         const st = t.state!;
@@ -1408,6 +1417,7 @@ function App() {
     const renamed = now.map(s => { const i = matched.findIndex(x => x.sample.id === s.id); return i >= 0 ? { ...s, name: given[i], lib: matched[i].entry.library ?? s.lib } : s; });
     const ordered = [...matched.map(m => renamed.find(s => s.id === m.sample.id)!), ...renamed.filter(s => !matched.some(m => m.sample.id === s.id))];
     setSamples(ordered);
+    setLinks(linksOf(session, ordered));
     setSessionSeq(n => n + 1);
     setPendingSession(null);
     setReopenState(null);
@@ -1571,7 +1581,9 @@ function App() {
   useEffect(() => { if (!sessionNameEdited) setSessionName(defaultSessionName(opened?.geneName)); }, [opened?.geneName, sessionNameEdited]);
 
   /** Drops are accepted anywhere on the page: files, a folder, or a session .json. */
-  const onDrop = (e: React.DragEvent) => { e.preventDefault(); e.stopPropagation(); void onDropFiles(e.dataTransfer); };
+  // a sample dragged in the header's list (to link it) and let go elsewhere is not a drop of files
+  const internalDrag = (e: React.DragEvent) => e.dataTransfer.types.includes('application/x-sashimi-sample');
+  const onDrop = (e: React.DragEvent) => { e.preventDefault(); e.stopPropagation(); if (internalDrag(e)) return; void onDropFiles(e.dataTransfer); };
 
   const suggestFromFiles = useCallback((q: string) => ds.suggestGenes(q), [ds]);
   /** The gene / locus search, with the genome build in it: in the app bar, folded or not. */
@@ -1788,6 +1800,7 @@ function App() {
                 vcfs={vcfInfo} vcfLoading={vcfLoading} vcfDetails={name => setDetails({ kind: 'vcf', name })} removeVcf={removeVcf}
                 annots={annotInfo} annotLoading={annotLoading} removeAnnotation={removeAnnotation}
                 signals={signalInfo} signalLoading={signalLoading} removeSignal={removeSignal}
+                links={links} link={(sid, onto) => setLinks(prev => linkSamples(prev, sid, onto))} unlink={sid => setLinks(prev => unlinkSample(prev, sid))} renameCondition={renameCondition}
                 reference={fasta ? { label: fasta.fa.name, title: `Reference FASTA: ${fasta.fa.name}${fasta.fai ? ` with ${fasta.fai.name}` : ''}` }
                   : (() => { const e = annotInfo.find(i => i.embedded?.length); return e ? { label: `##FASTA of ${e.file}`, title: `Reference bases from the ##FASTA section of ${e.file}: ${e.embedded!.map(x => `${x.name} (${x.length.toLocaleString('en-US')} bp)`).join(', ')}` } : null; })()} />
               <Popover width={300} title="Add alignment files, a run folder or a reference FASTA (or drop them anywhere on the page)"
@@ -2061,7 +2074,7 @@ function App() {
           <SashimiViewer key={viewerKey} geneName={shown!.geneName} geneId={shown!.geneId} chrom={shown!.chrom} geneStart={shown!.start} geneEnd={shown!.end}
             sampleId={samples[0]?.id ?? 0} sampleName={samples[0]?.name ?? ''} runId={0} darkMode={false} onClose={() => { if (activeId != null) closeTab(activeId); }} embedded closable={!EMBEDDED && views.length === 1} dataSource={ds}
             onNavigator={onNavigator} allowPrimarySwitch onPrimaryChange={makePrimary} initialView={shown!.view} initialMark={shown!.mark} isoformFocus={shown!.isoforms} initialReads={shown!.reads} sampleNames={sampleNames} knownVariantsVersion={knownSeq.current} onAddKnown={addKnownAllele} sampleTypes={sampleTypes} onLibraryEvidence={onLibraryEvidence} sampleStrands={sampleStrands} onStrandEvidence={onStrandEvidence} liftover={liftover} build={build}
-            initialSettings={viewerInit} onStateChange={s => { viewerStateRef.current = s; pendingSettingsRef.current = undefined; }} />
+            links={links} initialSettings={viewerInit} onStateChange={s => { viewerStateRef.current = s; pendingSettingsRef.current = undefined; }} />
           </div>
         </div>
       )}

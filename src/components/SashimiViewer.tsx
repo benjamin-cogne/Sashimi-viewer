@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { serializePlotSvg } from './sashimi/svgExport';
-import { groupLinkedKeys, linkSamples, primaryAnalysis, unlinkSample, type SampleLink } from './sashimi/sampleLinks';
+import { groupLinkedKeys, primaryAnalysis, type SampleLink } from './sashimi/sampleLinks';
 import type { ElsewhereLink, LibraryStrand, LibraryType, StructuralEvidence } from './sashimi/types';
 import { READS_WINDOW_CHOICES_BP, readsWindowOf, type SashimiDataSource } from './sashimi/datasource';
 import type { TrackData as AnnTrackData, TrackItem } from '../standalone/annotation';
@@ -125,6 +125,12 @@ interface SashimiViewerProps {
   onLibraryEvidence?: (sampleId: number, evidence: { reads: number; fraction: number; multiExon: boolean }) => void;
   /** Options to start with (a saved session, or the previous viewer's options when the host remounts it). */
   initialSettings?: Partial<ViewerSettings>;
+  /**
+   * RNA-seq samples linked as the conditions of one analysis (one patient: untreated and cycloheximide, fibroblasts and
+   * blood…), the first the reference condition (linked in the page's header). Linked tracks are drawn together, and a
+   * junction is unique to the primary analysis when no sample outside it has it.
+   */
+  links?: SampleLink[];
   /** Called whenever an option or the navigation changes, with everything a session file needs. */
   onStateChange?: (state: ViewerState) => void;
   /**
@@ -183,12 +189,6 @@ export interface ViewerSettings {
   /** Min reads was typed by the user and applies as it is everywhere; absent or false = the default, which on a deep DNA track (> 200×) asks 20 reads of structural evidence */
   minJunctionReadsSet?: boolean;
   viewMode: 'samples' | 'groups'; groups: { name: string; sampleIds: number[]; /** CSS colour chosen by the user; absent = palette */ color?: string }[];
-  /**
-   * RNA-seq samples linked as the conditions of one analysis (one patient: untreated and cycloheximide, fibroblasts and
-   * blood…), the first the reference condition; each condition's label (by sample id; absent = the sample's name).
-   * Linked tracks are drawn together, and a junction is unique to the primary analysis when no other sample has it.
-   */
-  links?: SampleLink[];
   knownVariants: boolean;
   /** arcs the user hid by clicking them, as "chrom:start-end" (0-based half-open); they still count in the percentages */
   hiddenJunctions: string[];
@@ -1440,7 +1440,7 @@ function renderFrameGlyph(cx: number, cy: number, f: FrameInfo, key: string): JS
 
 export default function SashimiViewer({
   geneName, geneId, chrom, geneStart, geneEnd, sampleId, sampleName, runId, onClose, embedded, closable, onSnapshot,
-  dataSource, toolbarExtra, onNavigator, hideSamplePicker, allowPrimarySwitch, onPrimaryChange, initialView, initialMark, initialReads, sampleNames, knownVariantsVersion, onAddKnown, isoformFocus, sampleTypes, sampleStrands, onStrandEvidence, onLibraryEvidence, initialSettings, onStateChange, svHints = true, liftover = null, build = 'GRCh38', bare = false, idPrefix = '',
+  dataSource, links: linksProp, toolbarExtra, onNavigator, hideSamplePicker, allowPrimarySwitch, onPrimaryChange, initialView, initialMark, initialReads, sampleNames, knownVariantsVersion, onAddKnown, isoformFocus, sampleTypes, sampleStrands, onStrandEvidence, onLibraryEvidence, initialSettings, onStateChange, svHints = true, liftover = null, build = 'GRCh38', bare = false, idPrefix = '',
 }: SashimiViewerProps) {
   const init = initialSettings ?? {};
   // the ruler grows by a line when the other build's coordinates are shown
@@ -1506,7 +1506,7 @@ export default function SashimiViewer({
     addEventListener('pointermove', move); addEventListener('pointerup', up);
   };
   // ---- Sample groups (aggregate view): one pooled track per group ----
-  const [links, setLinks] = useState<SampleLink[]>(() => (init.links ?? []).map(l => ({ sampleIds: [...l.sampleIds], ...(l.labels ? { labels: { ...l.labels } } : {}) })).filter(l => l.sampleIds.length > 1));
+  const links = useMemo(() => (linksProp ?? []).filter(l => l.sampleIds.length > 1), [linksProp]);
   /** the analysis a sample belongs to (its linked conditions), if any */
   const linkOf = useCallback((sid: number) => links.find(l => l.sampleIds.includes(sid)), [links]);
   const linksRef = useRef(links);
@@ -1582,7 +1582,7 @@ export default function SashimiViewer({
   /** the help of the mouse and the keys, unfolded */
   const [showHelp, setShowHelp] = useState(false);
   /** a panel being dragged by its grip: its key and where the pointer is (SVG y) */
-  const [panelDrag, setPanelDrag] = useState<{ key: string; y: number; /** a sample dropped on another: linked to it as a condition */ onto?: string } | null>(null);
+  const [panelDrag, setPanelDrag] = useState<{ key: string; y: number } | null>(null);
   const [showMethyl, setShowMethyl] = useState(init.methylation ?? false);
   const [seqRef, setSeqRef] = useState<{ chrom: string; start: number; seq: string } | null>(null);
   /** the last fetch for the strip found no reference (no FASTA, the web APIs unreachable) */
@@ -5871,19 +5871,6 @@ export default function SashimiViewer({
   panelSpansRef.current = panelSpans;
   const orderKeysRef = useRef(orderKeys);
   orderKeysRef.current = orderKeys;
-  /** RNA-seq sample tracks (no GTEx tissue, no group): the ones a sample can be linked to as a condition */
-  const linkableRef = useRef(new Set<string>());
-  linkableRef.current = new Set(layouts.filter(L => !L.track.gtex && !L.track.group && !isDnaTrack(L.track)).map(L => panelKeyOf(L.track)));
-  /** a sample dragged over the middle half of another RNA-seq sample's track: dropped there, it is linked to it */
-  const linkTarget = (key: string, y: number) => {
-    if (viewMode === 'groups' || !linkableRef.current.has(key)) return undefined;
-    for (const sp of panelSpansRef.current) {
-      if (sp.key === key || !linkableRef.current.has(sp.key)) continue;
-      const h = sp.bottom - sp.top;
-      if (y > sp.top + h * 0.25 && y < sp.bottom - h * 0.25) return sp.key;
-    }
-    return undefined;
-  };
   /** Where a panel dragged to `y` lands: after the last other panel whose middle is above `y` (null: before them all). */
   const dropAfter = (key: string, y: number) => {
     let after: string | null = null;
@@ -5897,17 +5884,13 @@ export default function SashimiViewer({
     const move = (ev: MouseEvent) => {
       if (!moved && Math.hypot(ev.clientX - x0, ev.clientY - y0) < 4) return;
       moved = true;
-      const y = svgPoint(ev).y;
-      setPanelDrag({ key, y, onto: linkTarget(key, y) });
+      setPanelDrag({ key, y: svgPoint(ev).y });
     };
     const up = (ev: MouseEvent) => {
       window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', up);
       setPanelDrag(null);
       // a click without a drag: the track's menu
       if (!moved) { setTrackMenu(m => (m?.key === key ? null : { key, x: ev.clientX, y: ev.clientY })); return; }
-      // dropped on another sample: linked to it as a condition of its analysis (it is the reference when it had none)
-      const onto = linkTarget(key, svgPoint(ev).y);
-      if (onto) { setLinks(prev => linkSamples(prev, Number(key.slice(2)), Number(onto.slice(2)))); return; }
       const after = dropAfter(key, svgPoint(ev).y);
       const order = orderKeysRef.current.filter(k => k !== key);
       const first = panelSpansRef.current.find(sp => sp.key !== key)?.key;
@@ -5947,22 +5930,7 @@ export default function SashimiViewer({
           </g>
         );
       })}
-      {panelDrag?.onto && (() => {
-        const sp = panelSpans.find(x => x.key === panelDrag.key), to = panelSpans.find(x => x.key === panelDrag.onto);
-        if (!sp || !to) return null;
-        const ref = linkOf(Number(to.key.slice(2)))?.sampleIds[0] ?? Number(to.key.slice(2));
-        const refName = tracks.find(t => t.sampleId === ref)?.sampleName ?? to.name;
-        const text = `link ${sp.name} to ${refName} as a condition`;
-        return (
-          <g pointerEvents="none" data-link-target={to.key}>
-            <rect x={0} y={sp.top} width={PLOT_LEFT + plotWidth} height={Math.max(0, sp.bottom - sp.top)} fill={withAlpha(INK.select, 0.06)} />
-            <rect x={15} y={to.top + 1} width={PLOT_LEFT + plotWidth - 16} height={Math.max(0, to.bottom - to.top - 2)} rx={5} fill={withAlpha(INK.select, 0.08)} stroke={INK.select} strokeWidth={2} strokeDasharray="6 4" />
-            <rect x={PLOT_LEFT + plotWidth / 2 - text.length * 2.9 - 14} y={(to.top + to.bottom) / 2 - 10} width={text.length * 5.8 + 28} height={20} rx={4} fill={INK.select} />
-            <text x={PLOT_LEFT + plotWidth / 2} y={(to.top + to.bottom) / 2 + 4} textAnchor="middle" fill="#fff" fontSize={10.5} fontWeight={600}>{`⛓ ${text}`}</text>
-          </g>
-        );
-      })()}
-      {panelDrag && !panelDrag.onto && (() => {
+      {panelDrag && (() => {
         const sp = panelSpans.find(x => x.key === panelDrag.key);
         if (!sp) return null;
         const after = dropAfter(panelDrag.key, panelDrag.y);
@@ -6838,7 +6806,7 @@ export default function SashimiViewer({
     const label = link ? conditionLabel(track.sampleId, track.sampleName) : track.sampleName;
     const refTrack = link ? tracks.find(t => t.sampleId === link.sampleIds[0]) : undefined;
     const linkNote = !link ? '' : link.sampleIds[0] === track.sampleId ? `  ⛓ reference · ${link.sampleIds.length} conditions` : `  ⛓ condition of ${refTrack?.sampleName ?? 'its reference'}`;
-    const linkTitle = !link ? '' : `${label === track.sampleName ? track.sampleName : `${label} (${track.sampleName})`}: ${link.sampleIds[0] === track.sampleId ? 'reference condition' : 'a condition'} of the analysis of ${refTrack?.sampleName ?? 'its reference'} (${link.sampleIds.length} linked samples). Its junctions are judged with the analysis's, against the samples outside it. Rename or unlink from the track's grip.`;
+    const linkTitle = !link ? '' : `${label === track.sampleName ? track.sampleName : `${label} (${track.sampleName})`}: ${link.sampleIds[0] === track.sampleId ? 'reference condition' : 'a condition'} of the analysis of ${refTrack?.sampleName ?? 'its reference'} (${link.sampleIds.length} linked samples). Its junctions are judged with the analysis's, against the samples outside it. Linked, renamed or unlinked in the header's sample list.`;
     const shownName = label.length > 40 ? `${label.slice(0, 39)}…` : label;
     const labelW = shownName.length * 6.4 + 24 + (isPrimary ? 44 : 0) + linkNote.length * 5.2 + gtexNote.length * 5.2 + groupNote.length * 5.2 + axisNote.length * 5.2 + sampledNote.length * 5.2 + dnaNote.length * 5.2 + (L.balance?.text.length ?? 0) * 5.2;
     /** a request still running: how much of the view it has counted, or that only the margins are left */
@@ -9101,14 +9069,14 @@ export default function SashimiViewer({
       equalIntrons, intronWidth, allTranscripts: showAllTx, commonSnps: showSnps, clinvar: showClinvar || undefined, clinvarVus: clinvarVus || undefined, conservation: showCons || undefined, caddTrack: showCadd || undefined, regulatory: showReg || undefined, snpMinAf, depthAxis, minMapq,
       reads: showReads, readsAll, readsSample: readsSampleId, collapseReads, minVafPct,
       minJunctionReads: minJunctionCount, minJunctionReadsSet: minReadsSet, minUsagePct, arcLabels: arcLabel, intronRetention: includeRetention,
-      viewMode, groups: groups.map(g => ({ name: g.name, sampleIds: [...g.sampleIds], color: g.color })), links: links.length ? links : undefined, knownVariants: showKnown, hiddenJunctions: hiddenArcs, labelScales, hiddenTranscripts, hiddenAnnTracks: hiddenAnnTracks.length ? hiddenAnnTracks : undefined, hiddenSignals: hiddenSignals.length ? hiddenSignals : undefined, signalOpts: Object.keys(signalOpts).length ? signalOpts : undefined, expandedAnnTracks: expandedAnnTracks.length ? expandedAnnTracks : undefined, vcfProtein: vcfProtein || undefined, proteinNoIntrons: protNoIntrons || undefined, spliceStudies: spliceStudies.some(x => x.status === 'done') ? spliceStudies.filter(x => x.status === 'done') : undefined, vcfOff: vcfOff.length ? vcfOff : undefined, vcfMinVaf: vcfMinVaf || undefined, vcfMaxAf: vcfMaxAf ?? undefined, vcfMinCadd: vcfMinCadd ?? undefined, vcfGnomadApi: vcfGnomadApi ? undefined : false, vcfShown: vcfSeenList.length ? vcfShownKeys : undefined, vcfFiles: vcfSeenList.length ? vcfSeenList : undefined, consensusMode, longReadMinVafPct, coverageVariants, rnaVariants, methylation: showMethyl, methylIslands, coverage: showCoverage, pairs: showPairs, haplotypes, phaseSource, readsGroup, clippedBases: showClipped, insertedBases: showInserted, clipMarks: showClipMarks, coverageHeight: (coverageAuto ? manualCoverageH.current : coverageH) === COVERAGE_H_DEFAULT ? undefined : coverageAuto ? manualCoverageH.current : coverageH, coverageAuto: coverageAuto || undefined, readsWindow, secondary: showSecondary, strands: showStrands, readsColor: readsColor === 'none' ? undefined : readsColor, minReadLength: minReadLength ?? undefined, panelOrder: panelOrder.length ? panelOrder : undefined,
+      viewMode, groups: groups.map(g => ({ name: g.name, sampleIds: [...g.sampleIds], color: g.color })), knownVariants: showKnown, hiddenJunctions: hiddenArcs, labelScales, hiddenTranscripts, hiddenAnnTracks: hiddenAnnTracks.length ? hiddenAnnTracks : undefined, hiddenSignals: hiddenSignals.length ? hiddenSignals : undefined, signalOpts: Object.keys(signalOpts).length ? signalOpts : undefined, expandedAnnTracks: expandedAnnTracks.length ? expandedAnnTracks : undefined, vcfProtein: vcfProtein || undefined, proteinNoIntrons: protNoIntrons || undefined, spliceStudies: spliceStudies.some(x => x.status === 'done') ? spliceStudies.filter(x => x.status === 'done') : undefined, vcfOff: vcfOff.length ? vcfOff : undefined, vcfMinVaf: vcfMinVaf || undefined, vcfMaxAf: vcfMaxAf ?? undefined, vcfMinCadd: vcfMinCadd ?? undefined, vcfGnomadApi: vcfGnomadApi ? undefined : false, vcfShown: vcfSeenList.length ? vcfShownKeys : undefined, vcfFiles: vcfSeenList.length ? vcfSeenList : undefined, consensusMode, longReadMinVafPct, coverageVariants, rnaVariants, methylation: showMethyl, methylIslands, coverage: showCoverage, pairs: showPairs, haplotypes, phaseSource, readsGroup, clippedBases: showClipped, insertedBases: showInserted, clipMarks: showClipMarks, coverageHeight: (coverageAuto ? manualCoverageH.current : coverageH) === COVERAGE_H_DEFAULT ? undefined : coverageAuto ? manualCoverageH.current : coverageH, coverageAuto: coverageAuto || undefined, readsWindow, secondary: showSecondary, strands: showStrands, readsColor: readsColor === 'none' ? undefined : readsColor, minReadLength: minReadLength ?? undefined, panelOrder: panelOrder.length ? panelOrder : undefined,
       transcriptId: transcript?.model_kind === 'chosen' ? transcript.transcript_id : undefined,
       shownSamples: shownKey ? shownKey.split(',').map(Number) : sampleId > 0 ? [] : undefined,   // none: no file yet
       gene: { name: currentGeneName, id: currentGeneId, chrom: currentChrom, start: currentGeneStart + 1, end: currentGeneEnd },
       view: { chrom: currentChrom, start: viewStart + 1, end: viewEnd },
       mark: locusMark ? { start: locusMark.start + 1, end: locusMark.end } : null,
     });
-  }, [links, equalIntrons, intronWidth, showAllTx, showSnps, showClinvar, clinvarVus, showCons, showCadd, showReg, snpMinAf, depthAxis, minMapq, showReads, readsAll, readsSampleId, collapseReads, minVafPct, minJunctionCount, minReadsSet, minUsagePct, arcLabel, includeRetention, viewMode, groups, showKnown, hiddenArcs, labelScales, hiddenTranscripts, hiddenAnnTracks, hiddenSignals, signalOpts, expandedAnnTracks, vcfProtein, protNoIntrons, spliceStudies, vcfOff, vcfMinVaf, vcfMaxAf, vcfMinCadd, vcfGnomadApi, vcfShownKeys, vcfSeenList, consensusMode, minIndelBp, longReadMinVafPct, coverageVariants, rnaVariants, showMethyl, methylIslands, showCoverage, showPairs, haplotypes, phaseSource, readsGroup, showClipped, showInserted, showClipMarks, coverageH, coverageAuto, readsWindow, showSecondary, showStrands, readsColor, minReadLength, panelOrder, transcript, currentGeneName, currentGeneId, currentChrom, currentGeneStart, currentGeneEnd, viewStart, viewEnd, locusMark, shownKey, sampleId]);
+  }, [equalIntrons, intronWidth, showAllTx, showSnps, showClinvar, clinvarVus, showCons, showCadd, showReg, snpMinAf, depthAxis, minMapq, showReads, readsAll, readsSampleId, collapseReads, minVafPct, minJunctionCount, minReadsSet, minUsagePct, arcLabel, includeRetention, viewMode, groups, showKnown, hiddenArcs, labelScales, hiddenTranscripts, hiddenAnnTracks, hiddenSignals, signalOpts, expandedAnnTracks, vcfProtein, protNoIntrons, spliceStudies, vcfOff, vcfMinVaf, vcfMaxAf, vcfMinCadd, vcfGnomadApi, vcfShownKeys, vcfSeenList, consensusMode, minIndelBp, longReadMinVafPct, coverageVariants, rnaVariants, showMethyl, methylIslands, showCoverage, showPairs, haplotypes, phaseSource, readsGroup, showClipped, showInserted, showClipMarks, coverageH, coverageAuto, readsWindow, showSecondary, showStrands, readsColor, minReadLength, panelOrder, transcript, currentGeneName, currentGeneId, currentChrom, currentGeneStart, currentGeneEnd, viewStart, viewEnd, locusMark, shownKey, sampleId]);
 
   const t = {
     bg: 'bg-white', text: 'text-gray-900', muted: 'text-gray-500', border: 'border-gray-200',
@@ -9184,15 +9152,6 @@ export default function SashimiViewer({
     document.addEventListener('mousedown', down); document.addEventListener('keydown', key);
     return () => { document.removeEventListener('mousedown', down); document.removeEventListener('keydown', key); };
   }, [trackMenu]);
-  /** the condition label being typed in a track's menu (its sample id and the text) */
-  const [condEdit, setCondEdit] = useState<{ sid: number; text: string } | null>(null);
-  useEffect(() => { if (!trackMenu) setCondEdit(null); }, [trackMenu]);
-  const renameCondition = (sid: number, text: string) => setLinks(prev => prev.map(l => {
-    if (!l.sampleIds.includes(sid)) return l;
-    const name = tracks.find(t => t.sampleId === sid)?.sampleName, { [String(sid)]: _, ...rest } = l.labels ?? {};
-    const labels = text.trim() && text.trim() !== name ? { ...rest, [String(sid)]: text.trim() } : rest;
-    return { sampleIds: l.sampleIds, ...(Object.keys(labels).length ? { labels } : {}) };
-  }));
   const trackMenuEl = trackMenu && (() => {
     const sp = panelSpans.find(x => x.key === trackMenu.key);
     if (!sp) return null;
@@ -9212,23 +9171,9 @@ export default function SashimiViewer({
         {settings && item('Settings', 'filter', () => catApi.current?.(settings), { hint: settings === 'tracks' ? 'Tracks' : settings === 'vcf' ? 'VCF' : settings === 'layers' ? 'Layers' : 'Show' })}
         {sample && (() => {
           const l = linkOf(sample.sampleId);
-          if (!l) return isDnaTrack(sample) || tracks.filter(t => !isDnaTrack(t) && !t.gtex).length < 2 ? null
-            : <div className="px-2.5 pb-1 text-[11px] leading-snug text-slate-500" data-link-hint>Drag it onto another sample to link them as conditions of one analysis</div>;
+          if (!l) return null;
           const ref = l.sampleIds[0] === sample.sampleId, refName = tracks.find(t => t.sampleId === l.sampleIds[0])?.sampleName ?? '';
-          return <>
-            <div className="px-2.5 pb-1 text-[11px] leading-snug text-slate-500" data-link-info>⛓ {ref ? `Reference condition, ${l.sampleIds.length} linked samples` : `Condition of ${refName}'s analysis`}</div>
-            {condEdit?.sid === sample.sampleId
-              ? <form className="flex gap-1.5 px-2.5 py-1" onSubmit={e => { e.preventDefault(); renameCondition(sample.sampleId, condEdit.text); setTrackMenu(null); }}>
-                  <input autoFocus value={condEdit.text} onChange={e => setCondEdit({ sid: sample.sampleId, text: e.target.value })} aria-label="Condition label" data-condition-input
-                    className="flex-1 min-w-0 h-7 px-2 rounded-md border border-slate-300 text-[12.5px] outline-none focus:border-accent-400" placeholder={sample.sampleName} />
-                  <button type="submit" className="h-7 px-2 rounded-md bg-accent-600 text-white text-[12px] font-medium">OK</button>
-                </form>
-              : <button type="button" onClick={() => setCondEdit({ sid: sample.sampleId, text: conditionLabel(sample.sampleId, sample.sampleName) })} data-track-action="Rename the condition"
-                  className="w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-md text-left text-[12.5px] text-slate-800 hover:bg-slate-50"><Icon name="edit" size={14} className="text-slate-500" /><span className="flex-1">Rename the condition</span><span className="text-[10.5px] text-slate-400">default: its name</span></button>}
-            {item(ref ? 'Unlink the reference' : 'Unlink this condition', 'x', () => setLinks(prev => unlinkSample(prev, sample.sampleId)), { hint: ref && l.sampleIds.length > 2 ? 'the next one leads' : undefined })}
-            {l.sampleIds.length > 2 && item('Unlink every condition', 'x', () => setLinks(prev => prev.filter(x => x !== l)))}
-            <div className="h-px bg-slate-100 my-1" />
-          </>;
+          return <div className="px-2.5 pb-1 text-[11px] leading-snug text-slate-500" data-link-info>⛓ {ref ? `Reference condition, ${l.sampleIds.length} linked samples` : `Condition of ${refName}'s analysis`} · linked, renamed or unlinked in the header's sample list</div>;
         })()}
         {sample && !isDnaTrack(sample) && item(showReads && (readsAll || effectiveReadsSampleId === sample.sampleId) ? 'Hide its reads' : 'Show its reads', 'reads', () => {
           if (showReads && (readsAll || effectiveReadsSampleId === sample.sampleId)) setShowReads(false); else { setReadsAll(false); setReadsSampleId(sample.sampleId); setShowReads(true); }

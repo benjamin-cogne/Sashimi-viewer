@@ -7,6 +7,7 @@
  * window, and every viewer option (groups and reads track refer to samples by name). A file read from a URL
  * (remote.ts) is recorded by its URL too, and is opened again from it without being asked for.
  */
+import type { SampleLink } from '../components/sashimi/sampleLinks';
 import type { ViewerSettings, ViewerState } from '../components/SashimiViewer';
 import type { Assembly } from './ensembl';
 import type { LibraryEvidence, StrandEvidence } from '../components/sashimi/types';
@@ -25,9 +26,7 @@ export interface SessionGene {
   mark: { start: number; end: number } | null;
 }
 /** Viewer options with samples referred to by name (ids are per page load). */
-export type SessionViewer = Omit<ViewerSettings, 'groups' | 'readsSample' | 'shownSamples' | 'links'> & { groups: { name: string; samples: string[]; color?: string }[];
-  /** RNA-seq samples linked as the conditions of one analysis, by name (the reference first), and their condition labels by name */
-  links?: { samples: string[]; labels?: Record<string, string> }[]; readsSample: string | null; /** the samples shown as tracks, by name, in order */ samples?: string[] };
+export type SessionViewer = Omit<ViewerSettings, 'groups' | 'readsSample' | 'shownSamples' | 'links'> & { groups: { name: string; samples: string[]; color?: string }[]; readsSample: string | null; /** the samples shown as tracks, by name, in order */ samples?: string[] };
 export interface SessionFile {
   app: typeof SESSION_APP;
   version: number;
@@ -52,6 +51,8 @@ export interface SessionFile {
   activeView?: number;
   /** variants of interest entered in the header (notation as typed, label shown), drawn on every view */
   knownVariants?: { text: string; label: string; hgvsg?: string; vcf?: { pos: number; ref: string; alt: string } }[];
+  /** RNA-seq samples linked as the conditions of one analysis, by name (the reference first), and their condition labels by name */
+  links?: { samples: string[]; labels?: Record<string, string> }[];
 }
 /** An annotation file, by name (and path in the run folder) and size. */
 export interface SessionAnnotation { file: string; size: number; path?: string; /** its tabix index (.tbi / .csi) */ index?: string; indexPath?: string }
@@ -83,6 +84,7 @@ export function buildSession(args: {
   views?: { label: string; state: ViewerState }[];
   activeView?: number;
   knownVariants?: { text: string; label: string; hgvsg?: string; vcf?: { pos: number; ref: string; alt: string } }[];
+  links?: SampleLink[];
 }): SessionFile {
   const { build, samples, fasta, state } = args;
   const folder = args.folder ?? null;
@@ -94,10 +96,6 @@ export function buildSession(args: {
     minJunctionReads: state.minJunctionReads, minJunctionReadsSet: state.minJunctionReadsSet, minUsagePct: state.minUsagePct, arcLabels: state.arcLabels, intronRetention: state.intronRetention,
     viewMode: state.viewMode,
     groups: state.groups.map(g => ({ name: g.name, samples: g.sampleIds.map(nameOf).filter((n): n is string => !!n), color: g.color })),
-    links: state.links?.length ? state.links.map(l => ({
-      samples: l.sampleIds.map(nameOf).filter((n): n is string => !!n),
-      ...(l.labels ? { labels: Object.fromEntries(Object.entries(l.labels).map(([id, t]) => [nameOf(Number(id)), t]).filter(([n]) => !!n)) } : {}),
-    })).filter(l => l.samples.length > 1) : undefined,
     samples: state.shownSamples ? state.shownSamples.map(nameOf).filter((n): n is string => !!n) : undefined,
     knownVariants: state.knownVariants, hiddenJunctions: state.hiddenJunctions ?? [], labelScales: state.labelScales && Object.keys(state.labelScales).length ? state.labelScales : undefined, hiddenTranscripts: state.hiddenTranscripts?.length ? state.hiddenTranscripts : undefined, transcriptId: state.transcriptId,
     hiddenAnnTracks: state.hiddenAnnTracks?.length ? state.hiddenAnnTracks : undefined, hiddenSignals: state.hiddenSignals?.length ? state.hiddenSignals : undefined, signalOpts: state.signalOpts && Object.keys(state.signalOpts).length ? state.signalOpts : undefined, expandedAnnTracks: state.expandedAnnTracks?.length ? state.expandedAnnTracks : undefined,
@@ -119,6 +117,10 @@ export function buildSession(args: {
     viewer: state ? viewerOf(state) : null,
     views: views && views.length ? views : undefined,
     activeView: views && views.length ? Math.min(Math.max(0, args.activeView ?? 0), views.length - 1) : undefined,
+    ...(args.links?.length ? { links: args.links.map(l => ({
+      samples: l.sampleIds.map(nameOf).filter((n): n is string => !!n),
+      ...(l.labels ? { labels: Object.fromEntries(Object.entries(l.labels).map(([id, t]) => [nameOf(Number(id)), t]).filter((e): e is [string, string] => !!e[0])) } : {}),
+    })).filter(l => l.samples.length > 1) } : {}),
     knownVariants: args.knownVariants?.length ? args.knownVariants.map(k => ({ text: k.text, label: k.label, ...(k.hgvsg && k.hgvsg !== k.text ? { hgvsg: k.hgvsg } : {}), ...(k.vcf ? { vcf: { pos: k.vcf.pos, ref: k.vcf.ref, alt: k.vcf.alt } } : {}) })) : undefined,
   };
 }
@@ -155,10 +157,6 @@ export function parseSession(text: string): SessionFile {
     // sessions saved before the MAPQ threshold had "uniqueOnly" (NH:1, or MAPQ ≥ 30 without NH): MAPQ ≥ 30 keeps the same reads with the usual aligners (STAR 255, HISAT2 60 for NH:1)
     minMapq: typeof v.minMapq === 'number' && Number.isFinite(v.minMapq) ? Math.max(0, v.minMapq) : v.uniqueOnly === true ? 30 : 0,
     readsSample: typeof v.readsSample === 'string' ? v.readsSample : null,
-    links: Array.isArray(v.links) ? v.links.filter((x: any) => x && Array.isArray(x.samples)).map((x: any) => ({
-      samples: x.samples.map(String),
-      ...(x.labels && typeof x.labels === 'object' ? { labels: Object.fromEntries(Object.entries(x.labels).filter(([, t]) => typeof t === 'string')) as Record<string, string> } : {}),
-    })) : undefined,
     samples: Array.isArray(v.samples) ? v.samples.filter((x: any) => typeof x === 'string') : undefined,
     hiddenJunctions: Array.isArray(v.hiddenJunctions) ? v.hiddenJunctions.filter((x: any) => typeof x === 'string') : [],
     labelScales: v.labelScales && typeof v.labelScales === 'object' ? Object.fromEntries(Object.entries(v.labelScales).filter(([, n]) => typeof n === 'number' && Number.isFinite(n) && n > 0)) as Record<string, number> : undefined,
@@ -199,7 +197,9 @@ export function parseSession(text: string): SessionFile {
     vcfs: Array.isArray(raw.vcfs) ? raw.vcfs.filter((a: any) => a && typeof a.file === 'string').map((a: any) => ({ file: String(a.file), size: Number(a.size) || 0, path: typeof a.path === 'string' ? a.path : undefined,
       index: typeof a.index === 'string' ? a.index : undefined, indexPath: typeof a.indexPath === 'string' ? a.indexPath : undefined, url: httpUrl(a.url), indexUrl: httpUrl(a.indexUrl) })) : undefined,
     signals: Array.isArray(raw.signals) ? raw.signals.filter((a: any) => a && typeof a.file === 'string').map((a: any) => ({ file: String(a.file), ...(typeof a.index === 'string' ? { index: a.index } : {}) })) : undefined,
-    gene, viewer, views: views?.length ? views : undefined, activeView, knownVariants: knownVariants?.length ? knownVariants : undefined };
+    gene, viewer, views: views?.length ? views : undefined, activeView, knownVariants: knownVariants?.length ? knownVariants : undefined,
+    ...(Array.isArray(raw.links) ? { links: raw.links.filter((l: any) => l && Array.isArray(l.samples)).map((l: any) => ({ samples: l.samples.map(String),
+      ...(l.labels && typeof l.labels === 'object' ? { labels: Object.fromEntries(Object.entries(l.labels).filter(([, t]) => typeof t === 'string')) as Record<string, string> } : {}) })) } : {}) };
 }
 
 /** Which session samples are present among the loaded files (by relative path, else by file name, else by index name), and which are still missing. */
@@ -221,7 +221,8 @@ export function viewerSettingsOf(session: SessionFile | { viewer: SessionViewer 
   const v = session.viewer;
   if (!v) return undefined;
   const idOf = (name: string) => samples.find(s => s.name === name)?.id;
-  const { groups, readsSample, samples: shown, links, ...rest } = v;
+  // links are the session's (linksOf), not a view's: a view saved with some (briefly, in 1.4) leaves them
+  const { groups, readsSample, samples: shown, links: _links, ...rest } = v as SessionViewer & { links?: unknown };
   // none of the view's samples loaded: the view starts as a new one does rather than empty
   const shownIds = shown?.map(idOf).filter((id): id is number => id != null);
   return {
@@ -229,11 +230,6 @@ export function viewerSettingsOf(session: SessionFile | { viewer: SessionViewer 
     readsSample: readsSample ? idOf(readsSample) ?? null : null,
     ...(shown && shownIds && (shownIds.length || !shown.length) ? { shownSamples: shownIds } : {}),
     groups: groups.map(g => ({ name: g.name, sampleIds: g.samples.map(idOf).filter((id): id is number => id != null), color: g.color })),
-    ...(links ? { links: links.map(l => {
-      const ids = l.samples.map(idOf).filter((id): id is number => id != null);
-      const labels = Object.fromEntries(Object.entries(l.labels ?? {}).map(([n, t]) => [String(idOf(n)), t]).filter(([id]) => id !== 'undefined'));
-      return { sampleIds: ids, ...(Object.keys(labels).length ? { labels } : {}) };
-    }).filter(l => l.sampleIds.length > 1) } : {}),
     ...(v.panelOrder ? { panelOrder: v.panelOrder.map(k => (k.startsWith('s:') ? (idOf(k.slice(2)) != null ? `s:${idOf(k.slice(2))}` : null) : k)).filter((k): k is string => !!k) } : {}),
   };
 }
@@ -242,4 +238,14 @@ export function viewerSettingsOf(session: SessionFile | { viewer: SessionViewer 
 function strandOf(x: any): StrandEvidence | undefined {
   if (!x || !['reverse', 'forward', 'unstranded'].includes(x.call)) return undefined;
   return { call: x.call, source: x.source === 'reads' ? 'reads' : 'user', fraction: typeof x.fraction === 'number' ? x.fraction : undefined, reads: typeof x.reads === 'number' ? x.reads : undefined };
+}
+
+/** The session's linked conditions, with the samples loaded now (by name); a link with fewer than two of them is left out. */
+export function linksOf(session: SessionFile, samples: SampleLike[]): SampleLink[] {
+  const idOf = (name: string) => samples.find(s => s.name === name)?.id;
+  return (Array.isArray(session.links) ? session.links : []).filter(l => l && Array.isArray(l.samples)).map(l => {
+    const ids = l.samples.map(n => idOf(String(n))).filter((id): id is number => id != null);
+    const labels = Object.fromEntries(Object.entries(l.labels && typeof l.labels === 'object' ? l.labels : {}).filter(([, t]) => typeof t === 'string').map(([n, t]) => [String(idOf(n)), t as string]).filter(([id]) => id !== 'undefined'));
+    return { sampleIds: ids, ...(Object.keys(labels).length ? { labels } : {}) };
+  }).filter(l => l.sampleIds.length > 1);
 }
