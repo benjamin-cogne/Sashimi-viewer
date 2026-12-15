@@ -498,8 +498,14 @@ view more on each side once the view rests; the tiles kept follow the view.
   column, as tall as its information.
 - **Species** (*Tracks › Multiz species*, or the track's grip menu): every species of the alignment, a row each in its
   order (nearest first), its **differences only**: its own residue (or base), a dash for a deletion, a dot for a
-  synonymous change. Off by default. A yellow **highlighter** runs down the species' rows behind each column, as
-  strong as the **share of all the vertebrates keeping the human residue** (none under half of them, full when all do).
+  synonymous change. Off by default. A yellow **highlighter** behind each species' cell, as strong as its residue's
+  **similarity to the human one**: full when identical; a conservative substitution in part, its BLOSUM62 score over
+  the human residue's own (Henikoff & Henikoff 1992: Leu→Ile 2/4, Gln→Glu 2/5); none when the score is 0 or below, nor
+  for a deletion. Bases: identical only. Columns too narrow for cells: one band, the species' mean similarity.
+- **Human residues most vertebrates lack** are boxed in orange in the human row (counted in the title line): most of
+  the other vertebrates aligned there (10 at least) carry another residue, which the column's tooltip names with its
+  count. A residue of the human lineage: a variant restoring the vertebrates' residue is not to be read as
+  conserved-damaging.
 - Hover a column: the human residue, how many of the vertebrates aligned keep it and how many of all, the others with
   their counts, deletions, species not aligned, and the information. UCSC's API gives the blocks' places in the
   alignment files, read from UCSC by byte range (each block once, kept while used); a view of 3 kb reads about 0.5 MB.

@@ -33,10 +33,28 @@ export interface LogoColumn {
   share: number;
   /** share of the vertebrates aligned with a residue (or base): the stack's height is its information times this */
   weight: number;
+  /**
+   * the residue (or base) most of the other vertebrates carry, when it is not the human one (MAJOR_MIN of them aligned
+   * at least, the human one rarer among them): a residue of the human lineage, absent from most vertebrates
+   */
+  major?: { ch: string; n: number; of: number; human: number };
   bySpecies: Record<string, SpeciesCell>;
 }
 
 const COMP: Record<string, string> = { A: 'T', C: 'G', G: 'C', T: 'A', N: 'N' };
+
+/** the other vertebrates aligned at a column for a majority to be told */
+export const MAJOR_MIN = 10;
+/** the residue most of the other vertebrates carry where it is not the human one (human left out of the counts) */
+function majorOf(count: Map<string, number>, human: string): LogoColumn['major'] {
+  const others = new Map(count);
+  others.set(human, (others.get(human) ?? 1) - 1);
+  const of = [...others.values()].reduce((a, b) => a + b, 0);
+  if (of < MAJOR_MIN) return undefined;
+  const [ch, n] = [...others].sort((a, b) => b[1] - a[1])[0];
+  const h = others.get(human) ?? 0;
+  return ch !== human && n > h ? { ch, n, of, human: h } : undefined;
+}
 
 /** information content of counts over an alphabet of size k (bits), with the small-sample correction */
 function infoOf(counts: number[], k: number): number {
@@ -94,7 +112,7 @@ export function logoColumns(win: MultizLike, tx: TxModel | null, from: number, t
       const sorted = [...ps].sort((a, b) => a - b), cells: [number, number][] = [];
       for (const p of sorted) { const last = cells[cells.length - 1]; if (last && last[1] === p) last[1] = p + 1; else cells.push([p, p + 1]); }
       cols.push({ kind: 'codon', cells, human, codon: i / 3 + 1, letters: [...count].map(([ch, n]) => ({ ch, n })).sort((a, b) => a.n - b.n),
-        aligned, gaps, missing, info: infoOf([...count.values()], 20), maxInfo: Math.log2(20), keep: (count.get(human) ?? 0) / aligned, share: (count.get(human) ?? 0) / (aligned + gaps + missing), weight: aligned / (aligned + gaps + missing), bySpecies });
+        aligned, gaps, missing, info: infoOf([...count.values()], 20), maxInfo: Math.log2(20), keep: (count.get(human) ?? 0) / aligned, share: (count.get(human) ?? 0) / (aligned + gaps + missing), weight: aligned / (aligned + gaps + missing), major: majorOf(count, human), bySpecies });
     }
   }
   for (let p = lo; p < hi; p++) {
@@ -111,7 +129,50 @@ export function logoColumns(win: MultizLike, tx: TxModel | null, from: number, t
     count.set(human, (count.get(human) ?? 0) + 1);
     const aligned = [...count.values()].reduce((a, b) => a + b, 0);
     cols.push({ kind: 'base', cells: [[p, p + 1]], human, letters: [...count].map(([ch, n]) => ({ ch, n })).sort((a, b) => a.n - b.n),
-      aligned, gaps, missing, info: infoOf([...count.values()], 4), maxInfo: 2, keep: (count.get(human) ?? 0) / aligned, share: (count.get(human) ?? 0) / (aligned + gaps + missing), weight: aligned / (aligned + gaps + missing), bySpecies });
+      aligned, gaps, missing, info: infoOf([...count.values()], 4), maxInfo: 2, keep: (count.get(human) ?? 0) / aligned, share: (count.get(human) ?? 0) / (aligned + gaps + missing), weight: aligned / (aligned + gaps + missing), major: majorOf(count, human), bySpecies });
   }
   return cols.sort((a, b) => a.cells[0][0] - b.cells[0][0]);
+}
+
+/**
+ * BLOSUM62 (Henikoff S & Henikoff JG, PNAS 1992), the amino-acid substitution scores: positive where a substitution is
+ * common among related proteins (a conservative one), negative where it is rare.
+ */
+const BLOSUM_ORDER = 'ARNDCQEGHILKMFPSTWYV';
+const BLOSUM62 = [
+  [4, -1, -2, -2, 0, -1, -1, 0, -2, -1, -1, -1, -1, -2, -1, 1, 0, -3, -2, 0],
+  [-1, 5, 0, -2, -3, 1, 0, -2, 0, -3, -2, 2, -1, -3, -2, -1, -1, -3, -2, -3],
+  [-2, 0, 6, 1, -3, 0, 0, 0, 1, -3, -3, 0, -2, -3, -2, 1, 0, -4, -2, -3],
+  [-2, -2, 1, 6, -3, 0, 2, -1, -1, -3, -4, -1, -3, -3, -1, 0, -1, -4, -3, -3],
+  [0, -3, -3, -3, 9, -3, -4, -3, -3, -1, -1, -3, -1, -2, -3, -1, -1, -2, -2, -1],
+  [-1, 1, 0, 0, -3, 5, 2, -2, 0, -3, -2, 1, 0, -3, -1, 0, -1, -2, -1, -2],
+  [-1, 0, 0, 2, -4, 2, 5, -2, 0, -3, -3, 1, -2, -3, -1, 0, -1, -3, -2, -2],
+  [0, -2, 0, -1, -3, -2, -2, 6, -2, -4, -4, -2, -3, -3, -2, 0, -2, -2, -3, -3],
+  [-2, 0, 1, -1, -3, 0, 0, -2, 8, -3, -3, -1, -2, -1, -2, -1, -2, -2, 2, -3],
+  [-1, -3, -3, -3, -1, -3, -3, -4, -3, 4, 2, -3, 1, 0, -3, -2, -1, -3, -1, 3],
+  [-1, -2, -3, -4, -1, -2, -3, -4, -3, 2, 4, -2, 2, 0, -3, -2, -1, -2, -1, 1],
+  [-1, 2, 0, -1, -3, 1, 1, -2, -1, -3, -2, 5, -1, -3, -1, 0, -1, -3, -2, -2],
+  [-1, -1, -2, -3, -1, 0, -2, -3, -2, 1, 2, -1, 5, 0, -2, -1, -1, -1, -1, 1],
+  [-2, -3, -3, -3, -2, -3, -3, -3, -1, 0, 0, -3, 0, 6, -4, -2, -2, 1, 3, -1],
+  [-1, -2, -2, -1, -3, -1, -1, -2, -2, -3, -3, -1, -2, -4, 7, -1, -1, -4, -3, -2],
+  [1, -1, 1, 0, -1, 0, 0, 0, -1, -2, -2, 0, -1, -2, -1, 4, 1, -3, -2, -2],
+  [0, -1, 0, -1, -1, -1, -1, -2, -2, -1, -1, -1, -1, -2, -1, 1, 5, -2, -2, 0],
+  [-3, -3, -4, -4, -2, -2, -3, -2, -2, -3, -2, -3, -1, 1, -4, -3, -2, 11, 2, -3],
+  [-2, -2, -2, -3, -2, -1, -2, -3, 2, -1, -1, -2, -1, 3, -3, -2, -2, 2, 7, -1],
+  [0, -3, -3, -3, -1, -2, -2, -3, -3, 3, 1, -2, 1, -1, -2, -2, 0, -3, -1, 4],
+];
+export const blosum62 = (a: string, b: string): number | null => {
+  const i = BLOSUM_ORDER.indexOf(a), j = BLOSUM_ORDER.indexOf(b);
+  return i < 0 || j < 0 ? null : BLOSUM62[i][j];
+};
+/**
+ * How similar a species' residue is to the human one, 0–1: 1 when identical; a conservative substitution its BLOSUM62
+ * score over the human residue's own (Leu→Ile 2/4 = 0.5, Gln→Glu 2/5 = 0.4); 0 when the score is 0 or below. Bases
+ * and stops: 1 when identical, else 0.
+ */
+export function similarity(human: string, other: string, kind: 'codon' | 'base'): number {
+  if (other === human) return 1;
+  if (kind === 'base') return 0;
+  const s = blosum62(human, other), self = blosum62(human, human);
+  return s == null || self == null || s <= 0 ? 0 : s / self;
 }

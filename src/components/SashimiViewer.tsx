@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { serializePlotSvg } from './sashimi/svgExport';
 import { groupLinkedKeys, primaryAnalysis, type SampleLink } from './sashimi/sampleLinks';
-import { logoColumns, type LogoColumn, type MultizLike } from './sashimi/multizLogo';
+import { logoColumns, similarity, type LogoColumn, type MultizLike } from './sashimi/multizLogo';
 import { MULTIZ_MAX_BP, MULTIZ_SPECIES } from '../standalone/multiz';
 import type { ElsewhereLink, LibraryStrand, LibraryType, StructuralEvidence } from './sashimi/types';
 import { READS_WINDOW_CHOICES_BP, readsWindowOf, type SashimiDataSource } from './sashimi/datasource';
@@ -616,9 +616,10 @@ const SPLICE_REF_GREY = '#b8c4d3', SPLICE_GAIN = '#16a34a', SPLICE_LOSS = '#dc26
 const CONS_PANEL_H = 86, CONS_MAX_BP = 100_000;
 /** the Multiz track: its title line, the logo's height, the human residues under it, a species row */
 const MZ_HEAD = 17, MZ_LOGO = 52, MZ_HUMAN = 15, MZ_ROW = 9;
-/** the highlighter behind a column: how many of all the vertebrates keep the human residue (from half of them: none, to all: full) */
+/** the highlighter of the species' rows (its strength: each residue's similarity to the human one) */
 const MZ_MARK = '#facc15';
-const mzStrength = (keep: number) => Math.max(0, Math.min(1, (keep - 0.5) / 0.5)) ** 2;
+/** a human residue most vertebrates do not carry: its box in the human row */
+const MZ_DERIVED = '#c2410c', MZ_DERIVED_BG = '#ffedd5';
 /**
  * amino-acid colours of the logo, by physicochemical class: WebLogo 3's "chemistry" scheme (Crooks GE et al., Genome Res
  * 2004): hydrophobic A V L I P W F M black, polar G S T Y C green, neutral (amides) Q N purple, basic K R H blue,
@@ -7984,7 +7985,7 @@ export default function SashimiViewer({
     const plotRight = PLOT_LEFT + plotWidth, tooWide = viewEnd - viewStart > MULTIZ_MAX_BP, logoTop = yOff + MZ_HEAD, base = logoTop + MZ_LOGO;
     const humanY = base + MZ_HUMAN - 3, rowsTop = base + MZ_HUMAN + 6;
     const status = tooWide ? `zoom in below ${formatBp(MULTIZ_MAX_BP)} to read it` : mz?.error && !mzCols ? `not read: ${mz.error.slice(0, 90)}` : !mzCols ? 'reading the alignment…'
-      : `${(mzWin?.species.length ?? 0) + 1} vertebrates · letters as tall as the column's information${multizRows ? ` · species highlighted by the share keeping the human ${tx && mzCols.some(c => c.kind === 'codon') ? 'residue' : 'base'}` : ''}${mz?.loading ? ' · updating…' : ''}`;
+      : `${(mzWin?.species.length ?? 0) + 1} vertebrates · letters as tall as the column's information${multizRows ? ' · species highlighted by similarity to human (BLOSUM62)' : ''}${mz?.loading ? ' · updating…' : ''}`;
     const MONO_F = 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
     const span = (c: LogoColumn) => {
       // a codon split by an intron is drawn over its longer piece
@@ -7998,6 +7999,7 @@ export default function SashimiViewer({
       const others = c.letters.filter(l => l.ch !== c.human).sort((a, b) => b.n - a.n).map(l => `${l.ch} ×${l.n}`).join(', ');
       const where = c.kind === 'codon' ? `p.${c.human === '*' ? 'Ter' : aa3(c.human)}${c.codon}` : `${currentChrom}:${(c.cells[0][0] + 1).toLocaleString('en-US')}`;
       return `${where}: the human ${c.kind === 'codon' ? 'residue' : 'base'} ${c.human} in ${human} of ${c.aligned} vertebrates aligned (${Math.round(c.keep * 100)} %), ${Math.round(c.share * 100)} % of all ${c.aligned + c.gaps + c.missing}` +
+        `${c.major ? `\nmost vertebrates carry ${c.kind === 'codon' ? (c.major.ch === '*' ? 'a stop' : aa3(c.major.ch)) : c.major.ch} (${c.major.n} of the ${c.major.of} others aligned; ${c.human} in ${c.major.human}): human differs` : ''}` +
         `${others ? `\nothers: ${others}` : ''}${c.gaps ? `\n${c.gaps} with a deletion` : ''}${c.missing ? `\n${c.missing} not aligned here` : ''}\ninformation ${c.info.toFixed(2)} of ${c.maxInfo.toFixed(2)} bits`;
     };
     return (
@@ -8010,15 +8012,27 @@ export default function SashimiViewer({
             <tspan fill={INK.muted}>{'  ·  '}</tspan>
             {AA_CLASSES.map(c => <tspan key={c.name} fill={c.color} fontWeight={600} data-aa-class={c.name}>{`${c.name} `}<title>{`${c.name}: ${[...c.aa].join(' ')}`}</title></tspan>)}
           </>}
+          {mzCols?.some(c => c.major) && <tspan fill={MZ_DERIVED} fontWeight={600}>{`  ·  ▢ ${mzCols.filter(c => c.major).length} human residue${mzCols.filter(c => c.major).length > 1 ? 's' : ''} most vertebrates lack`}<title>A human residue (or base) boxed in orange: most of the other vertebrates aligned there carry another one (its tooltip names it).</title></tspan>}
         </text>
         <g clipPath={`url(#${idPrefix}sashimi-clip-mz)`}>
           {mzCols?.map((c, k) => {
             const { x, w } = span(c);
             if (x + w < PLOT_LEFT || x > plotRight) return null;
-            const t = mzStrength(c.share), H = (c.info / c.maxInfo) * c.weight * MZ_LOGO;
+            const H = (c.info / c.maxInfo) * c.weight * MZ_LOGO;
             const els: JSX.Element[] = [];
-            // the highlighter is on the species' rows only (the logo keeps its colours)
-            if (t > 0 && multizRows && mzWin) els.push(<rect key="m" x={x} y={rowsTop} width={Math.max(0.6, w)} height={mzWin.species.length * MZ_ROW} fill={MZ_MARK} opacity={0.5 * t} />);
+            // the highlighter is on the species' rows only (the logo keeps its colours): each species' cell as strong as its
+            // residue's similarity to the human one (identical: full; a conservative substitution: in part, by BLOSUM62);
+            // a column too narrow for cells: one band, the species' mean similarity
+            if (multizRows && mzWin) {
+              if (w >= 2) mzWin.species.forEach((sp, r) => {
+                const cell = c.bySpecies[sp], sim = cell && cell !== 'gap' ? similarity(c.human, cell.ch, c.kind) : 0;
+                if (sim > 0) els.push(<rect key={`m${r}`} x={x} y={rowsTop + r * MZ_ROW} width={w} height={MZ_ROW} fill={MZ_MARK} opacity={0.32 * sim} />);
+              });
+              else {
+                const mean = mzWin.species.reduce((a, sp) => { const cell = c.bySpecies[sp]; return a + (cell && cell !== 'gap' ? similarity(c.human, cell.ch, c.kind) : 0); }, 0) / mzWin.species.length;
+                if (mean > 0) els.push(<rect key="m" x={x} y={rowsTop} width={Math.max(0.6, w)} height={mzWin.species.length * MZ_ROW} fill={MZ_MARK} opacity={0.32 * mean} />);
+              }
+            }
             const colorOf = (ch: string) => (c.kind === 'codon' ? AA_COLORS[ch] : BASE_COLORS[ch]) ?? INK.faint;
             if (w < 5) {
               // too narrow for letters: a bar as tall as the information
@@ -8032,7 +8046,9 @@ export default function SashimiViewer({
                 y -= h;
               }
             }
-            if (w >= 6) els.push(<text key="h" x={x + w / 2} y={humanY} textAnchor="middle" fontSize={Math.min(11, w * 0.9)} fontWeight={600} fontFamily={MONO_F} fill={INK.text}>{c.human}</text>);
+            // most vertebrates carry another residue: the human one boxed in orange, the vertebrates' one above it
+            if (c.major && w >= 2) els.push(<rect key="mj" x={x + 0.5} y={humanY - 10} width={Math.max(1, w - 1)} height={13} rx={2} fill={MZ_DERIVED_BG} stroke={MZ_DERIVED} strokeWidth={1} data-mz-derived />);
+            if (w >= 6) els.push(<text key="h" x={x + w / 2} y={humanY} textAnchor="middle" fontSize={Math.min(11, w * 0.9)} fontWeight={600} fontFamily={MONO_F} fill={c.major ? MZ_DERIVED : INK.text}>{c.human}</text>);
             else if (w >= 2) els.push(<rect key="h" x={x} y={humanY - 6} width={w} height={5} fill={colorOf(c.human)} opacity={0.7} />);
             if (c.kind === 'codon' && c.codon! % 10 === 0 && w * 10 >= 34) els.push(<text key="n" x={x + w / 2} y={logoTop + 7} textAnchor="middle" fontSize={8} fill={INK.faint}>{c.codon}</text>);
             if (multizRows && mzWin) mzWin.species.forEach((sp, r) => {

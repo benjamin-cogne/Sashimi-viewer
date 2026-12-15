@@ -5,7 +5,7 @@
  * Run: npx tsx scripts/multiz-check.ts
  */
 import { readFileSync } from 'node:fs';
-import { logoColumns, cdsBases } from '../src/components/sashimi/multizLogo';
+import { logoColumns, cdsBases, blosum62, similarity } from '../src/components/sashimi/multizLogo';
 import { parseMafBlock } from '../src/standalone/multiz';
 import type { TxModel } from '../src/components/sashimi/geometry';
 
@@ -38,6 +38,24 @@ ok('the most kept residue carries more information than the least kept', top.inf
 ok('mouse at p.356 has a codon or is a gap', q356.bySpecies.mm10 !== undefined);
 // a synonymous change: the same residue from another codon
 ok('synonymous changes are marked as the same residue', codons.every(c => Object.values(c.bySpecies).every(x => !(x && x !== 'gap' && x.synonymous) || x.ch === c.human)));
+
+// the residue most vertebrates carry where human differs: the counts leave human out, and it is never the human residue
+const majors = codons.filter(c => c.major);
+ok('some human-specific residues in the stretch', majors.length > 0, majors.length);
+ok('a majority is never the human residue', majors.every(c => c.major!.ch !== c.human));
+ok('a majority outnumbers the human residue among the others', majors.every(c => c.major!.n > c.major!.human));
+ok('the others counted are the aligned minus human', cols.every(c => !c.major || c.major.of === c.aligned - 1));
+ok('p.356 (Gln, kept by most) is not flagged', !q356.major);
+console.log('  human-specific residues:', majors.map(c => `p.${c.human}${c.codon} (most: ${c.major!.ch} ${c.major!.n}/${c.major!.of})`).join(', '));
+
+// BLOSUM62: symmetric, its known values, and the similarity drawn from it
+const AA = 'ARNDCQEGHILKMFPSTWYV';
+ok('BLOSUM62 symmetric', [...AA].every(a => [...AA].every(b => blosum62(a, b) === blosum62(b, a))));
+ok('BLOSUM62 diagonal', [...AA].map(a => blosum62(a, a)).join(',') === '4,5,6,6,9,5,5,6,8,4,4,5,5,6,7,4,5,11,7,4');
+ok('BLOSUM62 known pairs', blosum62('L', 'I') === 2 && blosum62('Q', 'E') === 2 && blosum62('W', 'Y') === 2 && blosum62('D', 'L') === -4 && blosum62('C', 'C') === 9);
+ok('similarity: identity 1, Leu→Ile 0.5, Gln→Glu 0.4, Asp→Leu 0', similarity('L', 'L', 'codon') === 1 && similarity('L', 'I', 'codon') === 0.5 && similarity('Q', 'E', 'codon') === 0.4 && similarity('D', 'L', 'codon') === 0);
+ok('similarity of bases: identity only', similarity('A', 'A', 'base') === 1 && similarity('A', 'G', 'base') === 0);
+ok('a stop is similar to nothing else', similarity('*', 'Q', 'codon') === 0 && similarity('Q', '*', 'codon') === 0);
 
 // without a coding model: one column a base, the human base read from the alignment
 const bases = logoColumns(win, null, win.start, win.start + 10);
