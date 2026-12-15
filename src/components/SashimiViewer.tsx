@@ -619,9 +619,16 @@ const MZ_HEAD = 17, MZ_LOGO = 52, MZ_HUMAN = 15, MZ_ROW = 9;
 /** the highlighter behind a column: how many of all the vertebrates keep the human residue (from half of them: none, to all: full) */
 const MZ_MARK = '#facc15';
 const mzStrength = (keep: number) => Math.max(0, Math.min(1, (keep - 0.5) / 0.5)) ** 2;
-/** amino-acid colours of the logo: ClustalX's (Jalview): hydrophobic blue, basic red, acidic magenta, polar green, C pink, G orange, P yellow, aromatic H Y cyan */
-const AA_COLORS: Record<string, string> = { A: '#80a0f0', I: '#80a0f0', L: '#80a0f0', M: '#80a0f0', F: '#80a0f0', W: '#80a0f0', V: '#80a0f0', K: '#f01505', R: '#f01505',
-  E: '#c048c0', D: '#c048c0', N: '#15c015', Q: '#15c015', S: '#15c015', T: '#15c015', C: '#f08080', G: '#f09048', P: '#c0c000', H: '#15a4a4', Y: '#15a4a4', '*': '#991b1b' };
+/**
+ * amino-acid colours of the logo, by physicochemical class: WebLogo 3's "chemistry" scheme (Crooks GE et al., Genome Res
+ * 2004): hydrophobic A V L I P W F M black, polar G S T Y C green, neutral (amides) Q N purple, basic K R H blue,
+ * acidic D E red; a stop dark red
+ */
+const AA_CLASSES: { name: string; color: string; aa: string }[] = [
+  { name: 'hydrophobic', color: '#1f2937', aa: 'AVLIPWFM' }, { name: 'polar', color: '#16a34a', aa: 'GSTYC' },
+  { name: 'amide', color: '#7c3aed', aa: 'QN' }, { name: 'basic', color: '#2563eb', aa: 'KRH' }, { name: 'acidic', color: '#dc2626', aa: 'DE' },
+];
+const AA_COLORS: Record<string, string> = { ...Object.fromEntries(AA_CLASSES.flatMap(c => [...c.aa].map(a => [a, c.color]))), '*': '#991b1b' };
 /** the Regulatory track (ENCODE cCREs): its height, and the widest window it is read for (about 1,300 elements a Mb) */
 const REG_PANEL_H = 44, REG_MAX_BP = 3_000_000;
 /** a signal track's default height (bars, line), and a heatmap strip's */
@@ -7999,6 +8006,10 @@ export default function SashimiViewer({
         <text x={PLOT_LEFT + 4} y={yOff + 11} fontSize={10}>
           <tspan fill={INK.text} fontWeight={600}>Multiz 100 vertebrates</tspan>
           <tspan fill={INK.muted}>{`  ${status}`}</tspan>
+          {mzCols?.some(c => c.kind === 'codon') && <>
+            <tspan fill={INK.muted}>{'  ·  '}</tspan>
+            {AA_CLASSES.map(c => <tspan key={c.name} fill={c.color} fontWeight={600} data-aa-class={c.name}>{`${c.name} `}<title>{`${c.name}: ${[...c.aa].join(' ')}`}</title></tspan>)}
+          </>}
         </text>
         <g clipPath={`url(#${idPrefix}sashimi-clip-mz)`}>
           {mzCols?.map((c, k) => {

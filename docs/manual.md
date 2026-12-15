@@ -491,8 +491,9 @@ view more on each side once the view rests; the tiles kept follow the view.
 - **Letters.** Stacked with the commonest on top, each as tall as its share; the stack as tall as the column's
   **information** (up to log2 20 = 4.3 bits for a codon, 2 bits for a base; Schneider's small-sample correction) times
   the share of vertebrates aligned there, so that a stretch only the mammals align (most introns) is not drawn as
-  conserved as one aligned down to fish. Residues in the ClustalX colours (hydrophobic blue, basic red, acidic
-  magenta, polar green, C pink, G orange, P yellow, aromatic H and Y cyan), bases in the bases' colours.
+  conserved as one aligned down to fish. Residues coloured by **physicochemical class**, WebLogo 3's "chemistry"
+  scheme (Crooks et al. 2004): **hydrophobic** A V L I P W F M black, **polar** G S T Y C green, **amide** Q N purple,
+  **basic** K R H blue, **acidic** D E red (the key is in the track's title line); bases in the bases' colours.
 - **Human row** under the logo, its residues numbered every 10 codons. Too narrow for letters (wide views): a bar a
   column, as tall as its information.
 - **Species** (*Tracks › Multiz species*, or the track's grip menu): every species of the alignment, a row each in its
