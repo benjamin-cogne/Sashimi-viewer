@@ -43,6 +43,8 @@ import { scanNamesInWorker } from './annotationWorkerClient';
 import { assemblyOfHeader } from './assembly';
 import { liftRange, liftSegments } from './liftover';
 import { parseCdna, parseExonQuery, parseLocus, toTxModel } from '../components/sashimi/geometry';
+import { alleleOf, type VcfRecord } from '../components/sashimi/vcfModel';
+import { hgvsC } from '../components/sashimi/vcfConsequence';
 import { attachVariantWorker } from './variantClient';
 import { findIndexUrl, isRemote, probeUrl, sameSource, sizeLabel, type SampleFile } from './remote';
 import type { KnownVariant, LibraryEvidence, LibraryStrand, LibraryType, SampleCoverage, StrandEvidence } from '../components/sashimi/types';
@@ -762,8 +764,31 @@ function App() {
     // its gene(s), for the list of variants of interest (a transcript HGVS name already says it); none offline
     if (placed.gene || !placed.chrom) return placed;
     const names = [...new Set((await ds.getRegionGenes(placed.chrom, placed.start + 1, Math.max(placed.start + 1, placed.end)).catch(() => [])).map(g => g.gene_name).filter(Boolean))];
-    return names.length ? { ...placed, gene: names.length > 3 ? `${names.slice(0, 3).join(', ')} +${names.length - 3}` : names.join(', ') } : placed;
-  }, [build, refAt, ds]);
+    if (!names.length) return placed;
+    const withGene = { ...placed, gene: names.length > 3 ? `${names.slice(0, 3).join(', ')} +${names.length - 3}` : names.join(', ') };
+    // a genomic name is also named on its gene's transcript (MANE Select, else the gene's chosen model), as a c. name typed
+    return withGene.cdna ? withGene : { ...withGene, ...(await cdnaOfKnown(withGene, names[0])) };
+  }, [build, refAt, ds]); // eslint-disable-line react-hooks/exhaustive-deps
+  /**
+   * The c. name of a known variant with a VCF allele, on `gene`'s transcript (MANE Select where there is one): the
+   * transcript's model from the gene models, the allele named by the 3′ rule with the reference around it. Nothing
+   * when the gene has no model here or the allele is not on it.
+   */
+  const cdnaOfKnown = async (v: KnownVariant, gene: string): Promise<{ cdna?: string }> => {
+    if (!v.vcf) return {};
+    try {
+      const td = await ds.getTranscript(gene);
+      if (!td || td.chrom.replace(/^chr/i, '') !== v.chrom.replace(/^chr/i, '')) return {};
+      const tx = toTxModel(td);
+      const al = alleleOf({ pos: v.vcf.pos, ref: v.vcf.ref, alts: [v.vcf.alt] } as VcfRecord, 1);
+      // the reference around the allele, for its most 3′ position in a repeat
+      const lo = Math.max(0, v.vcf.pos - 1 - 300), hi = v.vcf.pos - 1 + v.vcf.ref.length + 300;
+      const seq = await ds.getReference(v.chrom, lo, hi).catch(() => null);
+      const seqAt = seq ? (a: number, b: number) => seq.slice(Math.max(0, a - lo), Math.max(0, b - lo)) : undefined;
+      const c = hgvsC(al, tx, seqAt);
+      return c ? { cdna: c } : {};
+    } catch { return {}; }
+  };
   const knownOfText = useCallback(async (text: string, label: string): Promise<KnownVariant | { error: string }> => {
     const id = `user${nextKnownId.current++}`;
     const hb: GenomeBuild | null = isHumanBuild(build) ? build as GenomeBuild : null;
@@ -772,13 +797,17 @@ function App() {
       if (!hb) return { error: 'a transcript HGVS name is mapped on GRCh38 or GRCh37 only: give its genomic position on this genome' };
       const r = await resolveTranscriptHgvs(text, hb, refAt);
       if ('error' in r) return r;
-      const cdna = `${r.transcript ?? ''}:${r.cdna ?? ''}`;
-      return { id, kind: r.kind, chrom: r.chrom, start: r.start, end: r.end, label: label.trim() || `${r.gene ? `${r.gene} ` : ''}${r.cdna}`, gene: r.gene, cdna,
+      // HGVS names a deletion or a duplication without its bases (c.5266dupC: c.5266dup), as the names computed here
+      const c = (r.cdna ?? '').replace(/(del|dup)[ACGTN]+$/i, '$1'), cdna = `${r.transcript ?? ''}:${c}`;
+      return { id, kind: r.kind, chrom: r.chrom, start: r.start, end: r.end, label: label.trim() || `${r.gene ? `${r.gene} ` : ''}${c}`, gene: r.gene, cdna,
         text, source: 'indication', build: null, ...(r.vcf ? { vcf: r.vcf } : {}), ...(r.hgvsg ? { hgvsg: r.hgvsg } : {}) };
     }
     v = variantOfInterest(text, label, id);
     if (!v) return { error: `"${text}" is not a locus (chr17:43,094,464 or chr17:43,094,464-43,094,470), an HGVS name (chr19:g.54189435G>A, NC_000019.10:g.54189435G>A, NM_024298.5:c.-101C>T) or a VCF-like line (19-54189435-G-A)` };
-    return alignKnown(v, text);
+    const placed = await alignKnown(v, text);
+    // no label given: the gene and the c. name, as for a variant typed by its transcript name
+    const c = placed.cdna?.replace(/^[^:]*:/, '');
+    return !label.trim() && c && placed.gene && !placed.gene.includes(',') ? { ...placed, label: `${placed.gene} ${c}` } : placed;
   }, [build, refAt, alignKnown]);
   /**
    * Known variants a session or a link brought (placed from their text, without the reference): drawn where a normalised
@@ -1941,6 +1970,8 @@ function App() {
                           </div>
                           <ul className="max-h-[300px] overflow-y-auto py-1">
                             {shown.map(v => {
+                              // a label the user gave (not the gene and c. name, nor the text typed)
+                              const customLabel = (k: KnownVariant) => !!k.label && k.label !== k.text && k.label !== k.cdna && k.label !== k.hgvsg && !(k.cdna && k.label.endsWith(k.cdna.replace(/^[^:]*:/, '')));
                               const locus = `${v.chrom || '?'}:${(v.start + 1).toLocaleString('en-US')}${v.end > v.start + 1 ? `-${v.end.toLocaleString('en-US')}` : ''}`;
                               return (
                                 <li key={v.id} className="group flex items-center gap-2 px-3 py-1 hover:bg-rose-50">
@@ -1948,8 +1979,12 @@ function App() {
                                   <button className="min-w-0 flex-1 text-left" disabled={!v.chrom}
                                     title={`${v.text}${v.label !== v.text ? ` · ${v.label}` : ''}\nClick to open its locus`}
                                     onClick={() => { close(); void open(`${v.chrom}:${Math.max(1, v.start + 1 - 40)}-${v.end + 40}`); }}>
-                                    <div className="truncate font-medium text-slate-900 group-hover:text-rose-800">{v.label}</div>
-                                    <div className="truncate font-mono text-[10.5px] text-slate-500">{locus}{v.hgvsg ? ` · ${v.hgvsg}` : v.text !== v.label ? ` · ${v.text}` : ''}</div>
+                                    {/* the same layout whatever was typed: the transcript name (else the genomic one), the genomic name under it */}
+                                    <div className="truncate font-mono text-[12px] font-medium text-slate-900 group-hover:text-rose-800" data-known-c>
+                                      {v.cdna ?? v.hgvsg ?? (v.vcf ? v.text : locus)}
+                                      {customLabel(v) && <span className="ml-1.5 font-sans text-[11px] font-normal text-slate-500">{v.label}</span>}
+                                    </div>
+                                    <div className="truncate font-mono text-[10.5px] text-slate-500" data-known-g>{v.cdna ? (v.hgvsg ?? locus) : v.hgvsg || v.vcf ? locus : 'a position, no allele given'}</div>
                                   </button>
                                   {v.gene && <span className="shrink-0 max-w-[140px] truncate text-[11.5px] font-semibold italic text-slate-700" title={`Gene${v.gene.includes(',') ? 's' : ''} at the variant: ${v.gene}`} data-known-gene>{v.gene}</span>}
                                   <button onClick={() => removeKnown(v.id)} className="shrink-0 text-slate-300 hover:text-red-600" title="Remove" aria-label={`Remove ${v.label}`}><Icon name="x" size={12} /></button>

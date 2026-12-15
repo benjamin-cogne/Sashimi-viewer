@@ -1433,8 +1433,13 @@ confidence** filtered, the threshold estimated per **100 kb block** (a CpG's val
 ## Variants of interest and deep links
 
 The app bar shows **Known variants** with their **count** (a red badge), not the variants themselves: a click opens
-their **list** (label, locus and g. name; a filter past 8 of them; a click on one opens its locus; × removes it;
-*clear all*), with the box that adds one under it.
+their **list**, with the box that adds one under it. Each variant is shown the same way whatever was typed (an
+`NM_…:c.` name, an `NC_…:g.` or `chr…:g.` name, a VCF-like line): its **transcript name** (`NM_007294.4:c.5266dup`),
+its **genomic name** under it (`NC_000017.11:g.43057065dup`), and its **gene** on the right. A variant typed by its
+genomic name is named on its gene's MANE Select transcript, by the 3′ rule; a deletion or a duplication is named
+without its bases, as HGVS recommends (`c.5266dupC` is shown `c.5266dup`). A label given when adding it follows the
+transcript name; a position without an allele says so. A filter past 8 of them; a click on one opens its locus;
+× removes it; *clear all*.
 Every known variant that names its bases (a substitution or an indel, typed or created on the reference) is looked
 up in **gnomAD** as soon as it is added (gnomAD API, once each: v4.1 exomes and genomes joint, v2.1.1 on GRCh37):
 its allele frequency, count and homozygotes show in its tooltip and in the variant panel, or *Not in gnomAD*.
