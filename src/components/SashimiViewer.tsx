@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { serializePlotSvg } from './sashimi/svgExport';
 import { groupLinkedKeys, primaryAnalysis, type SampleLink } from './sashimi/sampleLinks';
+import { logoColumns, type LogoColumn, type MultizLike } from './sashimi/multizLogo';
+import { MULTIZ_MAX_BP, MULTIZ_SPECIES } from '../standalone/multiz';
 import type { ElsewhereLink, LibraryStrand, LibraryType, StructuralEvidence } from './sashimi/types';
 import { READS_WINDOW_CHOICES_BP, readsWindowOf, type SashimiDataSource } from './sashimi/datasource';
 import type { TrackData as AnnTrackData, TrackItem } from '../standalone/annotation';
@@ -175,6 +177,10 @@ export interface ViewerSettings {
   clinvarVus?: boolean;
   /** the Conservation track: phyloP of each base, 100 vertebrates (default off; human builds) */
   conservation?: boolean;
+  /** the Multiz track: a logo of the UCSC 100-vertebrate alignment, a codon a column in the coding sequence (default off; human builds) */
+  multiz?: boolean;
+  /** under the Multiz logo, every species aligned, a row each (default off) */
+  multizRows?: boolean;
   /** the CADD track: PHRED of every substitution of each base (default off; human builds) */
   caddTrack?: boolean;
   /** the Regulatory track: ENCODE's candidate cis-regulatory elements (GRCh38) */
@@ -608,6 +614,11 @@ const SPLICE_ACC = '#0d9488', SPLICE_DON = '#2563eb', SPLICE_PAN = '#c2410c';
 const SPLICE_REF_GREY = '#b8c4d3', SPLICE_GAIN = '#16a34a', SPLICE_LOSS = '#dc2626';
 /** the Conservation track: its height, the widest window it reads (the API answers a value a base) */
 const CONS_PANEL_H = 86, CONS_MAX_BP = 100_000;
+/** the Multiz track: its title line, the logo's height, the human residues under it, a species row */
+const MZ_HEAD = 17, MZ_LOGO = 52, MZ_HUMAN = 15, MZ_ROW = 9;
+/** the highlighter behind a column: how many of all the vertebrates keep the human residue (from half of them: none, to all: full) */
+const MZ_MARK = '#facc15';
+const mzStrength = (keep: number) => Math.max(0, Math.min(1, (keep - 0.5) / 0.5)) ** 2;
 /** the Regulatory track (ENCODE cCREs): its height, and the widest window it is read for (about 1,300 elements a Mb) */
 const REG_PANEL_H = 44, REG_MAX_BP = 3_000_000;
 /** a signal track's default height (bars, line), and a heatmap strip's */
@@ -722,8 +733,8 @@ const READS_SUPPORT_MAX_ROWS = 1000;
 /** Widest view whose variants are scanned (every DNA track, while Variants is on): a whole gene such as DMD (2.2 Mb) fits. */
 const VARIANTS_MAX_VIEW_BP = 3_000_000;
 /** the annotation panels under the ruler, in their default order: gene model, sequence, known variants, SNPs, all transcripts */
-const ANNOT_KEYS = ['tx', 'seq', 'reg', 'cons', 'cadd', 'known', 'snps', 'clinvar', 'prot', 'splice', 'alt'];
-const ANNOT_NAMES: Record<string, string> = { tx: 'the gene model', seq: 'the sequence strip', known: 'the known variants', snps: 'the common SNPs (dbSNP)', alt: 'all transcripts', cons: 'the conservation (phyloP)', cadd: 'the CADD track', reg: 'the regulatory elements (ENCODE cCREs)', clinvar: 'the ClinVar track', prot: 'the protein', splice: 'the splicing predictions' };
+const ANNOT_KEYS = ['tx', 'seq', 'reg', 'cons', 'mz', 'cadd', 'known', 'snps', 'clinvar', 'prot', 'splice', 'alt'];
+const ANNOT_NAMES: Record<string, string> = { tx: 'the gene model', seq: 'the sequence strip', known: 'the known variants', snps: 'the common SNPs (dbSNP)', alt: 'all transcripts', cons: 'the conservation (phyloP)', mz: 'the Multiz alignment', cadd: 'the CADD track', reg: 'the regulatory elements (ENCODE cCREs)', clinvar: 'the ClinVar track', prot: 'the protein', splice: 'the splicing predictions' };
 /** a sample, group or GTEx track's key in the panel order */
 const panelKeyOf = (t: { sampleId: number; gtex?: { tissue: { id: string } }; group?: { id: number } }) => (t.gtex ? `gtex:${t.gtex.tissue.id}` : t.group ? `grp:${t.group.id}` : `s:${t.sampleId}`);
 /** a retained intron's bases are read for its stop codons up to this length */
@@ -1625,6 +1636,26 @@ export default function SashimiViewer({
     const run = baseRun(got.items.map(r => ({ start: r.start, values: [r.values] })));
     return { ...run, values: run.values?.[0] ?? null, error: got.error, gaps: got.gaps };
   }, [consTiles, consVer, Math.floor(viewStart / BASE_TILE), Math.floor(viewEnd / BASE_TILE)]); // eslint-disable-line react-hooks/exhaustive-deps
+  // ---- Multiz: the UCSC 100-vertebrate alignment as a logo (a codon a column in the CDS), windows up to MULTIZ_MAX_BP ----
+  const [showMultizAsked, setShowMultiz] = useState(init.multiz ?? false);
+  const showMultiz = showMultizAsked && human && !!ds.getMultiz;
+  const [multizRows, setMultizRows] = useState(init.multizRows ?? false);
+  const [mz, setMz] = useState<{ chrom: string; start: number; end: number; win?: MultizLike; error?: string; loading?: boolean } | null>(null);
+  useEffect(() => {
+    if (!showMultiz || viewEnd - viewStart > MULTIZ_MAX_BP) return;
+    // read past the view by a codon's worth and more, so that a codon cut by the view's edge is read whole and a small pan stays in it
+    if (mz?.win && mz.chrom === currentChrom && mz.start <= viewStart && mz.end >= viewEnd) return;
+    const margin = Math.min(120, Math.floor((MULTIZ_MAX_BP - (viewEnd - viewStart)) / 2));
+    const start = Math.max(0, viewStart - margin), end = viewEnd + margin;
+    const ctl = new AbortController();
+    const timer = setTimeout(() => {
+      setMz(p => (p && p.chrom === currentChrom ? { ...p, loading: true, error: undefined } : { chrom: currentChrom, start, end, loading: true }));
+      ds.getMultiz!(currentChrom, start, end, { signal: ctl.signal })
+        .then(win => setMz({ chrom: currentChrom, start, end, win }))
+        .catch((e: any) => { if (e?.name !== 'AbortError') setMz({ chrom: currentChrom, start, end, error: String(e?.message ?? e) }); });
+    }, 250);
+    return () => { clearTimeout(timer); ctl.abort(); };
+  }, [showMultiz, currentChrom, viewStart, viewEnd]); // eslint-disable-line react-hooks/exhaustive-deps
   // ---- Regulatory track: ENCODE's candidate cis-regulatory elements (registry v4, UCSC), GRCh38, windows up to REG_MAX_BP ----
   const [showRegAsked, setShowReg] = useState(init.regulatory ?? false);
   const showReg = showRegAsked && build === 'GRCh38' && !!ds.getCcres;
@@ -5252,7 +5283,10 @@ export default function SashimiViewer({
     });
     return { rows, h: spliceStudies.length ? SPLICE_HEAD_H + at + 4 : 0 };
   })();
-  const annotH: Record<string, number> = { tx: transcriptPanelH, seq: seqPanelH, known: knownPanelH, cons: showCons ? CONS_PANEL_H : 0, cadd: showCadd ? CADD_PANEL_H : 0, reg: showReg ? REG_PANEL_H : 0, snps: snpPanelH, clinvar: clinvarPanelH, prot: proteinShown ? PROT_PANEL_H : 0, splice: spliceLayout.h, alt: altPanelH, ...Object.fromEntries(annFiles.map(f => [`ann:${f}`, annPanelH(f)])), ...Object.fromEntries(shownSignals.map(f => [`sig:${f.file}`, sigOpt(f).height])),
+  const mzWin = mz?.win && mz.chrom === currentChrom ? mz.win : null;
+  const mzCols = useMemo(() => (showMultiz && mzWin && viewEnd - viewStart <= MULTIZ_MAX_BP ? logoColumns(mzWin, tx, viewStart, viewEnd) : null), [showMultiz, mzWin, tx, viewStart, viewEnd]);
+  const multizH = !showMultiz ? 0 : !mzCols ? MZ_HEAD + 18 : MZ_HEAD + MZ_LOGO + MZ_HUMAN + 6 + (multizRows && mzWin ? mzWin.species.length * MZ_ROW + 6 : 0);
+  const annotH: Record<string, number> = { tx: transcriptPanelH, seq: seqPanelH, known: knownPanelH, cons: showCons ? CONS_PANEL_H : 0, mz: multizH, cadd: showCadd ? CADD_PANEL_H : 0, reg: showReg ? REG_PANEL_H : 0, snps: snpPanelH, clinvar: clinvarPanelH, prot: proteinShown ? PROT_PANEL_H : 0, splice: spliceLayout.h, alt: altPanelH, ...Object.fromEntries(annFiles.map(f => [`ann:${f}`, annPanelH(f)])), ...Object.fromEntries(shownSignals.map(f => [`sig:${f.file}`, sigOpt(f).height])),
     ...Object.fromEntries(vcfKeys.map(k => [k, vcfLayout(k).h])) };
   /**
    * The panels under the ruler in the order drawn: the stored order (panels dragged by their grips) of those shown, each
@@ -7929,6 +7963,88 @@ export default function SashimiViewer({
     }
     return els;
   }, [showCons, consData, currentChrom, viewStart, viewEnd, scale, plotWidth, seqRef, tx?.strand]); // eslint-disable-line react-hooks/exhaustive-deps
+  /**
+   * The Multiz track: a logo of the 100-vertebrate alignment. In the coding sequence of the transcript shown a column is a
+   * codon, its residues stacked (the commonest on top), the stack as tall as the column's information (log2 20 bits at
+   * most: every species keeping one residue); elsewhere a column is a base (2 bits at most). Letters in ink, the human
+   * one darker; a highlighter behind each column, as strong as the share of species keeping the human residue. Under
+   * the logo the human residues (numbered); under them, when asked, every species, its differences only.
+   */
+  const renderMultiz = (yOff: number) => {
+    const plotRight = PLOT_LEFT + plotWidth, tooWide = viewEnd - viewStart > MULTIZ_MAX_BP, logoTop = yOff + MZ_HEAD, base = logoTop + MZ_LOGO;
+    const humanY = base + MZ_HUMAN - 3, rowsTop = base + MZ_HUMAN + 6;
+    const status = tooWide ? `zoom in below ${formatBp(MULTIZ_MAX_BP)} to read it` : mz?.error && !mzCols ? `not read: ${mz.error.slice(0, 90)}` : !mzCols ? 'reading the alignment…'
+      : `${(mzWin?.species.length ?? 0) + 1} vertebrates · letters as tall as the column's information · highlight: share of all keeping the human ${tx && mzCols.some(c => c.kind === 'codon') ? 'residue' : 'base'}${mz?.loading ? ' · updating…' : ''}`;
+    const MONO_F = 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    const span = (c: LogoColumn) => {
+      // a codon split by an intron is drawn over its longer piece
+      const piece = [...c.cells].sort((a, b) => (b[1] - b[0]) - (a[1] - a[0]))[0];
+      const x0 = scale.x(piece[0]), x1 = scale.x(piece[1]);
+      return { x: Math.min(x0, x1), w: Math.abs(x1 - x0) };
+    };
+    const name = (sp: string) => { const n = MULTIZ_SPECIES[sp]?.[0] ?? sp; return n.length > 14 ? `${n.slice(0, 13)}…` : n; };
+    const tip = (c: LogoColumn) => {
+      const human = c.letters.find(l => l.ch === c.human)?.n ?? 0;
+      const others = c.letters.filter(l => l.ch !== c.human).sort((a, b) => b.n - a.n).map(l => `${l.ch} ×${l.n}`).join(', ');
+      const where = c.kind === 'codon' ? `p.${c.human === '*' ? 'Ter' : aa3(c.human)}${c.codon}` : `${currentChrom}:${(c.cells[0][0] + 1).toLocaleString('en-US')}`;
+      return `${where}: the human ${c.kind === 'codon' ? 'residue' : 'base'} ${c.human} in ${human} of ${c.aligned} vertebrates aligned (${Math.round(c.keep * 100)} %), ${Math.round(c.share * 100)} % of all ${c.aligned + c.gaps + c.missing}` +
+        `${others ? `\nothers: ${others}` : ''}${c.gaps ? `\n${c.gaps} with a deletion` : ''}${c.missing ? `\n${c.missing} not aligned here` : ''}\ninformation ${c.info.toFixed(2)} of ${c.maxInfo.toFixed(2)} bits`;
+    };
+    return (
+      <g fontFamily={FONT} data-multiz-track>
+        <defs><clipPath id={`${idPrefix}sashimi-clip-mz`}><rect x={PLOT_LEFT} y={yOff} width={plotWidth} height={multizH} /></clipPath></defs>
+        <text x={PLOT_LEFT + 4} y={yOff + 11} fontSize={10}>
+          <tspan fill={INK.text} fontWeight={600}>Multiz 100 vertebrates</tspan>
+          <tspan fill={INK.muted}>{`  ${status}`}</tspan>
+        </text>
+        <g clipPath={`url(#${idPrefix}sashimi-clip-mz)`}>
+          {mzCols?.map((c, k) => {
+            const { x, w } = span(c);
+            if (x + w < PLOT_LEFT || x > plotRight) return null;
+            const t = mzStrength(c.share), H = (c.info / c.maxInfo) * c.weight * MZ_LOGO;
+            const els: JSX.Element[] = [];
+            if (t > 0) els.push(<rect key="m" x={x} y={logoTop} width={Math.max(0.6, w)} height={MZ_LOGO + MZ_HUMAN - 2} fill={MZ_MARK} opacity={0.5 * t} />);
+            if (w < 5) {
+              // too narrow for letters: a bar as tall as the information
+              els.push(<rect key="b" x={x + w * 0.1} y={base - H} width={Math.max(0.6, w * 0.8)} height={H} fill={INK.text} opacity={0.35 + 0.5 * t} />);
+            } else {
+              let y = base;
+              for (const l of c.letters) {
+                const h = (l.n / c.aligned) * H;
+                if (h >= 1.5) els.push(<text key={l.ch} transform={`translate(${x + w * 0.06} ${y}) scale(${(w * 0.88) / 12} ${h / 14.6})`} fontSize={20} fontWeight={700} fontFamily={MONO_F}
+                  fill={l.ch === c.human ? INK.text : INK.faint}>{l.ch}</text>);
+                y -= h;
+              }
+            }
+            if (w >= 6) els.push(<text key="h" x={x + w / 2} y={humanY} textAnchor="middle" fontSize={Math.min(11, w * 0.9)} fontWeight={600} fontFamily={MONO_F} fill={INK.text}>{c.human}</text>);
+            else if (w >= 2) els.push(<rect key="h" x={x} y={humanY - 6} width={w} height={5} fill={INK.text} opacity={0.15 + 0.6 * t} />);
+            if (c.kind === 'codon' && c.codon! % 10 === 0 && w * 10 >= 34) els.push(<text key="n" x={x + w / 2} y={logoTop + 7} textAnchor="middle" fontSize={8} fill={INK.faint}>{c.codon}</text>);
+            if (multizRows && mzWin) mzWin.species.forEach((sp, r) => {
+              const cell = c.bySpecies[sp], yy = rowsTop + r * MZ_ROW;
+              if (!cell) return;
+              if (cell === 'gap') els.push(<path key={`g${r}`} d={`M${x + w * 0.15} ${yy + MZ_ROW / 2}h${Math.max(0.8, w * 0.7)}`} stroke={INK.muted} strokeWidth={1.4} />);
+              else if (cell.ch !== c.human) els.push(w >= 5
+                ? <text key={`d${r}`} x={x + w / 2} y={yy + MZ_ROW - 1.5} textAnchor="middle" fontSize={Math.min(8.5, w * 0.8)} fontWeight={700} fontFamily={MONO_F} fill={INK.text}>{cell.ch}</text>
+                : <rect key={`d${r}`} x={x} y={yy + 1.5} width={Math.max(0.6, w)} height={MZ_ROW - 3} fill={INK.muted} />);
+              else if (cell.synonymous && w >= 4) els.push(<circle key={`s${r}`} cx={x + w / 2} cy={yy + MZ_ROW / 2} r={1} fill={INK.faint} />);
+            });
+            els.push(<rect key="t" x={x} y={logoTop} width={Math.max(1, w)} height={MZ_LOGO + MZ_HUMAN} fill="transparent" data-export="skip"><title>{tip(c)}</title></rect>);
+            return <g key={k} data-mz-col={c.kind === 'codon' ? `c${c.codon}` : `b${c.cells[0][0]}`} data-mz-keep={c.keep.toFixed(3)}>{els}</g>;
+          })}
+          {mzCols && <line x1={PLOT_LEFT} y1={base + 0.5} x2={plotRight} y2={base + 0.5} stroke={INK.grid} />}
+          {multizRows && mzWin && mzCols && mzWin.species.map((sp, r) => r % 2 ? null : (
+            <rect key={`band${sp}`} x={PLOT_LEFT} y={rowsTop + r * MZ_ROW} width={plotWidth} height={MZ_ROW} fill={INK.grid} opacity={0.35} pointerEvents="none" />
+          ))}
+        </g>
+        {multizRows && mzWin && mzCols && mzWin.species.map((sp, r) => (
+          <text key={`n${sp}`} x={PLOT_LEFT - 4} y={rowsTop + r * MZ_ROW + MZ_ROW - 1.5} textAnchor="end" fontSize={7.5} fill={INK.muted}>
+            {name(sp)}<title>{`${MULTIZ_SPECIES[sp]?.[0] ?? sp} (${sp}${MULTIZ_SPECIES[sp] ? `, ${MULTIZ_SPECIES[sp][1]}` : ''})`}</title>
+          </text>
+        ))}
+        {mzCols && <text x={PLOT_LEFT - 4} y={humanY} textAnchor="end" fontSize={9} fontWeight={600} fill={INK.text}>Human</text>}
+      </g>
+    );
+  };
   const renderCons = (yOff: number) => {
     const H = CONS_PANEL_H, base = yOff + 18 + CONS_UP + 2, plotRight = PLOT_LEFT + plotWidth;
     const tooWide = viewEnd - viewStart > CONS_MAX_BP;
@@ -9066,7 +9182,7 @@ export default function SashimiViewer({
   onStateChangeRef.current = onStateChange;
   useEffect(() => {
     onStateChangeRef.current?.({
-      equalIntrons, intronWidth, allTranscripts: showAllTx, commonSnps: showSnps, clinvar: showClinvar || undefined, clinvarVus: clinvarVus || undefined, conservation: showCons || undefined, caddTrack: showCadd || undefined, regulatory: showReg || undefined, snpMinAf, depthAxis, minMapq,
+      equalIntrons, intronWidth, allTranscripts: showAllTx, commonSnps: showSnps, clinvar: showClinvar || undefined, clinvarVus: clinvarVus || undefined, conservation: showCons || undefined, multiz: showMultiz || undefined, multizRows: multizRows || undefined, caddTrack: showCadd || undefined, regulatory: showReg || undefined, snpMinAf, depthAxis, minMapq,
       reads: showReads, readsAll, readsSample: readsSampleId, collapseReads, minVafPct,
       minJunctionReads: minJunctionCount, minJunctionReadsSet: minReadsSet, minUsagePct, arcLabels: arcLabel, intronRetention: includeRetention,
       viewMode, groups: groups.map(g => ({ name: g.name, sampleIds: [...g.sampleIds], color: g.color })), knownVariants: showKnown, hiddenJunctions: hiddenArcs, labelScales, hiddenTranscripts, hiddenAnnTracks: hiddenAnnTracks.length ? hiddenAnnTracks : undefined, hiddenSignals: hiddenSignals.length ? hiddenSignals : undefined, signalOpts: Object.keys(signalOpts).length ? signalOpts : undefined, expandedAnnTracks: expandedAnnTracks.length ? expandedAnnTracks : undefined, vcfProtein: vcfProtein || undefined, proteinNoIntrons: protNoIntrons || undefined, spliceStudies: spliceStudies.some(x => x.status === 'done') ? spliceStudies.filter(x => x.status === 'done') : undefined, vcfOff: vcfOff.length ? vcfOff : undefined, vcfMinVaf: vcfMinVaf || undefined, vcfMaxAf: vcfMaxAf ?? undefined, vcfMinCadd: vcfMinCadd ?? undefined, vcfGnomadApi: vcfGnomadApi ? undefined : false, vcfShown: vcfSeenList.length ? vcfShownKeys : undefined, vcfFiles: vcfSeenList.length ? vcfSeenList : undefined, consensusMode, longReadMinVafPct, coverageVariants, rnaVariants, methylation: showMethyl, methylIslands, coverage: showCoverage, pairs: showPairs, haplotypes, phaseSource, readsGroup, clippedBases: showClipped, insertedBases: showInserted, clipMarks: showClipMarks, coverageHeight: (coverageAuto ? manualCoverageH.current : coverageH) === COVERAGE_H_DEFAULT ? undefined : coverageAuto ? manualCoverageH.current : coverageH, coverageAuto: coverageAuto || undefined, readsWindow, secondary: showSecondary, strands: showStrands, readsColor: readsColor === 'none' ? undefined : readsColor, minReadLength: minReadLength ?? undefined, panelOrder: panelOrder.length ? panelOrder : undefined,
@@ -9076,7 +9192,7 @@ export default function SashimiViewer({
       view: { chrom: currentChrom, start: viewStart + 1, end: viewEnd },
       mark: locusMark ? { start: locusMark.start + 1, end: locusMark.end } : null,
     });
-  }, [equalIntrons, intronWidth, showAllTx, showSnps, showClinvar, clinvarVus, showCons, showCadd, showReg, snpMinAf, depthAxis, minMapq, showReads, readsAll, readsSampleId, collapseReads, minVafPct, minJunctionCount, minReadsSet, minUsagePct, arcLabel, includeRetention, viewMode, groups, showKnown, hiddenArcs, labelScales, hiddenTranscripts, hiddenAnnTracks, hiddenSignals, signalOpts, expandedAnnTracks, vcfProtein, protNoIntrons, spliceStudies, vcfOff, vcfMinVaf, vcfMaxAf, vcfMinCadd, vcfGnomadApi, vcfShownKeys, vcfSeenList, consensusMode, minIndelBp, longReadMinVafPct, coverageVariants, rnaVariants, showMethyl, methylIslands, showCoverage, showPairs, haplotypes, phaseSource, readsGroup, showClipped, showInserted, showClipMarks, coverageH, coverageAuto, readsWindow, showSecondary, showStrands, readsColor, minReadLength, panelOrder, transcript, currentGeneName, currentGeneId, currentChrom, currentGeneStart, currentGeneEnd, viewStart, viewEnd, locusMark, shownKey, sampleId]);
+  }, [showMultiz, multizRows, equalIntrons, intronWidth, showAllTx, showSnps, showClinvar, clinvarVus, showCons, showCadd, showReg, snpMinAf, depthAxis, minMapq, showReads, readsAll, readsSampleId, collapseReads, minVafPct, minJunctionCount, minReadsSet, minUsagePct, arcLabel, includeRetention, viewMode, groups, showKnown, hiddenArcs, labelScales, hiddenTranscripts, hiddenAnnTracks, hiddenSignals, signalOpts, expandedAnnTracks, vcfProtein, protNoIntrons, spliceStudies, vcfOff, vcfMinVaf, vcfMaxAf, vcfMinCadd, vcfGnomadApi, vcfShownKeys, vcfSeenList, consensusMode, minIndelBp, longReadMinVafPct, coverageVariants, rnaVariants, showMethyl, methylIslands, showCoverage, showPairs, haplotypes, phaseSource, readsGroup, showClipped, showInserted, showClipMarks, coverageH, coverageAuto, readsWindow, showSecondary, showStrands, readsColor, minReadLength, panelOrder, transcript, currentGeneName, currentGeneId, currentChrom, currentGeneStart, currentGeneEnd, viewStart, viewEnd, locusMark, shownKey, sampleId]);
 
   const t = {
     bg: 'bg-white', text: 'text-gray-900', muted: 'text-gray-500', border: 'border-gray-200',
@@ -9095,7 +9211,7 @@ export default function SashimiViewer({
       arcs: `${showUsage ? 'usage' : 'reads'} · min ${showUsage ? `${minUsagePct} %` : minJunctionCount}${showUsage && includeRetention ? ' · IR' : ''}`,
       structure: `min ${firstDna ? svMinReads(firstDna.sampleId) : minJunctionCount} reads${showClipMarks ? ' · marks' : ''}`,
       show: list([alignView && !anyDna && showReads && 'Reads', alignView && anyRna && showStrands && 'Strands', alignView && anyRna && rnaVariants && !!ds.getVariantSites && `Variants ≥ ${minVafPct} %`, showAllTx && 'All transcripts', equalIntrons && 'Equal introns']),
-      tracks: list([showSnps && 'dbSNP', showCons && 'phyloP', showCadd && 'CADD', showReg && 'cCREs', shownSignals.some(f => !isSigSample(f)) && `${shownSignals.filter(f => !isSigSample(f)).length} signal${shownSignals.filter(f => !isSigSample(f)).length === 1 ? '' : 's'}`, showClinvar && (clinvarVus ? 'ClinVar + VUS' : 'ClinVar'), showClinvar && !vcfFiles.length && vcfProtein && 'on the protein', gtexTracks.length > 0 && `GTEx ${gtexTracks.length}`, knownOn && 'Known variants']),
+      tracks: list([showSnps && 'dbSNP', showCons && 'phyloP', showMultiz && 'Multiz', showCadd && 'CADD', showReg && 'cCREs', shownSignals.some(f => !isSigSample(f)) && `${shownSignals.filter(f => !isSigSample(f)).length} signal${shownSignals.filter(f => !isSigSample(f)).length === 1 ? '' : 's'}`, showClinvar && (clinvarVus ? 'ClinVar + VUS' : 'ClinVar'), showClinvar && !vcfFiles.length && vcfProtein && 'on the protein', gtexTracks.length > 0 && `GTEx ${gtexTracks.length}`, knownOn && 'Known variants']),
       layers: [showCoverage && 'C', coverageVariants && 'V', showMethyl && !!ds.getMethylation && 'M', showReads && 'R'].filter(Boolean).join(' '),
       vcf: list([vcfProtein ? 'protein' : 'genome', vcfOff.length > 0 && `${CONS_CATS.length - vcfOff.length}/${CONS_CATS.length} classes`, vcfMinVaf > 0 && `VAF ≥ ${vcfMinVaf} %`, vcfMaxAf != null && `AF ≤ ${vcfMaxAf * 100} %`, vcfMinCadd != null && `CADD ≥ ${vcfMinCadd}`]),
       depth: `${depthAxis === 'relative' ? '% max' : depthAxis} · ${coverageAuto ? 'auto' : `${coverageH} px`}`,
@@ -9122,14 +9238,14 @@ export default function SashimiViewer({
   const trackActions = (key: string) => {
     const L = !(key in annotH) ? layouts.find(l => panelKeyOf(l.track) === key) : undefined;
     const hide: (() => void) | null =
-      key === 'snps' ? () => setShowSnps(false) : key === 'cons' ? () => setShowCons(false) : key === 'cadd' ? () => setShowCadd(false) : key === 'reg' ? () => setShowReg(false)
+      key === 'snps' ? () => setShowSnps(false) : key === 'cons' ? () => setShowCons(false) : key === 'mz' ? () => setShowMultiz(false) : key === 'cadd' ? () => setShowCadd(false) : key === 'reg' ? () => setShowReg(false)
       : key === 'clinvar' ? () => setShowClinvar(false) : key === 'known' ? () => setShowKnown(false) : key === 'alt' ? () => setShowAllTx(false)
       : key === 'splice' ? () => setSpliceStudies([]) : key === 'prot' ? () => { setVcfProtein(false); setJunctionOffsets({}); }
       : key.startsWith('ann:') ? () => setHiddenAnnTracks(p => [...p, key.slice(4)])
       : key.startsWith('sig:') ? () => setHiddenSignals(p => [...p, key.slice(4)])
       : key.startsWith('vcf:') ? () => setVcfShownKeys(p => p.filter(k => k !== key))
       : L && !L.track.group ? () => removeTrack(L.track.sampleId) : null;
-    const settings = ['snps', 'cons', 'cadd', 'reg', 'clinvar', 'known', 'splice'].includes(key) || key.startsWith('gtex:') || key.startsWith('ann:') || (key.startsWith('sig:') && !signalFiles.some(f => isSigSample(f) && `sig:${f.file}` === key)) ? 'tracks'
+    const settings = ['snps', 'cons', 'mz', 'cadd', 'reg', 'clinvar', 'known', 'splice'].includes(key) || key.startsWith('gtex:') || key.startsWith('ann:') || (key.startsWith('sig:') && !signalFiles.some(f => isSigSample(f) && `sig:${f.file}` === key)) ? 'tracks'
       : key.startsWith('sig:') ? 'show'
       : key.startsWith('vcf:') || key === 'prot' ? (vcfFiles.length ? 'vcf' : 'tracks')
       : key === 'tx' || key === 'alt' || key === 'seq' ? 'show'
@@ -9178,6 +9294,7 @@ export default function SashimiViewer({
         {sample && !isDnaTrack(sample) && item(showReads && (readsAll || effectiveReadsSampleId === sample.sampleId) ? 'Hide its reads' : 'Show its reads', 'reads', () => {
           if (showReads && (readsAll || effectiveReadsSampleId === sample.sampleId)) setShowReads(false); else { setReadsAll(false); setReadsSampleId(sample.sampleId); setShowReads(true); }
         })}
+        {sp.key === 'mz' && item(multizRows ? 'Hide the species rows' : 'Show every species', 'tx', () => setMultizRows(v => !v), { hint: mzWin ? `${mzWin.species.length} rows` : undefined })}
         {sp.key.startsWith('sig:') && (() => {
           const f = signalFiles.find(x => `sig:${x.file}` === sp.key);
           if (!f) return null;
@@ -9481,6 +9598,10 @@ export default function SashimiViewer({
             )}
             {human && !!ds.getConservation && <Pill on={showCons} onChange={setShowCons} label="phyloP 100 vert." icon="depth" hint="conservation of each base, 100 vertebrates"
               title="Track of each base's conservation: phyloP across 100 vertebrates (UCSC, via its API; views up to 100 kb). Zoomed in to the bases, each base is drawn as its letter, as tall as its conservation: conserved bases (phyloP > 0) stand above the line in their colour, accelerated ones (phyloP < 0) hang below it, faded; wider views draw a bar a pixel (the highest above, the lowest below)." />}
+            {human && !!ds.getMultiz && <Pill on={showMultiz} onChange={setShowMultiz} label="Multiz 100 vert." icon="depth" hint="the vertebrate alignment as a logo, a codon a column"
+              title={`Track of the UCSC multiz 100-way vertebrate alignment (read from UCSC; views up to ${formatBp(MULTIZ_MAX_BP)}), drawn as a sequence logo: in the coding sequence of the transcript shown, a column a codon (its residues in the vertebrates, the commonest on top, as tall as the column's information), elsewhere a column a base. A highlighter behind each column, as strong as the share of vertebrates keeping the human residue.`} />}
+            {showMultiz && <Pill on={multizRows} onChange={setMultizRows} label="Multiz species" icon="tx" hint="every species aligned, its differences only"
+              title="Under the Multiz logo, a row per species (the alignment's order: nearest first), with only its differences from human written: a residue (or base) of its own, a dash for a deletion, a dot for a synonymous change." />}
             {human && !!ds.getCaddBases && <Pill on={showCadd} onChange={setShowCadd} label="CADD" icon="depth" hint="highest CADD 1.7 PHRED of each base"
               title="Track of CADD 1.7 PHRED scores (UCSC, via its API; views up to 50 kb): zoomed in to the bases, each base is drawn as tall as its highest-scoring substitution (its sensitivity to change: mostly relevant away from coding sequence, where the three substitutions score alike), the bar shared between the colours of the three new bases in proportion to their scores, capped at PHRED 30 (top 0.1 % of all substitutions; higher ones carry a dark tick); hover a base for its three scores. Wider views: a bar a base, or a pixel's highest." />}
             {build === 'GRCh38' && !!ds.getCcres && <Pill on={showReg} onChange={setShowReg} label="Regulatory" icon="tx" hint="ENCODE candidate regulatory elements (cCREs)"
@@ -9884,6 +10005,7 @@ export default function SashimiViewer({
           {showSnps && renderSnps(snpY)}
           {showClinvar && renderClinvar(clinvarY)}
           {showCons && renderCons(consY)}
+          {showMultiz && annotH.mz > 0 && renderMultiz(annotY.mz ?? RULER_H)}
           {showCadd && renderCadd(caddY)}
           {showReg && renderReg(annotY.reg ?? RULER_H)}
           {proteinShown && renderProtein(annotY.prot ?? RULER_H)}

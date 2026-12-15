@@ -374,7 +374,7 @@ lines sit side by side when they fit, in the bar's order; a click on a pinned ch
 | **Arcs** (RNA) | *Reads \| Usage* labels · *min* reads (3) or *min* % (1 %) · *Retention* |
 | **Structure** (all DNA) | *min* reads for a structural hint: 3, or 20 on tracks deeper than 200× (*auto*) · *Read marks* |
 | **Show** | *Reads* · *Strands* · *Variants* + *min VAF* (RNA) · *All transcripts* · *Equal introns* (on DNA: *All transcripts*, *Equal introns*; the reads are a layer) |
-| **Tracks** | *dbSNP* + *AF ≥* · *phyloP 100 vert.* · *CADD* · *Regulatory* (ENCODE cCREs, GRCh38) · one switch a signal file (bedGraph, bigWig) · *ClinVar* · *ClinVar VUS* · *Genome \| Protein* (with ClinVar and no VCF; with a VCF, in the VCF category) · *GTEx tissues* (the tissues added named under it) · *Known variants* + *go to…* |
+| **Tracks** | *dbSNP* + *AF ≥* · *phyloP 100 vert.* · *Multiz 100 vert.* (+ *Multiz species*) · *CADD* · *Regulatory* (ENCODE cCREs, GRCh38) · one switch a signal file (bedGraph, bigWig) · *ClinVar* · *ClinVar VUS* · *Genome \| Protein* (with ClinVar and no VCF; with a VCF, in the VCF category) · *GTEx tissues* (the tissues added named under it) · *Known variants* + *go to…* |
 | **Layers** (DNA) | **C** Coverage · **V** Variants · **M** Methylation · **R** Reads, for all DNA samples; *CpG islands only*; *min VAF* |
 | **VCF** | *Genome \| Protein* · *Consequences* · *min VAF* · *gnomAD AF* · *CADD ≥* · *gnomAD API* |
 | **Filters** | *Minimum MAPQ*, *Secondary alignments*, *Minimum read length* |
@@ -482,6 +482,26 @@ draw a bar a base, or a pixel's highest above and lowest below. phyloP rather th
 probability of lying in a conserved element smoothed over neighbouring bases (they would come out at much the same
 height). Read in 10-kb tiles (the API answers a value a base: about 1 s for 100 kb), three at a time, the centre of the view first, each drawn as it arrives (a light band where one is still on its way); half a
 view more on each side once the view rests; the tiles kept follow the view.
+
+**Multiz alignment** (*Tracks › Multiz 100 vert.*, off by default, human builds; views up to 3 kb): the **UCSC multiz
+100-way vertebrate alignment** (Blanchette et al. 2004; `multiz100way` on hg38 and hg19) drawn as a **sequence logo**.
+- **Columns.** In the coding sequence of the transcript shown, a column is a **codon**: the residues the vertebrates
+  have there, translated on the transcript's strand (a codon split by an intron is drawn over its longer piece).
+  Elsewhere (UTRs, introns, intergenic), a column is a **base**.
+- **Letters.** Stacked with the commonest on top, each as tall as its share; the stack as tall as the column's
+  **information** (up to log2 20 = 4.3 bits for a codon, 2 bits for a base; Schneider's small-sample correction) times
+  the share of vertebrates aligned there, so that a stretch only the mammals align (most introns) is not drawn as
+  conserved as one aligned down to fish. Letters in ink, the human residue's darker than the others.
+- **Highlight.** A yellow highlighter behind each column, as strong as the **share of all the vertebrates keeping the
+  human residue** (none under half of them, full when all do): the colour follows conservation only.
+- **Human row** under the logo, its residues numbered every 10 codons. Too narrow for letters (wide views): a bar a
+  column, as tall as its information.
+- **Species** (*Tracks › Multiz species*, or the track's grip menu): every species of the alignment, a row each in its
+  order (nearest first), its **differences only**: its own residue (or base), a dash for a deletion, a dot for a
+  synonymous change. Off by default.
+- Hover a column: the human residue, how many of the vertebrates aligned keep it and how many of all, the others with
+  their counts, deletions, species not aligned, and the information. UCSC's API gives the blocks' places in the
+  alignment files, read from UCSC by byte range (each block once, kept while used); a view of 3 kb reads about 0.5 MB.
 
 **CADD** (*Tracks › CADD*, off by default, human builds; views up to 50 kb): the **CADD 1.7 PHRED** (Schubach et al.,
 *Nucleic Acids Res* 2024) of **every possible substitution** of each base, from UCSC's `cadd1_7_A/C/G/T` tracks through
@@ -1674,7 +1694,8 @@ The viewer is a static file: deploy it as you would a PDF.
 
 **Network**: the browser must reach `api.genome.ucsc.edu` (models, MANE, sequence, protein domains, dbSNP 155 common
 SNPs), `rest.ensembl.org` and `grch37.rest.ensembl.org` (fallback, aliases, ENSG ids, lift-over),
-`clinicaltables.nlm.nih.gov` (gene-name suggestions) and `gtexportal.org` (GTEx).
+`clinicaltables.nlm.nih.gov` (gene-name suggestions), `gtexportal.org` (GTEx) and, for the Multiz track,
+`hgdownload.soe.ucsc.edu` (the alignment files, read by byte range).
 **Browsers**: current Edge, Chrome or Firefox. **Limits**: coverage ≤ 5 Mb, variants ≤ 3 Mb, methylation ≤ 2 Mb,
 SNPs ≤ 1 Mb, reads window ≤ 2 Mb (100 kb by default), 2,500 reads drawn per track.
 **Scope**: splicing, ψ, exon usage, NMD, phasing and methylation figures come from the reads and the model in view;

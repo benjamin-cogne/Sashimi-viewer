@@ -1,0 +1,53 @@
+/**
+ * Checks of the multiz logo (multizLogo.ts) on the real UCSC multiz100way alignment over 120 bases of BRCA1 exon 10, codons 338 to 376 whole
+ * (hg38 chr17:43,094,401-43,094,520, read from UCSC once: scripts/multiz-brca1.json). A one-exon model with BRCA1's
+ * CDS end numbers the codons as NM_007294.4 does (minus strand); the human residues must be UniProt P38398's.
+ * Run: npx tsx scripts/multiz-check.ts
+ */
+import { readFileSync } from 'node:fs';
+import { logoColumns, cdsBases } from '../src/components/sashimi/multizLogo';
+import { parseMafBlock } from '../src/standalone/multiz';
+import type { TxModel } from '../src/components/sashimi/geometry';
+
+let pass = 0, fail = 0;
+const ok = (what: string, cond: boolean, got?: unknown) => { if (cond) pass++; else { fail++; console.log(`FAIL ${what}${got !== undefined ? `: ${JSON.stringify(got)}` : ''}`); } };
+
+const raw = JSON.parse(readFileSync(new URL('./multiz-brca1.json', import.meta.url), 'utf8')) as { start: number; end: number; rows: Record<string, string> };
+const win = { start: raw.start, end: raw.end, human: raw.rows.hg38, rows: raw.rows, species: Object.keys(raw.rows).filter(s => s !== 'hg38') };
+// c.1067 is chr17:43,094,464 (1-based): the CDS's 1067th base from its end on the minus strand
+const tx = { strand: -1, exons: [{ start: 42_990_000, end: 43_100_000, rank: 1 }], cdsStart: 43_000_000, cdsEnd: 43_095_530 } as unknown as TxModel;
+ok('c.1067 placed', cdsBases(tx)[1066] === 43_094_463);
+
+const cols = logoColumns(win, tx, win.start, win.end);
+const codons = cols.filter(c => c.kind === 'codon');
+ok('39 whole codons in 120 bases', codons.length === 39, codons.length);
+// the codons the window cuts at its two ends are left as bases (2 + 1); the viewer reads a margin around the view
+ok('the cut codons as base columns', cols.filter(c => c.kind === 'base').length === 3, cols.filter(c => c.kind === 'base').length);
+const protein = codons.map(c => c.human).reverse().join('');
+ok('human residues 338-376 are UniProt P38398', protein === 'KKVDLNADPLCERKEWNKQKLPCSENPRDTEDVPWITLN', protein);
+ok('numbered 338 to 376', codons[codons.length - 1].codon === 338 && codons[0].codon === 376, [codons[0].codon, codons[codons.length - 1].codon]);
+const q356 = codons.find(c => c.codon === 356)!;
+ok('p.356 is Gln', q356.human === 'Q');
+ok('every species counted once', cols.every(c => c.aligned + c.gaps + c.missing === win.species.length + 1));
+ok('keep between 0 and 1', cols.every(c => c.keep > 0 && c.keep <= 1));
+ok('the share over all vertebrates is at most the share over those aligned', cols.every(c => c.share <= c.keep + 1e-9 && c.weight > 0 && c.weight <= 1));
+ok('share = keep × weight', cols.every(c => Math.abs(c.share - c.keep * c.weight) < 1e-9));
+ok('information within its bounds', cols.every(c => c.info >= 0 && c.info <= c.maxInfo));
+const top = [...codons].sort((a, b) => b.keep - a.keep)[0], low = [...codons].sort((a, b) => a.keep - b.keep)[0];
+ok('the most kept residue carries more information than the least kept', top.info > low.info, [top.codon, top.keep, top.info, low.codon, low.keep, low.info]);
+ok('mouse at p.356 has a codon or is a gap', q356.bySpecies.mm10 !== undefined);
+// a synonymous change: the same residue from another codon
+ok('synonymous changes are marked as the same residue', codons.every(c => Object.values(c.bySpecies).every(x => !(x && x !== 'gap' && x.synonymous) || x.ch === c.human)));
+
+// without a coding model: one column a base, the human base read from the alignment
+const bases = logoColumns(win, null, win.start, win.start + 10);
+ok('10 base columns', bases.length === 10 && bases.every(c => c.kind === 'base'));
+ok('human bases', bases.map(c => c.human).join('') === win.human.slice(0, 10), bases.map(c => c.human).join(''));
+
+// a MAF block: the human row gives the span, insertions in the human row are not positions
+const b = parseMafBlock('a score=1\ns hg38.chr1 100 5 + 1000 AC-GTA\ns mm10.chr4 7 6 - 900 ACTGTA\ni mm10.chr4 C 0 C 0', 'hg38');
+ok('block span', !!b && b.start === 100 && b.end === 105, b && [b.start, b.end]);
+ok('block species', !!b && b.rows.get('mm10')?.text === 'ACTGTA');
+
+console.log(`multiz-check: ${pass} passed, ${fail} failed`);
+if (fail) process.exit(1);

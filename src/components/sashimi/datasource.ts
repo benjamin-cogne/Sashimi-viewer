@@ -152,6 +152,8 @@ export interface SashimiDataSource {
    */
   visitBamRecords?(sampleId: number, chrom: string, start: number, end: number, visit: (start: number, flags: number, nh: number | null, ops: Uint32Array, n: number) => void, opts?: { signal?: AbortSignal }): Promise<boolean>;
   /** base-wise conservation (phyloP, 100 vertebrates) of [start, end), a value a base (NaN: none); the track read */
+  /** The UCSC multiz 100-way vertebrate alignment over a window (at most a few kb): a base of each species under each human base (multiz.ts) */
+  getMultiz?(chrom: string, start: number, end: number, opts?: { signal?: AbortSignal }): Promise<import('./multizLogo').MultizLike>;
   getConservation?(chrom: string, start: number, end: number, opts?: { signal?: AbortSignal }): Promise<{ start: number; values: Float32Array; track: string }>;
   /** the signal files (bedGraph, bigWig) of the page: each a track under the gene model */
   signalTrackFiles?(): SignalInfo[];

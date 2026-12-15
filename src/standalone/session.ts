@@ -90,7 +90,7 @@ export function buildSession(args: {
   const folder = args.folder ?? null;
   const nameOf = (id: number | null | undefined) => samples.find(s => s.id === id)?.name ?? null;
   const viewerOf = (state: ViewerState): SessionViewer => ({
-    equalIntrons: state.equalIntrons, intronWidth: state.intronWidth ?? null, allTranscripts: state.allTranscripts, commonSnps: state.commonSnps, clinvar: state.clinvar || undefined, clinvarVus: state.clinvarVus || undefined, conservation: state.conservation || undefined, caddTrack: state.caddTrack || undefined, regulatory: state.regulatory || undefined, snpMinAf: state.snpMinAf,
+    equalIntrons: state.equalIntrons, intronWidth: state.intronWidth ?? null, allTranscripts: state.allTranscripts, commonSnps: state.commonSnps, clinvar: state.clinvar || undefined, clinvarVus: state.clinvarVus || undefined, conservation: state.conservation || undefined, multiz: state.multiz || undefined, multizRows: state.multizRows || undefined, caddTrack: state.caddTrack || undefined, regulatory: state.regulatory || undefined, snpMinAf: state.snpMinAf,
     depthAxis: state.depthAxis, minMapq: state.minMapq,
     reads: state.reads, readsAll: state.readsAll, readsSample: nameOf(state.readsSample), collapseReads: state.collapseReads, minVafPct: state.minVafPct,
     minJunctionReads: state.minJunctionReads, minJunctionReadsSet: state.minJunctionReadsSet, minUsagePct: state.minUsagePct, arcLabels: state.arcLabels, intronRetention: state.intronRetention,
@@ -169,6 +169,8 @@ export function parseSession(text: string): SessionFile {
     expandedAnnTracks: Array.isArray(v.expandedAnnTracks) ? v.expandedAnnTracks.filter((x: any) => typeof x === 'string') : undefined,
     clinvar: v.clinvar === true ? true : undefined,
     conservation: v.conservation === true ? true : undefined,
+    multiz: v.multiz === true ? true : undefined,
+    multizRows: v.multizRows === true ? true : undefined,
     caddTrack: v.caddTrack === true ? true : undefined,
     regulatory: v.regulatory === true ? true : undefined,
     clinvarVus: v.clinvarVus === true ? true : undefined,

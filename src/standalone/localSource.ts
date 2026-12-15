@@ -4,6 +4,7 @@
  * reference-sequence requests go to the UCSC API (Ensembl REST as fallback), unless a local
  * FASTA is given.
  */
+import { multizWindow } from './multiz';
 import { SharedBudget } from '@gmod/shared-read-cache';
 import { BamFile } from '@gmod/bam';
 import { IndexedCramFile, CraiIndex } from '@gmod/cram';
@@ -468,6 +469,9 @@ export class LocalDataSource implements SashimiDataSource {
   vcfTrackFiles() { return this.vcfs.map(v => ({ file: v.info.name, samples: v.info.samples, annotation: v.info.annotation })); }
   async getSplicePredictions(chrom: string, pos: number, ref: string, alt: string, opts?: { distance?: number; masked?: boolean }) {
     return splicePredictions(this.human('Splicing predictions'), chrom, pos, ref, alt, opts?.distance ?? 500, opts?.masked ?? true);
+  }
+  async getMultiz(chrom: string, start: number, end: number, opts?: { signal?: AbortSignal }) {
+    return multizWindow(this.human('Multiz alignment'), chrom, start, end, opts?.signal);
   }
   async getConservation(chrom: string, start: number, end: number, opts?: { signal?: AbortSignal }) {
     return conservation(this.human('Conservation'), chrom, start, end, opts?.signal);
