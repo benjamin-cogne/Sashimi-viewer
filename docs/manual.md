@@ -498,10 +498,10 @@ view more on each side once the view rests; the tiles kept follow the view.
   column, as tall as its information.
 - **Species** (*Tracks › Multiz species*, or the track's grip menu): every species of the alignment, a row each in its
   order (nearest first), its **differences only**: its own residue (or base), a dash for a deletion, a dot for a
-  synonymous change. Off by default. A yellow **highlighter** behind each species' cell, as strong as its residue's
-  **similarity to the human one**: full when identical; a conservative substitution in part, its BLOSUM62 score over
-  the human residue's own (Henikoff & Henikoff 1992: Leu→Ile 2/4, Gln→Glu 2/5); none when the score is 0 or below, nor
-  for a deletion. Bases: identical only. Columns too narrow for cells: one band, the species' mean similarity.
+  synonymous change. Off by default. A species' own residue is written in its **physicochemical class's colour** (the
+  logo's); a conservative substitution paler, as much as it is similar to the human residue (its BLOSUM62 score over
+  the human residue's own, Henikoff & Henikoff 1992: Leu→Ile 2/4, Gln→Glu 2/5), a dissimilar one at full strength.
+  Bases: the bases' colours.
 - **Human residues most vertebrates lack** are boxed in orange in the human row (counted in the title line): most of
   the other vertebrates aligned there (10 at least) carry another residue, which the column's tooltip names with its
   count. A residue of the human lineage: a variant restoring the vertebrates' residue is not to be read as

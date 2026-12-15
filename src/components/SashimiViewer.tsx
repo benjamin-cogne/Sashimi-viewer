@@ -616,8 +616,6 @@ const SPLICE_REF_GREY = '#b8c4d3', SPLICE_GAIN = '#16a34a', SPLICE_LOSS = '#dc26
 const CONS_PANEL_H = 86, CONS_MAX_BP = 100_000;
 /** the Multiz track: its title line, the logo's height, the human residues under it, a species row */
 const MZ_HEAD = 17, MZ_LOGO = 52, MZ_HUMAN = 15, MZ_ROW = 9;
-/** the highlighter of the species' rows (its strength: each residue's similarity to the human one) */
-const MZ_MARK = '#facc15';
 /** a human residue most vertebrates do not carry: its box in the human row */
 const MZ_DERIVED = '#c2410c', MZ_DERIVED_BG = '#ffedd5';
 /**
@@ -7985,7 +7983,7 @@ export default function SashimiViewer({
     const plotRight = PLOT_LEFT + plotWidth, tooWide = viewEnd - viewStart > MULTIZ_MAX_BP, logoTop = yOff + MZ_HEAD, base = logoTop + MZ_LOGO;
     const humanY = base + MZ_HUMAN - 3, rowsTop = base + MZ_HUMAN + 6;
     const status = tooWide ? `zoom in below ${formatBp(MULTIZ_MAX_BP)} to read it` : mz?.error && !mzCols ? `not read: ${mz.error.slice(0, 90)}` : !mzCols ? 'reading the alignment…'
-      : `${(mzWin?.species.length ?? 0) + 1} vertebrates · letters as tall as the column's information${multizRows ? ' · species highlighted by similarity to human (BLOSUM62)' : ''}${mz?.loading ? ' · updating…' : ''}`;
+      : `${(mzWin?.species.length ?? 0) + 1} vertebrates · letters as tall as the column's information${multizRows ? ' · species: their own residues, conservative ones paler (BLOSUM62)' : ''}${mz?.loading ? ' · updating…' : ''}`;
     const MONO_F = 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
     const span = (c: LogoColumn) => {
       // a codon split by an intron is drawn over its longer piece
@@ -8020,19 +8018,6 @@ export default function SashimiViewer({
             if (x + w < PLOT_LEFT || x > plotRight) return null;
             const H = (c.info / c.maxInfo) * c.weight * MZ_LOGO;
             const els: JSX.Element[] = [];
-            // the highlighter is on the species' rows only (the logo keeps its colours): each species' cell as strong as its
-            // residue's similarity to the human one (identical: full; a conservative substitution: in part, by BLOSUM62);
-            // a column too narrow for cells: one band, the species' mean similarity
-            if (multizRows && mzWin) {
-              if (w >= 2) mzWin.species.forEach((sp, r) => {
-                const cell = c.bySpecies[sp], sim = cell && cell !== 'gap' ? similarity(c.human, cell.ch, c.kind) : 0;
-                if (sim > 0) els.push(<rect key={`m${r}`} x={x} y={rowsTop + r * MZ_ROW} width={w} height={MZ_ROW} fill={MZ_MARK} opacity={0.32 * sim} />);
-              });
-              else {
-                const mean = mzWin.species.reduce((a, sp) => { const cell = c.bySpecies[sp]; return a + (cell && cell !== 'gap' ? similarity(c.human, cell.ch, c.kind) : 0); }, 0) / mzWin.species.length;
-                if (mean > 0) els.push(<rect key="m" x={x} y={rowsTop} width={Math.max(0.6, w)} height={mzWin.species.length * MZ_ROW} fill={MZ_MARK} opacity={0.32 * mean} />);
-              }
-            }
             const colorOf = (ch: string) => (c.kind === 'codon' ? AA_COLORS[ch] : BASE_COLORS[ch]) ?? INK.faint;
             if (w < 5) {
               // too narrow for letters: a bar as tall as the information
@@ -8055,9 +8040,14 @@ export default function SashimiViewer({
               const cell = c.bySpecies[sp], yy = rowsTop + r * MZ_ROW;
               if (!cell) return;
               if (cell === 'gap') els.push(<path key={`g${r}`} d={`M${x + w * 0.15} ${yy + MZ_ROW / 2}h${Math.max(0.8, w * 0.7)}`} stroke={INK.muted} strokeWidth={1.4} />);
-              else if (cell.ch !== c.human) els.push(w >= 5
-                ? <text key={`d${r}`} x={x + w / 2} y={yy + MZ_ROW - 1.5} textAnchor="middle" fontSize={Math.min(8.5, w * 0.8)} fontWeight={700} fontFamily={MONO_F} fill={INK.text}>{cell.ch}</text>
-                : <rect key={`d${r}`} x={x} y={yy + 1.5} width={Math.max(0.6, w)} height={MZ_ROW - 3} fill={INK.muted} />);
+              // a residue of its own, in its physicochemical class's colour (the logo's); a conservative substitution
+              // (BLOSUM62 above 0) paler, as much as it is similar to the human one
+              else if (cell.ch !== c.human) {
+                const fade = 1 - 0.55 * similarity(c.human, cell.ch, c.kind);
+                els.push(w >= 5
+                  ? <text key={`d${r}`} x={x + w / 2} y={yy + MZ_ROW - 1.5} textAnchor="middle" fontSize={Math.min(8.5, w * 0.8)} fontWeight={700} fontFamily={MONO_F} fill={colorOf(cell.ch)} opacity={fade}>{cell.ch}</text>
+                  : <rect key={`d${r}`} x={x} y={yy + 1.5} width={Math.max(0.6, w)} height={MZ_ROW - 3} fill={colorOf(cell.ch)} opacity={fade} />);
+              }
               else if (cell.synonymous && w >= 4) els.push(<circle key={`s${r}`} cx={x + w / 2} cy={yy + MZ_ROW / 2} r={1} fill={INK.faint} />);
             });
             els.push(<rect key="t" x={x} y={logoTop} width={Math.max(1, w)} height={MZ_LOGO + MZ_HUMAN} fill="transparent" data-export="skip"><title>{tip(c)}</title></rect>);
