@@ -619,6 +619,9 @@ const MZ_HEAD = 17, MZ_LOGO = 52, MZ_HUMAN = 15, MZ_ROW = 9;
 /** the highlighter behind a column: how many of all the vertebrates keep the human residue (from half of them: none, to all: full) */
 const MZ_MARK = '#facc15';
 const mzStrength = (keep: number) => Math.max(0, Math.min(1, (keep - 0.5) / 0.5)) ** 2;
+/** amino-acid colours of the logo: ClustalX's (Jalview): hydrophobic blue, basic red, acidic magenta, polar green, C pink, G orange, P yellow, aromatic H Y cyan */
+const AA_COLORS: Record<string, string> = { A: '#80a0f0', I: '#80a0f0', L: '#80a0f0', M: '#80a0f0', F: '#80a0f0', W: '#80a0f0', V: '#80a0f0', K: '#f01505', R: '#f01505',
+  E: '#c048c0', D: '#c048c0', N: '#15c015', Q: '#15c015', S: '#15c015', T: '#15c015', C: '#f08080', G: '#f09048', P: '#c0c000', H: '#15a4a4', Y: '#15a4a4', '*': '#991b1b' };
 /** the Regulatory track (ENCODE cCREs): its height, and the widest window it is read for (about 1,300 elements a Mb) */
 const REG_PANEL_H = 44, REG_MAX_BP = 3_000_000;
 /** a signal track's default height (bars, line), and a heatmap strip's */
@@ -7974,7 +7977,7 @@ export default function SashimiViewer({
     const plotRight = PLOT_LEFT + plotWidth, tooWide = viewEnd - viewStart > MULTIZ_MAX_BP, logoTop = yOff + MZ_HEAD, base = logoTop + MZ_LOGO;
     const humanY = base + MZ_HUMAN - 3, rowsTop = base + MZ_HUMAN + 6;
     const status = tooWide ? `zoom in below ${formatBp(MULTIZ_MAX_BP)} to read it` : mz?.error && !mzCols ? `not read: ${mz.error.slice(0, 90)}` : !mzCols ? 'reading the alignment…'
-      : `${(mzWin?.species.length ?? 0) + 1} vertebrates · letters as tall as the column's information · highlight: share of all keeping the human ${tx && mzCols.some(c => c.kind === 'codon') ? 'residue' : 'base'}${mz?.loading ? ' · updating…' : ''}`;
+      : `${(mzWin?.species.length ?? 0) + 1} vertebrates · letters as tall as the column's information${multizRows ? ` · species highlighted by the share keeping the human ${tx && mzCols.some(c => c.kind === 'codon') ? 'residue' : 'base'}` : ''}${mz?.loading ? ' · updating…' : ''}`;
     const MONO_F = 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
     const span = (c: LogoColumn) => {
       // a codon split by an intron is drawn over its longer piece
@@ -8003,21 +8006,23 @@ export default function SashimiViewer({
             if (x + w < PLOT_LEFT || x > plotRight) return null;
             const t = mzStrength(c.share), H = (c.info / c.maxInfo) * c.weight * MZ_LOGO;
             const els: JSX.Element[] = [];
-            if (t > 0) els.push(<rect key="m" x={x} y={logoTop} width={Math.max(0.6, w)} height={MZ_LOGO + MZ_HUMAN - 2} fill={MZ_MARK} opacity={0.5 * t} />);
+            // the highlighter is on the species' rows only (the logo keeps its colours)
+            if (t > 0 && multizRows && mzWin) els.push(<rect key="m" x={x} y={rowsTop} width={Math.max(0.6, w)} height={mzWin.species.length * MZ_ROW} fill={MZ_MARK} opacity={0.5 * t} />);
+            const colorOf = (ch: string) => (c.kind === 'codon' ? AA_COLORS[ch] : BASE_COLORS[ch]) ?? INK.faint;
             if (w < 5) {
               // too narrow for letters: a bar as tall as the information
-              els.push(<rect key="b" x={x + w * 0.1} y={base - H} width={Math.max(0.6, w * 0.8)} height={H} fill={INK.text} opacity={0.35 + 0.5 * t} />);
+              els.push(<rect key="b" x={x + w * 0.1} y={base - H} width={Math.max(0.6, w * 0.8)} height={H} fill={colorOf(c.letters[c.letters.length - 1]?.ch ?? c.human)} />);
             } else {
               let y = base;
               for (const l of c.letters) {
                 const h = (l.n / c.aligned) * H;
                 if (h >= 1.5) els.push(<text key={l.ch} transform={`translate(${x + w * 0.06} ${y}) scale(${(w * 0.88) / 12} ${h / 14.6})`} fontSize={20} fontWeight={700} fontFamily={MONO_F}
-                  fill={l.ch === c.human ? INK.text : INK.faint}>{l.ch}</text>);
+                  fill={colorOf(l.ch)}>{l.ch}</text>);
                 y -= h;
               }
             }
             if (w >= 6) els.push(<text key="h" x={x + w / 2} y={humanY} textAnchor="middle" fontSize={Math.min(11, w * 0.9)} fontWeight={600} fontFamily={MONO_F} fill={INK.text}>{c.human}</text>);
-            else if (w >= 2) els.push(<rect key="h" x={x} y={humanY - 6} width={w} height={5} fill={INK.text} opacity={0.15 + 0.6 * t} />);
+            else if (w >= 2) els.push(<rect key="h" x={x} y={humanY - 6} width={w} height={5} fill={colorOf(c.human)} opacity={0.7} />);
             if (c.kind === 'codon' && c.codon! % 10 === 0 && w * 10 >= 34) els.push(<text key="n" x={x + w / 2} y={logoTop + 7} textAnchor="middle" fontSize={8} fill={INK.faint}>{c.codon}</text>);
             if (multizRows && mzWin) mzWin.species.forEach((sp, r) => {
               const cell = c.bySpecies[sp], yy = rowsTop + r * MZ_ROW;

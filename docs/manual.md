@@ -491,14 +491,14 @@ view more on each side once the view rests; the tiles kept follow the view.
 - **Letters.** Stacked with the commonest on top, each as tall as its share; the stack as tall as the column's
   **information** (up to log2 20 = 4.3 bits for a codon, 2 bits for a base; Schneider's small-sample correction) times
   the share of vertebrates aligned there, so that a stretch only the mammals align (most introns) is not drawn as
-  conserved as one aligned down to fish. Letters in ink, the human residue's darker than the others.
-- **Highlight.** A yellow highlighter behind each column, as strong as the **share of all the vertebrates keeping the
-  human residue** (none under half of them, full when all do): the colour follows conservation only.
+  conserved as one aligned down to fish. Residues in the ClustalX colours (hydrophobic blue, basic red, acidic
+  magenta, polar green, C pink, G orange, P yellow, aromatic H and Y cyan), bases in the bases' colours.
 - **Human row** under the logo, its residues numbered every 10 codons. Too narrow for letters (wide views): a bar a
   column, as tall as its information.
 - **Species** (*Tracks › Multiz species*, or the track's grip menu): every species of the alignment, a row each in its
   order (nearest first), its **differences only**: its own residue (or base), a dash for a deletion, a dot for a
-  synonymous change. Off by default.
+  synonymous change. Off by default. A yellow **highlighter** runs down the species' rows behind each column, as
+  strong as the **share of all the vertebrates keeping the human residue** (none under half of them, full when all do).
 - Hover a column: the human residue, how many of the vertebrates aligned keep it and how many of all, the others with
   their counts, deletions, species not aligned, and the information. UCSC's API gives the blocks' places in the
   alignment files, read from UCSC by byte range (each block once, kept while used); a view of 3 kb reads about 0.5 MB.
