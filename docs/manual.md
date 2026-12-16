@@ -389,7 +389,7 @@ lines sit side by side when they fit, in the bar's order; a click on a pinned ch
 | **Arcs** (RNA) | *Reads \| Usage* labels · *min* reads (3) or *min* % (1 %) · *Retention* |
 | **Structure** (all DNA) | *min* reads for a structural hint: 3, or 20 on tracks deeper than 200× (*auto*) · *Read marks* |
 | **Show** | *Reads* · *Strands* · *Variants* + *min VAF* (RNA) · *All transcripts* · *Equal introns* (on DNA: *All transcripts*, *Equal introns*; the reads are a layer) |
-| **Tracks** | *dbSNP* + *AF ≥* · *phyloP 100 vert.* · *Multiz 100 vert.* (+ *Multiz species*) · *CADD* · *Regulatory* (ENCODE cCREs, GRCh38) · one switch a signal file (bedGraph, bigWig) · *ClinVar* · *ClinVar VUS* · *Genome \| Protein* (with ClinVar and no VCF; with a VCF, in the VCF category) · *GTEx tissues* (the tissues added named under it) · *Known variants* + *go to…* |
+| **Tracks** | *dbSNP* + *AF ≥* · *phyloP 100 vert.* · *Multiz 100 vert.* · *CADD* · *Regulatory* (ENCODE cCREs, GRCh38) · one switch a signal file (bedGraph, bigWig) · *ClinVar* · *ClinVar VUS* · *Genome \| Protein* (with ClinVar and no VCF; with a VCF, in the VCF category) · *GTEx tissues* (the tissues added named under it) · *Known variants* + *go to…* |
 | **Layers** (DNA) | **C** Coverage · **V** Variants · **M** Methylation · **R** Reads, for all DNA samples; *CpG islands only*; *min VAF* |
 | **VCF** | *Genome \| Protein* · *Consequences* · *min VAF* · *gnomAD AF* · *CADD ≥* · *gnomAD API* |
 | **Filters** | *Minimum MAPQ*, *Secondary alignments*, *Minimum read length* |
@@ -504,8 +504,11 @@ from 0 to 1.
 **Multiz alignment** (*Tracks › Multiz 100 vert.*, off by default, human builds; views up to 3 kb): the **UCSC multiz
 100-way vertebrate alignment** (Blanchette et al. 2004; `multiz100way` on hg38 and hg19) drawn as a **sequence logo**.
 - **Columns.** In the coding sequence of the transcript shown, a column is a **codon**: the residues the vertebrates
-  have there, translated on the transcript's strand (a codon split by an intron is drawn over its longer piece).
-  Elsewhere (UTRs, introns, intergenic), a column is a **base**.
+  have there, translated on the transcript's strand. A codon split by an intron at an exon's end is read whole: its
+  other bases are read across the intron, in the next exon, and it is drawn over its longer piece. Outside the coding
+  sequence (UTRs, introns, intergenic) there is **no logo**: a base's conservation is the conservation track's
+  (phyloP or phastCons, computed from the same alignment with its tree); the human bases are written faintly and the
+  species' rows still show their bases.
 - **Letters.** Stacked with the commonest on top, each as tall as its share; the stack as tall as the column's
   **information** (up to log2 20 = 4.3 bits for a codon, 2 bits for a base; Schneider's small-sample correction) times
   the share of vertebrates aligned there, so that a stretch only the mammals align (most introns) is not drawn as
@@ -514,7 +517,7 @@ from 0 to 1.
   **basic** K R H blue, **acidic** D E red (the key is in the track's title line); bases in the bases' colours.
 - **Human row** under the logo, its residues numbered every 10 codons. Too narrow for letters (wide views): a bar a
   column, as tall as its information.
-- **Species** (*Tracks › Multiz species*, or the track's grip menu): every species of the alignment, a row each in its
+- **Species** (the **▸ every species** button at the right of the track's title line, or its grip menu): every species of the alignment, a row each in its
   order (nearest first), its **differences only**: its own residue (or base), a dash for a deletion, a dot for a
   synonymous change. Off by default. A species' own residue is written in its **physicochemical class's colour** (the
   logo's); a conservative substitution paler, as much as it is similar to the human residue (its BLOSUM62 score over

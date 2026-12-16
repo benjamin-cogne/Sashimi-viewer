@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { serializePlotSvg } from './sashimi/svgExport';
 import { groupLinkedKeys, primaryAnalysis, type SampleLink } from './sashimi/sampleLinks';
-import { logoColumns, similarity, type LogoColumn, type MultizLike } from './sashimi/multizLogo';
+import { logoColumns, similarity, splitCodonNeeds, type LogoColumn, type MultizLike } from './sashimi/multizLogo';
 import { MULTIZ_MAX_BP, MULTIZ_SPECIES } from '../standalone/multiz';
 import type { ElsewhereLink, LibraryStrand, LibraryType, StructuralEvidence } from './sashimi/types';
 import { READS_WINDOW_CHOICES_BP, readsWindowOf, type SashimiDataSource } from './sashimi/datasource';
@@ -1654,22 +1654,8 @@ export default function SashimiViewer({
   const [showMultizAsked, setShowMultiz] = useState(init.multiz ?? false);
   const showMultiz = showMultizAsked && human && !!ds.getMultiz;
   const [multizRows, setMultizRows] = useState(init.multizRows ?? false);
-  const [mz, setMz] = useState<{ chrom: string; start: number; end: number; win?: MultizLike; error?: string; loading?: boolean } | null>(null);
-  useEffect(() => {
-    if (!showMultiz || viewEnd - viewStart > MULTIZ_MAX_BP) return;
-    // read past the view by a codon's worth and more, so that a codon cut by the view's edge is read whole and a small pan stays in it
-    if (mz?.win && mz.chrom === currentChrom && mz.start <= viewStart && mz.end >= viewEnd) return;
-    const margin = Math.min(120, Math.floor((MULTIZ_MAX_BP - (viewEnd - viewStart)) / 2));
-    const start = Math.max(0, viewStart - margin), end = viewEnd + margin;
-    const ctl = new AbortController();
-    const timer = setTimeout(() => {
-      setMz(p => (p && p.chrom === currentChrom ? { ...p, loading: true, error: undefined } : { chrom: currentChrom, start, end, loading: true }));
-      ds.getMultiz!(currentChrom, start, end, { signal: ctl.signal })
-        .then(win => setMz({ chrom: currentChrom, start, end, win }))
-        .catch((e: any) => { if (e?.name !== 'AbortError') setMz({ chrom: currentChrom, start, end, error: String(e?.message ?? e) }); });
-    }, 250);
-    return () => { clearTimeout(timer); ctl.abort(); };
-  }, [showMultiz, currentChrom, viewStart, viewEnd]); // eslint-disable-line react-hooks/exhaustive-deps
+  // the windows read: the view's (with a margin), then across introns the bases of the codons split at its exons' ends
+  const [mz, setMz] = useState<{ chrom: string; start: number; end: number; wins?: MultizLike[]; error?: string; loading?: boolean } | null>(null);
   // ---- Regulatory track: ENCODE's candidate cis-regulatory elements (registry v4, UCSC), GRCh38, windows up to REG_MAX_BP ----
   const [showRegAsked, setShowReg] = useState(init.regulatory ?? false);
   const showReg = showRegAsked && build === 'GRCh38' && !!ds.getCcres;
@@ -1839,6 +1825,27 @@ export default function SashimiViewer({
 
   // ---- Transcript model, axis and scale ----
   const tx: TxModel | null = useMemo(() => (transcript ? toTxModel(transcript) : null), [transcript]);
+  // the Multiz windows read (see mz above): after the transcript, whose split codons need their pieces across introns
+  useEffect(() => {
+    if (!showMultiz || viewEnd - viewStart > MULTIZ_MAX_BP) return;
+    // read past the view by a codon's worth and more, so that a codon cut by the view's edge is read whole and a small pan stays in it
+    if (mz?.wins && mz.chrom === currentChrom && mz.start <= viewStart && mz.end >= viewEnd) return;
+    const margin = Math.min(120, Math.floor((MULTIZ_MAX_BP - (viewEnd - viewStart)) / 2));
+    const start = Math.max(0, viewStart - margin), end = viewEnd + margin;
+    const ctl = new AbortController();
+    const timer = setTimeout(() => {
+      setMz(p => (p && p.chrom === currentChrom ? { ...p, loading: true, error: undefined } : { chrom: currentChrom, start, end, loading: true }));
+      ds.getMultiz!(currentChrom, start, end, { signal: ctl.signal })
+        .then(async win => {
+          // a codon split by an intron at an exon's end: its other bases, across the intron (a few bases each)
+          const extra = tx ? splitCodonNeeds(tx, start, end) : [];
+          const more = await Promise.all(extra.map(([a, b]) => ds.getMultiz!(currentChrom, a, b, { signal: ctl.signal }).catch(() => null)));
+          setMz({ chrom: currentChrom, start, end, wins: [win, ...more.filter((w): w is MultizLike => !!w)] });
+        })
+        .catch((e: any) => { if (e?.name !== 'AbortError') setMz({ chrom: currentChrom, start, end, error: String(e?.message ?? e) }); });
+    }, 250);
+    return () => { clearTimeout(timer); ctl.abort(); };
+  }, [showMultiz, currentChrom, viewStart, viewEnd, tx?.transcriptId]); // eslint-disable-line react-hooks/exhaustive-deps
   const txRef = useRef(tx);
   txRef.current = tx;
 
@@ -5347,8 +5354,10 @@ export default function SashimiViewer({
     });
     return { rows, h: spliceStudies.length ? SPLICE_HEAD_H + at + 4 : 0 };
   })();
-  const mzWin = mz?.win && mz.chrom === currentChrom ? mz.win : null;
-  const mzCols = useMemo(() => (showMultiz && mzWin && viewEnd - viewStart <= MULTIZ_MAX_BP ? logoColumns(mzWin, tx, viewStart, viewEnd) : null), [showMultiz, mzWin, tx, viewStart, viewEnd]);
+  const mzWins = mz?.wins && mz.chrom === currentChrom ? mz.wins : null;
+  /** the species of the windows read, in the alignment's order */
+  const mzWin = useMemo(() => (mzWins ? { species: [...new Set(mzWins.flatMap(w => w.species))] } : null), [mzWins]);
+  const mzCols = useMemo(() => (showMultiz && mzWins && viewEnd - viewStart <= MULTIZ_MAX_BP ? logoColumns(mzWins, tx, viewStart, viewEnd) : null), [showMultiz, mzWins, tx, viewStart, viewEnd]);
   const multizH = !showMultiz ? 0 : !mzCols ? MZ_HEAD + 18 : MZ_HEAD + MZ_LOGO + MZ_HUMAN + 6 + (multizRows && mzWin ? mzWin.species.length * MZ_ROW + 6 : 0);
   const annotH: Record<string, number> = { tx: transcriptPanelH, seq: seqPanelH, known: knownPanelH, cons: showCons ? CONS_PANEL_H : 0, mz: multizH, cadd: showCadd ? CADD_PANEL_H : 0, reg: showReg ? REG_PANEL_H : 0, snps: snpPanelH, clinvar: clinvarPanelH, prot: proteinShown ? PROT_PANEL_H : 0, splice: spliceLayout.h, alt: altPanelH, ...Object.fromEntries(annFiles.map(f => [`ann:${f}`, annPanelH(f)])), ...Object.fromEntries(shownSignals.map(f => [`sig:${f.file}`, sigOpt(f).height])),
     ...Object.fromEntries(vcfKeys.map(k => [k, vcfLayout(k).h])) };
@@ -8041,7 +8050,8 @@ export default function SashimiViewer({
     const plotRight = PLOT_LEFT + plotWidth, tooWide = viewEnd - viewStart > MULTIZ_MAX_BP, logoTop = yOff + MZ_HEAD, base = logoTop + MZ_LOGO;
     const humanY = base + MZ_HUMAN - 3, rowsTop = base + MZ_HUMAN + 6;
     const status = tooWide ? `zoom in below ${formatBp(MULTIZ_MAX_BP)} to read it` : mz?.error && !mzCols ? `not read: ${mz.error.slice(0, 90)}` : !mzCols ? 'reading the alignment…'
-      : `${(mzWin?.species.length ?? 0) + 1} vertebrates · letters as tall as the column's information${multizRows ? ' · species: their own residues, conservative ones paler (BLOSUM62)' : ''}${mz?.loading ? ' · updating…' : ''}`;
+      : !mzCols.some(c => c.kind === 'codon') ? `${(mzWin?.species.length ?? 0) + 1} vertebrates · no coding sequence in view: the bases' conservation is the conservation track's (phyloP / phastCons)${mz?.loading ? ' · updating…' : ''}`
+      : `${(mzWin?.species.length ?? 0) + 1} vertebrates · residues as tall as the codon's information${multizRows ? ' · species: their own residues, conservative ones paler (BLOSUM62)' : ''}${mz?.loading ? ' · updating…' : ''}`;
     const MONO_F = 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
     const span = (c: LogoColumn) => {
       // a codon split by an intron is drawn over its longer piece
@@ -8068,8 +8078,14 @@ export default function SashimiViewer({
             <tspan fill={INK.muted}>{'  ·  '}</tspan>
             {AA_CLASSES.map(c => <tspan key={c.name} fill={c.color} fontWeight={600} data-aa-class={c.name}>{`${c.name} `}<title>{`${c.name}: ${[...c.aa].join(' ')}`}</title></tspan>)}
           </>}
-          {mzCols?.some(c => c.major) && <tspan fill={MZ_DERIVED} fontWeight={600}>{`  ·  ▢ ${mzCols.filter(c => c.major).length} human residue${mzCols.filter(c => c.major).length > 1 ? 's' : ''} most vertebrates lack`}<title>A human residue (or base) boxed in orange: most of the other vertebrates aligned there carry another one (its tooltip names it).</title></tspan>}
+          {mzCols?.some(c => c.major && c.kind === 'codon') && <tspan fill={MZ_DERIVED} fontWeight={600}>{`  ·  ▢ ${mzCols.filter(c => c.major && c.kind === 'codon').length} human residue${mzCols.filter(c => c.major && c.kind === 'codon').length > 1 ? 's' : ''} most vertebrates lack`}<title>A human residue (or base) boxed in orange: most of the other vertebrates aligned there carry another one (its tooltip names it).</title></tspan>}
         </text>
+        {/* the species' rows, switched from the track itself */}
+        {mzWin && <g data-export="skip" style={{ cursor: 'pointer' }} onClick={() => setMultizRows(v => !v)} data-mz-species-toggle role="button">
+          <rect x={plotRight - 150} y={yOff + 1} width={146} height={14} rx={7} fill={multizRows ? INK.select : INK.bg} stroke={INK.select} strokeWidth={0.8} />
+          <text x={plotRight - 77} y={yOff + 11} textAnchor="middle" fontSize={9} fontWeight={600} fill={multizRows ? '#fff' : INK.select}>{multizRows ? `▾ hide the ${mzWin.species.length} species` : `▸ every species (${mzWin.species.length})`}</text>
+          <title>{multizRows ? 'Hide the species rows' : 'A row per species under the logo (the alignment\'s order, nearest first), with only its differences from human written'}</title>
+        </g>}
         <g clipPath={`url(#${idPrefix}sashimi-clip-mz)`}>
           {mzCols?.map((c, k) => {
             const { x, w } = span(c);
@@ -8077,7 +8093,9 @@ export default function SashimiViewer({
             const H = (c.info / c.maxInfo) * c.weight * MZ_LOGO;
             const els: JSX.Element[] = [];
             const colorOf = (ch: string) => (c.kind === 'codon' ? AA_COLORS[ch] : BASE_COLORS[ch]) ?? INK.faint;
-            if (w < 5) {
+            // outside the coding sequence no logo: a base's conservation is phyloP's or phastCons's (the conservation
+            // track), from the same alignment; the species' rows still write their bases there
+            if (c.kind === 'base') { /* no stack */ } else if (w < 5) {
               // too narrow for letters: a bar as tall as the information
               els.push(<rect key="b" x={x + w * 0.1} y={base - H} width={Math.max(0.6, w * 0.8)} height={H} fill={colorOf(c.letters[c.letters.length - 1]?.ch ?? c.human)} />);
             } else {
@@ -8090,8 +8108,8 @@ export default function SashimiViewer({
               }
             }
             // most vertebrates carry another residue: the human one boxed in orange, the vertebrates' one above it
-            if (c.major && w >= 2) els.push(<rect key="mj" x={x + 0.5} y={humanY - 10} width={Math.max(1, w - 1)} height={13} rx={2} fill={MZ_DERIVED_BG} stroke={MZ_DERIVED} strokeWidth={1} data-mz-derived />);
-            if (w >= 6) els.push(<text key="h" x={x + w / 2} y={humanY} textAnchor="middle" fontSize={Math.min(11, w * 0.9)} fontWeight={600} fontFamily={MONO_F} fill={c.major ? MZ_DERIVED : INK.text}>{c.human}</text>);
+            if (c.major && c.kind === 'codon' && w >= 2) els.push(<rect key="mj" x={x + 0.5} y={humanY - 10} width={Math.max(1, w - 1)} height={13} rx={2} fill={MZ_DERIVED_BG} stroke={MZ_DERIVED} strokeWidth={1} data-mz-derived />);
+            if (w >= 6) els.push(<text key="h" x={x + w / 2} y={humanY} textAnchor="middle" fontSize={Math.min(11, w * 0.9)} fontWeight={c.kind === 'base' ? 400 : 600} fontFamily={MONO_F} fill={c.kind === 'base' ? INK.faint : c.major ? MZ_DERIVED : INK.text}>{c.human}</text>);
             else if (w >= 2) els.push(<rect key="h" x={x} y={humanY - 6} width={w} height={5} fill={colorOf(c.human)} opacity={0.7} />);
             if (c.kind === 'codon' && c.codon! % 10 === 0 && w * 10 >= 34) els.push(<text key="n" x={x + w / 2} y={logoTop + 7} textAnchor="middle" fontSize={8} fill={INK.faint}>{c.codon}</text>);
             if (multizRows && mzWin) mzWin.species.forEach((sp, r) => {
@@ -9685,8 +9703,6 @@ export default function SashimiViewer({
               options={[{ value: 'phylop', label: 'phyloP', hint: 'Each base on its own' }, { value: 'phastcons', label: 'phastCons', hint: 'Probability of a conserved element' }]} />}
             {human && !!ds.getMultiz && <Pill on={showMultiz} onChange={setShowMultiz} label="Multiz 100 vert." icon="depth" hint="the vertebrate alignment as a logo, a codon a column"
               title={`Track of the UCSC multiz 100-way vertebrate alignment (read from UCSC; views up to ${formatBp(MULTIZ_MAX_BP)}), drawn as a sequence logo: in the coding sequence of the transcript shown, a column a codon (its residues in the vertebrates, the commonest on top, as tall as the column's information), elsewhere a column a base. A highlighter behind each column, as strong as the share of vertebrates keeping the human residue.`} />}
-            {showMultiz && <Pill on={multizRows} onChange={setMultizRows} label="Multiz species" icon="tx" hint="every species aligned, its differences only"
-              title="Under the Multiz logo, a row per species (the alignment's order: nearest first), with only its differences from human written: a residue (or base) of its own, a dash for a deletion, a dot for a synonymous change." />}
             {human && !!ds.getCaddBases && <Pill on={showCadd} onChange={setShowCadd} label="CADD" icon="depth" hint="highest CADD 1.7 PHRED of each base"
               title="Track of CADD 1.7 PHRED scores (UCSC, via its API; views up to 50 kb): zoomed in to the bases, each base is drawn as tall as its highest-scoring substitution (its sensitivity to change: mostly relevant away from coding sequence, where the three substitutions score alike), the bar shared between the colours of the three new bases in proportion to their scores, capped at PHRED 30 (top 0.1 % of all substitutions; higher ones carry a dark tick); hover a base for its three scores. Wider views: a bar a base, or a pixel's highest." />}
             {build === 'GRCh38' && !!ds.getCcres && <Pill on={showReg} onChange={setShowReg} label="Regulatory" icon="tx" hint="ENCODE candidate regulatory elements (cCREs)"

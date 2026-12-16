@@ -75,32 +75,54 @@ export function cdsBases(tx: TxModel): number[] {
 }
 
 /**
- * The logo's columns over [from, to) (within the window read): codons where the transcript codes (each codon with a
- * base in [from, to) and all three in the window), bases elsewhere; in genomic order.
+ * The CDS stretches [start, end) outside [start, end) that codons overlapping it need: the bases of a codon split by an
+ * intron that lie across it (in the next exon), so that a codon at an exon's end is read whole.
  */
-export function logoColumns(win: MultizLike, tx: TxModel | null, from: number, to: number): LogoColumn[] {
+export function splitCodonNeeds(tx: TxModel | null, start: number, end: number): [number, number][] {
+  const cds = tx ? cdsBases(tx) : [], out: number[] = [];
+  for (let i = 0; i + 2 < cds.length; i += 3) {
+    const ps = [cds[i], cds[i + 1], cds[i + 2]];
+    if (!ps.some(p => p >= start && p < end)) continue;
+    for (const p of ps) if (p < start || p >= end) out.push(p);
+  }
+  const ranges: [number, number][] = [];
+  for (const p of out.sort((a, b) => a - b)) { const last = ranges[ranges.length - 1]; if (last && p <= last[1]) last[1] = Math.max(last[1], p + 1); else ranges.push([p, p + 1]); }
+  return ranges;
+}
+
+/**
+ * The logo's columns over [from, to) (within the first window read): codons where the transcript codes (each codon with
+ * a base in [from, to), its three bases read from the windows: a codon split by an intron takes its other bases from
+ * the window read across it), bases elsewhere; in genomic order.
+ */
+export function logoColumns(wins: MultizLike | MultizLike[], tx: TxModel | null, from: number, to: number): LogoColumn[] {
+  const list = Array.isArray(wins) ? wins : [wins], win = list[0];
   const lo = Math.max(from, win.start), hi = Math.min(to, win.end);
-  const at = (row: string, p: number) => row[p - win.start];
+  // every species of the windows, the first window's order first
+  const species = [...new Set(list.flatMap(w => w.species))];
+  const inWin = (p: number) => list.find(w => p >= w.start && p < w.end);
+  /** a species' base at p (`human`: the human one), from the window holding p; a space when not aligned, undefined when not read */
+  const at = (sp: string, p: number) => { const w = inWin(p); if (!w) return undefined; const row = sp === 'human' ? w.human : w.rows[sp]; return row ? row[p - w.start] : ' '; };
   const inCodon = new Set<number>(), cols: LogoColumn[] = [];
   const cds = tx ? cdsBases(tx) : [];
   if (cds.length) {
     const table = tx!.translTable ?? 1;
     for (let i = 0; i + 2 < cds.length; i += 3) {
       const ps = [cds[i], cds[i + 1], cds[i + 2]];
-      if (!ps.some(p => p >= lo && p < hi) || ps.some(p => p < win.start || p >= win.end)) continue;
+      if (!ps.some(p => p >= lo && p < hi) || ps.some(p => !inWin(p))) continue;
       ps.forEach(p => inCodon.add(p));
-      const read = (row: string): string | null | 'gap' => {
-        const b = ps.map(p => at(row, p));
+      const read = (sp: string): string | null | 'gap' => {
+        const b = ps.map(p => at(sp, p));
         if (b.some(x => x === ' ' || x === undefined)) return null;
         if (b.some(x => x === '-')) return 'gap';
-        return (tx!.strand < 0 ? b.map(x => COMP[x] ?? 'N') : b).join('');
+        return (tx!.strand < 0 ? b.map(x => COMP[x as string] ?? 'N') : b).join('');
       };
-      const hc = read(win.human)!;
+      const hc = read('human')!;
       const human = typeof hc === 'string' ? translateCodon(hc, table) : 'X';
       const bySpecies: Record<string, SpeciesCell> = {}, count = new Map<string, number>();
       let gaps = 0, missing = 0;
-      for (const sp of win.species) {
-        const c = read(win.rows[sp]);
+      for (const sp of species) {
+        const c = read(sp);
         if (c == null) { bySpecies[sp] = null; missing++; continue; }
         if (c === 'gap') { bySpecies[sp] = 'gap'; gaps++; continue; }
         const aa = translateCodon(c, table);
@@ -117,10 +139,10 @@ export function logoColumns(win: MultizLike, tx: TxModel | null, from: number, t
   }
   for (let p = lo; p < hi; p++) {
     if (inCodon.has(p)) continue;
-    const human = at(win.human, p), bySpecies: Record<string, SpeciesCell> = {}, count = new Map<string, number>();
+    const human = at('human', p) ?? 'N', bySpecies: Record<string, SpeciesCell> = {}, count = new Map<string, number>();
     let gaps = 0, missing = 0;
-    for (const sp of win.species) {
-      const b = at(win.rows[sp], p);
+    for (const sp of species) {
+      const b = at(sp, p);
       if (b === ' ' || b === undefined) { bySpecies[sp] = null; missing++; continue; }
       if (b === '-') { bySpecies[sp] = 'gap'; gaps++; continue; }
       bySpecies[sp] = { ch: b };

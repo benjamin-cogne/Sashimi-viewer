@@ -5,7 +5,7 @@
  * Run: npx tsx scripts/multiz-check.ts
  */
 import { readFileSync } from 'node:fs';
-import { logoColumns, cdsBases, blosum62, similarity } from '../src/components/sashimi/multizLogo';
+import { logoColumns, cdsBases, blosum62, similarity, splitCodonNeeds } from '../src/components/sashimi/multizLogo';
 import { parseMafBlock } from '../src/standalone/multiz';
 import type { TxModel } from '../src/components/sashimi/geometry';
 
@@ -56,6 +56,22 @@ ok('BLOSUM62 known pairs', blosum62('L', 'I') === 2 && blosum62('Q', 'E') === 2 
 ok('similarity: identity 1, Leu→Ile 0.5, Gln→Glu 0.4, Asp→Leu 0', similarity('L', 'L', 'codon') === 1 && similarity('L', 'I', 'codon') === 0.5 && similarity('Q', 'E', 'codon') === 0.4 && similarity('D', 'L', 'codon') === 0);
 ok('similarity of bases: identity only', similarity('A', 'A', 'base') === 1 && similarity('A', 'G', 'base') === 0);
 ok('a stop is similar to nothing else', similarity('*', 'Q', 'codon') === 0 && similarity('Q', '*', 'codon') === 0);
+
+// a codon split by an intron: its other bases read across it, from a second window
+{
+  // an invented two-exon gene on the + strand: exon 1 ends after the first base of codon 3, exon 2 starts 1000 bases on
+  const tx2 = { strand: 1, exons: [{ start: 100, end: 107 }, { start: 1107, end: 1120 }], cdsStart: 100, cdsEnd: 1120 } as unknown as TxModel;
+  const mk = (start: number, human: string, mouse: string) => ({ start, end: start + human.length, human, species: ['mm10'], rows: { mm10: mouse } });
+  // exon 1: ATG GCC A | exon 2: AG TGA…  (codon 3 = A + AG = AAG, Lys; mouse AAA, Lys too: synonymous)
+  const w1 = mk(100, 'ATGGCCA', 'ATGGCCA'), w2 = mk(1107, 'AGTGACCCAAAGG', 'AATGACCCAAAGG');
+  ok('the split codon needs the next exon', JSON.stringify(splitCodonNeeds(tx2, 100, 107)) === JSON.stringify([[1107, 1109]]), splitCodonNeeds(tx2, 100, 107));
+  const alone = logoColumns(w1, tx2, 100, 107);
+  ok('without the next exon, the split codon falls back to a base', alone.filter(c => c.kind === 'codon').length === 2 && alone.some(c => c.kind === 'base' && c.cells[0][0] === 106));
+  const both = logoColumns([w1, w2], tx2, 100, 107), c3 = both.find(c => c.codon === 3);
+  ok('with it, codon 3 is read whole across the intron', !!c3 && c3.human === 'K' && both.every(c => c.kind === 'codon'), both.map(c => `${c.kind}${c.codon ?? ''}${c.human}`));
+  ok('its two pieces', !!c3 && JSON.stringify(c3.cells) === JSON.stringify([[106, 107], [1107, 1109]]), c3?.cells);
+  ok('the mouse codon across the intron: synonymous', !!c3 && (c3.bySpecies.mm10 as { synonymous?: boolean }).synonymous === true);
+}
 
 // without a coding model: one column a base, the human base read from the alignment
 const bases = logoColumns(win, null, win.start, win.start + 10);
