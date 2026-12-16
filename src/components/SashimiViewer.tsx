@@ -578,8 +578,28 @@ function packNames(cands: { x: number; text: string; prio: number; /** px drawn 
     if (!prev || c.x - prev.x >= 20) kept.push(c);
     else if (c.prio > prev.prio) kept[kept.length - 1] = c;
   }
-  const labels = kept.map(c => { const text = c.text.length > 22 ? `${c.text.slice(0, 21)}…` : c.text, w = text.length * CW + (c.extra ?? 0); return { i: c.i, x: c.x, text, w, row: 0, lx: c.x, slant: c.x + w * 0.82 > right ? 'back' as const : 'fwd' as const }; });
-  return { labels, band: Math.max(...labels.map(l => l.w * 0.574)) + 14 };
+  const prioOf = new Map(kept.map(c => [c.i, c.prio]));
+  let labels: PackedName[] = kept.map(c => { const text = c.text.length > 22 ? `${c.text.slice(0, 21)}…` : c.text, w = text.length * CW + (c.extra ?? 0); return { i: c.i, x: c.x, text, w, row: 0, lx: c.x, slant: c.x + w * 0.82 > right ? 'back' as const : 'fwd' as const }; });
+  // names slanted up and right (fwd) and those slanted up and left near the right edge (back) cross where a fwd one stands
+  // before a back one closer than their two slants' widths (35°: 0.82 of a name's length each). Each crossing is undone:
+  // the fwd name turned back when it has room on the left and then crosses no fwd name before it, else the one of the
+  // two with the lower priority left unnamed (its mark stays). Names slanted the same way are parallel and never cross.
+  const reach = (l: PackedName) => l.w * 0.82 + 6;
+  const crosses = (f: PackedName, b: PackedName) => f.slant === 'fwd' && b.slant === 'back' && b.x > f.x && b.x - f.x < reach(f) + reach(b);
+  for (let guard = 0; guard < 400; guard++) {
+    let pair: [PackedName, PackedName] | null = null;
+    for (const f of labels) { const b = labels.find(o => crosses(f, o)); if (b) { pair = [f, b]; break; } }
+    if (!pair) break;
+    const [f, b] = pair;
+    const turned: PackedName = { ...f, slant: 'back' };
+    if (f.x - f.w * 0.82 >= left && !labels.some(o => o !== f && crosses(o, turned)) && !labels.some(o => o !== f && crosses(turned, o))) {
+      labels = labels.map(l => (l === f ? turned : l));
+    } else {
+      const drop = (prioOf.get(f.i) ?? 0) > (prioOf.get(b.i) ?? 0) ? b : f;
+      labels = labels.filter(l => l !== drop);
+    }
+  }
+  return { labels, band: labels.length ? Math.max(...labels.map(l => l.w * 0.574)) + 14 : 0 };
 }
 
 /** the known variants' red: their discs and their guide lines */
