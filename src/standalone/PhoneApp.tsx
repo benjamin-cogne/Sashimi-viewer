@@ -9,6 +9,7 @@
  */
 import { useMemo, useRef, useState } from 'react';
 import { GeneSuggest } from '../components/sashimi/GeneSuggest';
+import { parseCdna, parseExonQuery } from '../components/sashimi/geometry';
 import SashimiViewer, { type ViewerSettings } from '../components/SashimiViewer';
 import type { KnownVariant } from '../components/sashimi/types';
 import { LocalDataSource } from './localSource';
@@ -48,7 +49,7 @@ const kindOf = (q: string): 'variant' | 'locus' | 'gene' => (
 
 type Shown = {
   key: number; kind: 'variant' | 'locus' | 'gene';
-  gene: { name: string; chrom: string; start: number; end: number; transcript?: string; strand?: number };
+  gene: { name: string; chrom: string; start: number; end: number; transcript?: string; strand?: number; exons?: number };
   view: { start: number; end: number }; mark: { start: number; end: number } | null; v?: KnownVariant;
 };
 
@@ -63,10 +64,21 @@ export function PhoneApp() {
   const ids = useRef(1);
   /** where the view is now (the viewer reports it): kept when the viewer is drawn again (Hide introns) */
   const lastView = useRef<{ start: number; end: number } | null>(null);
+  /** the viewer's move to a place of its transcript (c.522, exon 12): set by the viewer once drawn */
+  const inGene = useRef<((q: string, opts?: { around?: number }) => Promise<string | null>) | null>(null);
+  /** a place of the gene shown, as the viewer reads it: why not, or null when the view went there */
+  const goInGene = async (q: string) => {
+    if (!inGene.current) return 'open a gene first';
+    const err = await inGene.current(q, { around: AROUND });
+    if (err) setError(err); else { setError(null); setText(''); (document.activeElement as HTMLElement | null)?.blur(); }
+    return err;
+  };
 
   const open = async (asked = text) => {
     const q = asked.trim();
     if (!q || busy) return;
+    // with a gene open, a c. position or an exon number moves within it (c.522, c.*30, exon 12, 12, exons 3-5)
+    if (shown?.gene.exons && (parseCdna(q) || parseExonQuery(q))) { await goInGene(q); return; }
     setBusy(true); setError(null);
     try {
       const kind = kindOf(q);
@@ -78,7 +90,7 @@ export function PhoneApp() {
         // the gene the variant is in (MANE Select), else the region around it drawn without a gene model
         const first = v.gene?.split(',')[0]?.trim();
         const t = first ? await ds.getTranscript(first).catch(() => null) : null;
-        const gene = t ? { name: t.gene_name, chrom: t.chrom, start: t.start, end: t.end, transcript: t.transcript_id, strand: t.strand }
+        const gene = t ? { name: t.gene_name, chrom: t.chrom, start: t.start, end: t.end, transcript: t.transcript_id, strand: t.strand, exons: t.exons.length }
           : { name: `${v.chrom}:${v.start + 1}`, chrom: v.chrom, start: Math.max(1, v.start + 1 - 5000), end: v.end + 5000 };
         ds.knownVariants = [v];
         next = { key: Date.now(), kind, gene, v, view: { start: Math.max(1, v.start + 1 - AROUND), end: v.end + AROUND }, mark: { start: v.start + 1, end: Math.max(v.start + 1, v.end) } };
@@ -90,7 +102,7 @@ export function PhoneApp() {
           view: point ? { start: Math.max(1, a - AROUND), end: a + AROUND } : { start: a, end: b }, mark: point ? { start: a, end: a } : null };
       } else {
         const t = await ds.getTranscript(q.toUpperCase()).catch(() => ds.getTranscript(q));
-        next = { key: Date.now(), kind, gene: { name: t.gene_name, chrom: t.chrom, start: t.start, end: t.end, transcript: t.transcript_id, strand: t.strand }, view: { start: t.start, end: t.end }, mark: null };
+        next = { key: Date.now(), kind, gene: { name: t.gene_name, chrom: t.chrom, start: t.start, end: t.end, transcript: t.transcript_id, strand: t.strand, exons: t.exons.length }, view: { start: t.start, end: t.end }, mark: null };
         ds.knownVariants = [];
       }
       lastView.current = null;
@@ -113,7 +125,7 @@ export function PhoneApp() {
         <form className="flex items-center gap-2" onSubmit={e => { e.preventDefault(); void open(); }}>
           <button type="button" onClick={() => { setShown(null); setText(''); setError(null); }} aria-label="Home" className="shrink-0 -ml-0.5"><Logo size={32} /></button>
           <div className="flex-1 min-w-0 flex items-center h-10 rounded-xl bg-white/95 ring-1 ring-black/5 focus-within:ring-2 focus-within:ring-accent-400 pl-3 pr-1">
-            <GeneSuggest value={text} onChange={x => { setText(x); setError(null); }} placeholder="Gene, variant or chr:pos" ariaLabel="Gene, variant or locus" width={Math.min(360, (typeof window !== 'undefined' ? window.innerWidth : 360) - 24)}
+            <GeneSuggest value={text} onChange={x => { setText(x); setError(null); }} placeholder={shown?.gene.exons ? 'Gene, variant, c.522, exon 12' : 'Gene, variant or chr:pos'} ariaLabel="Gene, variant or locus" width={Math.min(360, (typeof window !== 'undefined' ? window.innerWidth : 360) - 24)}
               className="flex-1 min-w-0 bg-transparent outline-none text-[16px] text-slate-900 placeholder:text-slate-400" />
             <button type="submit" disabled={busy || !text.trim()} data-phone-go aria-label="Open"
               className="shrink-0 h-8 px-3 rounded-lg bg-accent-600 text-white text-[14px] font-semibold disabled:opacity-40">{busy ? '…' : 'Go'}</button>
@@ -150,6 +162,18 @@ export function PhoneApp() {
                 className="h-8 px-3 rounded-full text-[12.5px] font-semibold ring-1 ring-slate-300 bg-white text-slate-700">Back to it</button>}
               {shown.kind !== 'locus' && <button type="button" onClick={() => setShown(s => (s ? { ...s, key: Date.now(), view: { start: s.gene.start, end: s.gene.end } } : s))}
                 className="h-8 px-3 rounded-full text-[12.5px] font-semibold ring-1 ring-slate-300 bg-white text-slate-700">Whole gene</button>}
+              {!!shown.gene.exons && (
+                // an exon in one tap: the view moves to it with its splice sites (the viewer's exon search)
+                <label className="relative h-8 pl-3 pr-7 rounded-full text-[12.5px] font-semibold ring-1 ring-slate-300 bg-white text-slate-700 inline-flex items-center" data-phone-exon>
+                  Exon…
+                  <span className="absolute right-2.5 text-slate-400" aria-hidden="true">▾</span>
+                  <select value="" onChange={e => { if (e.target.value) void goInGene(`exon ${e.target.value}`); }} aria-label="Go to an exon"
+                    className="absolute inset-0 opacity-0 w-full h-full">
+                    <option value="">Exon…</option>
+                    {Array.from({ length: shown.gene.exons }, (_, i) => <option key={i + 1} value={i + 1}>Exon {i + 1}</option>)}
+                  </select>
+                </label>
+              )}
             </div>
           </section>
           <div className="bg-white border-y border-slate-200" data-phone-view>
@@ -157,9 +181,10 @@ export function PhoneApp() {
               sampleId={0} sampleName="" runId={0} darkMode={false} onClose={() => setShown(null)} embedded bare compact hideSamplePicker dataSource={ds} build={build}
               initialView={shown.view} initialMark={shown.mark}
               onStateChange={st => { if (st.view) lastView.current = { start: st.view.start, end: st.view.end }; }}
+              onInGeneNavigator={go => { inGene.current = go; }}
               knownVariantsVersion={shown.key} initialSettings={{ ...PHONE_SETTINGS, proteinNoIntrons: noIntrons }} />
           </div>
-          <p className="px-4 pt-2 text-center text-[11.5px] text-slate-400">Two fingers to zoom · one finger sideways to pan · tap a mark for its details</p>
+          <p className="px-4 pt-2 text-center text-[11.5px] text-slate-400">Two fingers to zoom · one finger sideways to pan · type c.522 or exon 12 to go there</p>
         </main>
       ) : (
         <main className="px-4 pt-6 pb-2">

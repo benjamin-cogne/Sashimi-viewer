@@ -71,6 +71,8 @@ interface SashimiViewerProps {
   toolbarExtra?: React.ReactNode;
   /** given, and given again when it changes, the way for the page to move the viewer to a locus (1-based, `pad` bp on each side): "Open in the viewer" of a CNV call */
   onNavigator?: (goTo: (locus: { chrom: string; start: number; end: number }, pad?: number) => void) => void;
+  /** Receives a function moving the view to a place of the transcript shown, typed as in the search box (c.234, c.*30, exon 12, exons 3-5): null when it went there, else why not. */
+  onInGeneNavigator?: (go: (query: string, opts?: { around?: number }) => Promise<string | null>) => void;
   geneName: string;
   geneId?: string;
   chrom: string;
@@ -1496,7 +1498,7 @@ function renderFrameGlyph(cx: number, cy: number, f: FrameInfo, key: string): JS
 
 export default function SashimiViewer({
   geneName, geneId, chrom, geneStart, geneEnd, sampleId, sampleName, runId, onClose, embedded, closable, onSnapshot,
-  dataSource, links: linksProp, toolbarExtra, onNavigator, hideSamplePicker, allowPrimarySwitch, onPrimaryChange, initialView, initialMark, initialReads, sampleNames, knownVariantsVersion, onAddKnown, isoformFocus, sampleTypes, sampleStrands, onStrandEvidence, onLibraryEvidence, initialSettings, onStateChange, svHints = true, liftover = null, build = 'GRCh38', bare = false, compact = false, idPrefix = '',
+  dataSource, links: linksProp, toolbarExtra, onNavigator, onInGeneNavigator, hideSamplePicker, allowPrimarySwitch, onPrimaryChange, initialView, initialMark, initialReads, sampleNames, knownVariantsVersion, onAddKnown, isoformFocus, sampleTypes, sampleStrands, onStrandEvidence, onLibraryEvidence, initialSettings, onStateChange, svHints = true, liftover = null, build = 'GRCh38', bare = false, compact = false, idPrefix = '',
 }: SashimiViewerProps) {
   // the plot's margins: the depth axis and the track labels on the left, the tracks' remove buttons on the right; on a phone the grips only
   const PLOT_LEFT = compact ? 30 : PLOT_LEFT_FULL, PLOT_RIGHT_PAD = compact ? 6 : PLOT_RIGHT_PAD_FULL;
@@ -3984,9 +3986,9 @@ export default function SashimiViewer({
    * (capped to the zoom limit). On another chromosome the gene at the locus (coding first, then the largest overlap)
    * becomes the queried gene; without one the window opens alone, in genomic (sense) orientation.
    */
-  const goToLocus = useCallback(async (locus: { chrom: string; start: number; end: number }, pad = 0) => {
+  const goToLocus = useCallback(async (locus: { chrom: string; start: number; end: number }, pad = 0, around = 500) => {
     const point = locus.start === locus.end;
-    let s = point ? Math.max(0, locus.start - 1 - 500) : Math.max(0, locus.start - 1 - pad), e = point ? locus.start + 500 : locus.end + pad;
+    let s = point ? Math.max(0, locus.start - 1 - around) : Math.max(0, locus.start - 1 - pad), e = point ? locus.start + around : locus.end + pad;
     if (e - s > MAX_VIEW_BP) { const c = (s + e) / 2; s = Math.max(0, Math.round(c - MAX_VIEW_BP / 2)); e = s + MAX_VIEW_BP; }
     let ax = axis;
     if (chromKey(locus.chrom) !== chromKey(currentChrom)) {
@@ -4025,6 +4027,29 @@ export default function SashimiViewer({
 
   useEffect(() => { onNavigator?.((l, pad) => { void goToLocus(l, pad).catch(e => setSearchError(String((e as Error)?.message || e))); }); }, [goToLocus, onNavigator]);
 
+  /**
+   * On the model in view: a c./n. position or range (c.234, c.*30, c.234+5, c.123_125del), or an exon by its number
+   * (12, exon 12, exons 3-5). Both are read on the transcript that is drawn, so they only mean anything while one is
+   * open. Null when the view went there; else why not (not such a query: 'not a c. position or an exon number').
+   */
+  const goInGene = useCallback(async (query: string, opts?: { around?: number }): Promise<string | null> => {
+    const cdna = parseCdna(query);
+    const exonQ = cdna ? null : parseExonQuery(query);
+    if (!cdna && !exonQ) return 'not a c. position or an exon number';
+    const model = txRef.current;
+    if (!model) return cdna ? 'a c. position is read on a transcript: open a gene first' : 'an exon number is read on a transcript: open a gene first';
+    const r = cdna ? cdnaGenomicRange(cdna, model) : exonGenomicRange(exonQ!, model);
+    if ('error' in r) return r.error;
+    // a single base opens the 1 kb window goToLocus gives a point; an exon or a range gets enough flanking intron to
+    // show both of its splice sites
+    const pad = r.end - r.start > 1 ? Math.max(100, Math.round((r.end - r.start) * 0.25)) : 0;
+    // a single base: the window around it (500 bases each side unless asked: a phone reads its letters closer)
+    const one = r.end - r.start <= 1;
+    await goToLocus({ chrom: model.chrom, start: r.start + 1, end: one ? r.start + 1 : r.end }, pad, opts?.around);
+    return null;
+  }, [goToLocus]);
+  useEffect(() => { onInGeneNavigator?.(goInGene); }, [goInGene, onInGeneNavigator]);
+
   const navigateToGene = useCallback(async () => {
     const query = geneSearch.trim();
     if (!query) return;
@@ -4038,28 +4063,11 @@ export default function SashimiViewer({
         setGeneSearchLoading(false);
         return;
       }
-      // On the model in view: a c./n. position or range (c.234, c.*30, c.234+5, c.123_125del),
-      // or an exon by its number (12, exon 12, exons 3-5). Both are read on the transcript that is
-      // drawn, so they only mean anything while one is open; neither can be confused with a gene
-      // symbol or with chr:pos, which is why they are tried here and not before parseLocus.
-      const cdna = parseCdna(query);
-      const exonQ = cdna ? null : parseExonQuery(query);
-      if (cdna || exonQ) {
-        const model = txRef.current;
-        if (!model) {
-          setSearchError(cdna
-            ? 'a c. position is read on a transcript: open a gene first'
-            : 'an exon number is read on a transcript: open a gene first');
-          setGeneSearchLoading(false);
-          return;
-        }
-        const r = cdna ? cdnaGenomicRange(cdna, model) : exonGenomicRange(exonQ!, model);
-        if ('error' in r) { setSearchError(r.error); setGeneSearchLoading(false); return; }
-        // a single base opens the 1 kb window goToLocus gives a point; an exon or a range gets
-        // enough flanking intron to show both of its splice sites
-        const pad = r.end - r.start > 1 ? Math.max(100, Math.round((r.end - r.start) * 0.25)) : 0;
-        await goToLocus({ chrom: model.chrom, start: r.start + 1, end: r.end }, pad);
-        setGeneSearch('');
+      // a place of the model in view (goInGene): neither can be confused with a gene symbol or with chr:pos, which is
+      // why they are tried here and not before parseLocus
+      if (parseCdna(query) || parseExonQuery(query)) {
+        const err = await goInGene(query);
+        if (err) setSearchError(err); else setGeneSearch('');
         setGeneSearchLoading(false);
         return;
       }
@@ -4088,7 +4096,7 @@ export default function SashimiViewer({
       setSearchError(/failed to fetch|networkerror|load failed/i.test(m) ? `"${query}": the gene lookup could not be reached (network). A position works without it: chr17:43044295-43125483` : m);
     }
     setGeneSearchLoading(false);
-  }, [geneSearch, equalIntrons, intronWidth, defaultView, goToLocus]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [geneSearch, equalIntrons, intronWidth, defaultView, goToLocus, goInGene]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /** Centres the view on a known variant; on another chromosome the gene at the variant is opened first (the window alone, sense orientation, when there is none). */
   const jumpToVariant = useCallback((v: KnownVariant) => {

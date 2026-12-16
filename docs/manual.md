@@ -58,6 +58,9 @@ screen: no alignment files, one box, as the page's search box, for a **gene**, a
   a gene's transcript, place and strand. The view does not repeat it (no Known variants track, no label over the
   locus: a dashed line marks a variant). **Hide introns** draws the view without its introns (the protein view's *No
   introns*), where it was; **Back to it** returns to the variant, **Whole gene** shows the gene.
+- **Within the gene shown**, the box moves the view as the page's *Go to* box does: a c. position or range (`c.522`,
+  `c.*30`, `c.234+5`) opens about fifteen codons around it, an exon number (`exon 12`, `12`, `exons 3-5`) the exon with
+  its splice sites; **Exon…** on the card lists the gene's exons for a jump in one tap.
 - **The view** opens on the variant (about fifteen codons each side), the gene or the locus, at the screen's width
   (narrow margins, no legend): the gene model, the sequence and its amino acids, **phastCons**, the **Multiz** logo of
   the vertebrates' residues, **CADD** and **ClinVar on the protein** (with its domains).
