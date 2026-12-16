@@ -12,6 +12,12 @@ import type { GenomeBuild } from './ensembl';
 const API = 'https://api.genome.ucsc.edu/getData/track';
 const TILE = 10_000, PARALLEL = 3;
 export const CONSERVATION_TRACK: Record<GenomeBuild, string> = { GRCh38: 'phyloP100way', GRCh37: 'phyloP100wayAll' };
+/**
+ * phastCons over the same 100 vertebrates (Siepel A et al., Genome Res 2005): the probability (0–1) that a base lies in
+ * a conserved element, smoothed over its neighbours, where phyloP scores each base on its own.
+ */
+export const PHASTCONS_TRACK: Record<GenomeBuild, string> = { GRCh38: 'phastCons100way', GRCh37: 'phastCons100way' };
+export type ConservationScore = 'phylop' | 'phastcons';
 
 let inFlight = 0;
 const waiting: (() => void)[] = [];
@@ -53,7 +59,8 @@ export async function baseValues(build: GenomeBuild, tracks: string[], chrom: st
 }
 
 /** phyloP of every base of [start, end) (0-based half-open), NaN where there is none */
-export async function conservation(build: GenomeBuild, chrom: string, start: number, end: number, signal?: AbortSignal): Promise<{ start: number; values: Float32Array; track: string }> {
-  const [values] = await baseValues(build, [CONSERVATION_TRACK[build]], chrom, start, end, signal);
-  return { start, values, track: CONSERVATION_TRACK[build] };
+export async function conservation(build: GenomeBuild, chrom: string, start: number, end: number, signal?: AbortSignal, score: ConservationScore = 'phylop'): Promise<{ start: number; values: Float32Array; track: string }> {
+  const track = score === 'phastcons' ? PHASTCONS_TRACK[build] : CONSERVATION_TRACK[build];
+  const [values] = await baseValues(build, [track], chrom, start, end, signal);
+  return { start, values, track };
 }

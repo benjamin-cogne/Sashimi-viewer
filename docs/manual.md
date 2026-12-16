@@ -46,6 +46,21 @@ are read over its default view, while the models are still on their way: the cov
 gene model is, instead of starting to read only then. The counts are the very ones the view asks for (identical,
 checked against reading without it); a view asking for other counts (another option) stops the reading ahead first.
 
+### On a phone
+
+Opened on a phone (a touch screen less than 600 px on its short side), the page is a **phone app** that fits the
+screen: no alignment files, one box for a **variant**.
+- **Type** a transcript name (`NM_007294.4:c.5266dupC`), a genomic name (`NC_000017.11:g.43094464T>C`, `chr17:g.…`) or a
+  VCF-like line (`17-43045712-T-C`), on GRCh38 or GRCh37 (the switch at the top). It is resolved as the *Known
+  variants* box does: its transcript name, its genomic name and its gene, shown above the view.
+- **The view** opens on the variant (about fifteen codons each side), drawn for the reading of a variant: the gene
+  model, the sequence and its amino acids, **phastCons**, the **Multiz** logo of the vertebrates' residues, **CADD**,
+  the variant itself and **ClinVar on the protein's axis** (with the protein and its domains).
+- **Two fingers** pinch to zoom, **one finger** drawn sideways pans; up or down scrolls the page.
+- **Full viewer** (at the bottom) opens the whole page instead (the choice is kept on that phone); `?view=phone` or
+  `?view=desktop` after the page's address chooses either on any device. Exported pages and links open as they were
+  made, phone or not.
+
 ### Files from a URL
 
 **+ Add › From URL…** opens BAM and CRAM files that sit on a web server, without downloading them: one URL
@@ -482,6 +497,9 @@ draw a bar a base, or a pixel's highest above and lowest below. phyloP rather th
 probability of lying in a conserved element smoothed over neighbouring bases (they would come out at much the same
 height). Read in 10-kb tiles (the API answers a value a base: about 1 s for 100 kb), three at a time, the centre of the view first, each drawn as it arrives (a light band where one is still on its way); half a
 view more on each side once the view rests; the tiles kept follow the view.
+The score is chosen beside the switch: **phyloP** (above) or **phastCons** (Siepel et al. 2005; `phastCons100way`), the
+probability (0 to 1) that a base lies in a conserved element, smoothed over its neighbours: drawn above the line only,
+from 0 to 1.
 
 **Multiz alignment** (*Tracks › Multiz 100 vert.*, off by default, human builds; views up to 3 kb): the **UCSC multiz
 100-way vertebrate alignment** (Blanchette et al. 2004; `multiz100way` on hg38 and hg19) drawn as a **sequence logo**.
@@ -1030,7 +1048,7 @@ the same window and x-axis, the **reads at the call** (below), then the page's c
   unchanged (same chromosome, start and end); those of calls that no longer exist go with them, and the read check's
   own notes are made again. A CNV group's class is not carried over.
 - *Pan and zoom in the call view.* The bins and the reads track share one window and move together: drag either;
-  Ctrl / ⌘ + wheel, or a pinch, zooms around the pointer; a sideways swipe or Shift + wheel moves; the buttons, the
+  Ctrl / ⌘ + wheel, or a pinch (two fingers on a touch screen, or on a trackpad), zooms around the pointer; one finger drawn sideways on a touch screen pans; a sideways swipe or Shift + wheel moves; the buttons, the
   slider and the ideogram as on an array's panel. These gestures do not reach the page (no page zoom); a plain
   vertical wheel scrolls the page, as over the call window. Over a scan patient's whole genome, its chromosome view,
   the reconstruction and the reads panels, Ctrl / ⌘ + wheel never zooms the page (the chromosome view and the reads

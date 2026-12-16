@@ -473,8 +473,8 @@ export class LocalDataSource implements SashimiDataSource {
   async getMultiz(chrom: string, start: number, end: number, opts?: { signal?: AbortSignal }) {
     return multizWindow(this.human('Multiz alignment'), chrom, start, end, opts?.signal);
   }
-  async getConservation(chrom: string, start: number, end: number, opts?: { signal?: AbortSignal }) {
-    return conservation(this.human('Conservation'), chrom, start, end, opts?.signal);
+  async getConservation(chrom: string, start: number, end: number, opts?: { signal?: AbortSignal; score?: 'phylop' | 'phastcons' }) {
+    return conservation(this.human('Conservation'), chrom, start, end, opts?.signal, opts?.score);
   }
   async getCcres(chrom: string, start: number, end: number) {
     return getCcres(this.human('ENCODE cCREs'), chrom, start, end);

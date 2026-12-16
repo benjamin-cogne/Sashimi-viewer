@@ -177,6 +177,8 @@ export interface ViewerSettings {
   clinvarVus?: boolean;
   /** the Conservation track: phyloP of each base, 100 vertebrates (default off; human builds) */
   conservation?: boolean;
+  /** the conservation track's score: phyloP (default) or phastCons */
+  consScore?: 'phylop' | 'phastcons';
   /** the Multiz track: a logo of the UCSC 100-vertebrate alignment, a codon a column in the coding sequence (default off; human builds) */
   multiz?: boolean;
   /** under the Multiz logo, every species aligned, a row each (default off) */
@@ -1635,10 +1637,13 @@ export default function SashimiViewer({
   const [showClinvarAsked, setShowClinvar] = useState(init.clinvar ?? false);
   // ---- Conservation: phyloP of each base (100 vertebrates, UCSC), for windows up to CONS_MAX_BP ----
   const [showConsAsked, setShowCons] = useState(init.conservation ?? false);
+  // the score drawn: phyloP (each base on its own, −4 to +7.5) or phastCons (the probability of a conserved element, 0–1)
+  const [consScore, setConsScore] = useState<'phylop' | 'phastcons'>(init.consScore ?? 'phylop');
   const showCons = showConsAsked && human && !!ds.getConservation;
   // the view and half of it on each side read, so that a pan stays within what was read
-  const [consTiles, consVer] = useViewTiles(showCons, currentChrom, viewStart, viewEnd, CONS_MAX_BP, BASE_TILE, (viewEnd - viewStart) / 2,
-    (a, b) => ds.getConservation!(currentChrom, a, b).then(r => [r]));
+  // the score is part of the tiles' key: another score reads them again
+  const [consTiles, consVer] = useViewTiles(showCons, `${currentChrom}\t${consScore}`, viewStart, viewEnd, CONS_MAX_BP, BASE_TILE, (viewEnd - viewStart) / 2,
+    (a, b) => ds.getConservation!(currentChrom, a, b, { score: consScore }).then(r => [r]));
   const consData = useMemo(() => {
     if (!consTiles) return null;
     const got = consTiles.collect(viewStart, viewEnd, BASE_TILE);
@@ -1825,7 +1830,8 @@ export default function SashimiViewer({
   // ---- Responsive width ----
   useEffect(() => {
     const obs = new ResizeObserver(entries => {
-      for (const e of entries) setSvgWidth(Math.max(480, e.contentRect.width));
+      // as narrow as a phone held upright (the phone page), never narrower
+      for (const e of entries) setSvgWidth(Math.max(300, e.contentRect.width));
     });
     if (containerRef.current) obs.observe(containerRef.current);
     return () => obs.disconnect();
@@ -3718,7 +3724,56 @@ export default function SashimiViewer({
       setViewFromVRef.current(vAt - (vAt - sc.vStart) * factor, vAt + (sc.vEnd - vAt) * factor);
     };
     el.addEventListener('wheel', onWheel, { passive: false });
-    return () => el.removeEventListener('wheel', onWheel);
+    // touch: two fingers pinch to zoom (the point between them stays under them), one finger drawn sideways pans; one
+    // drawn up or down scrolls the page as usual (the plot lets vertical panning through: touch-action pan-y)
+    type Touch0 = { mode: 'pinch' | 'pan' | 'undecided'; x0: number; y0: number; d0: number; vStart: number; vEnd: number; vMid: number };
+    let t0: Touch0 | null = null, frame = 0;
+    const local = (x: number) => x - el.getBoundingClientRect().left;
+    // the share of the plot's width left of a pixel, counted along the axis (a mirrored axis: from the right)
+    const fracOf = (sc: typeof scaleRef.current, px: number) => { const f = (px - sc.plotLeft) / Math.max(1, sc.plotRight - sc.plotLeft); return sc.reverse ? 1 - f : f; };
+    const vOfPx = (sc: typeof scaleRef.current, px: number, vs: number, ve: number) => vs + fracOf(sc, px) * (ve - vs);
+    const begin = (e: TouchEvent) => {
+      const sc = scaleRef.current;
+      if (e.touches.length >= 2) {
+        const [a, b] = [e.touches[0], e.touches[1]], mid = local((a.clientX + b.clientX) / 2);
+        t0 = { mode: 'pinch', x0: mid, y0: 0, d0: Math.max(10, Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY)), vStart: sc.vStart, vEnd: sc.vEnd, vMid: vOfPx(sc, mid, sc.vStart, sc.vEnd) };
+      } else if (e.touches.length === 1) {
+        const a = e.touches[0];
+        t0 = { mode: 'undecided', x0: a.clientX, y0: a.clientY, d0: 0, vStart: sc.vStart, vEnd: sc.vEnd, vMid: 0 };
+      }
+    };
+    const onTouchMove = (e: TouchEvent) => {
+      if (!t0) return;
+      const sc = scaleRef.current, w = Math.max(1, sc.plotRight - sc.plotLeft);
+      let next: [number, number] | null = null;
+      if (t0.mode === 'pinch' && e.touches.length >= 2) {
+        e.preventDefault();
+        const [a, b] = [e.touches[0], e.touches[1]], d = Math.max(10, Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY)), mid = local((a.clientX + b.clientX) / 2);
+        const span = (t0.vEnd - t0.vStart) * (t0.d0 / d), left = t0.vMid - fracOf(sc, mid) * span;
+        next = [left, left + span];
+      } else if (e.touches.length === 1) {
+        const a = e.touches[0], dx = a.clientX - t0.x0, dy = a.clientY - t0.y0;
+        if (t0.mode === 'undecided') { if (Math.hypot(dx, dy) < 8) return; t0.mode = Math.abs(dx) > Math.abs(dy) ? 'pan' : 'pinch'; if (t0.mode === 'pinch') { t0 = null; return; } }
+        if (t0.mode !== 'pan') return;
+        e.preventDefault();
+        const dv = (sc.reverse ? 1 : -1) * (dx / w) * (t0.vEnd - t0.vStart);
+        next = [t0.vStart + dv, t0.vEnd + dv];
+      }
+      if (!next) return;
+      const [s0, e0] = next;
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => setViewFromVRef.current(s0, e0));
+    };
+    const end = (e: TouchEvent) => { if (e.touches.length) begin(e); else t0 = null; };
+    el.addEventListener('touchstart', begin, { passive: true });
+    el.addEventListener('touchmove', onTouchMove, { passive: false });
+    el.addEventListener('touchend', end); el.addEventListener('touchcancel', end);
+    return () => {
+      el.removeEventListener('wheel', onWheel);
+      el.removeEventListener('touchstart', begin); el.removeEventListener('touchmove', onTouchMove);
+      el.removeEventListener('touchend', end); el.removeEventListener('touchcancel', end);
+      cancelAnimationFrame(frame);
+    };
   }, []);
 
   const zoomBy = useCallback((factor: number) => {
@@ -6412,7 +6467,7 @@ export default function SashimiViewer({
         {items}
         {liftover && renderLiftRow(labelled)}
         <text x={PLOT_LEFT} y={11} fill={INK.faint} fontSize={9} fontWeight={600} letterSpacing={0.4}>
-          {currentChrom.toUpperCase()}{liftover ? `  ·  ${liftover.from.toUpperCase()}` : ''}{reverse ? '  ·  5′ → 3′ (reverse strand, axis flipped)' : ''}{axis.kind === 'equal-intron' ? '  ·  INTRONS DRAWN AT EQUAL WIDTH' : ''}
+          {currentChrom.toUpperCase()}{liftover ? `  ·  ${liftover.from.toUpperCase()}` : ''}{/* a narrow plot (a phone): the chromosome alone, clear of the locus label */ plotWidth < 520 ? '' : <>{reverse ? '  ·  5′ → 3′ (reverse strand, axis flipped)' : ''}{axis.kind === 'equal-intron' ? '  ·  INTRONS DRAWN AT EQUAL WIDTH' : ''}</>}
         </text>
       </g>
     );
@@ -7297,12 +7352,13 @@ export default function SashimiViewer({
         <rect x={PLOT_LEFT} y={yOff} width={plotWidth} height={transcriptPanelH} fill="none" stroke={INK.grid} strokeWidth={1} rx={4} />
         <text x={PLOT_LEFT + 8} y={top + 14} fontSize={10}>
           <tspan fill={INK.text} fontWeight={700}>{tx.geneName}</tspan>
-          <tspan fill={INK.muted}>{'  '}{tx.transcriptId} · {modelKindLabel(tx)} · {tx.strand > 0 ? '+' : '−'} strand · {tx.exons.length} exons{tx.cdsStart == null ? ' · non-coding' : ''}</tspan>
+          <tspan fill={INK.muted}>{'  '}{tx.transcriptId}{plotWidth < 520 ? '' : ` · ${modelKindLabel(tx)} · ${tx.strand > 0 ? '+' : '−'} strand · ${tx.exons.length} exons${tx.cdsStart == null ? ' · non-coding' : ''}`}</tspan>
         </text>
         {reverse && (
           <text x={plotRight - 6} y={top + 14} textAnchor="end" fill={UNIQUE_COLOR} fontSize={9.5} fontWeight={700}>
             <title>{`${tx.geneName} is transcribed from the minus strand. The axis is reversed so that the transcript reads 5′→3′ from left to right: genomic positions decrease towards the right, which is the opposite of IGV and of the UCSC browser. Reference bases in the reads track are shown on both strands.`}</title>
-            ⚠ antisense gene (− strand): axis reversed, 5′→3′ left to right, genomic positions decrease to the right
+            {/* a narrow plot (a phone): the short form, so that it does not run over the gene's name */}
+            {plotWidth < 520 ? '⚠ − strand, axis reversed' : '⚠ antisense gene (− strand): axis reversed, 5′→3′ left to right, genomic positions decrease to the right'}
           </text>
         )}
         {!reverse && tx.strand < 0 && (
@@ -7940,7 +7996,9 @@ export default function SashimiViewer({
     const els: JSX.Element[] = [];
     const flip = (tx?.strand ?? 1) < 0;
     const s = Math.max(Math.floor(viewStart), d.start), e = Math.min(Math.ceil(viewEnd), d.end);
-    const up = (v: number) => Math.max(1.5, (Math.min(v, CONS_MAX) / CONS_MAX) * CONS_UP), dn = (v: number) => Math.max(1.5, (Math.min(-v, -CONS_MIN) / -CONS_MIN) * CONS_DOWN);
+    // phastCons (0–1) uses the whole height above the line; phyloP up to +7.5 above it, down to −4 below
+    const top = consScore === 'phastcons' ? 1 : CONS_MAX;
+    const up = (v: number) => Math.max(1.5, (Math.min(v, top) / top) * CONS_UP), dn = (v: number) => Math.max(1.5, (Math.min(-v, -CONS_MIN) / -CONS_MIN) * CONS_DOWN);
     const px = new Map<number, { hi: number; lo: number }>();
     for (let pos = s; pos < e; pos++) {
       const v = d.values[pos - d.start];
@@ -7954,7 +8012,7 @@ export default function SashimiViewer({
         els.push(
           <text key={`l${pos}`} transform={`translate(${left + w / 2},${v >= 0 ? 0 : h}) scale(${sx},${sy})`} textAnchor="middle" fontSize={20} fontWeight={800}
             fill={BASE_COLORS[letter] || BASE_COLORS.N} opacity={v >= 0 ? 1 : 0.45} data-cons-letter={letter}>
-            <title>{`${currentChrom}:${(pos + 1).toLocaleString('en-US')} ${letter}${flip ? ` (${refBase} on the + strand)` : ''} · phyloP ${v.toFixed(2)}${v >= 0 ? ' (conserved)' : ' (accelerated)'}`}</title>
+            <title>{`${currentChrom}:${(pos + 1).toLocaleString('en-US')} ${letter}${flip ? ` (${refBase} on the + strand)` : ''} · ${consScore === 'phastcons' ? `phastCons ${v.toFixed(2)} (probability of a conserved element)` : `phyloP ${v.toFixed(2)}${v >= 0 ? ' (conserved)' : ' (accelerated)'}`}`}</title>
             {letter}
           </text>,
         );
@@ -7971,7 +8029,7 @@ export default function SashimiViewer({
       if (m.lo < 0) els.push(<rect key={`n${k}`} x={k} y={0} width={1} height={dn(m.lo)} fill="#94a3b8" />);
     }
     return els;
-  }, [showCons, consData, currentChrom, viewStart, viewEnd, scale, plotWidth, seqRef, tx?.strand]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [showCons, consData, consScore, currentChrom, viewStart, viewEnd, scale, plotWidth, seqRef, tx?.strand]); // eslint-disable-line react-hooks/exhaustive-deps
   /**
    * The Multiz track: a logo of the 100-vertebrate alignment. In the coding sequence of the transcript shown a column is a
    * codon, its residues stacked (the commonest on top), the stack as tall as the column's information (log2 20 bits at
@@ -8079,12 +8137,14 @@ export default function SashimiViewer({
         <rect x={PLOT_LEFT} y={yOff} width={plotWidth} height={H} fill="none" stroke={INK.grid} strokeWidth={1} rx={4} />
         <text x={PLOT_LEFT + 8} y={yOff + 13} fontSize={10}>
           <tspan fill={INK.text} fontWeight={700}>Conservation</tspan>
-          <tspan fill={INK.muted}>{'  phyloP, 100 vertebrates (UCSC) · above the line conserved, below accelerated · '}</tspan>
+          <tspan fill={INK.muted}>{consScore === 'phastcons' ? '  phastCons, 100 vertebrates (UCSC) · the probability of a conserved element · ' : '  phyloP, 100 vertebrates (UCSC) · above the line conserved, below accelerated · '}</tspan>
           <tspan fill={err ? UNIQUE_COLOR : INK.muted}>{status}</tspan>
-          <title>{'phyloP (Pollard et al. 2010) across UCSC\'s alignment of 100 vertebrates: each base\'s own score, positive where it changed less than neutral evolution would (conserved), negative where it changed more (accelerated). Drawn up to +7.5 above the line and down to −4 below it.'}</title>
+          <title>{consScore === 'phastcons'
+            ? 'phastCons (Siepel et al. 2005) across UCSC\'s alignment of 100 vertebrates: the probability (0 to 1) that a base lies in a conserved element, smoothed over its neighbours (a run of bases at much the same height).'
+            : 'phyloP (Pollard et al. 2010) across UCSC\'s alignment of 100 vertebrates: each base\'s own score, positive where it changed less than neutral evolution would (conserved), negative where it changed more (accelerated). Drawn up to +7.5 above the line and down to −4 below it.'}</title>
         </text>
         <line x1={PLOT_LEFT} y1={base} x2={plotRight} y2={base} stroke={INK.grid} />
-        {[[CONS_MAX, `+${CONS_MAX}`], [0, '0'], [CONS_MIN, `${CONS_MIN}`]].map(([v, t]) => <text key={t as string} x={plotRight - 4} y={base - ((v as number) >= 0 ? ((v as number) / CONS_MAX) * CONS_UP : -((v as number) / CONS_MIN) * CONS_DOWN) + 3} fontSize={8.5} textAnchor="end" fill={INK.faint}>{t}</text>)}
+        {(consScore === 'phastcons' ? [[CONS_MAX, '1'], [CONS_MAX / 2, '0.5'], [0, '0']] : [[CONS_MAX, `+${CONS_MAX}`], [0, '0'], [CONS_MIN, `${CONS_MIN}`]]).map(([v, t]) => <text key={t as string} x={plotRight - 4} y={base - ((v as number) >= 0 ? ((v as number) / CONS_MAX) * CONS_UP : -((v as number) / CONS_MIN) * CONS_DOWN) + 3} fontSize={8.5} textAnchor="end" fill={INK.faint}>{t}</text>)}
         <g clipPath={`url(#${idPrefix}sashimi-clip-cons)`}>{!tooWide && loadingBands(consData?.gaps, yOff + 17, H - 19)}<g transform={`translate(0,${base})`}>{consShapes}</g></g>
       </g>
     );
@@ -9204,7 +9264,7 @@ export default function SashimiViewer({
   onStateChangeRef.current = onStateChange;
   useEffect(() => {
     onStateChangeRef.current?.({
-      equalIntrons, intronWidth, allTranscripts: showAllTx, commonSnps: showSnps, clinvar: showClinvar || undefined, clinvarVus: clinvarVus || undefined, conservation: showCons || undefined, multiz: showMultiz || undefined, multizRows: multizRows || undefined, caddTrack: showCadd || undefined, regulatory: showReg || undefined, snpMinAf, depthAxis, minMapq,
+      equalIntrons, intronWidth, allTranscripts: showAllTx, commonSnps: showSnps, clinvar: showClinvar || undefined, clinvarVus: clinvarVus || undefined, conservation: showCons || undefined, consScore: consScore === 'phastcons' ? 'phastcons' : undefined, multiz: showMultiz || undefined, multizRows: multizRows || undefined, caddTrack: showCadd || undefined, regulatory: showReg || undefined, snpMinAf, depthAxis, minMapq,
       reads: showReads, readsAll, readsSample: readsSampleId, collapseReads, minVafPct,
       minJunctionReads: minJunctionCount, minJunctionReadsSet: minReadsSet, minUsagePct, arcLabels: arcLabel, intronRetention: includeRetention,
       viewMode, groups: groups.map(g => ({ name: g.name, sampleIds: [...g.sampleIds], color: g.color })), knownVariants: showKnown, hiddenJunctions: hiddenArcs, labelScales, hiddenTranscripts, hiddenAnnTracks: hiddenAnnTracks.length ? hiddenAnnTracks : undefined, hiddenSignals: hiddenSignals.length ? hiddenSignals : undefined, signalOpts: Object.keys(signalOpts).length ? signalOpts : undefined, expandedAnnTracks: expandedAnnTracks.length ? expandedAnnTracks : undefined, vcfProtein: vcfProtein || undefined, proteinNoIntrons: protNoIntrons || undefined, spliceStudies: spliceStudies.some(x => x.status === 'done') ? spliceStudies.filter(x => x.status === 'done') : undefined, vcfOff: vcfOff.length ? vcfOff : undefined, vcfMinVaf: vcfMinVaf || undefined, vcfMaxAf: vcfMaxAf ?? undefined, vcfMinCadd: vcfMinCadd ?? undefined, vcfGnomadApi: vcfGnomadApi ? undefined : false, vcfShown: vcfSeenList.length ? vcfShownKeys : undefined, vcfFiles: vcfSeenList.length ? vcfSeenList : undefined, consensusMode, longReadMinVafPct, coverageVariants, rnaVariants, methylation: showMethyl, methylIslands, coverage: showCoverage, pairs: showPairs, haplotypes, phaseSource, readsGroup, clippedBases: showClipped, insertedBases: showInserted, clipMarks: showClipMarks, coverageHeight: (coverageAuto ? manualCoverageH.current : coverageH) === COVERAGE_H_DEFAULT ? undefined : coverageAuto ? manualCoverageH.current : coverageH, coverageAuto: coverageAuto || undefined, readsWindow, secondary: showSecondary, strands: showStrands, readsColor: readsColor === 'none' ? undefined : readsColor, minReadLength: minReadLength ?? undefined, panelOrder: panelOrder.length ? panelOrder : undefined,
@@ -9214,7 +9274,7 @@ export default function SashimiViewer({
       view: { chrom: currentChrom, start: viewStart + 1, end: viewEnd },
       mark: locusMark ? { start: locusMark.start + 1, end: locusMark.end } : null,
     });
-  }, [showMultiz, multizRows, equalIntrons, intronWidth, showAllTx, showSnps, showClinvar, clinvarVus, showCons, showCadd, showReg, snpMinAf, depthAxis, minMapq, showReads, readsAll, readsSampleId, collapseReads, minVafPct, minJunctionCount, minReadsSet, minUsagePct, arcLabel, includeRetention, viewMode, groups, showKnown, hiddenArcs, labelScales, hiddenTranscripts, hiddenAnnTracks, hiddenSignals, signalOpts, expandedAnnTracks, vcfProtein, protNoIntrons, spliceStudies, vcfOff, vcfMinVaf, vcfMaxAf, vcfMinCadd, vcfGnomadApi, vcfShownKeys, vcfSeenList, consensusMode, minIndelBp, longReadMinVafPct, coverageVariants, rnaVariants, showMethyl, methylIslands, showCoverage, showPairs, haplotypes, phaseSource, readsGroup, showClipped, showInserted, showClipMarks, coverageH, coverageAuto, readsWindow, showSecondary, showStrands, readsColor, minReadLength, panelOrder, transcript, currentGeneName, currentGeneId, currentChrom, currentGeneStart, currentGeneEnd, viewStart, viewEnd, locusMark, shownKey, sampleId]);
+  }, [showMultiz, multizRows, consScore, equalIntrons, intronWidth, showAllTx, showSnps, showClinvar, clinvarVus, showCons, showCadd, showReg, snpMinAf, depthAxis, minMapq, showReads, readsAll, readsSampleId, collapseReads, minVafPct, minJunctionCount, minReadsSet, minUsagePct, arcLabel, includeRetention, viewMode, groups, showKnown, hiddenArcs, labelScales, hiddenTranscripts, hiddenAnnTracks, hiddenSignals, signalOpts, expandedAnnTracks, vcfProtein, protNoIntrons, spliceStudies, vcfOff, vcfMinVaf, vcfMaxAf, vcfMinCadd, vcfGnomadApi, vcfShownKeys, vcfSeenList, consensusMode, minIndelBp, longReadMinVafPct, coverageVariants, rnaVariants, showMethyl, methylIslands, showCoverage, showPairs, haplotypes, phaseSource, readsGroup, showClipped, showInserted, showClipMarks, coverageH, coverageAuto, readsWindow, showSecondary, showStrands, readsColor, minReadLength, panelOrder, transcript, currentGeneName, currentGeneId, currentChrom, currentGeneStart, currentGeneEnd, viewStart, viewEnd, locusMark, shownKey, sampleId]);
 
   const t = {
     bg: 'bg-white', text: 'text-gray-900', muted: 'text-gray-500', border: 'border-gray-200',
@@ -9620,6 +9680,9 @@ export default function SashimiViewer({
             )}
             {human && !!ds.getConservation && <Pill on={showCons} onChange={setShowCons} label="phyloP 100 vert." icon="depth" hint="conservation of each base, 100 vertebrates"
               title="Track of each base's conservation: phyloP across 100 vertebrates (UCSC, via its API; views up to 100 kb). Zoomed in to the bases, each base is drawn as its letter, as tall as its conservation: conserved bases (phyloP > 0) stand above the line in their colour, accelerated ones (phyloP < 0) hang below it, faded; wider views draw a bar a pixel (the highest above, the lowest below)." />}
+            {showCons && <Segmented value={consScore} onChange={v => setConsScore(v as 'phylop' | 'phastcons')} size="sm" label="Conservation score"
+              title="phyloP: each base's own score (conserved above the line, accelerated below). phastCons: the probability that the base lies in a conserved element, smoothed over its neighbours."
+              options={[{ value: 'phylop', label: 'phyloP', hint: 'Each base on its own' }, { value: 'phastcons', label: 'phastCons', hint: 'Probability of a conserved element' }]} />}
             {human && !!ds.getMultiz && <Pill on={showMultiz} onChange={setShowMultiz} label="Multiz 100 vert." icon="depth" hint="the vertebrate alignment as a logo, a codon a column"
               title={`Track of the UCSC multiz 100-way vertebrate alignment (read from UCSC; views up to ${formatBp(MULTIZ_MAX_BP)}), drawn as a sequence logo: in the coding sequence of the transcript shown, a column a codon (its residues in the vertebrates, the commonest on top, as tall as the column's information), elsewhere a column a base. A highlighter behind each column, as strong as the share of vertebrates keeping the human residue.`} />}
             {showMultiz && <Pill on={multizRows} onChange={setMultizRows} label="Multiz species" icon="tx" hint="every species aligned, its differences only"
@@ -9922,7 +9985,7 @@ export default function SashimiViewer({
           width={svgWidth}
           height={totalHeight}
           viewBox={`0 0 ${svgWidth} ${totalHeight}`}
-          style={{ cursor: regionSelect ? 'col-resize' : dragging ? 'grabbing' : 'crosshair', userSelect: 'none', display: 'block' }}
+          style={{ cursor: regionSelect ? 'col-resize' : dragging ? 'grabbing' : 'crosshair', userSelect: 'none', display: 'block', touchAction: 'pan-y' }}
           onMouseDown={handleMouseDown}
           onContextMenu={e => {
             // right click on the reference letters: the variant editor of the selected bases (that base when it lies outside)

@@ -21,6 +21,8 @@ import { LocalDataSource, METHYL_MAX_BP, type LocalSample } from './localSource'
 import { DepthScanButton, type CnvScan } from './DepthScan';
 import { AppsMenu, APP_LOOK, type AppEntry } from './AppsMenu';
 import { FileGroups } from './FileGroups';
+import { Logo } from './Logo';
+import { PhoneApp, wantsPhone } from './PhoneApp';
 import { linkSamples, unlinkSample, type SampleLink } from '../components/sashimi/sampleLinks';
 import { formatVcfRecord } from '../components/sashimi/vcfModel';
 import { txWindows } from '../components/sashimi/vcfConsequence';
@@ -43,14 +45,12 @@ import { scanNamesInWorker } from './annotationWorkerClient';
 import { assemblyOfHeader } from './assembly';
 import { liftRange, liftSegments } from './liftover';
 import { parseCdna, parseExonQuery, parseLocus, toTxModel } from '../components/sashimi/geometry';
-import { alleleOf, type VcfRecord } from '../components/sashimi/vcfModel';
-import { hgvsC } from '../components/sashimi/vcfConsequence';
 import { attachVariantWorker } from './variantClient';
 import { findIndexUrl, isRemote, probeUrl, sameSource, sizeLabel, type SampleFile } from './remote';
 import type { KnownVariant, LibraryEvidence, LibraryStrand, LibraryType, SampleCoverage, StrandEvidence } from '../components/sashimi/types';
 import { breakpointsOf } from './alignments';
 import { safeFileName, serializePlotSvg, stackSvgs } from '../components/sashimi/svgExport';
-import { isTranscriptHgvs, placeAllele, resolveGenomic, resolveTranscriptHgvs } from './variantResolve';
+import { alignKnown as alignKnownIn, knownOfText as knownOfTextIn } from './knownText';
 import { kindOfVcfAllele } from '../components/sashimi/knownVariants';
 import { describeLink, parseLink, parseLinkFiles, variantOfInterest, parseSvLink, parsePageLink, svLinkHref, type LinkFile } from './link';
 import { cgh, useCgh } from '../components/sashimi/cnvStore';
@@ -230,22 +230,6 @@ function pairFiles(input: (File | PathedFile)[]): { samples: PairedSample[]; unm
   });
   const annotationIndexes = items.filter(x => ANNOTATION_INDEX_EXT.test(x.file.name));
   return { samples, unmatched, fasta, fastaMissing, annotations, annotationIndexes };
-}
-
-/** The project mark (docs/logo): three exons, canonical arcs, and a dashed red arc skipping the middle exon. */
-function Logo({ size = 28 }: { size?: number }) {
-  // exons and canonical arcs in a light teal: the mark sits on the dark app bar
-  const ink = '#93d2c9';
-  return (
-    <svg width={size} height={size} viewBox="0 0 64 64" aria-hidden="true" className="shrink-0">
-      <path d="M11 46 Q21.5 14 32 46 M32 46 Q42.5 14 53 46" fill="none" stroke={ink} strokeWidth="3.5" strokeLinecap="round" />
-      <path d="M11 46 Q32 -26 53 46" fill="none" stroke="#f87171" strokeWidth="3.5" strokeLinecap="round" strokeDasharray="5 4" />
-      <path d="M18 51 H25 M39 51 H46" stroke={ink} strokeWidth="2.5" strokeLinecap="round" />
-      <rect x="4" y="46" width="14" height="10" rx="1.5" fill={ink} />
-      <rect x="25" y="46" width="14" height="10" rx="1.5" fill={ink} />
-      <rect x="46" y="46" width="14" height="10" rx="1.5" fill={ink} />
-    </svg>
-  );
 }
 
 function App() {
@@ -747,68 +731,10 @@ function App() {
   const [knownFilter, setKnownFilter] = useState('');
   /** the reference bases for the resolver (variantResolve.ts) */
   const refAt = useCallback((chrom: string, start: number, end: number) => ds.getReference(chrom, start, end).catch(() => null), [ds]);
-  /**
-   * A typed variant: a transcript HGVS name (NM_024298.5:c.-101C>T) is mapped to the genome first (its RefSeq model,
-   * else Ensembl); a genomic indel gets its VCF allele from the reference, for splicing predictions. The variant, or
-   * what is wrong with the text.
-   */
-  /**
-   * A known variant naming its bases drawn where a normalised VCF, ClinVar and gnomAD put the same allele: left-aligned
-   * on the genome (placeAllele), its VCF allele so written and its genomic name by the 3′ rule; a genomic HGVS name
-   * (`text`) gets its VCF allele from the reference first (human builds). Without the reference, as it is.
-   */
-  const alignKnown = useCallback(async (v: KnownVariant, text = v.hgvsg ?? v.text): Promise<KnownVariant> => {
-    const hb: GenomeBuild | null = isHumanBuild(build) ? build as GenomeBuild : null;
-    const r = v.vcf ? { chrom: v.chrom, ...(await placeAllele(hb, v.chrom, v.vcf, refAt)) } : hb && /g\./i.test(text) ? await resolveGenomic(text, hb, refAt) : null;
-    const placed = r && !('error' in r) && r.vcf ? { ...v, start: r.start, end: r.end, vcf: r.vcf, ...(r.hgvsg ? { hgvsg: r.hgvsg } : {}) } : v;
-    // its gene(s), for the list of variants of interest (a transcript HGVS name already says it); none offline
-    if (placed.gene || !placed.chrom) return placed;
-    const names = [...new Set((await ds.getRegionGenes(placed.chrom, placed.start + 1, Math.max(placed.start + 1, placed.end)).catch(() => [])).map(g => g.gene_name).filter(Boolean))];
-    if (!names.length) return placed;
-    const withGene = { ...placed, gene: names.length > 3 ? `${names.slice(0, 3).join(', ')} +${names.length - 3}` : names.join(', ') };
-    // a genomic name is also named on its gene's transcript (MANE Select, else the gene's chosen model), as a c. name typed
-    return withGene.cdna ? withGene : { ...withGene, ...(await cdnaOfKnown(withGene, names[0])) };
-  }, [build, refAt, ds]); // eslint-disable-line react-hooks/exhaustive-deps
-  /**
-   * The c. name of a known variant with a VCF allele, on `gene`'s transcript (MANE Select where there is one): the
-   * transcript's model from the gene models, the allele named by the 3′ rule with the reference around it. Nothing
-   * when the gene has no model here or the allele is not on it.
-   */
-  const cdnaOfKnown = async (v: KnownVariant, gene: string): Promise<{ cdna?: string }> => {
-    if (!v.vcf) return {};
-    try {
-      const td = await ds.getTranscript(gene);
-      if (!td || td.chrom.replace(/^chr/i, '') !== v.chrom.replace(/^chr/i, '')) return {};
-      const tx = toTxModel(td);
-      const al = alleleOf({ pos: v.vcf.pos, ref: v.vcf.ref, alts: [v.vcf.alt] } as VcfRecord, 1);
-      // the reference around the allele, for its most 3′ position in a repeat
-      const lo = Math.max(0, v.vcf.pos - 1 - 300), hi = v.vcf.pos - 1 + v.vcf.ref.length + 300;
-      const seq = await ds.getReference(v.chrom, lo, hi).catch(() => null);
-      const seqAt = seq ? (a: number, b: number) => seq.slice(Math.max(0, a - lo), Math.max(0, b - lo)) : undefined;
-      const c = hgvsC(al, tx, seqAt);
-      return c ? { cdna: c } : {};
-    } catch { return {}; }
-  };
-  const knownOfText = useCallback(async (text: string, label: string): Promise<KnownVariant | { error: string }> => {
-    const id = `user${nextKnownId.current++}`;
-    const hb: GenomeBuild | null = isHumanBuild(build) ? build as GenomeBuild : null;
-    let v: KnownVariant | null = null;
-    if (isTranscriptHgvs(text)) {
-      if (!hb) return { error: 'a transcript HGVS name is mapped on GRCh38 or GRCh37 only: give its genomic position on this genome' };
-      const r = await resolveTranscriptHgvs(text, hb, refAt);
-      if ('error' in r) return r;
-      // HGVS names a deletion or a duplication without its bases (c.5266dupC: c.5266dup), as the names computed here
-      const c = (r.cdna ?? '').replace(/(del|dup)[ACGTN]+$/i, '$1'), cdna = `${r.transcript ?? ''}:${c}`;
-      return { id, kind: r.kind, chrom: r.chrom, start: r.start, end: r.end, label: label.trim() || `${r.gene ? `${r.gene} ` : ''}${c}`, gene: r.gene, cdna,
-        text, source: 'indication', build: null, ...(r.vcf ? { vcf: r.vcf } : {}), ...(r.hgvsg ? { hgvsg: r.hgvsg } : {}) };
-    }
-    v = variantOfInterest(text, label, id);
-    if (!v) return { error: `"${text}" is not a locus (chr17:43,094,464 or chr17:43,094,464-43,094,470), an HGVS name (chr19:g.54189435G>A, NC_000019.10:g.54189435G>A, NM_024298.5:c.-101C>T) or a VCF-like line (19-54189435-G-A)` };
-    const placed = await alignKnown(v, text);
-    // no label given: the gene and the c. name, as for a variant typed by its transcript name
-    const c = placed.cdna?.replace(/^[^:]*:/, '');
-    return !label.trim() && c && placed.gene && !placed.gene.includes(',') ? { ...placed, label: `${placed.gene} ${c}` } : placed;
-  }, [build, refAt, alignKnown]);
+  /** the context of the variant resolver (knownText.ts): the data source, the build, new ids */
+  const knownCtx = useMemo(() => ({ ds, build, nextId: () => `user${nextKnownId.current++}` }), [ds, build]);
+  const alignKnown = useCallback((v: KnownVariant, text?: string) => alignKnownIn(knownCtx, v, text), [knownCtx]);
+  const knownOfText = useCallback((text: string, label: string) => knownOfTextIn(knownCtx, text, label), [knownCtx]);
   /**
    * Known variants a session or a link brought (placed from their text, without the reference): drawn where a normalised
    * VCF and ClinVar put them once the reference answers (alignKnown), unless the list changed meanwhile.
@@ -2241,4 +2167,5 @@ function App() {
   );
 }
 
-ReactDOM.createRoot(document.getElementById('root')!).render(<App />);
+// a phone gets the phone app (a variant, its view); an exported page and a deep link keep the page they were made for
+ReactDOM.createRoot(document.getElementById('root')!).render(!EMBEDDED && !LINK && wantsPhone() ? <PhoneApp /> : <App />);
