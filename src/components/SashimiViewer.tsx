@@ -8072,7 +8072,7 @@ export default function SashimiViewer({
       <g fontFamily={FONT} data-multiz-track>
         <defs><clipPath id={`${idPrefix}sashimi-clip-mz`}><rect x={PLOT_LEFT} y={yOff} width={plotWidth} height={multizH} /></clipPath></defs>
         <text x={PLOT_LEFT + 4} y={yOff + 11} fontSize={10}>
-          <tspan fill={INK.text} fontWeight={600}>Multiz 100 vertebrates</tspan>
+          <tspan fill={INK.text} fontWeight={600}>Multiz vertebrates</tspan>
           <tspan fill={INK.muted}>{`  ${status}`}</tspan>
           {mzCols?.some(c => c.kind === 'codon') && <>
             <tspan fill={INK.muted}>{'  ·  '}</tspan>
@@ -8080,12 +8080,6 @@ export default function SashimiViewer({
           </>}
           {mzCols?.some(c => c.major && c.kind === 'codon') && <tspan fill={MZ_DERIVED} fontWeight={600}>{`  ·  ▢ ${mzCols.filter(c => c.major && c.kind === 'codon').length} human residue${mzCols.filter(c => c.major && c.kind === 'codon').length > 1 ? 's' : ''} most vertebrates lack`}<title>A human residue (or base) boxed in orange: most of the other vertebrates aligned there carry another one (its tooltip names it).</title></tspan>}
         </text>
-        {/* the species' rows, switched from the track itself */}
-        {mzWin && <g data-export="skip" style={{ cursor: 'pointer' }} onClick={() => setMultizRows(v => !v)} data-mz-species-toggle role="button">
-          <rect x={plotRight - 150} y={yOff + 1} width={146} height={14} rx={7} fill={multizRows ? INK.select : INK.bg} stroke={INK.select} strokeWidth={0.8} />
-          <text x={plotRight - 77} y={yOff + 11} textAnchor="middle" fontSize={9} fontWeight={600} fill={multizRows ? '#fff' : INK.select}>{multizRows ? `▾ hide the ${mzWin.species.length} species` : `▸ every species (${mzWin.species.length})`}</text>
-          <title>{multizRows ? 'Hide the species rows' : 'A row per species under the logo (the alignment\'s order, nearest first), with only its differences from human written'}</title>
-        </g>}
         <g clipPath={`url(#${idPrefix}sashimi-clip-mz)`}>
           {mzCols?.map((c, k) => {
             const { x, w } = span(c);
@@ -8139,6 +8133,12 @@ export default function SashimiViewer({
             {name(sp)}<title>{`${MULTIZ_SPECIES[sp]?.[0] ?? sp} (${sp}${MULTIZ_SPECIES[sp] ? `, ${MULTIZ_SPECIES[sp][1]}` : ''})`}</title>
           </text>
         ))}
+        {/* the species' rows, switched from the track itself: drawn last, over the logo's tall letters */}
+        {mzWin && <g data-export="skip" style={{ cursor: 'pointer' }} onClick={() => setMultizRows(v => !v)} data-mz-species-toggle role="button">
+          <rect x={plotRight - 150} y={yOff + 1} width={146} height={14} rx={7} fill={multizRows ? INK.select : INK.bg} stroke={INK.select} strokeWidth={0.8} />
+          <text x={plotRight - 77} y={yOff + 11} textAnchor="middle" fontSize={9} fontWeight={600} fill={multizRows ? '#fff' : INK.select}>{multizRows ? `▾ hide the ${mzWin.species.length} species` : `▸ every species (${mzWin.species.length})`}</text>
+          <title>{multizRows ? 'Hide the species rows' : 'A row per species under the logo (the alignment\'s order, nearest first), with only its differences from human written'}</title>
+        </g>}
         {mzCols && <text x={PLOT_LEFT - 4} y={humanY} textAnchor="end" fontSize={9} fontWeight={600} fill={INK.text}>Human</text>}
       </g>
     );
@@ -9701,8 +9701,8 @@ export default function SashimiViewer({
             {showCons && <Segmented value={consScore} onChange={v => setConsScore(v as 'phylop' | 'phastcons')} size="sm" label="Conservation score"
               title="phyloP: each base's own score (conserved above the line, accelerated below). phastCons: the probability that the base lies in a conserved element, smoothed over its neighbours."
               options={[{ value: 'phylop', label: 'phyloP', hint: 'Each base on its own' }, { value: 'phastcons', label: 'phastCons', hint: 'Probability of a conserved element' }]} />}
-            {human && !!ds.getMultiz && <Pill on={showMultiz} onChange={setShowMultiz} label="Multiz 100 vert." icon="depth" hint="the vertebrate alignment as a logo, a codon a column"
-              title={`Track of the UCSC multiz 100-way vertebrate alignment (read from UCSC; views up to ${formatBp(MULTIZ_MAX_BP)}), drawn as a sequence logo: in the coding sequence of the transcript shown, a column a codon (its residues in the vertebrates, the commonest on top, as tall as the column's information), elsewhere a column a base. A highlighter behind each column, as strong as the share of vertebrates keeping the human residue.`} />}
+            {human && !!ds.getMultiz && <Pill on={showMultiz} onChange={setShowMultiz} label="Multiz 20 vert." icon="depth" hint="20 vertebrates' residues as a logo, a codon a column"
+              title={`Track of the UCSC multiz 100-way vertebrate alignment, 20 of its best characterised species from the closest to human to the most distant (chimp to zebrafish; read from UCSC, views up to ${formatBp(MULTIZ_MAX_BP)}), drawn as a sequence logo: in the coding sequence of the transcript shown, a column a codon (its residues in the vertebrates, the commonest on top, as tall as the column's information), elsewhere a column a base. A highlighter behind each column, as strong as the share of vertebrates keeping the human residue.`} />}
             {human && !!ds.getCaddBases && <Pill on={showCadd} onChange={setShowCadd} label="CADD" icon="depth" hint="highest CADD 1.7 PHRED of each base"
               title="Track of CADD 1.7 PHRED scores (UCSC, via its API; views up to 50 kb): zoomed in to the bases, each base is drawn as tall as its highest-scoring substitution (its sensitivity to change: mostly relevant away from coding sequence, where the three substitutions score alike), the bar shared between the colours of the three new bases in proportion to their scores, capped at PHRED 30 (top 0.1 % of all substitutions; higher ones carry a dark tick); hover a base for its three scores. Wider views: a bar a base, or a pixel's highest." />}
             {build === 'GRCh38' && !!ds.getCcres && <Pill on={showReg} onChange={setShowReg} label="Regulatory" icon="tx" hint="ENCODE candidate regulatory elements (cCREs)"

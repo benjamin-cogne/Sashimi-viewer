@@ -389,7 +389,7 @@ lines sit side by side when they fit, in the bar's order; a click on a pinned ch
 | **Arcs** (RNA) | *Reads \| Usage* labels · *min* reads (3) or *min* % (1 %) · *Retention* |
 | **Structure** (all DNA) | *min* reads for a structural hint: 3, or 20 on tracks deeper than 200× (*auto*) · *Read marks* |
 | **Show** | *Reads* · *Strands* · *Variants* + *min VAF* (RNA) · *All transcripts* · *Equal introns* (on DNA: *All transcripts*, *Equal introns*; the reads are a layer) |
-| **Tracks** | *dbSNP* + *AF ≥* · *phyloP 100 vert.* · *Multiz 100 vert.* · *CADD* · *Regulatory* (ENCODE cCREs, GRCh38) · one switch a signal file (bedGraph, bigWig) · *ClinVar* · *ClinVar VUS* · *Genome \| Protein* (with ClinVar and no VCF; with a VCF, in the VCF category) · *GTEx tissues* (the tissues added named under it) · *Known variants* + *go to…* |
+| **Tracks** | *dbSNP* + *AF ≥* · *phyloP 100 vert.* · *Multiz 20 vert.* · *CADD* · *Regulatory* (ENCODE cCREs, GRCh38) · one switch a signal file (bedGraph, bigWig) · *ClinVar* · *ClinVar VUS* · *Genome \| Protein* (with ClinVar and no VCF; with a VCF, in the VCF category) · *GTEx tissues* (the tissues added named under it) · *Known variants* + *go to…* |
 | **Layers** (DNA) | **C** Coverage · **V** Variants · **M** Methylation · **R** Reads, for all DNA samples; *CpG islands only*; *min VAF* |
 | **VCF** | *Genome \| Protein* · *Consequences* · *min VAF* · *gnomAD AF* · *CADD ≥* · *gnomAD API* |
 | **Filters** | *Minimum MAPQ*, *Secondary alignments*, *Minimum read length* |
@@ -501,8 +501,12 @@ The score is chosen beside the switch: **phyloP** (above) or **phastCons** (Siep
 probability (0 to 1) that a base lies in a conserved element, smoothed over its neighbours: drawn above the line only,
 from 0 to 1.
 
-**Multiz alignment** (*Tracks › Multiz 100 vert.*, off by default, human builds; views up to 3 kb): the **UCSC multiz
-100-way vertebrate alignment** (Blanchette et al. 2004; `multiz100way` on hg38 and hg19) drawn as a **sequence logo**.
+**Multiz alignment** (*Tracks › Multiz 20 vert.*, off by default, human builds; views up to 3 kb): the **UCSC multiz
+100-way vertebrate alignment** (Blanchette et al. 2004; `multiz100way` on hg38 and hg19) drawn as a **sequence logo**,
+over **20 of its species**: the best characterised genomes, from the closest to human to the most distant (chimp,
+gorilla, orangutan, rhesus, marmoset; mouse, rat, rabbit; pig, cow, dog, cat, horse; elephant; opossum, platypus;
+chicken, anole lizard, *Xenopus tropicalis*, zebrafish). The alignment's blocks are read whole (their species come
+together), the 20 kept from them: the logo, the counts and the rows are theirs.
 - **Columns.** In the coding sequence of the transcript shown, a column is a **codon**: the residues the vertebrates
   have there, translated on the transcript's strand. A codon split by an intron at an exon's end is read whole: its
   other bases are read across the intron, in the next exon, and it is drawn over its longer piece. Outside the coding

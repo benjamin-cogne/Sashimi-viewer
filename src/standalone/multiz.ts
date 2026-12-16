@@ -4,7 +4,8 @@
  * its span, the file it is in, its byte offset); the blocks themselves are read from the MAF files UCSC serves
  * (hgdownload, /gbdb/<db>/multiz100way/maf/<chrom>.maf, which answers byte ranges to any page), each block once
  * (kept, the most recent ones). A block holds every species aligned there: about 10–20 kB per 100 bp, so windows are
- * kept to MULTIZ_MAX_BP.
+ * kept to MULTIZ_MAX_BP. Only the 20 species of MULTIZ_SELECTED are kept from it (the download is the same: a block's
+ * lines come together).
  */
 import type { GenomeBuild } from './ensembl';
 
@@ -36,7 +37,7 @@ async function turn<T>(f: () => Promise<T>): Promise<T> {
 }
 
 /** One MAF block's text: its `s` lines by species (the assembly name before the dot). */
-export function parseMafBlock(text: string, human: string): Block | null {
+export function parseMafBlock(text: string, human: string, keep: Set<string> | null = SELECTED): Block | null {
   const rows = new Map<string, { text: string }>();
   let start = -1, humanText = '';
   for (const line of text.split('\n')) {
@@ -45,7 +46,7 @@ export function parseMafBlock(text: string, human: string): Block | null {
     if (f.length < 7) continue;
     const sp = f[1].split('.')[0];
     if (sp === human) { start = Number(f[2]); humanText = f[6]; }
-    else rows.set(sp, { text: f[6] });
+    else if (!keep || keep.has(sp)) rows.set(sp, { text: f[6] });
   }
   if (start < 0) return null;
   let n = 0;
@@ -88,8 +89,10 @@ export async function multizWindow(build: GenomeBuild, chrom: string, start: num
     const next = index[i + 1]?.offset, guess = next != null && next > b.offset && next - b.offset < 4 << 20 ? next - b.offset : 64 << 10;
     return readBlock(url, b.offset, guess, db, signal);
   }));
-  const n = end - start, rows: Record<string, string[]> = {}, human = Array<string>(n).fill('N'), species: string[] = [];
-  for (const b of got) for (const sp of b.rows.keys()) if (!rows[sp]) { rows[sp] = Array<string>(n).fill(' '); species.push(sp); }
+  const n = end - start, rows: Record<string, string[]> = {}, human = Array<string>(n).fill('N');
+  // every kept species has a row (not aligned anywhere here: all spaces), in the selection's order
+  const species = MULTIZ_SELECTED.map(([, a]) => a.find(x => got.some(b => b.rows.has(x))) ?? a[0]).sort((x, y) => (ORDER.get(x) ?? 99) - (ORDER.get(y) ?? 99));
+  for (const sp of species) rows[sp] = Array<string>(n).fill(' ');
   for (const b of got) {
     // walk the block's columns: a column where human has a base is a human position; the others are insertions in a species (not drawn)
     let pos = b.start;
@@ -98,13 +101,30 @@ export async function multizWindow(build: GenomeBuild, chrom: string, start: num
       if (h === '-') continue;
       if (pos >= start && pos < end) {
         human[pos - start] = h.toUpperCase();
-        for (const [sp, row] of b.rows) { const x = row.text[c]; rows[sp][pos - start] = x === '-' ? '-' : x.toUpperCase(); }
+        for (const [sp, row] of b.rows) { if (!rows[sp]) continue; const x = row.text[c]; rows[sp][pos - start] = x === '-' ? '-' : x.toUpperCase(); }
       }
       pos++;
     }
   }
   return { chrom, start, end, species, human: human.join(''), rows: Object.fromEntries(Object.entries(rows).map(([k, v]) => [k, v.join('')])) };
 }
+
+/**
+ * The species the track keeps: 20 of the alignment's, chosen among the best characterised genomes (reference assemblies
+ * of model and domestic species, well annotated), from the closest to human to the most distant, so that the rows read
+ * as a walk down the tree: great apes and monkeys, rodents and rabbit, the main laurasiatherians, an afrotherian,
+ * marsupial and monotreme, then a bird, a reptile, an amphibian and a fish. Each with its assemblies in hg38's
+ * alignment and in hg19's.
+ */
+export const MULTIZ_SELECTED: [string, string[]][] = [
+  ['Chimp', ['panTro4', 'panTro2']], ['Gorilla', ['gorGor3']], ['Orangutan', ['ponAbe2']], ['Rhesus', ['rheMac3']], ['Marmoset', ['calJac3']],
+  ['Mouse', ['mm10']], ['Rat', ['rn6', 'rn5']], ['Rabbit', ['oryCun2']],
+  ['Pig', ['susScr3']], ['Cow', ['bosTau8', 'bosTau7']], ['Dog', ['canFam3']], ['Cat', ['felCat8', 'felCat5']], ['Horse', ['equCab2']],
+  ['Elephant', ['loxAfr3']], ['Opossum', ['monDom5']], ['Platypus', ['ornAna1']],
+  ['Chicken', ['galGal4']], ['Anole lizard', ['anoCar2']], ['Xenopus tropicalis', ['xenTro7', 'xenTro3']], ['Zebrafish', ['danRer10', 'danRer7']],
+];
+const SELECTED = new Set(MULTIZ_SELECTED.flatMap(([, a]) => a));
+const ORDER = new Map(MULTIZ_SELECTED.flatMap(([, a], i) => a.map(x => [x, i] as const)));
 
 /** The 100-way species: common names and clades, by assembly (hg38's alignment; hg19's uses the same assemblies, a few versions older). */
 export const MULTIZ_SPECIES: Record<string, [string, string]> = {

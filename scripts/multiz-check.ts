@@ -6,7 +6,7 @@
  */
 import { readFileSync } from 'node:fs';
 import { logoColumns, cdsBases, blosum62, similarity, splitCodonNeeds } from '../src/components/sashimi/multizLogo';
-import { parseMafBlock } from '../src/standalone/multiz';
+import { parseMafBlock, MULTIZ_SELECTED, MULTIZ_SPECIES } from '../src/standalone/multiz';
 import type { TxModel } from '../src/components/sashimi/geometry';
 
 let pass = 0, fail = 0;
@@ -82,6 +82,13 @@ ok('human bases', bases.map(c => c.human).join('') === win.human.slice(0, 10), b
 const b = parseMafBlock('a score=1\ns hg38.chr1 100 5 + 1000 AC-GTA\ns mm10.chr4 7 6 - 900 ACTGTA\ni mm10.chr4 C 0 C 0', 'hg38');
 ok('block span', !!b && b.start === 100 && b.end === 105, b && [b.start, b.end]);
 ok('block species', !!b && b.rows.get('mm10')?.text === 'ACTGTA');
+
+// the 20 species kept: distinct, named, from the closest to the most distant (primates first, the fish last)
+ok('20 species kept', MULTIZ_SELECTED.length === 20 && new Set(MULTIZ_SELECTED.map(([n]) => n)).size === 20);
+ok('each named in the species table', MULTIZ_SELECTED.every(([n, a]) => a.every(x => MULTIZ_SPECIES[x]?.[0] === n)), MULTIZ_SELECTED.filter(([n, a]) => !a.every(x => MULTIZ_SPECIES[x]?.[0] === n)));
+ok('a walk down the tree: primates first, then a fish last', MULTIZ_SPECIES[MULTIZ_SELECTED[0][1][0]][1] === 'Primates' && MULTIZ_SPECIES[MULTIZ_SELECTED[19][1][0]][1] === 'Fish');
+const kept = parseMafBlock('s hg38.chr1 0 3 + 9 ACG\ns mm10.chr1 0 3 + 9 ACG\ns ochPri3.c1 0 3 + 9 ACG', 'hg38');
+ok('a block keeps the selected species only', !!kept && kept.rows.has('mm10') && !kept.rows.has('ochPri3'));
 
 console.log(`multiz-check: ${pass} passed, ${fail} failed`);
 if (fail) process.exit(1);
