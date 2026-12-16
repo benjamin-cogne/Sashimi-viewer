@@ -617,7 +617,7 @@ const SPLICE_REF_GREY = '#b8c4d3', SPLICE_GAIN = '#16a34a', SPLICE_LOSS = '#dc26
 /** the Conservation track: its height, the widest window it reads (the API answers a value a base) */
 const CONS_PANEL_H = 86, CONS_MAX_BP = 100_000;
 /** the Multiz track: its title line, the logo's height, the human residues under it, a species row */
-const MZ_HEAD = 17, MZ_LOGO = 52, MZ_HUMAN = 15, MZ_ROW = 9;
+const MZ_HEAD = 17, MZ_LOGO = 52, MZ_HUMAN = 15, MZ_ROW = 13;
 /** a human residue most vertebrates do not carry: its box in the human row */
 const MZ_DERIVED = '#c2410c', MZ_DERIVED_BG = '#ffedd5';
 /**
@@ -8049,9 +8049,10 @@ export default function SashimiViewer({
   const renderMultiz = (yOff: number) => {
     const plotRight = PLOT_LEFT + plotWidth, tooWide = viewEnd - viewStart > MULTIZ_MAX_BP, logoTop = yOff + MZ_HEAD, base = logoTop + MZ_LOGO;
     const humanY = base + MZ_HUMAN - 3, rowsTop = base + MZ_HUMAN + 6;
+    const histo = (3 * plotWidth) / Math.max(1, viewEnd - viewStart) < 5;
     const status = tooWide ? `zoom in below ${formatBp(MULTIZ_MAX_BP)} to read it` : mz?.error && !mzCols ? `not read: ${mz.error.slice(0, 90)}` : !mzCols ? 'reading the alignment…'
       : !mzCols.some(c => c.kind === 'codon') ? `${(mzWin?.species.length ?? 0) + 1} vertebrates · no coding sequence in view: the bases' conservation is the conservation track's (phyloP / phastCons)${mz?.loading ? ' · updating…' : ''}`
-      : `${(mzWin?.species.length ?? 0) + 1} vertebrates · residues as tall as the codon's information${multizRows ? ' · species: their own residues, conservative ones paler (BLOSUM62)' : ''}${mz?.loading ? ' · updating…' : ''}`;
+      : `${(mzWin?.species.length ?? 0) + 1} vertebrates · ${histo ? 'zoomed out: a bar a codon, its residues stacked in their colours' : "residues as tall as the codon's information"}${multizRows ? ' · species: their own residues, conservative ones paler (BLOSUM62)' : ''}${mz?.loading ? ' · updating…' : ''}`;
     const MONO_F = 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
     const span = (c: LogoColumn) => {
       // a codon split by an intron is drawn over its longer piece
@@ -8059,7 +8060,56 @@ export default function SashimiViewer({
       const x0 = scale.x(piece[0]), x1 = scale.x(piece[1]);
       return { x: Math.min(x0, x1), w: Math.abs(x1 - x0) };
     };
-    const name = (sp: string) => { const n = MULTIZ_SPECIES[sp]?.[0] ?? sp; return n.length > 14 ? `${n.slice(0, 13)}…` : n; };
+    const name = (sp: string) => { const n = MULTIZ_SPECIES[sp]?.[0] ?? sp; return n.length > 11 ? `${n.slice(0, 10)}…` : n; };
+    /**
+     * Zoomed out (codons narrower than 5 px): histograms. Each codon a bar as tall as its information, stacked from its
+     * residues' shares in their class colours; narrower than a pixel, one bar a pixel (its tallest codon). The species'
+     * rows: a mark a pixel, the residue least like the human one there (a deletion, else the most dissimilar), paler as
+     * it is similar. Drawn as a few paths (one a colour), whatever the window's width.
+     */
+    const histogram = () => {
+      const buckets = new Map<number, { c: LogoColumn; x: number; w: number; cols: LogoColumn[] }>();
+      for (const c of mzCols ?? []) {
+        if (c.kind !== 'codon') continue;
+        const { x, w } = span(c);
+        if (x + w < PLOT_LEFT || x > plotRight) continue;
+        const key = w >= 1 ? Math.round(x * 4) : Math.floor(x), H = c.info * c.weight;
+        const b = buckets.get(key);
+        if (!b) buckets.set(key, { c, x: w >= 1 ? x : Math.floor(x), w: w >= 1 ? w : 1, cols: [c] });
+        else { b.cols.push(c); if (H > b.c.info * b.c.weight) b.c = c; }
+      }
+      const paths = new Map<string, string>(), add = (fill: string, d: string) => paths.set(fill, (paths.get(fill) ?? '') + d);
+      const rect = (x: number, y: number, w: number, h: number) => `M${x.toFixed(1)} ${y.toFixed(1)}h${w.toFixed(2)}v${h.toFixed(1)}h${(-w).toFixed(2)}z`;
+      const tips: JSX.Element[] = [];
+      for (const [key, { c, x, w, cols }] of buckets) {
+        const bw = w >= 1 ? Math.max(0.7, w * 0.86) : 1, bx = w >= 1 ? x + (w - bw) / 2 : x;
+        const H = (c.info / c.maxInfo) * c.weight * MZ_LOGO;
+        let y = base;
+        for (const l of c.letters) { const h = (l.n / c.aligned) * H; if (h > 0.3) add(AA_COLORS[l.ch] ?? INK.faint, rect(bx, y - h, bw, h)); y -= h; }
+        add(`${AA_COLORS[c.human] ?? INK.faint}|0.7`, rect(bx, humanY - 7, bw, 6));
+        if (multizRows && mzWin) mzWin.species.forEach((sp, r) => {
+          // the least human-like among the bucket's codons: a deletion first, then the most dissimilar residue
+          let worst: { gap: true } | { ch: string; sim: number } | null = null;
+          for (const k of cols) {
+            const cell = k.bySpecies[sp];
+            if (!cell) continue;
+            if (cell === 'gap') { worst = { gap: true }; break; }
+            if (cell.ch === k.human) continue;
+            const sim = similarity(k.human, cell.ch, 'codon');
+            if (!worst || ('sim' in worst && sim < worst.sim)) worst = { ch: cell.ch, sim };
+          }
+          if (!worst) return;
+          const yy = rowsTop + r * MZ_ROW;
+          if ('gap' in worst) add(`${INK.muted}|1`, rect(bx, yy + MZ_ROW / 2 - 1, bw, 2));
+          else add(`${AA_COLORS[worst.ch] ?? INK.faint}|${(1 - 0.55 * worst.sim).toFixed(1)}`, rect(bx, yy + 2, bw, MZ_ROW - 4));
+        });
+        tips.push(<rect key={key} x={bx} y={logoTop} width={Math.max(1, bw)} height={MZ_LOGO + MZ_HUMAN} fill="transparent" data-export="skip" data-mz-col={`c${c.codon}`}><title>{cols.length > 1 ? `${cols.length} codons here; the most informative:\n${tip(c)}` : tip(c)}</title></rect>);
+      }
+      return <g data-mz-histogram>
+        {[...paths].map(([k, d]) => { const [fill, op] = k.split('|'); return <path key={k} d={d} fill={fill} opacity={op ? Number(op) : 1} />; })}
+        {tips}
+      </g>;
+    };
     const tip = (c: LogoColumn) => {
       const human = c.letters.find(l => l.ch === c.human)?.n ?? 0;
       const others = c.letters.filter(l => l.ch !== c.human).sort((a, b) => b.n - a.n).map(l => `${l.ch} ×${l.n}`).join(', ');
@@ -8081,7 +8131,8 @@ export default function SashimiViewer({
           {mzCols?.some(c => c.major && c.kind === 'codon') && <tspan fill={MZ_DERIVED} fontWeight={600}>{`  ·  ▢ ${mzCols.filter(c => c.major && c.kind === 'codon').length} human residue${mzCols.filter(c => c.major && c.kind === 'codon').length > 1 ? 's' : ''} most vertebrates lack`}<title>A human residue (or base) boxed in orange: most of the other vertebrates aligned there carry another one (its tooltip names it).</title></tspan>}
         </text>
         <g clipPath={`url(#${idPrefix}sashimi-clip-mz)`}>
-          {mzCols?.map((c, k) => {
+          {histo && histogram()}
+          {!histo && mzCols?.map((c, k) => {
             const { x, w } = span(c);
             if (x + w < PLOT_LEFT || x > plotRight) return null;
             const H = (c.info / c.maxInfo) * c.weight * MZ_LOGO;
@@ -8115,7 +8166,7 @@ export default function SashimiViewer({
               else if (cell.ch !== c.human) {
                 const fade = 1 - 0.55 * similarity(c.human, cell.ch, c.kind);
                 els.push(w >= 5
-                  ? <text key={`d${r}`} x={x + w / 2} y={yy + MZ_ROW - 1.5} textAnchor="middle" fontSize={Math.min(8.5, w * 0.8)} fontWeight={700} fontFamily={MONO_F} fill={colorOf(cell.ch)} opacity={fade}>{cell.ch}</text>
+                  ? <text key={`d${r}`} x={x + w / 2} y={yy + MZ_ROW - 2.5} textAnchor="middle" fontSize={Math.min(11, w * 0.85)} fontWeight={700} fontFamily={MONO_F} fill={colorOf(cell.ch)} opacity={fade}>{cell.ch}</text>
                   : <rect key={`d${r}`} x={x} y={yy + 1.5} width={Math.max(0.6, w)} height={MZ_ROW - 3} fill={colorOf(cell.ch)} opacity={fade} />);
               }
               else if (cell.synonymous && w >= 4) els.push(<circle key={`s${r}`} cx={x + w / 2} cy={yy + MZ_ROW / 2} r={1} fill={INK.faint} />);
@@ -8129,7 +8180,7 @@ export default function SashimiViewer({
           ))}
         </g>
         {multizRows && mzWin && mzCols && mzWin.species.map((sp, r) => (
-          <text key={`n${sp}`} x={PLOT_LEFT - 4} y={rowsTop + r * MZ_ROW + MZ_ROW - 1.5} textAnchor="end" fontSize={7.5} fill={INK.muted}>
+          <text key={`n${sp}`} x={PLOT_LEFT - 4} y={rowsTop + r * MZ_ROW + MZ_ROW - 3} textAnchor="end" fontSize={9} fill={INK.muted}>
             {name(sp)}<title>{`${MULTIZ_SPECIES[sp]?.[0] ?? sp} (${sp}${MULTIZ_SPECIES[sp] ? `, ${MULTIZ_SPECIES[sp][1]}` : ''})`}</title>
           </text>
         ))}

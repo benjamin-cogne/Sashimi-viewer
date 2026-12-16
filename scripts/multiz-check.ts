@@ -6,7 +6,7 @@
  */
 import { readFileSync } from 'node:fs';
 import { logoColumns, cdsBases, blosum62, similarity, splitCodonNeeds } from '../src/components/sashimi/multizLogo';
-import { parseMafBlock, MULTIZ_SELECTED, MULTIZ_SPECIES } from '../src/standalone/multiz';
+import { parseMafBlock, readMafBlocks, MULTIZ_SELECTED, MULTIZ_SPECIES } from '../src/standalone/multiz';
 import type { TxModel } from '../src/components/sashimi/geometry';
 
 let pass = 0, fail = 0;
@@ -89,6 +89,30 @@ ok('each named in the species table', MULTIZ_SELECTED.every(([n, a]) => a.every(
 ok('a walk down the tree: primates first, then a fish last', MULTIZ_SPECIES[MULTIZ_SELECTED[0][1][0]][1] === 'Primates' && MULTIZ_SPECIES[MULTIZ_SELECTED[19][1][0]][1] === 'Fish');
 const kept = parseMafBlock('s hg38.chr1 0 3 + 9 ACG\ns mm10.chr1 0 3 + 9 ACG\ns ochPri3.c1 0 3 + 9 ACG', 'hg38');
 ok('a block keeps the selected species only', !!kept && kept.rows.has('mm10') && !kept.rows.has('ochPri3'));
+
+// blocks read in runs: a fake MAF file served by byte range; every block whole, in a few requests
+await (async () => {
+  const blockText = (i: number) => `a score=${i}\ns hg38.chr1 ${100 + i * 10} 10 + 1000 ACGTACGTAC\ns mm10.chr2 ${i * 10} 10 + 900 ACGTACGTAA\n`;
+  const parts = Array.from({ length: 30 }, (_, i) => blockText(i) + '\n'), file = '##maf version=1\n\n' + parts.join('');
+  const offsets: number[] = []; let at = file.indexOf('a score=0');
+  for (const p of parts) { offsets.push(at); at += p.length; }
+  let requests = 0;
+  const real = globalThis.fetch;
+  globalThis.fetch = (async (_u: string, init?: { headers?: Record<string, string> }) => {
+    requests++;
+    const m = /bytes=(\d+)-(\d+)/.exec(init?.headers?.Range ?? '')!, a = +m[1], b = Math.min(file.length - 1, +m[2]);
+    return new Response(file.slice(a, b + 1), { status: 206 });
+  }) as typeof fetch;
+  try {
+    const got = await readMafBlocks('fake://x.maf', offsets, 'hg38');
+    ok('30 blocks read', got.length === 30 && got.every((b, i) => b.start === 100 + i * 10 && b.end === 110 + i * 10), got.map(b => b?.start));
+    ok('in one request (they follow each other)', requests === 1, requests);
+    ok('each block its own rows', got.every(b => b.rows.get('mm10')?.text === 'ACGTACGTAA'));
+    requests = 0;
+    await readMafBlocks('fake://x.maf', offsets, 'hg38');
+    ok('read again: kept, no request', requests === 0, requests);
+  } finally { globalThis.fetch = real; }
+})();
 
 console.log(`multiz-check: ${pass} passed, ${fail} failed`);
 if (fail) process.exit(1);

@@ -501,7 +501,7 @@ The score is chosen beside the switch: **phyloP** (above) or **phastCons** (Siep
 probability (0 to 1) that a base lies in a conserved element, smoothed over its neighbours: drawn above the line only,
 from 0 to 1.
 
-**Multiz alignment** (*Tracks › Multiz 20 vert.*, off by default, human builds; views up to 3 kb): the **UCSC multiz
+**Multiz alignment** (*Tracks › Multiz 20 vert.*, off by default, human builds; views up to 10 kb): the **UCSC multiz
 100-way vertebrate alignment** (Blanchette et al. 2004; `multiz100way` on hg38 and hg19) drawn as a **sequence logo**,
 over **20 of its species**: the best characterised genomes, from the closest to human to the most distant (chimp,
 gorilla, orangutan, rhesus, marmoset; mouse, rat, rabbit; pig, cow, dog, cat, horse; elephant; opossum, platypus;
@@ -519,10 +519,15 @@ together), the 20 kept from them: the logo, the counts and the rows are theirs.
   conserved as one aligned down to fish. Residues coloured by **physicochemical class**, WebLogo 3's "chemistry"
   scheme (Crooks et al. 2004): **hydrophobic** A V L I P W F M black, **polar** G S T Y C green, **amide** Q N purple,
   **basic** K R H blue, **acidic** D E red (the key is in the track's title line); bases in the bases' colours.
-- **Human row** under the logo, its residues numbered every 10 codons. Too narrow for letters (wide views): a bar a
-  column, as tall as its information.
+- **Human row** under the logo, its residues numbered every 10 codons.
+- **Zoomed out** (a codon narrower than 5 pixels, past about 1 kb on a wide screen): **histograms**. A codon is a bar as
+  tall as its information, stacked from its residues' shares in their class colours, the human residue's colour under
+  it; narrower than a pixel, a bar a pixel, the most informative of its codons (the tooltip says how many it covers). A
+  species' row has a mark a pixel: the residue there least like the human one (a deletion, a short grey bar, before
+  any substitution; else the most dissimilar), paler as it is similar, as zoomed in. The bases outside the coding
+  sequence are not drawn. The histograms are a few paths, one a colour, whatever the view's width.
 - **Species** (the **▸ every species** button at the right of the track's title line, or its grip menu): every species of the alignment, a row each in its
-  order (nearest first), its **differences only**: its own residue (or base), a dash for a deletion, a dot for a
+  order (nearest first; letters up to 11 px), its **differences only**: its own residue (or base), a dash for a deletion, a dot for a
   synonymous change. Off by default. A species' own residue is written in its **physicochemical class's colour** (the
   logo's); a conservative substitution paler, as much as it is similar to the human residue (its BLOSUM62 score over
   the human residue's own, Henikoff & Henikoff 1992: Leu→Ile 2/4, Gln→Glu 2/5), a dissimilar one at full strength.
@@ -533,7 +538,10 @@ together), the 20 kept from them: the logo, the counts and the rows are theirs.
   conserved-damaging.
 - Hover a column: the human residue, how many of the vertebrates aligned keep it and how many of all, the others with
   their counts, deletions, species not aligned, and the information. UCSC's API gives the blocks' places in the
-  alignment files, read from UCSC by byte range (each block once, kept while used); a view of 3 kb reads about 0.5 MB.
+  alignment files, read from UCSC by byte range (each block once, kept while used). Consecutive blocks are read
+  together, about 1 MB a request (a request dropped by the connection is read again in halves): over BRCA1, a 3 kb view
+  is 255 blocks and 1.9 MB in 2 requests, a 10 kb one 658 blocks and 4.5 MB in 9, the 100 species' rows being in the
+  file (the 20 are kept from them).
 
 **CADD** (*Tracks › CADD*, off by default, human builds; views up to 50 kb): the **CADD 1.7 PHRED** (Schubach et al.,
 *Nucleic Acids Res* 2024) of **every possible substitution** of each base, from UCSC's `cadd1_7_A/C/G/T` tracks through

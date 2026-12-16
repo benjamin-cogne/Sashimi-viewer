@@ -9,10 +9,13 @@
  */
 import type { GenomeBuild } from './ensembl';
 
-export const MULTIZ_MAX_BP = 3000;
+/** the widest window read: 10 kb is about 4.5 MB of alignment on a well-aligned coding gene, read in a few requests */
+export const MULTIZ_MAX_BP = 10_000;
+/** blocks follow each other in the file: they are read together, a request about this size */
+const RUN_BYTES = 1 << 20;
 const API = 'https://api.genome.ucsc.edu/getData/track';
 const MAF = 'https://hgdownload.soe.ucsc.edu/gbdb';
-const PARALLEL = 4, BLOCKS_KEPT = 400;
+const PARALLEL = 4, BLOCKS_KEPT = 2000;
 
 /** One window of the alignment: per human base of [start, end), each species' base (A C G T N), `-` where the species has a deletion, a space where it is not aligned. */
 export interface MultizWindow {
@@ -75,7 +78,54 @@ async function readBlock(url: string, offset: number, guess: number, human: stri
   }
 }
 
+/**
+ * The blocks at these offsets (increasing), each once: the ones not kept yet are read in runs, consecutive blocks of the
+ * file together, a request of about RUN_BYTES each (a block ends where the next begins; the last of a run is read with a
+ * margin and ends at its blank line), four requests at a time. Hundreds of blocks in a few requests rather than one each.
+ */
+async function readBlocks(url: string, offsets: number[], human: string, signal?: AbortSignal): Promise<Block[]> {
+  const out: (Block | null)[] = offsets.map(o => { const k = blocks.get(`${url}#${o}`); return k ?? null; });
+  const runs: number[][] = [];
+  offsets.forEach((o, i) => {
+    if (out[i]) return;
+    const run = runs[runs.length - 1], last = run?.[run.length - 1];
+    if (run && last === i - 1 && o - offsets[run[0]] < RUN_BYTES) run.push(i); else runs.push([i]);
+  });
+  // a run whose request fails (a dropped connection over a slow link) is read again as two halves, down to single blocks
+  const readRun = async (run: number[]): Promise<void> => {
+    try { await readRunOnce(run); } catch (e) {
+      if (signal?.aborted || (e as Error).name === 'AbortError' || /HTTP/.test((e as Error).message)) throw e;
+      if (run.length === 1) { await readRunOnce(run); return; }
+      const h = run.length >> 1;
+      await Promise.all([readRun(run.slice(0, h)), readRun(run.slice(h))]);
+    }
+  };
+  const readRunOnce = async (run: number[]) => {
+    const first = offsets[run[0]], lastI = run[run.length - 1];
+    const next = offsets[lastI + 1], end = next != null && next > offsets[lastI] && next - offsets[lastI] < 4 << 20 ? next : offsets[lastI] + (64 << 10);
+    const r = await turn(() => fetch(url, { headers: { Range: `bytes=${first}-${end - 1}` }, signal }));
+    if (!r.ok && r.status !== 206) throw new Error(`UCSC multiz100way: HTTP ${r.status}`);
+    // one character a byte (the file is ASCII), so that the blocks' byte offsets are the text's
+    const text = new TextDecoder('latin1').decode(await r.arrayBuffer());
+    for (const i of run) {
+      // a block runs to the next one's offset; the last of the run, to its blank line (none in the margin: cut short)
+      const a = offsets[i] - first, nx = offsets[i + 1];
+      const z = i < lastI || (nx != null && nx - first <= text.length) ? (nx ?? end) - first : (k => (k < 0 ? -1 : k + 2))(text.indexOf('\n\n', a));
+      const piece = z > a ? text.slice(a, z) : text.slice(a), cut = piece.indexOf('\n\n');
+      const b = parseMafBlock(cut >= 0 ? piece.slice(0, cut) : piece, human);
+      // a last block longer than the margin: read by itself
+      out[i] = b && (cut >= 0 || i < lastI) ? b : await readBlock(url, offsets[i], 64 << 10, human, signal);
+      if (out[i]) blocks.set(`${url}#${offsets[i]}`, out[i]!);
+    }
+  };
+  await Promise.all(runs.map(readRun));
+  while (blocks.size > BLOCKS_KEPT) blocks.delete(blocks.keys().next().value!);
+  return out as Block[];
+}
+
 /** The alignment over [start, end) (0-based half-open, at most MULTIZ_MAX_BP), a base of every species under each human base. */
+export { readBlocks as readMafBlocks };
+
 export async function multizWindow(build: GenomeBuild, chrom: string, start: number, end: number, signal?: AbortSignal): Promise<MultizWindow> {
   if (end - start > MULTIZ_MAX_BP) throw new Error(`zoom in below ${MULTIZ_MAX_BP.toLocaleString('en-US')} bp`);
   const db = build === 'GRCh38' ? 'hg38' : 'hg19', ucscChrom = /^chr/i.test(chrom) ? chrom : `chr${chrom}`;
@@ -84,11 +134,7 @@ export async function multizWindow(build: GenomeBuild, chrom: string, start: num
   if (!r.ok || !body) throw new Error(`UCSC multiz100way: ${body?.error ?? `HTTP ${r.status}`}`);
   const index = ((body.multiz100way ?? []) as { chromStart: number; chromEnd: number; offset: number }[]).sort((a, b) => a.offset - b.offset);
   const url = `${MAF}/${db}/multiz100way/maf/${ucscChrom}.maf`;
-  // a block ends where the next one starts in the file (they follow each other); the last one's end is found by reading
-  const got = await Promise.all(index.map((b, i) => {
-    const next = index[i + 1]?.offset, guess = next != null && next > b.offset && next - b.offset < 4 << 20 ? next - b.offset : 64 << 10;
-    return readBlock(url, b.offset, guess, db, signal);
-  }));
+  const got = await readBlocks(url, index.map(b => b.offset), db, signal);
   const n = end - start, rows: Record<string, string[]> = {}, human = Array<string>(n).fill('N');
   // every kept species has a row (not aligned anywhere here: all spaces), in the selection's order
   const species = MULTIZ_SELECTED.map(([, a]) => a.find(x => got.some(b => b.rows.has(x))) ?? a[0]).sort((x, y) => (ORDER.get(x) ?? 99) - (ORDER.get(y) ?? 99));
