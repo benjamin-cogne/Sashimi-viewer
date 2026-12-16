@@ -7704,6 +7704,24 @@ export default function SashimiViewer({
     }
     // on the genome: each allele's HGVS c. name (the transcript shown's) in the band above the discs (vcfLayout)
     const levels = L.levels, labelAt = new Map(L.labels.map(l => [l.j, l])), bandBottom = yOff + 18 + L.band;
+    // on the protein: the p. names, one a side wherever its slant leaves room (parallel names 26 px apart), the selected
+    // allele, a database's classes 3 to 5 and loss of function named first, missense and in-frame next when few
+    const pNameOf = (it: VcfItem) => {
+      const p = it.cons.hgvsp?.replace(/^[^:]*:/, '');
+      const own = !p && L.isDb ? ds.dbVariantOf?.(file, it.rec)?.ann.find(a => a.p)?.p : undefined;
+      return (p ?? own ?? '').replace(/^p\.\(|\)$/g, '').replace(/^p\./, '');
+    };
+    const pNamed = new Map<number, string>();
+    if (labelled || (onBar && L.isDb)) {
+      const cands = placed.map(({ it, x }, j) => {
+        const cls = L.isDb ? dbClassOf(file, it.rec) ?? 0 : 0, lof = it.cons.cat === 'stop' || it.cons.cat === 'frameshift' || it.cons.cat === 'splice';
+        const sel = L.isSel(it), mis = it.cons.cat === 'missense' || it.cons.cat === 'inframe';
+        const want = sel || cls >= 3 || (!L.isDb && lof) || (L.isDb && lof && cls !== 1 && cls !== 2) || (mis && placed.length <= 15);
+        return { j, x, side: L.sides[j], name: want ? pNameOf(it) : '', prio: (sel ? 100 : 0) + cls * 10 + (lof ? 5 : 0) };
+      }).filter(c => c.name && c.side !== 'on').sort((p, q) => q.prio - p.prio);
+      const taken: Record<string, number[]> = { up: [], down: [] };
+      for (const c of cands) if (taken[c.side].every(t => Math.abs(t - c.x) >= 26)) { taken[c.side].push(c.x); pNamed.set(c.j, c.name); }
+    }
     if (!dense) placed.forEach(({ it, x }, j) => {
       level = levels[j];
       const c = CONS[it.cons.cat], z = sIdx >= 0 ? zygosityOf(it.rec, sIdx, it.a) : 'hom';
@@ -7759,8 +7777,8 @@ export default function SashimiViewer({
               <text x={x} y={ly} fontSize={10.5} fontWeight={weight} fill={fill} textAnchor={l.slant === 'back' ? 'end' : 'start'} transform={`rotate(${l.slant === 'back' ? 35 : -35} ${x} ${ly})`} data-vcf-hgvsc="slant">{l.text}</text>
             </>;
           })()}
-          {labelled && (sel || it.cons.cat === 'stop' || it.cons.cat === 'frameshift' || (placed.length <= 15 && (it.cons.cat === 'missense' || it.cons.cat === 'inframe'))) && it.cons.hgvsp &&
-            <text x={x + r + 1} y={dn ? cy + 5 : cy - r + 1} fontSize={10.5} fontWeight={600} fill={sel ? INK.text : c.fg} transform={`rotate(${dn ? 28 : -28} ${x + r + 1} ${dn ? cy + 5 : cy - r + 1})`}>{it.cons.hgvsp.replace(/^[^:]*:/, '').replace(/^p\.\(|\)$/g, '')}</text>}
+          {pNamed.has(j) &&
+            <text x={x + r + 1} y={dn ? cy + 5 : cy - r + 1} fontSize={10.5} fontWeight={600} fill={sel ? INK.text : dbCls != null && dbCls >= 3 ? (dbCls === 3 ? '#b45309' : VDB_CLASS[dbCls].color) : c.fg} transform={`rotate(${dn ? 28 : -28} ${x + r + 1} ${dn ? cy + 5 : cy - r + 1})`} data-vcf-pname>{pNamed.get(j)}</text>}
           <rect x={x - Math.max(7, r + 2)} y={dn ? b0 : cy - r - 4} width={2 * Math.max(7, r + 2)} height={Math.abs(b0 - cy) + r + 4} fill="transparent" />
         </g>,
       );
