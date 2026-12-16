@@ -33,7 +33,16 @@ export interface NmdCall {
 export const NMD_BOUNDARY_NT = 50;
 
 /** Exons in transcription order, with their start in transcript (mRNA) coordinates. */
+const layouts = new WeakMap<SvTranscript, { exons: (SvTranscript['exons'][number] & { m0: number; len: number })[]; length: number }>();
+/** the transcript's exons in mRNA order with their mRNA offsets (once a transcript object: a track asks for each variant) */
 function txLayout(tx: SvTranscript) {
+  const known = layouts.get(tx);
+  if (known) return known;
+  const lay = txLayoutOf(tx);
+  layouts.set(tx, lay);
+  return lay;
+}
+function txLayoutOf(tx: SvTranscript) {
   const exons = [...tx.exons].sort((a, b) => (tx.strand > 0 ? a.start - b.start : b.start - a.start));
   let at = 0;
   const out = exons.map(e => { const o = { ...e, m0: at, len: e.end - e.start }; at += e.end - e.start; return o; });

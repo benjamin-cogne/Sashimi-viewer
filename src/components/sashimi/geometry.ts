@@ -191,8 +191,14 @@ export function makeScale(
   axis: VirtualAxis, viewStart: number, viewEnd: number,
   plotLeft: number, plotWidth: number, reverse: boolean,
 ): Scale {
-  const vStart = axis.toV(viewStart);
-  const vEnd = axis.toV(viewEnd);
+  return makeScaleV(axis, axis.toV(viewStart), axis.toV(viewEnd), plotLeft, plotWidth, reverse);
+}
+
+/** The scale over a stretch of the virtual axis [vStart, vEnd) (makeScale's, given in virtual units). */
+export function makeScaleV(
+  axis: VirtualAxis, vStart: number, vEnd: number,
+  plotLeft: number, plotWidth: number, reverse: boolean,
+): Scale {
   const vSpan = Math.max(1e-9, vEnd - vStart);
   const vToPx = (v: number) => {
     const frac = (v - vStart) / vSpan;
@@ -210,6 +216,22 @@ export function makeScale(
     pxToV, vToPx,
   };
 }
+
+/**
+ * A scale for shapes that should not be rebuilt at every frame of a pan: the view's own pixels a unit, over three
+ * views (one each side), anchored at a multiple of half the view. While the view pans less than half its width the
+ * anchored scale stays the same object (its shapes kept), and the shapes are only shifted by `dx` (a transform),
+ * whatever the axis (equal introns: the virtual axis is linear in pixels) or its direction.
+ */
+export function panAnchor(scale: Scale): { anchor: number; span: number } {
+  const span = Math.max(1e-9, scale.vEnd - scale.vStart), step = span / 2;
+  return { anchor: Math.round(scale.vStart / step) * step, span };
+}
+export function makePanScale(axis: VirtualAxis, anchor: number, span: number, plotLeft: number, plotWidth: number, reverse: boolean): Scale {
+  return makeScaleV(axis, anchor - span, anchor + 2 * span, plotLeft - plotWidth, plotWidth * 3, reverse);
+}
+/** the shift (px) from the anchored scale's drawing to the view's */
+export const panShift = (scale: Scale, pan: Scale) => scale.vToPx(pan.vStart + (pan.vEnd - pan.vStart) / 3) - pan.vToPx(pan.vStart + (pan.vEnd - pan.vStart) / 3);
 
 // ======================== Coverage ========================
 

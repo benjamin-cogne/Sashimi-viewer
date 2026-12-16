@@ -12,7 +12,7 @@ import { Q_COLORS, binomialHalf, readEvidence, siteChecks, worstLevel, type QChe
 import { PHASE_HI, PHASE_LO, PHASE_MIN_DEPTH, sitePhase } from './sashimi/sitePhase';
 import { METHYL_BLOCK_BP, callClass, thresholdAt, type MethylWindow } from '../standalone/methylation';
 import {
-  LINEAR_AXIS, equalIntronAxis, defaultIntronV, makeScale, toTxModel, intronsOf, canonicalContig,
+  LINEAR_AXIS, equalIntronAxis, defaultIntronV, makeScale, panAnchor, makePanScale, panShift, toTxModel, intronsOf, canonicalContig,
   buildCoveragePaths, depthAt, maxDepthIn, type CoveragePaths,
   parseCdna, cdnaGenomicRange, parseExonQuery, exonGenomicRange,
   classifyJunction, layerJunctions, junctionKey, arcGeom, arcYAtX, arcPathIn,
@@ -1900,6 +1900,19 @@ export default function SashimiViewer({
     () => makeScale(axis, viewStart, viewEnd, PLOT_LEFT, plotWidth, reverse),
     [axis, viewStart, viewEnd, plotWidth, reverse],
   );
+  /**
+   * The anchored scale of the tracks drawn per base or per pixel (conservation, CADD, Multiz, cCREs, common SNPs): their
+   * shapes are built on it over three views and kept while the view pans less than half its width, only shifted by
+   * panDx; rebuilt on a zoom or past that. A pan then redraws none of them.
+   */
+  const { anchor: panA, span: panSpan } = panAnchor(scale);
+  const panScale = useMemo(() => makePanScale(axis, panA, panSpan, PLOT_LEFT, plotWidth, reverse), [axis, panA, panSpan, plotWidth, reverse]);
+  const panDx = panShift(scale, panScale);
+  /** the genomic stretch the anchored scale covers */
+  const panRange = useMemo(() => {
+    const a = axis.fromV(panScale.vStart), b = axis.fromV(panScale.vEnd);
+    return [Math.floor(Math.min(a, b)), Math.ceil(Math.max(a, b))] as const;
+  }, [axis, panScale]);
   // ---- Signal tracks (bedGraph, bigWig): a track a file, read at the view's finest resolution ----
   const signalFiles = useMemo<SignalInfo[]>(() => ds.signalTrackFiles?.() ?? [], [ds]);
   /** a bedGraph is a sample (a patient's coverage, log2 ratios, methylation): drawn with the samples, in a sample's colour; a bigWig is a track under the gene model */
@@ -2089,14 +2102,15 @@ export default function SashimiViewer({
   const snpStatus = { loading: !!snps?.gaps.length, error: viewEnd - viewStart > SNP_MAX_WINDOW ? `zoom in below ${formatBp(SNP_MAX_WINDOW)} to load common SNPs` : snps?.error ? errText(snps.error) : undefined };
 
   /** the ClinVar variants of the tiles read over the window, each once; how many tiles are still being read, or failed */
+  // by the tiles under the view (not at each frame of a pan: the layout keeps to the view)
+  const cvT0 = Math.floor(Math.max(0, viewStart) / CLINVAR_TILE), cvT1 = Math.floor(Math.max(0, viewEnd - 1) / CLINVAR_TILE), cvTooWide = viewEnd - viewStart > CLINVAR_MAX_WINDOW;
   const clinvarView = useMemo(() => {
     const out: ClinvarVariant[] = [], seen = new Set<string>();
-    if (!clinvarTiles || viewEnd - viewStart > CLINVAR_MAX_WINDOW) return { list: out, loading: 0, total: 0, error: null, gaps: [] };
-    const got = clinvarTiles.collect(viewStart, viewEnd, CLINVAR_TILE);
+    if (!clinvarTiles || cvTooWide) return { list: out, loading: 0, total: 0, error: null, gaps: [] };
+    const got = clinvarTiles.collect(cvT0 * CLINVAR_TILE, (cvT1 + 1) * CLINVAR_TILE, CLINVAR_TILE);
     for (const x of got.items) { const k = `${x.id}:${x.start}:${x.end}`; if (!seen.has(k)) { seen.add(k); out.push(x); } }
-    const total = Math.floor(Math.max(0, viewEnd - 1) / CLINVAR_TILE) - Math.floor(Math.max(0, viewStart) / CLINVAR_TILE) + 1;
-    return { list: out, loading: got.gaps.length, total, error: got.error, gaps: got.gaps };
-  }, [clinvarTiles, clinvarVer, viewStart, viewEnd]);
+    return { list: out, loading: got.gaps.length, total: cvT1 - cvT0 + 1, error: got.error, gaps: got.gaps };
+  }, [clinvarTiles, clinvarVer, cvT0, cvT1, cvTooWide]);
   const retryClinvar = useCallback(() => clinvarTiles?.retry(), [clinvarTiles]);
 
   /** Common SNPs in the window above the frequency threshold, and a position index for the read variant sites. */
@@ -5224,6 +5238,7 @@ export default function SashimiViewer({
    * drawn above the line, below for the missense ones, laid out by packNames (horizontal when they fit, else slanted;
    * pathogenic over likely pathogenic over uncertain, the selected one always named), the track as tall as its bands.
    */
+  const clinvarSides = useMemo(() => new WeakMap<ClinvarVariant, 'lof' | 'lofesc'>(), [clinvarNmdTx]); // eslint-disable-line react-hooks/exhaustive-deps
   const clinvarLayout = (() => {
     type Side = 'lof' | 'lofesc' | 'missense' | 'mid';
     const all = clinvarView.list.filter(v => clinvarVus || v.code !== 'VUS');
@@ -5232,8 +5247,13 @@ export default function SashimiViewer({
     const sideOf = (v: ClinvarVariant): Side => {
       if (v.effect === 'missense') return 'missense';
       if (v.effect !== 'lof') return 'mid';
+      // the NMD call (the transcript's layout walked) once a variant and transcript, not at each frame
+      const known = clinvarSides.get(v);
+      if (known) return known;
       const own = clinvarNmdTx && v.end > clinvarNmdTx.start && v.start < clinvarNmdTx.end && (!v.genes.length || v.genes.some(g => g.toUpperCase() === clinvarNmdTx.gene.toUpperCase()));
-      return own && predictNmd(v, clinvarNmdTx).call === 'escape' ? 'lofesc' : 'lof';
+      const side: Side = own && predictNmd(v, clinvarNmdTx).call === 'escape' ? 'lofesc' : 'lof';
+      clinvarSides.set(v, side);
+      return side;
     };
     const placed = list.map(v => ({ v, x: scale.x((v.start + v.end) / 2), side: sideOf(v) })).filter(p => p.x >= PLOT_LEFT && p.x <= plotRight);
     // too many variants for a mark each (as the VCF tracks decide it), or a window past 1 Mb: the histogram alone
@@ -5357,7 +5377,9 @@ export default function SashimiViewer({
   const mzWins = mz?.wins && mz.chrom === currentChrom ? mz.wins : null;
   /** the species of the windows read, in the alignment's order */
   const mzWin = useMemo(() => (mzWins ? { species: [...new Set(mzWins.flatMap(w => w.species))] } : null), [mzWins]);
-  const mzCols = useMemo(() => (showMultiz && mzWins && viewEnd - viewStart <= MULTIZ_MAX_BP ? logoColumns(mzWins, tx, viewStart, viewEnd) : null), [showMultiz, mzWins, tx, viewStart, viewEnd]);
+  // the columns of the whole window read (built once a window, not at each frame of a pan: the drawing keeps to the view)
+  const mzTooWide = viewEnd - viewStart > MULTIZ_MAX_BP;
+  const mzCols = useMemo(() => (showMultiz && mzWins && !mzTooWide ? logoColumns(mzWins, tx, mzWins[0].start, mzWins[0].end) : null), [showMultiz, mzWins, tx, mzTooWide]);
   const multizH = !showMultiz ? 0 : !mzCols ? MZ_HEAD + 18 : MZ_HEAD + MZ_LOGO + MZ_HUMAN + 6 + (multizRows && mzWin ? mzWin.species.length * MZ_ROW + 6 : 0);
   const annotH: Record<string, number> = { tx: transcriptPanelH, seq: seqPanelH, known: knownPanelH, cons: showCons ? CONS_PANEL_H : 0, mz: multizH, cadd: showCadd ? CADD_PANEL_H : 0, reg: showReg ? REG_PANEL_H : 0, snps: snpPanelH, clinvar: clinvarPanelH, prot: proteinShown ? PROT_PANEL_H : 0, splice: spliceLayout.h, alt: altPanelH, ...Object.fromEntries(annFiles.map(f => [`ann:${f}`, annPanelH(f)])), ...Object.fromEntries(shownSignals.map(f => [`sig:${f.file}`, sigOpt(f).height])),
     ...Object.fromEntries(vcfKeys.map(k => [k, vcfLayout(k).h])) };
@@ -7721,21 +7743,22 @@ export default function SashimiViewer({
   };
 
   /** Common-SNP track: one lollipop per variant, stem height ∝ log allele frequency, SNVs blue, indels amber. */
-  const renderSnps = (yOff: number) => {
-    const base = yOff + SNP_PANEL_H - 6;
-    const list = visibleSnps;
-    const dense = list.length > SNP_MAX_MARKS;
+  /** the common SNPs' marks on the anchored scale (the baseline at 0): kept through a pan, shifted by panDx; ticks, when dense, as a path a colour */
+  const snpDense = visibleSnps.length > SNP_MAX_MARKS;
+  const snpMarks = useMemo(() => {
+    if (!showSnps || !snps) return null;
+    const sc = panScale, base = 0;
     const stem = (af: number) => 6 + 18 * Math.min(1, Math.log10(Math.max(af, 0.001) / 0.001) / Math.log10(0.5 / 0.001));
-    const status = snpStatus.error ? snpStatus.error : snpStatus.loading ? 'loading…' : !snps ? '' : `${list.length.toLocaleString('en-US')} variant${list.length === 1 ? '' : 's'} with AF ≥ ${(snpMinAf * 100).toFixed(snpMinAf < 0.01 ? 1 : 0)} %${dense ? ' (ticks only, zoom in)' : ''}`;
     const marks: JSX.Element[] = [];
-    for (const v of list) {
-      const xa = scale.x(v.start), xb = scale.x(v.end);
+    let tSnv = '', tIndel = '';
+    for (const v of snps.list) {
+      if (v.maxAf < snpMinAf || v.end <= panRange[0] || v.start >= panRange[1]) continue;
+      const xa = sc.x(v.start), xb = sc.x(v.end);
       const left = Math.min(xa, xb), w = Math.abs(xb - xa);
-      if (left + w < PLOT_LEFT || left > plotRight) continue;
       const cx = left + w / 2;
       const isSnv = v.cls === 'snv';
       const color = isSnv ? SNP_SNV_COLOR : SNP_INDEL_COLOR;
-      if (dense) { marks.push(<line key={v.id + v.start} x1={cx} y1={base - 10} x2={cx} y2={base} stroke={color} strokeWidth={1} opacity={0.6} />); continue; }
+      if (snpDense) { const t = `M${cx.toFixed(1)} -10v10`; if (isSnv) tSnv += t; else tIndel += t; continue; }
       const h = stem(v.maxAf);
       marks.push(
         <g key={v.id + v.start}>
@@ -7747,6 +7770,14 @@ export default function SashimiViewer({
         </g>,
       );
     }
+    if (tSnv) marks.push(<path key="tsnv" d={tSnv} stroke={SNP_SNV_COLOR} strokeWidth={1} opacity={0.6} />);
+    if (tIndel) marks.push(<path key="tindel" d={tIndel} stroke={SNP_INDEL_COLOR} strokeWidth={1} opacity={0.6} />);
+    return marks;
+  }, [showSnps, snps, snpMinAf, snpDense, panScale, panRange]); // eslint-disable-line react-hooks/exhaustive-deps
+  const renderSnps = (yOff: number) => {
+    const base = yOff + SNP_PANEL_H - 6;
+    const list = visibleSnps, dense = snpDense;
+    const status = snpStatus.error ? snpStatus.error : snpStatus.loading ? 'loading…' : !snps ? '' : `${list.length.toLocaleString('en-US')} variant${list.length === 1 ? '' : 's'} with AF ≥ ${(snpMinAf * 100).toFixed(snpMinAf < 0.01 ? 1 : 0)} %${dense ? ' (ticks only, zoom in)' : ''}`;
     return (
       <g fontFamily={FONT}>
         <defs><clipPath id={`${idPrefix}sashimi-clip-snp`}><rect x={PLOT_LEFT} y={yOff} width={plotWidth} height={SNP_PANEL_H} /></clipPath></defs>
@@ -7756,7 +7787,7 @@ export default function SashimiViewer({
           <tspan fill={snpStatus.error ? UNIQUE_COLOR : INK.muted}>{'  '}{snpSourceLabel()} · {status}</tspan>
         </text>
         <line x1={PLOT_LEFT} y1={base} x2={plotRight} y2={base} stroke={INK.grid} strokeWidth={1} />
-        <g clipPath={`url(#${idPrefix}sashimi-clip-snp)`}>{loadingBands(snps?.gaps, yOff + 17, SNP_PANEL_H - 19)}{marks}</g>
+        <g clipPath={`url(#${idPrefix}sashimi-clip-snp)`}>{loadingBands(snps?.gaps, yOff + 17, SNP_PANEL_H - 19)}<g transform={`translate(${panDx},${base})`}>{snpMarks}</g></g>
       </g>
     );
   };
@@ -7999,12 +8030,16 @@ export default function SashimiViewer({
    * pixel's highest above and lowest below where bases are narrower than a pixel. Kept until the data or the axis change.
    */
   const CONS_UP = 46, CONS_DOWN = 16, CONS_MAX = 7.5, CONS_MIN = -4;
+  const consTooWide = viewEnd - viewStart > CONS_MAX_BP;
   const consShapes = useMemo(() => {
     const d = consData?.values ? { ...consData, values: consData.values } : null;
-    if (!showCons || !d || viewEnd - viewStart > CONS_MAX_BP) return null;
+    if (!showCons || !d || consTooWide) return null;
     const els: JSX.Element[] = [];
-    const flip = (tx?.strand ?? 1) < 0;
-    const s = Math.max(Math.floor(viewStart), d.start), e = Math.min(Math.ceil(viewEnd), d.end);
+    const flip = (tx?.strand ?? 1) < 0, sc = panScale;
+    const s = Math.max(panRange[0], d.start), e = Math.min(panRange[1], d.end);
+    // bars as two paths (conserved, accelerated): a few thousand rectangles would be as many nodes
+    let pUp = '', pDn = '';
+    const bar = (x: number, y: number, w: number, h: number) => `M${x.toFixed(1)} ${y.toFixed(1)}h${w.toFixed(2)}v${h.toFixed(1)}h${(-w).toFixed(2)}z`;
     // phastCons (0–1) uses the whole height above the line; phyloP up to +7.5 above it, down to −4 below
     const top = consScore === 'phastcons' ? 1 : CONS_MAX;
     const up = (v: number) => Math.max(1.5, (Math.min(v, top) / top) * CONS_UP), dn = (v: number) => Math.max(1.5, (Math.min(-v, -CONS_MIN) / -CONS_MIN) * CONS_DOWN);
@@ -8012,8 +8047,8 @@ export default function SashimiViewer({
     for (let pos = s; pos < e; pos++) {
       const v = d.values[pos - d.start];
       if (!Number.isFinite(v)) continue;
-      const a = scale.x(pos), b = scale.x(pos + 1), left = Math.min(a, b), w = Math.abs(b - a);
-      if (left + w < PLOT_LEFT || left > PLOT_LEFT + plotWidth) continue;
+      const a = sc.x(pos), b = sc.x(pos + 1), left = Math.min(a, b), w = Math.abs(b - a);
+      if (left + w < sc.plotLeft || left > sc.plotRight) continue;
       const refBase = seqRef && seqRef.chrom === currentChrom ? seqRef.seq[pos - seqRef.start]?.toUpperCase() : undefined;
       if (w >= 7 && refBase && /[ACGT]/.test(refBase)) {
         // the base's letter, scaled to its width and to its score (a 20-px glyph: cap height ~14.4, advance ~13)
@@ -8026,7 +8061,8 @@ export default function SashimiViewer({
           </text>,
         );
       } else if (w >= 1) {
-        els.push(<rect key={`b${pos}`} x={left} y={v >= 0 ? -up(v) : 0} width={Math.max(0.6, w - (w > 3 ? 0.6 : 0))} height={v >= 0 ? up(v) : dn(v)} fill={v >= 0 ? '#334155' : '#94a3b8'} />);
+        const bw = Math.max(0.6, w - (w > 3 ? 0.6 : 0));
+        if (v >= 0) pUp += bar(left, -up(v), bw, up(v)); else pDn += bar(left, 0, bw, dn(v));
       } else {
         const k = Math.floor(left), m = px.get(k) ?? { hi: 0, lo: 0 };
         if (v > m.hi) m.hi = v; if (v < m.lo) m.lo = v;
@@ -8034,11 +8070,13 @@ export default function SashimiViewer({
       }
     }
     for (const [k, m] of px) {
-      if (m.hi > 0) els.push(<rect key={`p${k}`} x={k} y={-up(m.hi)} width={1} height={up(m.hi)} fill="#334155" />);
-      if (m.lo < 0) els.push(<rect key={`n${k}`} x={k} y={0} width={1} height={dn(m.lo)} fill="#94a3b8" />);
+      if (m.hi > 0) pUp += bar(k, -up(m.hi), 1, up(m.hi));
+      if (m.lo < 0) pDn += bar(k, 0, 1, dn(m.lo));
     }
+    if (pUp) els.push(<path key="up" d={pUp} fill="#334155" data-cons-bars="up" />);
+    if (pDn) els.push(<path key="dn" d={pDn} fill="#94a3b8" data-cons-bars="down" />);
     return els;
-  }, [showCons, consData, consScore, currentChrom, viewStart, viewEnd, scale, plotWidth, seqRef, tx?.strand]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [showCons, consData, consScore, currentChrom, consTooWide, panScale, panRange, seqRef, tx?.strand]); // eslint-disable-line react-hooks/exhaustive-deps
   /**
    * The Multiz track: a logo of the 100-vertebrate alignment. In the coding sequence of the transcript shown a column is a
    * codon, its residues stacked (the commonest on top), the stack as tall as the column's information (log2 20 bits at
@@ -8046,13 +8084,12 @@ export default function SashimiViewer({
    * one darker; a highlighter behind each column, as strong as the share of species keeping the human residue. Under
    * the logo the human residues (numbered); under them, when asked, every species, its differences only.
    */
-  const renderMultiz = (yOff: number) => {
-    const plotRight = PLOT_LEFT + plotWidth, tooWide = viewEnd - viewStart > MULTIZ_MAX_BP, logoTop = yOff + MZ_HEAD, base = logoTop + MZ_LOGO;
-    const humanY = base + MZ_HUMAN - 3, rowsTop = base + MZ_HUMAN + 6;
-    const histo = (3 * plotWidth) / Math.max(1, viewEnd - viewStart) < 5;
-    const status = tooWide ? `zoom in below ${formatBp(MULTIZ_MAX_BP)} to read it` : mz?.error && !mzCols ? `not read: ${mz.error.slice(0, 90)}` : !mzCols ? 'reading the alignment…'
-      : !mzCols.some(c => c.kind === 'codon') ? `${(mzWin?.species.length ?? 0) + 1} vertebrates · no coding sequence in view: the bases' conservation is the conservation track's (phyloP / phastCons)${mz?.loading ? ' · updating…' : ''}`
-      : `${(mzWin?.species.length ?? 0) + 1} vertebrates · ${histo ? 'zoomed out: a bar a codon, its residues stacked in their colours' : "residues as tall as the codon's information"}${multizRows ? ' · species: their own residues, conservative ones paler (BLOSUM62)' : ''}${mz?.loading ? ' · updating…' : ''}`;
+  /** the Multiz logo's columns and the species' rows, drawn on the anchored scale (panScale) with the track's top at 0 */
+  const mzHisto = (3 * plotWidth) / Math.max(1, viewEnd - viewStart) < 5;
+  const mzBody = useMemo(() => {
+    if (!mzCols) return null;
+    const scale = panScale, PLOT_LEFT = panScale.plotLeft, plotRight = panScale.plotRight, histo = mzHisto;
+    const logoTop = MZ_HEAD, base = logoTop + MZ_LOGO, humanY = base + MZ_HUMAN - 3, rowsTop = base + MZ_HUMAN + 6;
     const MONO_F = 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
     const span = (c: LogoColumn) => {
       // a codon split by an intron is drawn over its longer piece
@@ -8060,7 +8097,6 @@ export default function SashimiViewer({
       const x0 = scale.x(piece[0]), x1 = scale.x(piece[1]);
       return { x: Math.min(x0, x1), w: Math.abs(x1 - x0) };
     };
-    const name = (sp: string) => { const n = MULTIZ_SPECIES[sp]?.[0] ?? sp; return n.length > 11 ? `${n.slice(0, 10)}…` : n; };
     /**
      * Zoomed out (codons narrower than 5 px): histograms. Each codon a bar as tall as its information, stacked from its
      * residues' shares in their class colours; narrower than a pixel, one bar a pixel (its tallest codon). The species'
@@ -8118,62 +8154,76 @@ export default function SashimiViewer({
         `${c.major ? `\nmost vertebrates carry ${c.kind === 'codon' ? (c.major.ch === '*' ? 'a stop' : aa3(c.major.ch)) : c.major.ch} (${c.major.n} of the ${c.major.of} others aligned; ${c.human} in ${c.major.human}): human differs` : ''}` +
         `${others ? `\nothers: ${others}` : ''}${c.gaps ? `\n${c.gaps} with a deletion` : ''}${c.missing ? `\n${c.missing} not aligned here` : ''}\ninformation ${c.info.toFixed(2)} of ${c.maxInfo.toFixed(2)} bits`;
     };
+    return <>
+          {histo && histogram()}
+      {!histo && mzCols?.map((c, k) => {
+        const { x, w } = span(c);
+        if (x + w < PLOT_LEFT || x > plotRight) return null;
+        const H = (c.info / c.maxInfo) * c.weight * MZ_LOGO;
+        const els: JSX.Element[] = [];
+        const colorOf = (ch: string) => (c.kind === 'codon' ? AA_COLORS[ch] : BASE_COLORS[ch]) ?? INK.faint;
+        // outside the coding sequence no logo: a base's conservation is phyloP's or phastCons's (the conservation
+        // track), from the same alignment; the species' rows still write their bases there
+        if (c.kind === 'base') { /* no stack */ } else if (w < 5) {
+          // too narrow for letters: a bar as tall as the information
+          els.push(<rect key="b" x={x + w * 0.1} y={base - H} width={Math.max(0.6, w * 0.8)} height={H} fill={colorOf(c.letters[c.letters.length - 1]?.ch ?? c.human)} />);
+        } else {
+          let y = base;
+          for (const l of c.letters) {
+            const h = (l.n / c.aligned) * H;
+            if (h >= 1.5) els.push(<text key={l.ch} transform={`translate(${x + w * 0.06} ${y}) scale(${(w * 0.88) / 12} ${h / 14.6})`} fontSize={20} fontWeight={700} fontFamily={MONO_F}
+              fill={colorOf(l.ch)}>{l.ch}</text>);
+            y -= h;
+          }
+        }
+        // most vertebrates carry another residue: the human one boxed in orange, the vertebrates' one above it
+        if (c.major && c.kind === 'codon' && w >= 2) els.push(<rect key="mj" x={x + 0.5} y={humanY - 10} width={Math.max(1, w - 1)} height={13} rx={2} fill={MZ_DERIVED_BG} stroke={MZ_DERIVED} strokeWidth={1} data-mz-derived />);
+        if (w >= 6) els.push(<text key="h" x={x + w / 2} y={humanY} textAnchor="middle" fontSize={Math.min(11, w * 0.9)} fontWeight={c.kind === 'base' ? 400 : 600} fontFamily={MONO_F} fill={c.kind === 'base' ? INK.faint : c.major ? MZ_DERIVED : INK.text}>{c.human}</text>);
+        else if (w >= 2) els.push(<rect key="h" x={x} y={humanY - 6} width={w} height={5} fill={colorOf(c.human)} opacity={0.7} />);
+        if (c.kind === 'codon' && c.codon! % 10 === 0 && w * 10 >= 34) els.push(<text key="n" x={x + w / 2} y={logoTop + 7} textAnchor="middle" fontSize={8} fill={INK.faint}>{c.codon}</text>);
+        if (multizRows && mzWin) mzWin.species.forEach((sp, r) => {
+          const cell = c.bySpecies[sp], yy = rowsTop + r * MZ_ROW;
+          if (!cell) return;
+          if (cell === 'gap') els.push(<path key={`g${r}`} d={`M${x + w * 0.15} ${yy + MZ_ROW / 2}h${Math.max(0.8, w * 0.7)}`} stroke={INK.muted} strokeWidth={1.4} />);
+          // a residue of its own, in its physicochemical class's colour (the logo's); a conservative substitution
+          // (BLOSUM62 above 0) paler, as much as it is similar to the human one
+          else if (cell.ch !== c.human) {
+            const fade = 1 - 0.55 * similarity(c.human, cell.ch, c.kind);
+            els.push(w >= 5
+              ? <text key={`d${r}`} x={x + w / 2} y={yy + MZ_ROW - 2.5} textAnchor="middle" fontSize={Math.min(11, w * 0.85)} fontWeight={700} fontFamily={MONO_F} fill={colorOf(cell.ch)} opacity={fade}>{cell.ch}</text>
+              : <rect key={`d${r}`} x={x} y={yy + 1.5} width={Math.max(0.6, w)} height={MZ_ROW - 3} fill={colorOf(cell.ch)} opacity={fade} />);
+          }
+          else if (cell.synonymous && w >= 4) els.push(<circle key={`s${r}`} cx={x + w / 2} cy={yy + MZ_ROW / 2} r={1} fill={INK.faint} />);
+        });
+        els.push(<rect key="t" x={x} y={logoTop} width={Math.max(1, w)} height={MZ_LOGO + MZ_HUMAN} fill="transparent" data-export="skip"><title>{tip(c)}</title></rect>);
+        return <g key={k} data-mz-col={c.kind === 'codon' ? `c${c.codon}` : `b${c.cells[0][0]}`} data-mz-keep={c.keep.toFixed(3)}>{els}</g>;
+      })}
+    </>;
+  }, [mzCols, mzWin, multizRows, panScale, mzHisto, currentChrom]); // eslint-disable-line react-hooks/exhaustive-deps
+  const renderMultiz = (yOff: number) => {
+    const plotRight = PLOT_LEFT + plotWidth, tooWide = viewEnd - viewStart > MULTIZ_MAX_BP, logoTop = yOff + MZ_HEAD, base = logoTop + MZ_LOGO;
+    const humanY = base + MZ_HUMAN - 3, rowsTop = base + MZ_HUMAN + 6;
+    const histo = mzHisto;
+    const inView = mzCols?.filter(c => c.cells.some(([a, b]) => b > viewStart && a < viewEnd));
+    const nMajor = inView?.filter(c => c.major && c.kind === 'codon').length ?? 0;
+    const status = tooWide ? `zoom in below ${formatBp(MULTIZ_MAX_BP)} to read it` : mz?.error && !mzCols ? `not read: ${mz.error.slice(0, 90)}` : !mzCols ? 'reading the alignment…'
+      : !inView!.some(c => c.kind === 'codon') ? `${(mzWin?.species.length ?? 0) + 1} vertebrates · no coding sequence in view: the bases' conservation is the conservation track's (phyloP / phastCons)${mz?.loading ? ' · updating…' : ''}`
+      : `${(mzWin?.species.length ?? 0) + 1} vertebrates · ${histo ? 'zoomed out: a bar a codon, its residues stacked in their colours' : "residues as tall as the codon's information"}${multizRows ? ' · species: their own residues, conservative ones paler (BLOSUM62)' : ''}${mz?.loading ? ' · updating…' : ''}`;
+    const name = (sp: string) => { const n = MULTIZ_SPECIES[sp]?.[0] ?? sp; return n.length > 11 ? `${n.slice(0, 10)}…` : n; };
     return (
       <g fontFamily={FONT} data-multiz-track>
         <defs><clipPath id={`${idPrefix}sashimi-clip-mz`}><rect x={PLOT_LEFT} y={yOff} width={plotWidth} height={multizH} /></clipPath></defs>
         <text x={PLOT_LEFT + 4} y={yOff + 11} fontSize={10}>
           <tspan fill={INK.text} fontWeight={600}>Multiz vertebrates</tspan>
           <tspan fill={INK.muted}>{`  ${status}`}</tspan>
-          {mzCols?.some(c => c.kind === 'codon') && <>
+          {inView?.some(c => c.kind === 'codon') && <>
             <tspan fill={INK.muted}>{'  ·  '}</tspan>
             {AA_CLASSES.map(c => <tspan key={c.name} fill={c.color} fontWeight={600} data-aa-class={c.name}>{`${c.name} `}<title>{`${c.name}: ${[...c.aa].join(' ')}`}</title></tspan>)}
           </>}
-          {mzCols?.some(c => c.major && c.kind === 'codon') && <tspan fill={MZ_DERIVED} fontWeight={600}>{`  ·  ▢ ${mzCols.filter(c => c.major && c.kind === 'codon').length} human residue${mzCols.filter(c => c.major && c.kind === 'codon').length > 1 ? 's' : ''} most vertebrates lack`}<title>A human residue (or base) boxed in orange: most of the other vertebrates aligned there carry another one (its tooltip names it).</title></tspan>}
+          {nMajor > 0 && <tspan fill={MZ_DERIVED} fontWeight={600}>{`  ·  ▢ ${nMajor} human residue${nMajor > 1 ? 's' : ''} most vertebrates lack`}<title>A human residue (or base) boxed in orange: most of the other vertebrates aligned there carry another one (its tooltip names it).</title></tspan>}
         </text>
         <g clipPath={`url(#${idPrefix}sashimi-clip-mz)`}>
-          {histo && histogram()}
-          {!histo && mzCols?.map((c, k) => {
-            const { x, w } = span(c);
-            if (x + w < PLOT_LEFT || x > plotRight) return null;
-            const H = (c.info / c.maxInfo) * c.weight * MZ_LOGO;
-            const els: JSX.Element[] = [];
-            const colorOf = (ch: string) => (c.kind === 'codon' ? AA_COLORS[ch] : BASE_COLORS[ch]) ?? INK.faint;
-            // outside the coding sequence no logo: a base's conservation is phyloP's or phastCons's (the conservation
-            // track), from the same alignment; the species' rows still write their bases there
-            if (c.kind === 'base') { /* no stack */ } else if (w < 5) {
-              // too narrow for letters: a bar as tall as the information
-              els.push(<rect key="b" x={x + w * 0.1} y={base - H} width={Math.max(0.6, w * 0.8)} height={H} fill={colorOf(c.letters[c.letters.length - 1]?.ch ?? c.human)} />);
-            } else {
-              let y = base;
-              for (const l of c.letters) {
-                const h = (l.n / c.aligned) * H;
-                if (h >= 1.5) els.push(<text key={l.ch} transform={`translate(${x + w * 0.06} ${y}) scale(${(w * 0.88) / 12} ${h / 14.6})`} fontSize={20} fontWeight={700} fontFamily={MONO_F}
-                  fill={colorOf(l.ch)}>{l.ch}</text>);
-                y -= h;
-              }
-            }
-            // most vertebrates carry another residue: the human one boxed in orange, the vertebrates' one above it
-            if (c.major && c.kind === 'codon' && w >= 2) els.push(<rect key="mj" x={x + 0.5} y={humanY - 10} width={Math.max(1, w - 1)} height={13} rx={2} fill={MZ_DERIVED_BG} stroke={MZ_DERIVED} strokeWidth={1} data-mz-derived />);
-            if (w >= 6) els.push(<text key="h" x={x + w / 2} y={humanY} textAnchor="middle" fontSize={Math.min(11, w * 0.9)} fontWeight={c.kind === 'base' ? 400 : 600} fontFamily={MONO_F} fill={c.kind === 'base' ? INK.faint : c.major ? MZ_DERIVED : INK.text}>{c.human}</text>);
-            else if (w >= 2) els.push(<rect key="h" x={x} y={humanY - 6} width={w} height={5} fill={colorOf(c.human)} opacity={0.7} />);
-            if (c.kind === 'codon' && c.codon! % 10 === 0 && w * 10 >= 34) els.push(<text key="n" x={x + w / 2} y={logoTop + 7} textAnchor="middle" fontSize={8} fill={INK.faint}>{c.codon}</text>);
-            if (multizRows && mzWin) mzWin.species.forEach((sp, r) => {
-              const cell = c.bySpecies[sp], yy = rowsTop + r * MZ_ROW;
-              if (!cell) return;
-              if (cell === 'gap') els.push(<path key={`g${r}`} d={`M${x + w * 0.15} ${yy + MZ_ROW / 2}h${Math.max(0.8, w * 0.7)}`} stroke={INK.muted} strokeWidth={1.4} />);
-              // a residue of its own, in its physicochemical class's colour (the logo's); a conservative substitution
-              // (BLOSUM62 above 0) paler, as much as it is similar to the human one
-              else if (cell.ch !== c.human) {
-                const fade = 1 - 0.55 * similarity(c.human, cell.ch, c.kind);
-                els.push(w >= 5
-                  ? <text key={`d${r}`} x={x + w / 2} y={yy + MZ_ROW - 2.5} textAnchor="middle" fontSize={Math.min(11, w * 0.85)} fontWeight={700} fontFamily={MONO_F} fill={colorOf(cell.ch)} opacity={fade}>{cell.ch}</text>
-                  : <rect key={`d${r}`} x={x} y={yy + 1.5} width={Math.max(0.6, w)} height={MZ_ROW - 3} fill={colorOf(cell.ch)} opacity={fade} />);
-              }
-              else if (cell.synonymous && w >= 4) els.push(<circle key={`s${r}`} cx={x + w / 2} cy={yy + MZ_ROW / 2} r={1} fill={INK.faint} />);
-            });
-            els.push(<rect key="t" x={x} y={logoTop} width={Math.max(1, w)} height={MZ_LOGO + MZ_HUMAN} fill="transparent" data-export="skip"><title>{tip(c)}</title></rect>);
-            return <g key={k} data-mz-col={c.kind === 'codon' ? `c${c.codon}` : `b${c.cells[0][0]}`} data-mz-keep={c.keep.toFixed(3)}>{els}</g>;
-          })}
+          <g transform={`translate(${panDx},${yOff})`}>{mzBody}</g>
           {mzCols && <line x1={PLOT_LEFT} y1={base + 0.5} x2={plotRight} y2={base + 0.5} stroke={INK.grid} />}
           {multizRows && mzWin && mzCols && mzWin.species.map((sp, r) => r % 2 ? null : (
             <rect key={`band${sp}`} x={PLOT_LEFT} y={rowsTop + r * MZ_ROW} width={plotWidth} height={MZ_ROW} fill={INK.grid} opacity={0.35} pointerEvents="none" />
@@ -8214,7 +8264,7 @@ export default function SashimiViewer({
         </text>
         <line x1={PLOT_LEFT} y1={base} x2={plotRight} y2={base} stroke={INK.grid} />
         {(consScore === 'phastcons' ? [[CONS_MAX, '1'], [CONS_MAX / 2, '0.5'], [0, '0']] : [[CONS_MAX, `+${CONS_MAX}`], [0, '0'], [CONS_MIN, `${CONS_MIN}`]]).map(([v, t]) => <text key={t as string} x={plotRight - 4} y={base - ((v as number) >= 0 ? ((v as number) / CONS_MAX) * CONS_UP : -((v as number) / CONS_MIN) * CONS_DOWN) + 3} fontSize={8.5} textAnchor="end" fill={INK.faint}>{t}</text>)}
-        <g clipPath={`url(#${idPrefix}sashimi-clip-cons)`}>{!tooWide && loadingBands(consData?.gaps, yOff + 17, H - 19)}<g transform={`translate(0,${base})`}>{consShapes}</g></g>
+        <g clipPath={`url(#${idPrefix}sashimi-clip-cons)`}>{!tooWide && loadingBands(consData?.gaps, yOff + 17, H - 19)}<g transform={`translate(${panDx},${base})`}>{consShapes}</g></g>
       </g>
     );
   };
@@ -8237,17 +8287,20 @@ export default function SashimiViewer({
     const top = yOff + 17, bottom = yOff + H - 3, h = Math.max(4, bottom - top);
     const y = (v: number) => top + ((hi - Math.min(hi, Math.max(lo, v))) / (hi - lo || 1)) * h;
     const y0 = y(Math.min(hi, Math.max(lo, 0)));
+    // bars and ranges in whole pixels (x at the column's left, the half pixel added by the group's transform): integers
+    // make short strings, a few thousand a frame; the line in tenths of a pixel
+    const r1 = (v: number) => Math.round(v * 10) / 10, yi = (v: number) => Math.round(y(v)), y0s = Math.round(y0);
     let solidPos = '', solidNeg = '', light = '', line = '', capped = '';
     const heat: JSX.Element[] = [];
     if (c && o.graph !== 'heat') {
       let pen = false;
       for (let i = 0; i < c.has.length; i++) {
         if (!c.has[i]) { pen = false; continue; }
-        const x = PLOT_LEFT + i + 0.5, m = c.mean[i];
-        if (c.max[i] > c.min[i]) light += `M${x} ${y(c.max[i]).toFixed(1)}V${y(c.min[i]).toFixed(1)}`;
-        if (o.graph === 'bar') { if (m >= 0) solidPos += `M${x} ${y0.toFixed(1)}V${y(m).toFixed(1)}`; else solidNeg += `M${x} ${y0.toFixed(1)}V${y(m).toFixed(1)}`; }
-        else { line += `${pen ? 'L' : 'M'}${x} ${y(m).toFixed(1)}`; pen = true; }
-        if (c.max[i] > hi || c.min[i] < lo) capped += `M${x} ${(c.max[i] > hi ? top : bottom - 2).toFixed(1)}v2`;
+        const x = PLOT_LEFT + i, m = c.mean[i];
+        if (c.max[i] > c.min[i]) light += `M${x} ${yi(c.max[i])}V${yi(c.min[i])}`;
+        if (o.graph === 'bar') { if (m >= 0) solidPos += `M${x} ${y0s}V${yi(m)}`; else solidNeg += `M${x} ${y0s}V${yi(m)}`; }
+        else { line += `${pen ? 'L' : 'M'}${x} ${r1(y(m))}`; pen = true; }
+        if (c.max[i] > hi || c.min[i] < lo) capped += `M${x} ${Math.round(c.max[i] > hi ? top : bottom - 2)}v2`;
       }
     } else if (c) {
       // heatmap: white to the positive colour (to the negative one below 0), by the mean over the range
@@ -8283,11 +8336,13 @@ export default function SashimiViewer({
         </>}
         <g clipPath={`url(#${idPrefix}sashimi-clip-${key.replace(/[^\w-]/g, '_')})`}>
           {heat}
-          {light && <path d={light} stroke={colors.pos} strokeWidth={1} opacity={0.3} />}
-          {solidPos && <path d={solidPos} stroke={colors.pos} strokeWidth={1} />}
-          {solidNeg && <path d={solidNeg} stroke={colors.neg} strokeWidth={1} />}
-          {line && <path d={line} fill="none" stroke={colors.pos} strokeWidth={1.4} />}
-          {capped && <path d={capped} stroke="#111827" strokeWidth={1} />}
+          <g transform="translate(0.5,0)">
+            {light && <path d={light} stroke={colors.pos} strokeWidth={1} opacity={0.3} />}
+            {solidPos && <path d={solidPos} stroke={colors.pos} strokeWidth={1} />}
+            {solidNeg && <path d={solidNeg} stroke={colors.neg} strokeWidth={1} />}
+            {line && <path d={line} fill="none" stroke={colors.pos} strokeWidth={1.4} />}
+            {capped && <path d={capped} stroke="#111827" strokeWidth={1} />}
+          </g>
           {hov != null && <line x1={PLOT_LEFT + hov + 0.5} y1={top} x2={PLOT_LEFT + hov + 0.5} y2={bottom} stroke="#111827" strokeWidth={0.8} opacity={0.6} pointerEvents="none" />}
         </g>
         <rect x={PLOT_LEFT} y={top} width={plotWidth} height={h} fill="transparent" data-export="skip"
@@ -8312,14 +8367,30 @@ export default function SashimiViewer({
     const d = regData;
     // nothing in yet: "reading…" rather than "no candidate element in view"
     if (!showReg || !d || (!d.items.length && d.gaps.length) || viewEnd - viewStart > REG_MAX_BP) return null;
-    const order = new Map(CCRE_CLASSES.map((c, i) => [c.k, i]));
     const inView = d.items.filter(c => c.end > viewStart && c.start < viewEnd);
     const counts = new Map<CcreClass, number>();
     for (const c of inView) counts.set(c.cls, (counts.get(c.cls) ?? 0) + 1);
-    // the promoter-like last: drawn over the others where they touch at this zoom
-    const drawn = [...inView].sort((a, b) => (order.get(b.cls)! - order.get(a.cls)!) || a.start - b.start);
-    return { inView, counts, drawn };
+    return { inView, counts };
   }, [showReg, regData, currentChrom, viewStart, viewEnd]);
+  /** the elements' boxes, on the anchored scale (top of the boxes at 0): kept through a pan, shifted by panDx */
+  const regBoxes = useMemo(() => {
+    const d = regData;
+    if (!showReg || !d || viewEnd - viewStart > REG_MAX_BP) return null;
+    // the promoter-like last: drawn over the others where they touch at this zoom
+    const order = new Map(CCRE_CLASSES.map((c, i) => [c.k, i])), sc = panScale, boxH = 15;
+    const drawn = d.items.filter(c => c.end > panRange[0] && c.start < panRange[1]).sort((a, b) => (order.get(b.cls)! - order.get(a.cls)!) || a.start - b.start);
+    return drawn.map(c => {
+      const a = sc.x(c.start), b = sc.x(c.end), x = Math.min(a, b), w = Math.max(1.2, Math.abs(b - a));
+      const k = CCRE_CLASS[c.cls], label = w > c.cls.length * 5.6 + 6;
+      return (
+        <g key={c.id} data-ccre={c.cls}>
+          <title>{ccreTitle(c, currentChrom)}</title>
+          <rect x={x} y={0} width={w} height={boxH} rx={w > 6 ? 2 : 0} fill={k.color} opacity={c.cls === 'PLS' || c.cls === 'pELS' || c.cls === 'dELS' ? 0.92 : 0.8} />
+          {label && <text x={x + w / 2} y={10.5} textAnchor="middle" fontSize={9} fontWeight={700} fill={c.cls === 'PLS' || c.cls === 'CA-TF' ? '#ffffff' : '#1e293b'} pointerEvents="none">{c.cls}</text>}
+        </g>
+      );
+    });
+  }, [showReg, regData, currentChrom, viewEnd - viewStart > REG_MAX_BP, panScale, panRange]); // eslint-disable-line react-hooks/exhaustive-deps
   const renderReg = (yOff: number) => {
     const H = REG_PANEL_H, plotRight = PLOT_LEFT + plotWidth, boxY = yOff + 21, boxH = 15;
     const tooWide = viewEnd - viewStart > REG_MAX_BP;
@@ -8348,18 +8419,7 @@ export default function SashimiViewer({
         </text>
         <g clipPath={`url(#${idPrefix}sashimi-clip-reg)`}>
           {!tooWide && loadingBands(regData?.gaps, boxY - 2, boxH + 4)}
-          {L?.drawn.map(c => {
-            const a = scale.x(c.start), b = scale.x(c.end), x = Math.min(a, b), w = Math.max(1.2, Math.abs(b - a));
-            if (x > plotRight || x + w < PLOT_LEFT) return null;
-            const k = CCRE_CLASS[c.cls], label = w > c.cls.length * 5.6 + 6;
-            return (
-              <g key={c.id} data-ccre={c.cls}>
-                <title>{ccreTitle(c, currentChrom)}</title>
-                <rect x={x} y={boxY} width={w} height={boxH} rx={w > 6 ? 2 : 0} fill={k.color} opacity={c.cls === 'PLS' || c.cls === 'pELS' || c.cls === 'dELS' ? 0.92 : 0.8} />
-                {label && <text x={x + w / 2} y={boxY + 10.5} textAnchor="middle" fontSize={9} fontWeight={700} fill={c.cls === 'PLS' || c.cls === 'CA-TF' ? '#ffffff' : '#1e293b'} pointerEvents="none">{c.cls}</text>}
-              </g>
-            );
-          })}
+          {L && <g transform={`translate(${panDx},${boxY})`}>{regBoxes}</g>}
         </g>
       </g>
     );
@@ -8373,18 +8433,22 @@ export default function SashimiViewer({
    * tooltip; past a base a pixel, a pixel's highest, grey.
    */
   const CADD_UP = 48, CADD_CAP = 30;
+  const caddTooWide = viewEnd - viewStart > CADD_MAX_BP;
   const caddShapes = useMemo(() => {
     const d = caddBaseData?.values ? { ...caddBaseData, values: caddBaseData.values } : null;
-    if (!showCadd || !d || viewEnd - viewStart > CADD_MAX_BP) return null;
+    if (!showCadd || !d || caddTooWide) return null;
     const els: JSX.Element[] = [];
-    const flip = (tx?.strand ?? 1) < 0;
-    const s = Math.max(Math.floor(viewStart), d.start), e = Math.min(Math.ceil(viewEnd), d.end);
+    const flip = (tx?.strand ?? 1) < 0, sc = panScale;
+    const s = Math.max(panRange[0], d.start), e = Math.min(panRange[1], d.end);
+    // narrower than 7 px a base: a path a colour, not a rectangle a part
+    const paths = new Map<string, string>();
+    const bar = (fill: string, x: number, y: number, w: number, h: number) => paths.set(fill, (paths.get(fill) ?? '') + `M${x.toFixed(1)} ${y.toFixed(1)}h${w.toFixed(2)}v${h.toFixed(1)}h${(-w).toFixed(2)}z`);
     const h = (v: number) => Math.max(1, (Math.min(v, CADD_CAP) / CADD_CAP) * CADD_UP);
     const shown = (b: string) => (flip ? COMPLEMENT[b] : b);
     const px = new Map<number, number>();
     for (let pos = s; pos < e; pos++) {
-      const a = scale.x(pos), b = scale.x(pos + 1), left = Math.min(a, b), w = Math.abs(b - a);
-      if (left + w < PLOT_LEFT || left > PLOT_LEFT + plotWidth) continue;
+      const a = sc.x(pos), b = sc.x(pos + 1), left = Math.min(a, b), w = Math.abs(b - a);
+      if (left + w < sc.plotLeft || left > sc.plotRight) continue;
       const refBase = seqRef && seqRef.chrom === currentChrom ? seqRef.seq[pos - seqRef.start]?.toUpperCase() : undefined;
       const alts = (['A', 'C', 'G', 'T'] as const).filter(x => x !== refBase).map(x => ({ b: x, v: d.values[x][pos - d.start] })).filter(x => Number.isFinite(x.v) && !(refBase == null && x.v === 0));
       if (!alts.length) continue;
@@ -8415,15 +8479,16 @@ export default function SashimiViewer({
         );
       } else if (w >= 1) {
         const bw = Math.max(0.6, w - (w > 3 ? 0.6 : 0));
-        segs.forEach(g => els.push(<rect key={`b${pos}${g.b}`} x={left} y={g.y} width={bw} height={g.hh} fill={BASE_COLORS[g.b] || '#475569'} opacity={0.88} />));
+        segs.forEach(g => bar(BASE_COLORS[g.b] || '#475569', left, g.y, bw, g.hh));
       } else {
         const k = Math.floor(left);
         if (top.v > (px.get(k) ?? -1)) px.set(k, top.v);
       }
     }
-    for (const [k, v] of px) els.push(<rect key={`p${k}`} x={k} y={-h(v)} width={1} height={h(v)} fill="#475569" />);
+    for (const [k, v] of px) bar('#475569', k, -h(v), 1, h(v));
+    for (const [fill, d] of paths) els.push(<path key={`p${fill}`} d={d} fill={fill} opacity={fill === '#475569' ? 1 : 0.88} />);
     return els;
-  }, [showCadd, caddBaseData, currentChrom, viewStart, viewEnd, scale, plotWidth, seqRef, tx?.strand]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [showCadd, caddBaseData, currentChrom, caddTooWide, panScale, panRange, seqRef, tx?.strand]); // eslint-disable-line react-hooks/exhaustive-deps
   const renderCadd = (yOff: number) => {
     const H = CADD_PANEL_H, base = yOff + 18 + CADD_UP + 2, plotRight = PLOT_LEFT + plotWidth;
     const tooWide = viewEnd - viewStart > CADD_MAX_BP;
@@ -8445,7 +8510,7 @@ export default function SashimiViewer({
           <text x={plotRight - 4} y={base - ((v as number) / CADD_CAP) * CADD_UP - 2} fontSize={8.5} textAnchor="end" fill={INK.faint}>{t}</text>
         </g>)}
         <line x1={PLOT_LEFT} y1={base} x2={plotRight} y2={base} stroke={INK.grid} />
-        <g clipPath={`url(#${idPrefix}sashimi-clip-cadd)`}>{!tooWide && loadingBands(caddBaseData?.gaps, yOff + 17, H - 19)}<g transform={`translate(0,${base})`}>{caddShapes}</g></g>
+        <g clipPath={`url(#${idPrefix}sashimi-clip-cadd)`}>{!tooWide && loadingBands(caddBaseData?.gaps, yOff + 17, H - 19)}<g transform={`translate(${panDx},${base})`}>{caddShapes}</g></g>
       </g>
     );
   };

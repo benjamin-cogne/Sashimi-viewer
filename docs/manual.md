@@ -1761,6 +1761,14 @@ confirm findings with your validated pipeline before reporting.
 | No structural arcs | Fewer reads than the *Structure* minimum (3, or 20 on tracks deeper than 200×), or the sample taken as **RNA** → lower *min*, or click its badge |
 | "This file is the development entry" | `index.html` opened from disk → open `sashimi-viewer.html` |
 
+**Panning and zooming with many tracks.** The tracks drawn base by base or pixel by pixel (conservation, CADD,
+Multiz, regulatory elements, common SNPs) are drawn once over three views (the view and one each side) and only
+shifted while the view pans; they are redrawn when the pan passes half a view, on a zoom, or when data arrive. The
+Multiz columns are built once per alignment window read, not per frame; ClinVar's NMD call is made once per variant
+and transcript. Measured in headless Chromium over BRCA1 (a 30× BAM, every track of *Tracks* on), main-thread work
+per pan frame went from 70–90 ms to 24–37 ms (one BAM alone: about 10 ms); a signal track (bigWig, bedGraph) adds
+about 2.5 ms, ClinVar 5–15 ms (its marks and names follow the view).
+
 ## Build from source
 
 Node.js ≥ 20 (`.nvmrc` pins 22).
