@@ -86,6 +86,8 @@ export async function pickFiles(): Promise<{ file: File; handle: FSHandle }[]> {
 const KEEP = /\.(bam|bai|cram|crai|fa|fasta|fna|fai|gzi|gz|bgz|gff|gff3|gtf|bed|vcf|tbi|csi|bedgraph|bdg|bg|bw|bigwig)$/i;
 /** a file the viewer reads: alignments, indexes, reference, gene models, variants (VCF), and the files of registered kinds (asked each time: plugins register at load) */
 const keep = (name: string) => KEEP.test(name) || kindExtensions().some(x => name.toLowerCase().endsWith(x));
+/** a file dropped by itself (not found in a dropped folder, where a .db is often something else): a variant database too */
+const keepDropped = (name: string) => keep(name) || /\.(db|sqlite3?)$/i.test(name);
 /**
  * How deep a folder is walked and how many of its files are listed. Depth counts the folders under the one given: a
  * MinKNOW experiment holds its BAMs five levels down (sample / run / bam_pass / barcode01 / …bam), which a depth of 4
@@ -235,10 +237,10 @@ export async function filesFromDrop(dt: DataTransfer): Promise<{ folder: string 
     } else {
       const f = plain[i];
       if (!f) continue;
-      if (keep(f.name)) { files.push({ file: f }); if (h && h.kind === 'file') fileHandles.set(f.name, h as FSHandle); }
+      if (keepDropped(f.name)) { files.push({ file: f }); if (h && h.kind === 'file') fileHandles.set(f.name, h as FSHandle); }
       else others.push(f);
     }
   }
-  if (!items.length) for (const f of fallback) { if (keep(f.name)) files.push({ file: f }); else others.push(f); }
+  if (!items.length) for (const f of fallback) { if (keepDropped(f.name)) files.push({ file: f }); else others.push(f); }
   return { folder, folderHandle, files, fileHandles, others, unreadable };
 }
