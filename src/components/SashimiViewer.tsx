@@ -146,6 +146,8 @@ interface SashimiViewerProps {
   build?: string;
   /** the plot alone, without the header (title row, toolbar, reads strip): a viewer shown as a panel of another page (the reads at a CNV call's ends) */
   bare?: boolean;
+  /** a phone's screen (PhoneApp): narrow margins (the grips only), no legend, no footer, no label over a searched locus */
+  compact?: boolean;
   /** put before the ids of the plot's SVG clip paths, so that several viewers on one page do not share them (default: none) */
   idPrefix?: string;
 }
@@ -503,8 +505,8 @@ function saveGtexFavourites(ids: string[]) { try { localStorage.setItem(GTEX_FAV
 
 // ======================== Layout constants ========================
 
-const PLOT_LEFT = 64;       // room for the depth axis
-const PLOT_RIGHT_PAD = 36;  // room for the per-track remove button
+const PLOT_LEFT_FULL = 64;       // room for the depth axis
+const PLOT_RIGHT_PAD_FULL = 36;  // room for the per-track remove button
 const RULER_BASE_H = 42;
 /** the other build's line of the ruler (liftover): its height, where it starts, its colour */
 const LIFT_ROW_H = 18;
@@ -1494,8 +1496,10 @@ function renderFrameGlyph(cx: number, cy: number, f: FrameInfo, key: string): JS
 
 export default function SashimiViewer({
   geneName, geneId, chrom, geneStart, geneEnd, sampleId, sampleName, runId, onClose, embedded, closable, onSnapshot,
-  dataSource, links: linksProp, toolbarExtra, onNavigator, hideSamplePicker, allowPrimarySwitch, onPrimaryChange, initialView, initialMark, initialReads, sampleNames, knownVariantsVersion, onAddKnown, isoformFocus, sampleTypes, sampleStrands, onStrandEvidence, onLibraryEvidence, initialSettings, onStateChange, svHints = true, liftover = null, build = 'GRCh38', bare = false, idPrefix = '',
+  dataSource, links: linksProp, toolbarExtra, onNavigator, hideSamplePicker, allowPrimarySwitch, onPrimaryChange, initialView, initialMark, initialReads, sampleNames, knownVariantsVersion, onAddKnown, isoformFocus, sampleTypes, sampleStrands, onStrandEvidence, onLibraryEvidence, initialSettings, onStateChange, svHints = true, liftover = null, build = 'GRCh38', bare = false, compact = false, idPrefix = '',
 }: SashimiViewerProps) {
+  // the plot's margins: the depth axis and the track labels on the left, the tracks' remove buttons on the right; on a phone the grips only
+  const PLOT_LEFT = compact ? 30 : PLOT_LEFT_FULL, PLOT_RIGHT_PAD = compact ? 6 : PLOT_RIGHT_PAD_FULL;
   const init = initialSettings ?? {};
   // the ruler grows by a line when the other build's coordinates are shown
   const RULER_H = RULER_BASE_H + (liftover ? LIFT_ROW_H : 0);
@@ -6513,7 +6517,7 @@ export default function SashimiViewer({
     }
     return { placed: out, rows: row + 1 };
   })();
-  const legendH = legendPlaced.rows * LEGEND_ROW_H + 8;
+  const legendH = compact ? 0 : legendPlaced.rows * LEGEND_ROW_H + 8;
   const renderLegend = (yOff: number) => (
     <g fontFamily={FONT}>
       {legendPlaced.placed.map(({ it, x, row }) => <g key={it.el.key} transform={`translate(${x}, ${yOff + row * LEGEND_ROW_H})`}>{it.el}</g>)}
@@ -8377,7 +8381,7 @@ export default function SashimiViewer({
           <text x={plotRight - 77} y={yOff + 11} textAnchor="middle" fontSize={9} fontWeight={600} fill={multizRows ? '#fff' : INK.select}>{multizRows ? `▾ hide the ${mzWin.species.length} species` : `▸ every species (${mzWin.species.length})`}</text>
           <title>{multizRows ? 'Hide the species rows' : 'A row per species under the logo (the alignment\'s order, nearest first), with only its differences from human written'}</title>
         </g>}
-        {mzCols && <text x={PLOT_LEFT - 4} y={humanY} textAnchor="end" fontSize={9} fontWeight={600} fill={INK.text}>Human</text>}
+        {mzCols && <text x={PLOT_LEFT - 4} y={humanY} textAnchor="end" fontSize={9} fontWeight={600} fill={INK.text}>{compact ? 'Hs' : 'Human'}<title>Human</title></text>}
       </g>
     );
   };
@@ -10324,11 +10328,11 @@ export default function SashimiViewer({
                       <line x1={(a + b) / 2} y1={RULER_H} x2={(a + b) / 2} y2={legendY} stroke={INK.select} strokeWidth={1.2} strokeDasharray="5 3" opacity={0.8} pointerEvents="none" />
                     </>
                   : <rect x={left} y={RULER_H} width={Math.max(1, right - left)} height={legendY - RULER_H} fill={withAlpha(INK.select, 0.08)} stroke={INK.select} strokeWidth={0.8} strokeDasharray="5 3" opacity={0.9} />}
-                <g style={{ cursor: 'context-menu' }}>
+                {!compact && <g style={{ cursor: 'context-menu' }}>
                   <title>{`Locus you searched for · right-click to remove the highlight`}</title>
                   <rect x={lx} y={2} width={w} height={14} rx={3} fill={INK.select} opacity={0.9} />
                   <text x={lx + w / 2} y={12.5} textAnchor="middle" fill="#fff" fontSize={9} fontWeight={600}>{label}</text>
-                </g>
+                </g>}
               </g>
             );
           })()}
@@ -10417,9 +10421,9 @@ export default function SashimiViewer({
           {renderKnownOverlay()}
           {renderLinkBrackets()}
           {renderPanelGrips()}
-          {renderLegend(legendY)}
+          {!compact && renderLegend(legendY)}
 
-          {tracks.length === 0 && (
+          {tracks.length === 0 && !compact && (
             <text x={PLOT_LEFT + 8} y={annotBottom + 12} fill={INK.muted} fontSize={11}>{sampleId > 0 ? 'Loading coverage…' : 'No alignment yet: add BAM or CRAM files (with their index) to see coverage, junctions and reads here.'}</text>
           )}
 
@@ -11022,7 +11026,7 @@ export default function SashimiViewer({
         </div>
       )}
       {trackMenuEl}
-      <div className="px-5 pb-3 flex flex-wrap items-center gap-2" data-track-foot>
+      {!compact && <div className="px-5 pb-3 flex flex-wrap items-center gap-2" data-track-foot>
         <button type="button" onClick={() => catApi.current?.('tracks')} data-add-track
           className="inline-flex items-center gap-1.5 h-[28px] px-2.5 rounded-[7px] border border-dashed border-slate-300 text-[12px] font-medium text-slate-600 hover:border-accent-300 hover:text-accent-700 hover:bg-accent-50"
           title="Add an annotation track (dbSNP, phyloP, CADD, ClinVar, GTEx…): opens the Tracks card">
@@ -11051,7 +11055,7 @@ export default function SashimiViewer({
             ] as const).map(([k, v]) => <React.Fragment key={k}><dt className="font-semibold text-slate-900 whitespace-nowrap">{k}</dt><dd className="m-0">{v}</dd></React.Fragment>)}
           </dl>
         )}
-      </div>
+      </div>}
     </div>
   );
 

@@ -1,11 +1,14 @@
 /**
- * The viewer on a phone: one box for a variant (a transcript name NM_…:c., a genomic name NC_…:g. or chr…:g., a
- * VCF-like line), resolved as the page's Known variants box does (knownText.ts), then the viewer opened on it, the
- * screen's width, without alignment files: the gene model, ClinVar on the protein's axis, CADD, phastCons and the
- * Multiz logo. Two fingers zoom, one finger drawn sideways pans. Chosen when the page is opened on a phone (wantsPhone),
- * or with ?view=phone; "Full viewer" goes back to the page.
+ * The viewer on a phone: one box, as the page's search box, for a gene (names suggested as you type), a locus, or a
+ * variant (a transcript name NM_…:c., a genomic name NC_…:g. or chr…:g., a VCF-like line, resolved as the Known
+ * variants box does: knownText.ts); then the viewer, compact (SashimiViewer's compact: narrow margins, no legend), at
+ * the screen's width, without alignment files: the gene model, ClinVar on the protein, CADD, phastCons and the Multiz
+ * logo. A card over it names what was asked once (the view does not repeat it); Hide introns removes them from the axis.
+ * Two fingers zoom, one finger drawn sideways pans. Chosen when the page is opened on a phone (wantsPhone), or with
+ * ?view=phone; "Full viewer" goes back to the page.
  */
 import { useMemo, useRef, useState } from 'react';
+import { GeneSuggest } from '../components/sashimi/GeneSuggest';
 import SashimiViewer, { type ViewerSettings } from '../components/SashimiViewer';
 import type { KnownVariant } from '../components/sashimi/types';
 import { LocalDataSource } from './localSource';
@@ -17,7 +20,9 @@ import type { GenomeBuild } from './ensembl';
 const AROUND = 45;
 /** the tracks the phone opens with */
 const PHONE_SETTINGS: Partial<ViewerSettings> = {
-  clinvar: true, vcfProtein: true, proteinTracks: ['clinvar'], caddTrack: true, conservation: true, consScore: 'phastcons', multiz: true, knownVariants: true, commonSnps: false,
+  clinvar: true, vcfProtein: true, proteinTracks: ['clinvar'], caddTrack: true, conservation: true, consScore: 'phastcons', multiz: true, commonSnps: false,
+  // the variant asked for is named in the card and marked on the plot: no Known variants track repeating it
+  knownVariants: false,
 };
 const STORE = 'sashimi.view';
 
@@ -33,7 +38,19 @@ export function wantsPhone(): boolean {
   return matchMedia('(pointer: coarse)').matches && Math.min(screen.width, screen.height) < 600;
 }
 
-const EXAMPLES = ['NM_007294.4:c.5266dupC', 'NC_000017.11:g.43094464T>C', '17-43045712-T-C'];
+const EXAMPLES: { q: string; what: string }[] = [
+  { q: 'BRCA1', what: 'gene' }, { q: 'NM_007294.4:c.5266dupC', what: 'transcript' }, { q: 'NC_000017.11:g.43094464T>C', what: 'genomic' }, { q: '17-43045712-T-C', what: 'VCF-like' },
+];
+/** what the box holds: a variant's name, coordinates, else a gene */
+const kindOf = (q: string): 'variant' | 'locus' | 'gene' => (
+  /:\s*[cgnmr]\./i.test(q) || /^(chr)?[\dXYMT]{1,2}[-:\s]+\d+[-:\s]+[ACGTN]+[-:\s>]+[ACGTN]+$/i.test(q) ? 'variant'
+    : /^(chr)?[\dXYMT]{1,2}:[\d,]+(\s*-\s*[\d,]+)?$/i.test(q) ? 'locus' : 'gene');
+
+type Shown = {
+  key: number; kind: 'variant' | 'locus' | 'gene';
+  gene: { name: string; chrom: string; start: number; end: number; transcript?: string; strand?: number };
+  view: { start: number; end: number }; mark: { start: number; end: number } | null; v?: KnownVariant;
+};
 
 export function PhoneApp() {
   const [build, setBuild] = useState<GenomeBuild>('GRCh38');
@@ -41,83 +58,131 @@ export function PhoneApp() {
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [shown, setShown] = useState<{ v: KnownVariant; gene: { name: string; chrom: string; start: number; end: number }; key: number } | null>(null);
+  const [shown, setShown] = useState<Shown | null>(null);
+  const [noIntrons, setNoIntrons] = useState(false);
   const ids = useRef(1);
+  /** where the view is now (the viewer reports it): kept when the viewer is drawn again (Hide introns) */
+  const lastView = useRef<{ start: number; end: number } | null>(null);
 
   const open = async (asked = text) => {
     const q = asked.trim();
     if (!q || busy) return;
     setBusy(true); setError(null);
     try {
-      const v = await knownOfText({ ds, build, nextId: () => `phone${ids.current++}` }, q, '');
-      if ('error' in v) { setError(v.error); return; }
-      if (!v.chrom) { setError('This name gives no position on the genome: add its chromosome or its transcript.'); return; }
-      // the gene the variant is in (MANE Select), else the region around it drawn without a gene model
-      const first = v.gene?.split(',')[0]?.trim();
-      const t = first ? await ds.getTranscript(first).catch(() => null) : null;
-      const gene = t ? { name: t.gene_name, chrom: t.chrom, start: t.start, end: t.end }
-        : { name: `${v.chrom}:${v.start + 1}`, chrom: v.chrom, start: Math.max(1, v.start + 1 - 5000), end: v.end + 5000 };
-      ds.knownVariants = [v];
-      setShown({ v, gene, key: Date.now() });
+      const kind = kindOf(q);
+      let next: Shown;
+      if (kind === 'variant') {
+        const v = await knownOfText({ ds, build, nextId: () => `phone${ids.current++}` }, q, '');
+        if ('error' in v) { setError(v.error); return; }
+        if (!v.chrom) { setError('This name gives no position on the genome: add its chromosome or its transcript.'); return; }
+        // the gene the variant is in (MANE Select), else the region around it drawn without a gene model
+        const first = v.gene?.split(',')[0]?.trim();
+        const t = first ? await ds.getTranscript(first).catch(() => null) : null;
+        const gene = t ? { name: t.gene_name, chrom: t.chrom, start: t.start, end: t.end, transcript: t.transcript_id, strand: t.strand }
+          : { name: `${v.chrom}:${v.start + 1}`, chrom: v.chrom, start: Math.max(1, v.start + 1 - 5000), end: v.end + 5000 };
+        ds.knownVariants = [v];
+        next = { key: Date.now(), kind, gene, v, view: { start: Math.max(1, v.start + 1 - AROUND), end: v.end + AROUND }, mark: { start: v.start + 1, end: Math.max(v.start + 1, v.end) } };
+      } else if (kind === 'locus') {
+        const m = q.replace(/,/g, '').match(/^(?:chr)?([\dXYMT]{1,2}):(\d+)(?:\s*-\s*(\d+))?$/i)!;
+        const chrom = `chr${m[1].toUpperCase()}`, a = Number(m[2]), b = m[3] ? Number(m[3]) : a;
+        const point = a === b;
+        next = { key: Date.now(), kind, gene: { name: `${chrom}:${a}`, chrom, start: Math.max(1, a - (point ? 5000 : 0)), end: b + (point ? 5000 : 0) },
+          view: point ? { start: Math.max(1, a - AROUND), end: a + AROUND } : { start: a, end: b }, mark: point ? { start: a, end: a } : null };
+      } else {
+        const t = await ds.getTranscript(q.toUpperCase()).catch(() => ds.getTranscript(q));
+        next = { key: Date.now(), kind, gene: { name: t.gene_name, chrom: t.chrom, start: t.start, end: t.end, transcript: t.transcript_id, strand: t.strand }, view: { start: t.start, end: t.end }, mark: null };
+        ds.knownVariants = [];
+      }
+      lastView.current = null;
+      setShown(next);
       (document.activeElement as HTMLElement | null)?.blur();
     } catch (e: any) {
-      setError(/failed to fetch|networkerror|load failed/i.test(String(e?.message)) ? 'The gene and variant services could not be reached (network).' : String(e?.message ?? e));
+      const msg = String(e?.message ?? e);
+      setError(/failed to fetch|networkerror|load failed/i.test(msg) ? 'The gene and variant services could not be reached (network).' : msg);
     } finally { setBusy(false); }
   };
+  /** Hide introns: the view drawn again on the axis without them, where it was */
+  const toggleIntrons = () => { setNoIntrons(x => !x); setShown(s => (s ? { ...s, key: Date.now(), view: lastView.current ?? s.view } : s)); };
 
   const full = () => { try { localStorage.setItem(STORE, 'desktop'); } catch { /* private browsing */ } location.search = '?view=desktop'; };
   const v = shown?.v;
+  const fmt = (n: number) => n.toLocaleString('en-US');
   return (
-    <div className="min-h-screen bg-page text-gray-900" data-phone-app>
-      <header className="sticky top-0 z-30 bg-bar border-b border-bar-line px-3 pt-[max(8px,env(safe-area-inset-top))] pb-2">
-        <div className="flex items-center gap-2">
-          <Logo size={26} />
-          <span className="text-[15px] font-bold tracking-tight text-bar-text">Sashimi</span>
-          <span className="ml-auto inline-flex rounded-md border border-bar-line overflow-hidden" role="group" aria-label="Genome build">
-            {(['GRCh38', 'GRCh37'] as GenomeBuild[]).map(b => (
-              <button key={b} type="button" onClick={() => { setBuild(b); setShown(null); }} aria-pressed={build === b}
-                className={`px-2 h-7 text-[12px] font-semibold ${build === b ? 'bg-white text-accent-700' : 'text-bar-muted'}`}>{b}</button>
-            ))}
-          </span>
-        </div>
-        <form className="mt-2 flex gap-1.5" onSubmit={e => { e.preventDefault(); void open(); }}>
-          <input value={text} onChange={e => { setText(e.target.value); setError(null); }} inputMode="text" autoCapitalize="off" autoCorrect="off" spellCheck={false}
-            placeholder="NM_…:c.  or  NC_…:g.  or  chr-pos-ref-alt" aria-label="Variant" data-phone-variant
-            className="flex-1 min-w-0 h-10 px-3 rounded-lg border border-bar-line bg-white text-[16px] font-mono text-slate-900 outline-none focus:border-accent-400" />
-          <button type="submit" disabled={busy || !text.trim()} data-phone-go
-            className="h-10 px-4 rounded-lg bg-accent-600 text-white text-[15px] font-semibold disabled:opacity-50">{busy ? '…' : 'Go'}</button>
+    <div className="min-h-screen bg-slate-50 text-gray-900" data-phone-app>
+      <header className="sticky top-0 z-30 bg-bar/95 backdrop-blur border-b border-bar-line px-3 pt-[max(8px,env(safe-area-inset-top))] pb-2.5 shadow-sm">
+        <form className="flex items-center gap-2" onSubmit={e => { e.preventDefault(); void open(); }}>
+          <button type="button" onClick={() => { setShown(null); setText(''); setError(null); }} aria-label="Home" className="shrink-0 -ml-0.5"><Logo size={32} /></button>
+          <div className="flex-1 min-w-0 flex items-center h-10 rounded-xl bg-white/95 ring-1 ring-black/5 focus-within:ring-2 focus-within:ring-accent-400 pl-3 pr-1">
+            <GeneSuggest value={text} onChange={x => { setText(x); setError(null); }} placeholder="Gene, variant or chr:pos" ariaLabel="Gene, variant or locus" width={Math.min(360, (typeof window !== 'undefined' ? window.innerWidth : 360) - 24)}
+              className="flex-1 min-w-0 bg-transparent outline-none text-[16px] text-slate-900 placeholder:text-slate-400" />
+            <button type="submit" disabled={busy || !text.trim()} data-phone-go aria-label="Open"
+              className="shrink-0 h-8 px-3 rounded-lg bg-accent-600 text-white text-[14px] font-semibold disabled:opacity-40">{busy ? '…' : 'Go'}</button>
+          </div>
+          <button type="button" onClick={() => { setBuild(b => (b === 'GRCh38' ? 'GRCh37' : 'GRCh38')); setShown(null); }} data-phone-build
+            title="Genome build: tap to switch" className="shrink-0 h-10 px-2 rounded-xl ring-1 ring-bar-line text-[11.5px] font-semibold text-bar-text leading-tight">
+            {build === 'GRCh38' ? 'hg38' : 'hg19'}
+          </button>
         </form>
-        {error && <div className="mt-1.5 text-[12.5px] text-red-300" role="alert">{error}</div>}
+        {error && <div className="mt-1.5 px-1 text-[12.5px] text-red-300" role="alert">{error}</div>}
       </header>
 
-      {v && shown ? (
+      {shown ? (
         <main>
-          <div className="px-3 py-2 bg-white border-b border-slate-200" data-phone-variant-card>
-            <div className="flex items-baseline gap-2">
-              <span className="font-mono text-[13.5px] font-semibold text-slate-900 break-all" data-phone-c>{v.cdna ?? v.hgvsg ?? v.text}</span>
-              {v.gene && <span className="ml-auto shrink-0 text-[13px] font-semibold italic text-slate-700">{v.gene}</span>}
+          <section className="mx-2 mt-2 mb-1.5 px-3 py-2.5 rounded-2xl bg-white shadow-sm ring-1 ring-slate-200/70" data-phone-card>
+            <div className="flex items-start gap-2">
+              <div className="min-w-0 flex-1">
+                {v ? <>
+                  <div className="font-mono text-[15px] font-semibold text-slate-900 break-all leading-snug" data-phone-c>{(v.cdna ?? v.hgvsg ?? v.text).replace(/^[^:]*:/, m => (v.cdna ? '' : m))}</div>
+                  <div className="font-mono text-[11.5px] text-slate-500 break-all" data-phone-g>{v.cdna ? `${v.cdna.split(':')[0]} · ${v.hgvsg ?? `${v.chrom}:${fmt(v.start + 1)}`}` : `${v.chrom}:${fmt(v.start + 1)}`}</div>
+                </> : shown.kind === 'gene' ? <>
+                  <div className="text-[17px] font-bold italic text-slate-900">{shown.gene.name}</div>
+                  <div className="font-mono text-[11.5px] text-slate-500">{shown.gene.transcript} · {shown.gene.chrom}:{fmt(shown.gene.start)}-{fmt(shown.gene.end)}{shown.gene.strand ? ` · ${shown.gene.strand > 0 ? '+' : '−'}` : ''}</div>
+                </> : <div className="font-mono text-[14px] font-semibold text-slate-900">{shown.gene.chrom}:{fmt(shown.view.start)}{shown.view.end > shown.view.start ? `-${fmt(shown.view.end)}` : ''}</div>}
+              </div>
+              {v?.gene && <span className="shrink-0 px-2 py-0.5 rounded-full bg-slate-100 text-[12.5px] font-semibold italic text-slate-700">{v.gene}</span>}
             </div>
-            {v.cdna && <div className="font-mono text-[11.5px] text-slate-500 break-all" data-phone-g>{v.hgvsg ?? `${v.chrom}:${(v.start + 1).toLocaleString('en-US')}`}</div>}
-            <div className="mt-1 text-[11px] text-slate-400">Two fingers to zoom · one finger sideways to pan · {build}</div>
+            <div className="mt-2 flex flex-wrap gap-1.5">
+              <button type="button" onClick={toggleIntrons} aria-pressed={noIntrons} data-phone-introns
+                className={`h-8 px-3 rounded-full text-[12.5px] font-semibold ring-1 ${noIntrons ? 'bg-accent-600 text-white ring-accent-600' : 'bg-white text-slate-700 ring-slate-300'}`}>
+                {noIntrons ? '✓ Introns hidden' : 'Hide introns'}
+              </button>
+              {shown.mark && <button type="button" onClick={() => setShown(s => (s ? { ...s, key: Date.now(), view: { start: Math.max(1, s.mark!.start - AROUND), end: s.mark!.end + AROUND } } : s))}
+                className="h-8 px-3 rounded-full text-[12.5px] font-semibold ring-1 ring-slate-300 bg-white text-slate-700">Back to it</button>}
+              {shown.kind !== 'locus' && <button type="button" onClick={() => setShown(s => (s ? { ...s, key: Date.now(), view: { start: s.gene.start, end: s.gene.end } } : s))}
+                className="h-8 px-3 rounded-full text-[12.5px] font-semibold ring-1 ring-slate-300 bg-white text-slate-700">Whole gene</button>}
+            </div>
+          </section>
+          <div className="bg-white border-y border-slate-200" data-phone-view>
+            <SashimiViewer key={shown.key} geneName={shown.gene.name} chrom={shown.gene.chrom} geneStart={shown.gene.start} geneEnd={shown.gene.end}
+              sampleId={0} sampleName="" runId={0} darkMode={false} onClose={() => setShown(null)} embedded bare compact hideSamplePicker dataSource={ds} build={build}
+              initialView={shown.view} initialMark={shown.mark}
+              onStateChange={st => { if (st.view) lastView.current = { start: st.view.start, end: st.view.end }; }}
+              knownVariantsVersion={shown.key} initialSettings={{ ...PHONE_SETTINGS, proteinNoIntrons: noIntrons }} />
           </div>
-          <SashimiViewer key={shown.key} geneName={shown.gene.name} chrom={shown.gene.chrom} geneStart={shown.gene.start} geneEnd={shown.gene.end}
-            sampleId={0} sampleName="" runId={0} darkMode={false} onClose={() => setShown(null)} embedded bare hideSamplePicker dataSource={ds} build={build}
-            initialView={{ start: Math.max(1, v.start + 1 - AROUND), end: v.end + AROUND }} initialMark={{ start: v.start + 1, end: Math.max(v.start + 1, v.end) }}
-            knownVariantsVersion={shown.key} initialSettings={PHONE_SETTINGS} />
+          <p className="px-4 pt-2 text-center text-[11.5px] text-slate-400">Two fingers to zoom · one finger sideways to pan · tap a mark for its details</p>
         </main>
       ) : (
-        <main className="px-4 py-6 text-slate-700">
-          <p className="text-[15px] font-semibold text-slate-900">Type a variant</p>
-          <p className="mt-1 text-[13.5px] text-slate-600">A transcript name, a genomic name or a VCF-like line. The view opens on it with ClinVar (on the protein), CADD, phastCons and the vertebrate alignment as amino acids.</p>
-          <div className="mt-3 flex flex-col gap-2">
+        <main className="px-4 pt-6 pb-2">
+          <div className="flex items-center gap-3">
+            <div className="w-12 h-12 rounded-2xl bg-bar grid place-items-center shadow"><Logo size={34} /></div>
+            <div>
+              <p className="text-[17px] font-bold text-slate-900 leading-tight">Search a gene or a variant</p>
+              <p className="text-[12.5px] text-slate-500">ClinVar on the protein, CADD, phastCons and the vertebrates' amino acids</p>
+            </div>
+          </div>
+          <div className="mt-5 grid gap-2">
             {EXAMPLES.map(x => (
-              <button key={x} type="button" onClick={() => { setText(x); void open(x); }}
-                className="text-left px-3 py-2 rounded-lg border border-slate-200 bg-white font-mono text-[13px] text-accent-700">{x}</button>
+              <button key={x.q} type="button" onClick={() => { setText(x.q); void open(x.q); }} data-phone-example
+                className="flex items-center gap-3 text-left px-3.5 py-3 rounded-2xl bg-white shadow-sm ring-1 ring-slate-200/70 active:bg-slate-50">
+                <span className="w-20 shrink-0 text-[11px] font-semibold uppercase tracking-wide text-slate-400">{x.what}</span>
+                <span className="font-mono text-[13px] text-accent-700 break-all">{x.q}</span>
+              </button>
             ))}
           </div>
+          <p className="mt-5 text-center text-[12px] text-slate-400">Two fingers to zoom · one finger sideways to pan</p>
         </main>
       )}
-      <footer className="px-4 py-4 text-center text-[12px] text-slate-500">
+      <footer className="px-4 py-5 text-center text-[12px] text-slate-500">
         <button type="button" onClick={full} className="underline" data-phone-full>Full viewer</button> · alignment files, sessions and the other tools
       </footer>
     </div>

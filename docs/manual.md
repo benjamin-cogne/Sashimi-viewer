@@ -49,13 +49,18 @@ checked against reading without it); a view asking for other counts (another opt
 ### On a phone
 
 Opened on a phone (a touch screen less than 600 px on its short side), the page is a **phone app** that fits the
-screen: no alignment files, one box for a **variant**.
-- **Type** a transcript name (`NM_007294.4:c.5266dupC`), a genomic name (`NC_000017.11:g.43094464T>C`, `chr17:g.…`) or a
-  VCF-like line (`17-43045712-T-C`), on GRCh38 or GRCh37 (the switch at the top). It is resolved as the *Known
-  variants* box does: its transcript name, its genomic name and its gene, shown above the view.
-- **The view** opens on the variant (about fifteen codons each side), drawn for the reading of a variant: the gene
-  model, the sequence and its amino acids, **phastCons**, the **Multiz** logo of the vertebrates' residues, **CADD**,
-  the variant itself and **ClinVar on the protein's axis** (with the protein and its domains).
+screen: no alignment files, one box, as the page's search box, for a **gene**, a **locus** or a **variant**.
+- **Type** a gene (names suggested from the third letter, as on the page), coordinates (`chr17:43,057,065`, or a
+  stretch), a transcript name (`NM_007294.4:c.5266dupC`), a genomic name (`NC_000017.11:g.43094464T>C`, `chr17:g.…`) or
+  a VCF-like line (`17-43045712-T-C`), on GRCh38 or GRCh37 (**hg38 / hg19** beside the box: tap to switch). A variant
+  is resolved as the *Known variants* box does. The logo goes back to the examples.
+- **A card** over the view names what was asked, once: a variant's c. name, its transcript and genomic name, its gene;
+  a gene's transcript, place and strand. The view does not repeat it (no Known variants track, no label over the
+  locus: a dashed line marks a variant). **Hide introns** draws the view without its introns (the protein view's *No
+  introns*), where it was; **Back to it** returns to the variant, **Whole gene** shows the gene.
+- **The view** opens on the variant (about fifteen codons each side), the gene or the locus, at the screen's width
+  (narrow margins, no legend): the gene model, the sequence and its amino acids, **phastCons**, the **Multiz** logo of
+  the vertebrates' residues, **CADD** and **ClinVar on the protein** (with its domains).
 - **Two fingers** pinch to zoom, **one finger** drawn sideways pans; up or down scrolls the page.
 - **Full viewer** (at the bottom) opens the whole page instead (the choice is kept on that phone); `?view=phone` or
   `?view=desktop` after the page's address chooses either on any device. Exported pages and links open as they were
