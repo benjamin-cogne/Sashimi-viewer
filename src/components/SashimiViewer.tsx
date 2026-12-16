@@ -212,8 +212,10 @@ export interface ViewerSettings {
   signalOpts?: Record<string, { scale?: SignalScale; graph?: SignalGraph; height?: number }>;
   /** annotation files (by name) whose track shows every transcript on its own row; absent = folded (one row per gene) */
   expandedAnnTracks?: string[];
-  /** VCF tracks drawn on the protein of the transcript shown (default: on the genome) */
+  /** the protein view (Show › Protein): the view on the transcript's coding axis, the protein track under the sequence (default off) */
   vcfProtein?: boolean;
+  /** the variant tracks drawn onto the protein ('clinvar', VCF track keys): dropped on the protein track (default: none, each its own track) */
+  proteinTracks?: string[];
   /** protein view: the introns removed altogether (one base wide each) instead of drawn short (default off) */
   proteinNoIntrons?: boolean;
   /** the variants studied with SpliceAI-lookup and their predictions (the Splicing predictions track) */
@@ -1630,6 +1632,7 @@ export default function SashimiViewer({
   /** the variants (VCF tracks, ClinVar track) drawn on the protein of the transcript shown (its domains under them) instead of the genome */
   const [vcfProtein, setVcfProtein] = useState(!!init.vcfProtein);
   const [protNoIntrons, setProtNoIntrons] = useState(!!init.proteinNoIntrons);
+  const [protTracks, setProtTracks] = useState<string[]>(() => [...(init.proteinTracks ?? [])]);
   /** the variants studied with SpliceAI-lookup (a query never left loading by a session: it is asked again on a click) */
   const [spliceStudies, setSpliceStudies] = useState<SpliceStudy[]>(() => (init.spliceStudies ?? []).filter(x => x.status === 'done'));
   const spliceKey = (x: { chrom: string; pos: number; ref: string; alt: string }) => `${x.chrom.replace(/^chr/i, '')}-${x.pos}-${x.ref}-${x.alt}`;
@@ -5223,10 +5226,18 @@ export default function SashimiViewer({
   };
   const snpPanelH = showSnps ? SNP_PANEL_H : 0;
   /**
-   * The protein view with a ClinVar or VCF track shown: one protein panel for them all, the ClinVar track above it,
-   * the samples' tracks right below it (their lollipops hang down from it).
+   * The protein view: the protein track, always right under the sequence. The variant tracks dropped on it are drawn
+   * onto it: ClinVar above the protein, the VCF tracks under it (their lollipops hang down from it, their p. names).
    */
-  const proteinShown = onProtein && (showClinvar || vcfKeys.length > 0);
+  const proteinShown = onProtein;
+  const protClinvar = onProtein && showClinvar && protTracks.includes('clinvar');
+  const protVcf = onProtein ? vcfKeys.filter(k => protTracks.includes(k)) : [];
+  const onProtTrack = (key: string) => (key === 'clinvar' ? protClinvar : protVcf.includes(key));
+  /** puts a variant track onto the protein (the protein view switched on), or takes it off */
+  const setOnProtein = (key: string, on: boolean) => {
+    if (on && !vcfProtein) { setVcfProtein(true); setJunctionOffsets({}); }
+    setProtTracks(p => (on ? [...p.filter(k => k !== key), key] : p.filter(k => k !== key)));
+  };
   /** ClinVar's marks at base resolution: ×1 at one base a pixel or less, up to ×1.9 at 8 pixels a base, the track taller with them */
   /** the NMD prediction of ClinVar's loss-of-function variants of the gene shown, on its transcript (nmd.ts, as the SV browser) */
   const clinvarNmdTx = useMemo(() => (tx && tx.cdsStart != null && tx.cdsEnd != null
@@ -5308,7 +5319,7 @@ export default function SashimiViewer({
     };
     const placed = shown.map(it => ({ it, x: xOf(it) })).filter((p): p is { it: VcfItem; x: number } => p.x != null && p.x >= PLOT_LEFT - 2 && p.x <= plotRight + 2).sort((p, q) => p.x - q.x);
     const dense = placed.length > Math.max(80, plotWidth / 6);
-    const genome = !proteinShown;
+    const genome = !protVcf.includes(key);
     const zf = genome ? clinvarZf : 1, r0 = 5 * zf, step = 9 * zf, gap = 13 * zf;
     // close neighbours stacked: each disc on the lowest level free where it stands (up to twelve; the track grows with
     // them), its neighbours a disc's width and a pixel away
@@ -5316,7 +5327,7 @@ export default function SashimiViewer({
     const maxLevel = levels.length ? Math.max(...levels) : 0;
     const isSel = (it: VcfItem) => !!vcfSel && vcfSel.rec === it.rec && vcfSel.a === it.a && vcfSel.file === file && (vcfSel.sampleIdx ?? -1) === sIdx;
     let labels: (PackedName & { j: number })[] = [], band = 0;
-    if (genome && !dense && !onProtein) {
+    if (genome && !dense) {
       const cands = placed.map(({ it, x }) => ({ x, text: it.cons.hgvsc?.replace(/^[^:]*:/, '') ?? '', prio: isSel(it) ? 1 : 0 }));
       const pk = packNames(cands, PLOT_LEFT, plotRight);
       labels = pk.labels.map(l => ({ ...l, j: l.i })); band = pk.band;
@@ -5381,8 +5392,8 @@ export default function SashimiViewer({
   const mzTooWide = viewEnd - viewStart > MULTIZ_MAX_BP;
   const mzCols = useMemo(() => (showMultiz && mzWins && !mzTooWide ? logoColumns(mzWins, tx, mzWins[0].start, mzWins[0].end) : null), [showMultiz, mzWins, tx, mzTooWide]);
   const multizH = !showMultiz ? 0 : !mzCols ? MZ_HEAD + 18 : MZ_HEAD + MZ_LOGO + MZ_HUMAN + 6 + (multizRows && mzWin ? mzWin.species.length * MZ_ROW + 6 : 0);
-  const annotH: Record<string, number> = { tx: transcriptPanelH, seq: seqPanelH, known: knownPanelH, cons: showCons ? CONS_PANEL_H : 0, mz: multizH, cadd: showCadd ? CADD_PANEL_H : 0, reg: showReg ? REG_PANEL_H : 0, snps: snpPanelH, clinvar: clinvarPanelH, prot: proteinShown ? PROT_PANEL_H : 0, splice: spliceLayout.h, alt: altPanelH, ...Object.fromEntries(annFiles.map(f => [`ann:${f}`, annPanelH(f)])), ...Object.fromEntries(shownSignals.map(f => [`sig:${f.file}`, sigOpt(f).height])),
-    ...Object.fromEntries(vcfKeys.map(k => [k, vcfLayout(k).h])) };
+  const annotH: Record<string, number> = { tx: transcriptPanelH, seq: seqPanelH, known: knownPanelH, cons: showCons ? CONS_PANEL_H : 0, mz: multizH, cadd: showCadd ? CADD_PANEL_H : 0, reg: showReg ? REG_PANEL_H : 0, snps: snpPanelH, clinvar: protClinvar ? 0 : clinvarPanelH, prot: proteinShown ? (protClinvar ? clinvarPanelH : 0) + PROT_PANEL_H + protVcf.reduce((t, k) => t + vcfLayout(k).h, 0) : 0, splice: spliceLayout.h, alt: altPanelH, ...Object.fromEntries(annFiles.map(f => [`ann:${f}`, annPanelH(f)])), ...Object.fromEntries(shownSignals.map(f => [`sig:${f.file}`, sigOpt(f).height])),
+    ...Object.fromEntries(vcfKeys.map(k => [k, protVcf.includes(k) ? 0 : vcfLayout(k).h])) };
   /**
    * The panels under the ruler in the order drawn: the stored order (panels dragged by their grips) of those shown, each
    * one it does not name at its default place, after the panel that comes before it by default.
@@ -5401,15 +5412,11 @@ export default function SashimiViewer({
     });
     // an analysis's conditions stay together, the reference first, where its first sample stands
     if (links.length) out.splice(0, out.length, ...groupLinkedKeys(out, links));
-    if (proteinShown) {
-      // ClinVar, the protein, then the samples, together: where the first of the VCF tracks stands (else ClinVar)
-      const vset = new Set(vcfKeys), set = new Set(['clinvar', 'prot', ...vcfKeys]);
-      const group = ['clinvar', 'prot', ...out.filter(k => vset.has(k))];
-      let at = out.findIndex(k => vset.has(k)); if (at < 0) at = out.indexOf('clinvar');
-      return [...out.slice(0, at).filter(k => !set.has(k)), ...group, ...out.slice(at).filter(k => !set.has(k))];
-    }
-    return out;
-  }, [panelOrder, displayTracks, annFiles, signalFiles, vcfKeys, proteinShown, links]);
+    // the protein track: always right under the sequence (not moved by the grips)
+    const rest = out.filter(k => k !== 'prot');
+    rest.splice(rest.indexOf('seq') + 1, 0, 'prot');
+    return rest;
+  }, [panelOrder, displayTracks, annFiles, signalFiles, vcfKeys, links]);
   /**
    * Each sample's colour: by its place among the sample tracks as they are drawn (panels dragged, samples added or made
    * primary included), so that the second track on screen is never orange or yellow (see TRACK_COLORS). Groups and
@@ -6006,6 +6013,12 @@ export default function SashimiViewer({
     for (const sp of panelSpansRef.current) if (sp.key !== key && (sp.top + sp.bottom) / 2 < y) after = sp.key;
     return after;
   };
+  /** a variant track (ClinVar, a VCF track) dragged to y over the protein track */
+  const dropsOnProtein = (key: string, y: number) => {
+    if (key !== 'clinvar' && !key.startsWith('vcf:')) return false;
+    const p = panelSpansRef.current.find(sp => sp.key === 'prot');
+    return !!p && y >= p.top && y <= p.bottom;
+  };
   const startPanelMove = (key: string, e: React.MouseEvent) => {
     e.stopPropagation(); e.preventDefault();
     const x0 = e.clientX, y0 = e.clientY;
@@ -6020,6 +6033,10 @@ export default function SashimiViewer({
       setPanelDrag(null);
       // a click without a drag: the track's menu
       if (!moved) { setTrackMenu(m => (m?.key === key ? null : { key, x: ev.clientX, y: ev.clientY })); return; }
+      // a variant track dropped on the protein track: drawn onto the protein
+      if (dropsOnProtein(key, svgPoint(ev).y)) { setOnProtein(key, true); return; }
+      // the protein track stays under the sequence
+      if (key === 'prot') return;
       const after = dropAfter(key, svgPoint(ev).y);
       const order = orderKeysRef.current.filter(k => k !== key);
       const first = panelSpansRef.current.find(sp => sp.key !== key)?.key;
@@ -6062,6 +6079,16 @@ export default function SashimiViewer({
       {panelDrag && (() => {
         const sp = panelSpans.find(x => x.key === panelDrag.key);
         if (!sp) return null;
+        const prot = panelSpans.find(x => x.key === 'prot');
+        if (prot && dropsOnProtein(panelDrag.key, panelDrag.y)) return (
+          <g pointerEvents="none" data-prot-drop>
+            <rect x={0} y={sp.top} width={PLOT_LEFT + plotWidth} height={Math.max(0, sp.bottom - sp.top)} fill={withAlpha(INK.select, 0.06)} />
+            <rect x={PLOT_LEFT} y={prot.top} width={plotWidth} height={prot.bottom - prot.top} rx={5} fill={withAlpha(INK.select, 0.08)} stroke={INK.select} strokeWidth={2} strokeDasharray="6 4" />
+            <rect x={PLOT_LEFT + 6} y={prot.bottom - 20} width={sp.name.length * 5.6 + 110} height={16} rx={3} fill={INK.select} />
+            <text x={PLOT_LEFT + 12} y={prot.bottom - 9} fill="#fff" fontSize={10} fontWeight={600}>{`draw ${sp.name} on the protein`}</text>
+          </g>
+        );
+        if (panelDrag.key === 'prot') return null;
         const after = dropAfter(panelDrag.key, panelDrag.y);
         const others = panelSpans.filter(x => x.key !== panelDrag.key);
         const at = after != null ? others.find(x => x.key === after)!.bottom + TRACK_GAP / 2 : (others[0]?.top ?? sp.top) - TRACK_GAP / 2;
@@ -7544,15 +7571,15 @@ export default function SashimiViewer({
   const renderVcfTrack = (key: string, yOff: number, ti: number) => {
     const L = vcfLayout(key);
     const { file, sample, sIdx, d, tooWide, items, shown, placed, dense } = L;
-    const h = annotH[key];
+    const h = protVcf.includes(key) ? L.h : annotH[key];
     const plotRight = PLOT_LEFT + plotWidth;
     // the protein view: the protein is drawn above the samples' tracks, whose lollipops hang down from a line under
     // the track's title instead of standing on the track's floor
-    const down = proteinShown;
+    const down = protVcf.includes(key);
     const base = down ? yOff + 20 : yOff + h - 9;
     let level = 0;
     const els: JSX.Element[] = [];
-    const labelled = onProtein && placed.length <= 40;
+    const labelled = down && placed.length <= 40;
     // too many alleles for a disc each (`dense`, vcfLayout): a histogram of 4-px bins stacked by consequence class, on a
     // log scale, and nothing else (no disc, no name); a bin's tooltip counts it and names its high-impact alleles, a click zooms in to it
     if (dense) {
@@ -7658,9 +7685,7 @@ export default function SashimiViewer({
           {sample && <tspan fill={INK.muted}>{` · ${file}`}</tspan>}
           <tspan fill={d && 'error' in d ? UNIQUE_COLOR : INK.muted}>{'  '}{status}</tspan>
           <tspan fill={INK.muted}>{'  ·  '}</tspan>
-          <tspan fill="#0c625b" fontWeight={600} textDecoration="underline" style={{ cursor: 'pointer' }} onClick={e => { e.stopPropagation(); setVcfProtein(v => !v); setJunctionOffsets({}); }}>
-            {vcfProtein ? 'genome view' : 'protein view'}<title>{vcfProtein ? 'Back to the genomic axis' : 'The protein view: the same view on the transcript\'s coding axis (introns short or removed), the protein and its domains above the samples'}</title>
-          </tspan>
+          {protLink(key)}
         </text>
         {prot}
         <g clipPath={`url(#${idPrefix}sashimi-clip-vcf-${ti})`}>{els}</g>
@@ -7797,6 +7822,30 @@ export default function SashimiViewer({
    * protein is cut where the introns are; its domains in pieces, one per exon they span; residue numbers at the exons'
    * starts. A click on a domain zooms in to it.
    */
+  /** a variant track's link to the protein: onto it (the protein view switched on), or off it */
+  const protLink = (key: string) => {
+    if (!tx || tx.cdsStart == null || tx.cdsEnd == null) return null;
+    const on = onProtTrack(key);
+    return (
+      <tspan fill="#0c625b" fontWeight={600} textDecoration="underline" style={{ cursor: 'pointer' }} data-prot-link={key}
+        onClick={e => { e.stopPropagation(); setOnProtein(key, !on); }}>
+        {on ? 'off the protein' : 'onto the protein'}
+        <title>{on ? 'Draw this track by itself again, on the axis of the view' : "Draw these variants onto the protein track (Show › Protein, switched on if off): at their residues, their p. names; or drag the track's grip onto the protein track"}</title>
+      </tspan>
+    );
+  };
+  /**
+   * The protein track: ClinVar above the protein when dropped on it, the protein (exons' coding parts, domains), then
+   * the VCF tracks dropped on it, their lollipops hanging down from it. One panel, one grip, right under the sequence.
+   */
+  const renderProteinTrack = (yOff: number) => {
+    let y = yOff;
+    const parts: JSX.Element[] = [];
+    if (protClinvar) { parts.push(<g key="clinvar" data-prot-part="clinvar">{renderClinvar(y)}</g>); y += clinvarPanelH; }
+    parts.push(<g key="prot">{renderProtein(y)}</g>); y += PROT_PANEL_H;
+    for (const k of protVcf) { parts.push(<g key={k} data-prot-part={k}>{renderVcfTrack(k, y, vcfKeys.indexOf(k))}</g>); y += vcfLayout(k).h; }
+    return <g data-protein-track>{parts}</g>;
+  };
   const renderProtein = (yOff: number) => {
     if (!tx || tx.cdsStart == null || tx.cdsEnd == null) return null;
     const plus = tx.strand > 0, cs = tx.cdsStart, ce = tx.cdsEnd;
@@ -7846,6 +7895,7 @@ export default function SashimiViewer({
         <text x={PLOT_LEFT + 8} y={yOff + 11} fontSize={10}>
           <tspan fill={INK.text} fontWeight={700}>Protein</tspan>
           <tspan fill={INK.muted}>{`  ${tx.transcriptId} · ${protLen.toLocaleString('en-US')} aa · each residue at its codon; introns ${protNoIntrons ? 'removed' : 'drawn short'} · numbers: the first residue of each exon${vcfDomains?.id === tx.transcriptId ? '' : ' · reading the domains…'}`}</tspan>
+          {!protClinvar && !protVcf.length && (showClinvar || vcfKeys.length > 0) && <tspan fill={INK.faint}>{"  ·  drag a ClinVar or VCF track's grip here to draw it on the protein"}</tspan>}
         </text>
         <g clipPath={`url(#${idPrefix}sashimi-clip-prot)`}>{els}</g>
       </g>
@@ -8651,6 +8701,7 @@ export default function SashimiViewer({
           <tspan fill={INK.muted}>{clinvarVus ? '  P / LP / VUS short variants (UCSC)  ' : '  P / LP short variants (UCSC)  '}</tspan>
           <tspan fill={CLIN_COLOR.lof}>● LoF</tspan><tspan fill={INK.muted}>{' · '}</tspan><tspan fill={CLIN_COLOR.lofesc}>● NMD escape</tspan><tspan fill={INK.muted}>{' · '}</tspan><tspan fill={CLIN_COLOR.missense}>▼ missense</tspan><tspan fill={INK.muted}>{' · '}</tspan><tspan fill={CLIN_COLOR.inframe}>◆ other</tspan>{clinvarVus && <><tspan fill={INK.muted}>{' · '}</tspan><tspan fill={CLIN_VUS}>● VUS</tspan></>}
           <tspan fill={tooWide ? UNIQUE_COLOR : INK.muted}>{'   '}{status}</tspan>
+          <tspan fill={INK.muted}>{'  ·  '}</tspan>{protLink('clinvar')}
           {error && !tooWide && <>
             <tspan fill={UNIQUE_COLOR}>{'  ·  part of the window not read ('}{error.slice(0, 60)}{')  '}</tspan>
             <tspan fill="#0c625b" fontWeight={600} textDecoration="underline" style={{ cursor: 'pointer' }} onClick={e => { e.stopPropagation(); retryClinvar(); }} data-clinvar-retry>retry</tspan>
@@ -9401,14 +9452,14 @@ export default function SashimiViewer({
       equalIntrons, intronWidth, allTranscripts: showAllTx, commonSnps: showSnps, clinvar: showClinvar || undefined, clinvarVus: clinvarVus || undefined, conservation: showCons || undefined, consScore: consScore === 'phastcons' ? 'phastcons' : undefined, multiz: showMultiz || undefined, multizRows: multizRows || undefined, caddTrack: showCadd || undefined, regulatory: showReg || undefined, snpMinAf, depthAxis, minMapq,
       reads: showReads, readsAll, readsSample: readsSampleId, collapseReads, minVafPct,
       minJunctionReads: minJunctionCount, minJunctionReadsSet: minReadsSet, minUsagePct, arcLabels: arcLabel, intronRetention: includeRetention,
-      viewMode, groups: groups.map(g => ({ name: g.name, sampleIds: [...g.sampleIds], color: g.color })), knownVariants: showKnown, hiddenJunctions: hiddenArcs, labelScales, hiddenTranscripts, hiddenAnnTracks: hiddenAnnTracks.length ? hiddenAnnTracks : undefined, hiddenSignals: hiddenSignals.length ? hiddenSignals : undefined, signalOpts: Object.keys(signalOpts).length ? signalOpts : undefined, expandedAnnTracks: expandedAnnTracks.length ? expandedAnnTracks : undefined, vcfProtein: vcfProtein || undefined, proteinNoIntrons: protNoIntrons || undefined, spliceStudies: spliceStudies.some(x => x.status === 'done') ? spliceStudies.filter(x => x.status === 'done') : undefined, vcfOff: vcfOff.length ? vcfOff : undefined, vcfMinVaf: vcfMinVaf || undefined, vcfMaxAf: vcfMaxAf ?? undefined, vcfMinCadd: vcfMinCadd ?? undefined, vcfGnomadApi: vcfGnomadApi ? undefined : false, vcfShown: vcfSeenList.length ? vcfShownKeys : undefined, vcfFiles: vcfSeenList.length ? vcfSeenList : undefined, consensusMode, longReadMinVafPct, coverageVariants, rnaVariants, methylation: showMethyl, methylIslands, coverage: showCoverage, pairs: showPairs, haplotypes, phaseSource, readsGroup, clippedBases: showClipped, insertedBases: showInserted, clipMarks: showClipMarks, coverageHeight: (coverageAuto ? manualCoverageH.current : coverageH) === COVERAGE_H_DEFAULT ? undefined : coverageAuto ? manualCoverageH.current : coverageH, coverageAuto: coverageAuto || undefined, readsWindow, secondary: showSecondary, strands: showStrands, readsColor: readsColor === 'none' ? undefined : readsColor, minReadLength: minReadLength ?? undefined, panelOrder: panelOrder.length ? panelOrder : undefined,
+      viewMode, groups: groups.map(g => ({ name: g.name, sampleIds: [...g.sampleIds], color: g.color })), knownVariants: showKnown, hiddenJunctions: hiddenArcs, labelScales, hiddenTranscripts, hiddenAnnTracks: hiddenAnnTracks.length ? hiddenAnnTracks : undefined, hiddenSignals: hiddenSignals.length ? hiddenSignals : undefined, signalOpts: Object.keys(signalOpts).length ? signalOpts : undefined, expandedAnnTracks: expandedAnnTracks.length ? expandedAnnTracks : undefined, vcfProtein: vcfProtein || undefined, proteinNoIntrons: protNoIntrons || undefined, proteinTracks: protTracks.length ? protTracks : undefined, spliceStudies: spliceStudies.some(x => x.status === 'done') ? spliceStudies.filter(x => x.status === 'done') : undefined, vcfOff: vcfOff.length ? vcfOff : undefined, vcfMinVaf: vcfMinVaf || undefined, vcfMaxAf: vcfMaxAf ?? undefined, vcfMinCadd: vcfMinCadd ?? undefined, vcfGnomadApi: vcfGnomadApi ? undefined : false, vcfShown: vcfSeenList.length ? vcfShownKeys : undefined, vcfFiles: vcfSeenList.length ? vcfSeenList : undefined, consensusMode, longReadMinVafPct, coverageVariants, rnaVariants, methylation: showMethyl, methylIslands, coverage: showCoverage, pairs: showPairs, haplotypes, phaseSource, readsGroup, clippedBases: showClipped, insertedBases: showInserted, clipMarks: showClipMarks, coverageHeight: (coverageAuto ? manualCoverageH.current : coverageH) === COVERAGE_H_DEFAULT ? undefined : coverageAuto ? manualCoverageH.current : coverageH, coverageAuto: coverageAuto || undefined, readsWindow, secondary: showSecondary, strands: showStrands, readsColor: readsColor === 'none' ? undefined : readsColor, minReadLength: minReadLength ?? undefined, panelOrder: panelOrder.length ? panelOrder : undefined,
       transcriptId: transcript?.model_kind === 'chosen' ? transcript.transcript_id : undefined,
       shownSamples: shownKey ? shownKey.split(',').map(Number) : sampleId > 0 ? [] : undefined,   // none: no file yet
       gene: { name: currentGeneName, id: currentGeneId, chrom: currentChrom, start: currentGeneStart + 1, end: currentGeneEnd },
       view: { chrom: currentChrom, start: viewStart + 1, end: viewEnd },
       mark: locusMark ? { start: locusMark.start + 1, end: locusMark.end } : null,
     });
-  }, [showMultiz, multizRows, consScore, equalIntrons, intronWidth, showAllTx, showSnps, showClinvar, clinvarVus, showCons, showCadd, showReg, snpMinAf, depthAxis, minMapq, showReads, readsAll, readsSampleId, collapseReads, minVafPct, minJunctionCount, minReadsSet, minUsagePct, arcLabel, includeRetention, viewMode, groups, showKnown, hiddenArcs, labelScales, hiddenTranscripts, hiddenAnnTracks, hiddenSignals, signalOpts, expandedAnnTracks, vcfProtein, protNoIntrons, spliceStudies, vcfOff, vcfMinVaf, vcfMaxAf, vcfMinCadd, vcfGnomadApi, vcfShownKeys, vcfSeenList, consensusMode, minIndelBp, longReadMinVafPct, coverageVariants, rnaVariants, showMethyl, methylIslands, showCoverage, showPairs, haplotypes, phaseSource, readsGroup, showClipped, showInserted, showClipMarks, coverageH, coverageAuto, readsWindow, showSecondary, showStrands, readsColor, minReadLength, panelOrder, transcript, currentGeneName, currentGeneId, currentChrom, currentGeneStart, currentGeneEnd, viewStart, viewEnd, locusMark, shownKey, sampleId]);
+  }, [protTracks, showMultiz, multizRows, consScore, equalIntrons, intronWidth, showAllTx, showSnps, showClinvar, clinvarVus, showCons, showCadd, showReg, snpMinAf, depthAxis, minMapq, showReads, readsAll, readsSampleId, collapseReads, minVafPct, minJunctionCount, minReadsSet, minUsagePct, arcLabel, includeRetention, viewMode, groups, showKnown, hiddenArcs, labelScales, hiddenTranscripts, hiddenAnnTracks, hiddenSignals, signalOpts, expandedAnnTracks, vcfProtein, protNoIntrons, spliceStudies, vcfOff, vcfMinVaf, vcfMaxAf, vcfMinCadd, vcfGnomadApi, vcfShownKeys, vcfSeenList, consensusMode, minIndelBp, longReadMinVafPct, coverageVariants, rnaVariants, showMethyl, methylIslands, showCoverage, showPairs, haplotypes, phaseSource, readsGroup, showClipped, showInserted, showClipMarks, coverageH, coverageAuto, readsWindow, showSecondary, showStrands, readsColor, minReadLength, panelOrder, transcript, currentGeneName, currentGeneId, currentChrom, currentGeneStart, currentGeneEnd, viewStart, viewEnd, locusMark, shownKey, sampleId]);
 
   const t = {
     bg: 'bg-white', text: 'text-gray-900', muted: 'text-gray-500', border: 'border-gray-200',
@@ -9426,25 +9477,23 @@ export default function SashimiViewer({
     return {
       arcs: `${showUsage ? 'usage' : 'reads'} · min ${showUsage ? `${minUsagePct} %` : minJunctionCount}${showUsage && includeRetention ? ' · IR' : ''}`,
       structure: `min ${firstDna ? svMinReads(firstDna.sampleId) : minJunctionCount} reads${showClipMarks ? ' · marks' : ''}`,
-      show: list([alignView && !anyDna && showReads && 'Reads', alignView && anyRna && showStrands && 'Strands', alignView && anyRna && rnaVariants && !!ds.getVariantSites && `Variants ≥ ${minVafPct} %`, showAllTx && 'All transcripts', equalIntrons && 'Equal introns']),
+      show: list([alignView && !anyDna && showReads && 'Reads', alignView && anyRna && showStrands && 'Strands', alignView && anyRna && rnaVariants && !!ds.getVariantSites && `Variants ≥ ${minVafPct} %`, showAllTx && 'All transcripts', onProtein && `Protein${protNoIntrons ? ', no introns' : ''}`, equalIntrons && 'Equal introns']),
       tracks: list([showSnps && 'dbSNP', showCons && 'phyloP', showMultiz && 'Multiz', showCadd && 'CADD', showReg && 'cCREs', shownSignals.some(f => !isSigSample(f)) && `${shownSignals.filter(f => !isSigSample(f)).length} signal${shownSignals.filter(f => !isSigSample(f)).length === 1 ? '' : 's'}`, showClinvar && (clinvarVus ? 'ClinVar + VUS' : 'ClinVar'), showClinvar && !vcfFiles.length && vcfProtein && 'on the protein', gtexTracks.length > 0 && `GTEx ${gtexTracks.length}`, knownOn && 'Known variants']),
       layers: [showCoverage && 'C', coverageVariants && 'V', showMethyl && !!ds.getMethylation && 'M', showReads && 'R'].filter(Boolean).join(' '),
-      vcf: list([vcfProtein ? 'protein' : 'genome', vcfOff.length > 0 && `${CONS_CATS.length - vcfOff.length}/${CONS_CATS.length} classes`, vcfMinVaf > 0 && `VAF ≥ ${vcfMinVaf} %`, vcfMaxAf != null && `AF ≤ ${vcfMaxAf * 100} %`, vcfMinCadd != null && `CADD ≥ ${vcfMinCadd}`]),
+      vcf: list([protVcf.length > 0 && 'on the protein', vcfOff.length > 0 && `${CONS_CATS.length - vcfOff.length}/${CONS_CATS.length} classes`, vcfMinVaf > 0 && `VAF ≥ ${vcfMinVaf} %`, vcfMaxAf != null && `AF ≤ ${vcfMaxAf * 100} %`, vcfMinCadd != null && `CADD ≥ ${vcfMinCadd}`]),
       depth: `${depthAxis === 'relative' ? '% max' : depthAxis} · ${coverageAuto ? 'auto' : `${coverageH} px`}`,
       filters: list([minMapq > 0 ? `MAPQ ≥ ${mapqThreshold(minMapq)}` : 'MAPQ all', showSecondary && 'secondary', !!minReadLength && `≥ ${minReadLength} bp`]),
     };
   })();
 
-  /** where the variants (VCF tracks, ClinVar) are drawn: the genome, or the transcript's protein axis; in the VCF category, else under ClinVar in Tracks */
-  const variantAxis = (
+  /** the protein view (Show): the transcript's coding axis, the protein track under the sequence; its introns short or removed */
+  const hasCds = !!tx && tx.cdsStart != null && tx.cdsEnd != null;
+  const proteinControls = (
     <>
-      <Segmented value={vcfProtein ? 'protein' : 'genome'} onChange={v => { setVcfProtein(v === 'protein'); setJunctionOffsets({}); }} size="sm" label="Variants drawn on"
-        title="Genome: the usual genomic axis. Protein: the same view on the transcript's own axis (exons at full width, introns short or removed), with the protein and its domains drawn under the ClinVar track and above the samples' tracks, each residue at its codon. Every track (variants, coverage, reads, junctions) stays aligned, and zoom, pan and clicks work as on the genome."
-        options={[{ value: 'genome', label: 'Genome', hint: 'The genomic axis' }, { value: 'protein', label: 'Protein', hint: "The transcript's coding axis, the protein and its domains under the variants; zoom and pan as on the genome" }]} />
-      {vcfProtein && (
-        <Pill size="sm" on={protNoIntrons} onChange={v => { setProtNoIntrons(v); setJunctionOffsets({}); }} label="No introns" icon="equal" disabled={!onProtein}
-          title={`Protein view: remove the introns altogether (each keeps the width of one base, so that every position still has a place and can be zoomed in to) instead of drawing them short (${PROT_INTRON_V} exon-base units each). Intronic variants then gather at the exon joins.`} />
-      )}
+      <Pill on={vcfProtein} onChange={v => { setVcfProtein(v); setJunctionOffsets({}); }} label="Protein" icon="tx" hint="the coding axis, the protein under the sequence" disabled={!hasCds && !vcfProtein}
+        title="The protein view: the same view on the transcript's coding axis (exons at full width, introns short or removed), with the protein and its domains as a track right under the DNA sequence, each residue at its codon. Zoom and pan as on the genome. Drag a ClinVar or VCF track's grip onto the protein track to draw its variants on the protein (at their residues, with their p. names)." />
+      {vcfProtein && <Pill size="sm" on={protNoIntrons} onChange={v => { setProtNoIntrons(v); setJunctionOffsets({}); }} label="No introns" icon="equal" disabled={!onProtein}
+          title={`Protein view: remove the introns altogether (each keeps the width of one base, so that every position still has a place and can be zoomed in to) instead of drawing them short (${PROT_INTRON_V} exon-base units each). Intronic variants then gather at the exon joins.`} />}
     </>
   );
   /**
@@ -9463,8 +9512,8 @@ export default function SashimiViewer({
       : L && !L.track.group ? () => removeTrack(L.track.sampleId) : null;
     const settings = ['snps', 'cons', 'mz', 'cadd', 'reg', 'clinvar', 'known', 'splice'].includes(key) || key.startsWith('gtex:') || key.startsWith('ann:') || (key.startsWith('sig:') && !signalFiles.some(f => isSigSample(f) && `sig:${f.file}` === key)) ? 'tracks'
       : key.startsWith('sig:') ? 'show'
-      : key.startsWith('vcf:') || key === 'prot' ? (vcfFiles.length ? 'vcf' : 'tracks')
-      : key === 'tx' || key === 'alt' || key === 'seq' ? 'show'
+      : key.startsWith('vcf:') ? (vcfFiles.length ? 'vcf' : 'tracks')
+      : key === 'tx' || key === 'alt' || key === 'seq' || key === 'prot' ? 'show'
       : L ? (isDnaTrack(L.track) ? 'layers' : 'show') : null;
     return { hide, settings, sample: L && !L.track.gtex && !L.track.group ? L.track : null };
   };
@@ -9510,6 +9559,9 @@ export default function SashimiViewer({
         {sample && !isDnaTrack(sample) && item(showReads && (readsAll || effectiveReadsSampleId === sample.sampleId) ? 'Hide its reads' : 'Show its reads', 'reads', () => {
           if (showReads && (readsAll || effectiveReadsSampleId === sample.sampleId)) setShowReads(false); else { setReadsAll(false); setReadsSampleId(sample.sampleId); setShowReads(true); }
         })}
+        {sp.key === 'prot' && protClinvar && item('ClinVar off the protein', 'tx', () => setOnProtein('clinvar', false))}
+        {sp.key === 'prot' && protVcf.map(k => <React.Fragment key={k}>{item(`${vcfKeyParts(k).sample || vcfKeyParts(k).file} off the protein`, 'tx', () => setOnProtein(k, false))}</React.Fragment>)}
+        {(sp.key === 'clinvar' || sp.key.startsWith('vcf:')) && hasCds && item('Draw on the protein', 'tx', () => setOnProtein(sp.key, true), { hint: 'or drag it there' })}
         {sp.key === 'mz' && item(multizRows ? 'Hide the species rows' : 'Show every species', 'tx', () => setMultizRows(v => !v), { hint: mzWin ? `${mzWin.species.length} rows` : undefined })}
         {sp.key.startsWith('sig:') && (() => {
           const f = signalFiles.find(x => `sig:${x.file}` === sp.key);
@@ -9791,6 +9843,7 @@ export default function SashimiViewer({
             )}
             <Pill on={showAllTx} onChange={setShowAllTx} label="All transcripts" icon="tx" hint="every model of the gene under MANE"
               title="Show every transcript model of the gene under the MANE Select track: RefSeq models (NM_/NR_) from the UCSC API, Ensembl transcripts when the UCSC API is unreachable. Exons absent from the displayed model are amber." />
+            {proteinControls}
             <Pill on={equalIntrons} onChange={toggleEqualIntrons} hint="every intron at one width" disabled={!tx || intronsOf(tx).length === 0} label="Equal introns" icon="equal"
               title="Draw every intron at the same width so exons and junctions dominate the plot. Intronic signal (retention, cryptic exons) is compressed; switch off to inspect it." />
             {equalIntrons && tx && intronsOf(tx).length > 0 && (
@@ -9830,7 +9883,6 @@ export default function SashimiViewer({
               title="Track of ClinVar's pathogenic and likely pathogenic short variants (under 50 bp; UCSC's ClinVar track, via its API), drawn as in the SV browser: loss of function (nonsense, frameshift, splice donor / acceptor, start lost) above the line, in orange when predicted to escape NMD on the transcript shown (50–55-nt rule), missense below it (triangles), the others on it; filled: pathogenic, hollow: likely pathogenic. A mark gathers the variants within 3 px (its tooltip lists them; a click opens the variant's details in the side panel, or zooms in to several). Too many for a mark each (or past 1 Mb): a histogram alone, loss of function above the line, missense below (log heights; a bin's tooltip counts it, a click zooms in). Off by default." />}
             {human && !!ds.getClinvar && <Pill on={clinvarVus} onChange={setClinvarVus} disabled={!showClinvar} label="ClinVar VUS" icon="snp" hint="uncertain significance too, in grey"
               title="Show ClinVar's variants of uncertain significance too: grey, smaller, on a shorter stem, at the same place as the pathogenic ones of their kind (loss of function above the line, missense below). Conflicting, benign and likely benign classifications are not shown. Off by default." />}
-            {showClinvar && !vcfFiles.length && variantAxis}
             {human && (
             <div data-card-row className="w-full [&>span]:flex">
             <Popover width={288} open={showGtexPicker} onOpenChange={setShowGtexPicker} flush label="Add a GTEx tissue"
@@ -9924,7 +9976,6 @@ export default function SashimiViewer({
           )}
           {vcfFiles.length > 0 && (
             <Category k="vcf" label="VCF" tone="variants" order={4} width={340} summary={catSummary.vcf} title="The variant tracks (the VCF files' samples, ClinVar): where they are drawn; the VCF tracks' consequences and filters">
-              {variantAxis}
               {<>
               <Popover width={300} label="Consequences" title="Consequence classes drawn in the VCF tracks (on the transcript shown: from the file's VEP / SnpEff annotation when it has one, else computed)"
                 button={<span className="inline-flex items-center gap-1.5">Consequences <span className="text-[11px] text-slate-500">{CONS_CATS.length - vcfOff.length}/{CONS_CATS.length}</span></span>}>
@@ -10220,12 +10271,12 @@ export default function SashimiViewer({
           {seqPanelH > 0 && renderSequence(seqY)}
           {knownPanelH > 0 && renderKnown(knownY)}
           {showSnps && renderSnps(snpY)}
-          {showClinvar && renderClinvar(clinvarY)}
+          {showClinvar && !protClinvar && renderClinvar(clinvarY)}
           {showCons && renderCons(consY)}
           {showMultiz && annotH.mz > 0 && renderMultiz(annotY.mz ?? RULER_H)}
           {showCadd && renderCadd(caddY)}
           {showReg && renderReg(annotY.reg ?? RULER_H)}
-          {proteinShown && renderProtein(annotY.prot ?? RULER_H)}
+          {proteinShown && renderProteinTrack(annotY.prot ?? RULER_H)}
           {spliceStudies.length > 0 && renderSplice(annotY.splice ?? RULER_H)}
           {showAllTx && renderAltTranscripts(altY)}
           {annFiles.map((f, fi) => (annotH[`ann:${f}`] ? renderAnnTrack(f, annotY[`ann:${f}`] ?? RULER_H, fi) : null))}

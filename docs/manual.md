@@ -187,16 +187,23 @@ index also opens a file at once. Its chip says how it is read, its samples and i
   name. A bin's tooltip counts its alleles by class (and the sample's heterozygous / homozygous ones) and names its
   high-impact ones (stop, frameshift, splice donor / acceptor); a click zooms in to it. Zoomed in far enough, the discs
   come back.
-- **Protein view** (*VCF › Protein*, or *protein view* in a track's title): the same view on the transcript's own
+- **Protein view** (*Show › Protein*, or *onto the protein* in a variant track's title): the same view on the transcript's own
   axis, not another picture. Exons keep their width, introns are drawn short (40 exon-base units each) or, with
   *No introns*, removed (each keeps one base's width, so that every position still has a place and the axis can be
-  zoomed and panned); the flanks are compressed as *Equal introns* compresses them. A **Protein** panel shows the
-  protein of the transcript, each residue at its codon (so it is cut at the introns), its domains (InterPro / Pfam; a
-  domain over several exons in pieces; a click zooms in to it) and the first residue of each exon. The ClinVar track
-  stands above it, the samples' tracks right below it (their lollipops hang down, with their p. names), and every
-  other track (gene model, coverage, junctions, reads) is drawn on the same axis: a ClinVar hot spot, a domain, a
-  sample's variant and the reads over that exon line up, and zoom, pan and clicks work as on the genome. A variant in
-  an intron or a UTR stays at its own place (with *No introns*, intronic ones gather at the exon joins).
+  zoomed and panned); the flanks are compressed as *Equal introns* compresses them. The **Protein** track, always
+  right under the DNA sequence (its grip opens its menu but does not move it), shows the protein of the transcript,
+  each residue at its codon (so it is cut at the introns), its domains (InterPro / Pfam; a domain over several exons in
+  pieces; a click zooms in to it) and the first residue of each exon. Every other track (gene model, coverage,
+  junctions, reads) is drawn on the same axis: a ClinVar hot spot, a domain, a sample's variant and the reads over
+  that exon line up, and zoom, pan and clicks work as on the genome. A variant in an intron or a UTR stays at its own
+  place (with *No introns*, intronic ones gather at the exon joins).
+- **Variants on the protein.** The ClinVar and VCF tracks stay tracks of their own, on the view's axis, until one is
+  put on the protein: **drag its grip onto the Protein track** (a dashed frame says *draw … on the protein*), or click
+  *onto the protein* in its title, or *Draw on the protein* in its grip menu (these two switch the protein view on if
+  it is off). ClinVar is then drawn above the protein, the VCF tracks under it, their lollipops hanging down with their
+  p. names; *off the protein* in the title (or in the Protein track's grip menu) gives the track back its own place.
+  Sessions keep which tracks are on the protein; switching *Protein* off draws them by themselves again, and on again
+  puts them back.
 - **Consequences**: from the file's own annotation when it has one for the transcript (VEP `CSQ`, SnpEff `ANN`, their
   sub-fields read from the header), else computed in the page on MANE Select and every other transcript of the gene:
   the transcript is built from the reference with the allele and translated (the splicing cartoon's model), HGVS c.
@@ -388,10 +395,10 @@ lines sit side by side when they fit, in the bar's order; a click on a pinned ch
 | **Depth** | *shared* (heights comparable) · *own* · *% max* (default: shapes comparable) · *height* · *Autoscale* |
 | **Arcs** (RNA) | *Reads \| Usage* labels · *min* reads (3) or *min* % (1 %) · *Retention* |
 | **Structure** (all DNA) | *min* reads for a structural hint: 3, or 20 on tracks deeper than 200× (*auto*) · *Read marks* |
-| **Show** | *Reads* · *Strands* · *Variants* + *min VAF* (RNA) · *All transcripts* · *Equal introns* (on DNA: *All transcripts*, *Equal introns*; the reads are a layer) |
-| **Tracks** | *dbSNP* + *AF ≥* · *phyloP 100 vert.* · *Multiz 20 vert.* · *CADD* · *Regulatory* (ENCODE cCREs, GRCh38) · one switch a signal file (bedGraph, bigWig) · *ClinVar* · *ClinVar VUS* · *Genome \| Protein* (with ClinVar and no VCF; with a VCF, in the VCF category) · *GTEx tissues* (the tissues added named under it) · *Known variants* + *go to…* |
+| **Show** | *Reads* · *Strands* · *Variants* + *min VAF* (RNA) · *All transcripts* · *Protein* + *No introns* · *Equal introns* (on DNA: *All transcripts*, *Protein*, *Equal introns*; the reads are a layer) |
+| **Tracks** | *dbSNP* + *AF ≥* · *phyloP 100 vert.* · *Multiz 20 vert.* · *CADD* · *Regulatory* (ENCODE cCREs, GRCh38) · one switch a signal file (bedGraph, bigWig) · *ClinVar* · *ClinVar VUS* · *GTEx tissues* (the tissues added named under it) · *Known variants* + *go to…* |
 | **Layers** (DNA) | **C** Coverage · **V** Variants · **M** Methylation · **R** Reads, for all DNA samples; *CpG islands only*; *min VAF* |
-| **VCF** | *Genome \| Protein* · *Consequences* · *min VAF* · *gnomAD AF* · *CADD ≥* · *gnomAD API* |
+| **VCF** | *Consequences* · *min VAF* · *gnomAD AF* · *CADD ≥* · *gnomAD API* |
 | **Filters** | *Minimum MAPQ*, *Secondary alignments*, *Minimum read length* |
 
 The chips run Depth first, then Arcs / Structure, Show, Tracks, Layers, VCF, Filters. Each category has its colour (Arcs / Structure indigo, Show blue, Tracks green, Layers amber, VCF violet, Depth grey,
@@ -731,9 +738,9 @@ it, a click zooms in. It loads up to 4 Mb, in 100-kb tiles, three at a time, the
 where a tile is still on its way), one tile more on each side once the view rests; the tiles kept follow the view.
 *VUS* (beside the switch, off by default) adds the variants of uncertain significance: grey, smaller, on a shorter
 stem, at the place of their kind (conflicting, benign and likely benign classifications are never shown).
-The *Genome | Protein* switch (the *VCF* section; it shows with the ClinVar track alone too) puts the ClinVar track
-in the protein view with the VCF tracks (above the protein panel; see *Protein view* under the VCF tracks). The panel
-moves among the others by its grip; sessions keep the switch. An exported page reads ClinVar online, as it does the
+Dragged by its grip onto the Protein track (*Show › Protein*), the ClinVar track is drawn above the protein (see
+*Variants on the protein* under the VCF tracks); *off the protein* in its title gives it its own place again. The
+track moves among the others by its grip; sessions keep both. An exported page reads ClinVar online, as it does the
 common SNPs.
 
 **Common SNP balance.** With *SNPs* and **V** on, the track label gives the heterozygous common SNPs (0.2–0.8) and

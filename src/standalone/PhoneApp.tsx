@@ -17,7 +17,7 @@ import type { GenomeBuild } from './ensembl';
 const AROUND = 45;
 /** the tracks the phone opens with */
 const PHONE_SETTINGS: Partial<ViewerSettings> = {
-  clinvar: true, vcfProtein: true, caddTrack: true, conservation: true, consScore: 'phastcons', multiz: true, knownVariants: true, commonSnps: false,
+  clinvar: true, vcfProtein: true, proteinTracks: ['clinvar'], caddTrack: true, conservation: true, consScore: 'phastcons', multiz: true, knownVariants: true, commonSnps: false,
 };
 const STORE = 'sashimi.view';
 
