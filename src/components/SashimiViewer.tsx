@@ -2371,6 +2371,8 @@ export default function SashimiViewer({
   const [vcfMinCadd, setVcfMinCadd] = useState<number | null>(init.vcfMinCadd ?? null);
   /** a variant database's track (dataSource.dbVariantOf): its variants of a class at least this drawn (0: all) */
   const [vcfMinDbClass, setVcfMinDbClass] = useState(0);
+  /** a variant database's track: only its variants seen in a patient */
+  const [vcfDbPatients, setVcfDbPatients] = useState(false);
   const dbClassOf = (file: string, rec: VcfRecord) => { const v = ds.dbVariantOf?.(file, rec); return v ? latestClass(v) ?? 0 : null; };
   /** gnomAD frequencies from its API (alleleKey → frequency, null: not in gnomAD), for the alleles whose file gives none */
   const [vcfGnomadApi, setVcfGnomadApi] = useState(init.vcfGnomadApi !== false);
@@ -5321,11 +5323,14 @@ export default function SashimiViewer({
     const tooWide = viewEnd - viewStart > VCF_MAX_WINDOW;
     const d = !tooWide && vcfData?.chrom === currentChrom ? vcfData.files[file] : undefined;
     const items = (tooWide ? [] : vcfItems.get(file) ?? []).filter(it => (sIdx < 0 || zygosityOf(it.rec, sIdx, it.a) != null));
+    // a variant database's track (dataSource.isVariantDb): discs a size larger, holding the class's number
+    const isDb = !!ds.isVariantDb?.(file);
     const shown = items.filter(it => !vcfOff.includes(it.cons.cat)
       && !(vcfMaxAf != null && (freqOfItem(it) ?? 0) > vcfMaxAf)
       // CADD below the filter: hidden; no score (not known, or CADD has none): kept
       && !(vcfMinCadd != null && (caddOfItem(it)?.value ?? Infinity) < vcfMinCadd)
       && !(vcfMinDbClass > 0 && (dbClassOf(file, it.rec) ?? 5) < vcfMinDbClass)
+      && !(isDb && vcfDbPatients && !ds.dbVariantOf?.(file, it.rec)?.patients.length)
       && !(sIdx >= 0 && vcfMinVaf > 0 && (vafOf(it.rec, sIdx, it.a) ?? 1) * 100 < vcfMinVaf));
     const xOf = (it: VcfItem): number | null => {
       if (it.span[1] < viewStart || it.span[0] > viewEnd) return null;
@@ -5334,7 +5339,7 @@ export default function SashimiViewer({
     const placed = shown.map(it => ({ it, x: xOf(it) })).filter((p): p is { it: VcfItem; x: number } => p.x != null && p.x >= PLOT_LEFT - 2 && p.x <= plotRight + 2).sort((p, q) => p.x - q.x);
     const dense = placed.length > Math.max(80, plotWidth / 6);
     const genome = !protVcf.includes(key);
-    const zf = genome ? clinvarZf : 1, r0 = 5 * zf, step = 9 * zf, gap = 13 * zf;
+    const zf = genome ? clinvarZf : 1, r0 = (isDb ? 6.5 : 5) * zf, step = (isDb ? 14 : 9) * zf, gap = (isDb ? 15 : 13) * zf;
     // on the protein: loss of function above the protein, missense and in-frame below it, the others on it
     const sides = placed.map(({ it }): 'up' | 'down' | 'on' => (genome || VCF_LOF.has(it.cons.cat) ? 'up' : it.cons.cat === 'missense' || it.cons.cat === 'inframe' ? 'down' : 'on'));
     // close neighbours stacked: each disc on the lowest level free where it stands (up to twelve; the track grows with
@@ -5348,13 +5353,15 @@ export default function SashimiViewer({
     const isSel = (it: VcfItem) => !!vcfSel && vcfSel.rec === it.rec && vcfSel.a === it.a && vcfSel.file === file && (vcfSel.sampleIdx ?? -1) === sIdx;
     let labels: (PackedName & { j: number })[] = [], band = 0;
     if (genome && !dense) {
-      const cands = placed.map(({ it, x }) => ({ x, text: it.cons.hgvsc?.replace(/^[^:]*:/, '') ?? '', prio: isSel(it) ? 1 : 0 }));
+      // a database variant: its c. name on the transcript shown, else the database's own; the higher classes named first
+      const dbName = (it: VcfItem) => { const v = isDb ? ds.dbVariantOf?.(file, it.rec) : null; return v ? (v.ann.find(a => tx && a.gene === tx.geneName) ?? v.ann[0])?.c ?? '' : ''; };
+      const cands = placed.map(({ it, x }) => ({ x, text: it.cons.hgvsc?.replace(/^[^:]*:/, '') || dbName(it), prio: (isSel(it) ? 10 : 0) + (isDb ? dbClassOf(file, it.rec) ?? 0 : 0) }));
       const pk = packNames(cands, PLOT_LEFT, plotRight);
       labels = pk.labels.map(l => ({ ...l, j: l.i })); band = pk.band;
     }
     const discBand = gap + maxLevel * step + r0 + 6;
     const h = !genome ? 18 + 2 * VCF_BAR_SIDE + CLINVAR_BAR + 4 : dense || !placed.length ? VCF_TRACK_H : Math.max(VCF_TRACK_H - 40, Math.round(18 + band + discBand + 9));
-    return { file, sample, f, sIdx, d, tooWide, items, shown, placed, dense, zf, r0, step, gap, levels, sides, labels, band, h, isSel };
+    return { file, sample, f, sIdx, d, tooWide, items, shown, placed, dense, zf, r0, step, gap, levels, sides, labels, band, h, isSel, isDb };
   };
   const vcfLayout = (key: string) => { let l = vcfLayoutMemo.get(key); if (!l) vcfLayoutMemo.set(key, l = vcfLayoutOf(key)); return l; };
   /**
@@ -7607,13 +7614,14 @@ export default function SashimiViewer({
     if (dense) {
       const BIN = 4, top = yOff + 18, H = Math.max(8, (onBar ? VCF_BAR_SIDE : base - top) - 9);
       const isHigh = (it: VcfItem) => it.cons.cat === 'stop' || it.cons.cat === 'frameshift' || it.cons.terms.some(t => t === 'splice_donor_variant' || t === 'splice_acceptor_variant');
-      type Bin = { n: number; by: Partial<Record<ConsCat, number>>; het: number; hom: number; lo: number; hi: number; aaLo: number; aaHi: number; high: VcfItem[] };
+      type Bin = { n: number; by: Partial<Record<ConsCat, number>>; het: number; hom: number; lo: number; hi: number; aaLo: number; aaHi: number; high: VcfItem[]; cls: number[] };
       const bins = new Map<number, Bin>();
       for (const { it, x } of placed) {
         const k = Math.floor((x - PLOT_LEFT) / BIN);
         let b = bins.get(k);
-        if (!b) bins.set(k, b = { n: 0, by: {}, het: 0, hom: 0, lo: Infinity, hi: -Infinity, aaLo: Infinity, aaHi: -Infinity, high: [] });
+        if (!b) bins.set(k, b = { n: 0, by: {}, het: 0, hom: 0, lo: Infinity, hi: -Infinity, aaLo: Infinity, aaHi: -Infinity, high: [], cls: [0, 0, 0, 0, 0, 0] });
         b.n++; b.by[it.cons.cat] = (b.by[it.cons.cat] ?? 0) + 1;
+        if (L.isDb) b.cls[Math.max(0, Math.min(5, dbClassOf(file, it.rec) ?? 0))]++;
         const z = sIdx >= 0 ? zygosityOf(it.rec, sIdx, it.a) : null;
         if (z === 'het') b.het++; else if (z) b.hom++;
         b.lo = Math.min(b.lo, it.span[0]); b.hi = Math.max(b.hi, it.span[1]);
@@ -7629,7 +7637,18 @@ export default function SashimiViewer({
       for (const [k, b] of bins) {
         const x0 = PLOT_LEFT + k * BIN, hOf = (n: number) => (n > 0 ? Math.max(2, (H * Math.log1p(n)) / Math.log1p(maxN)) : 0);
         const segs: JSX.Element[] = [];
-        if (!onBar) {
+        if (!onBar && L.isDb) {
+          // a database: stacked by class, pathogenic at the foot
+          let y = base;
+          const hh = hOf(b.n);
+          for (const c of [5, 4, 3, 2, 1, 0]) {
+            const m = b.cls[c];
+            if (!m) continue;
+            const sh = (hh * m) / b.n;
+            y -= sh;
+            segs.push(<rect key={`c${c}`} x={x0} y={y} width={BIN - 0.6} height={sh} fill={VDB_CLASS[c].color} opacity={c ? 1 : 0.5} />);
+          }
+        } else if (!onBar) {
           let y = base;
           const hh = hOf(b.n);
           for (const c of CONS_CATS) {
@@ -7650,7 +7669,7 @@ export default function SashimiViewer({
           }
         }
         const where = `${b.aaLo <= b.aaHi && onProtein ? `residues ${b.aaLo}–${b.aaHi} · ` : ''}${currentChrom}:${(b.lo + 1).toLocaleString('en-US')}-${b.hi.toLocaleString('en-US')}`;
-        const title = `${b.n.toLocaleString('en-US')} allele${b.n === 1 ? '' : 's'} · ${where}\n${CONS_CATS.filter(c => b.by[c.k]).map(c => `${c.label} ${b.by[c.k]}`).join(' · ')}${
+        const title = `${b.n.toLocaleString('en-US')} allele${b.n === 1 ? '' : 's'} · ${where}\n${CONS_CATS.filter(c => b.by[c.k]).map(c => `${c.label} ${b.by[c.k]}`).join(' · ')}${L.isDb ? `\nclasses: ${[5, 4, 3, 2, 1, 0].filter(c => b.cls[c]).map(c => `C${c || '–'} ${b.cls[c]}`).join(' · ')}` : ''}${
           sIdx >= 0 ? `\n${sample}: ${b.het} heterozygous, ${b.hom} homozygous / hemizygous` : ''}${b.high.length ? `\nhigh impact: ${b.high.slice(0, 6).map(it => it.cons.hgvsp?.replace(/^[^:]*:/, '') ?? it.cons.hgvsc ?? `${it.rec.pos} ${it.rec.ref}>${it.rec.alts[it.a - 1]}`).join(', ')}${b.high.length > 6 ? '…' : ''}` : ''}\n${
           'click: zoom in to it'}`;
         els.push(
@@ -7682,9 +7701,25 @@ export default function SashimiViewer({
           <title>{title}</title>
           {!on && <line x1={x} y1={b0} x2={x} y2={dn ? cy - r : cy + r} stroke="#94a3b8" strokeWidth={1.2} />}
           {sel && <circle cx={x} cy={cy} r={r + 4} fill={c.color} opacity={0.18} />}
-          {dbCls != null && <circle cx={x} cy={cy} r={r + 2.4} fill="none" stroke={VDB_CLASS[dbCls]?.color ?? VDB_CLASS[0].color} strokeWidth={1.8} data-vdb-class={dbCls} />}
-          <circle cx={x} cy={cy} r={r} fill={!pass ? '#fff' : z === 'het' ? '#fff' : c.color} stroke={c.color} strokeWidth={1.6} strokeDasharray={pass ? undefined : '2 1.5'} />
-          {pass && z === 'het' && <path d={`M${x},${cy - r} A${r},${r} 0 0 0 ${x},${cy + r} Z`} fill={c.color} />}
+          {dbCls != null ? (() => {
+            // a database variant: its class's disc and number. 5 deep red and 4 orange filled (5 with a halo), 3 amber
+            // filled, 2 and 1 green rings, not classified grey; its consequence in the c. name's colour and a tick under the disc
+            // classes 3 to 5 a size larger than the others (5 the largest): what matters stands out
+            const r = (sel ? L.r0 * 1.4 : L.r0) * (on ? 0.75 : 1) * (dbCls >= 5 ? 1.22 : dbCls >= 3 ? 1.1 : 0.92);
+            const k = VDB_CLASS[dbCls] ?? VDB_CLASS[0], solid = dbCls >= 3, fill = dbCls === 3 ? '#fbbf24' : solid ? k.color : '#ffffff';
+            const ink = dbCls === 3 ? '#78350f' : solid ? '#ffffff' : k.color, pats = dbv?.patients.length ?? 0;
+            return <g data-vdb-class={dbCls}>
+              {dbCls === 5 && <circle cx={x} cy={cy} r={r + 3.2} fill={k.color} opacity={0.2} />}
+              <circle cx={x} cy={cy} r={r} fill={fill} stroke={dbCls === 3 ? '#b45309' : k.color} strokeWidth={solid ? 1.2 : 1.6} />
+              <text x={x} y={cy + r * 0.42} textAnchor="middle" fontSize={r * 1.2} fontWeight={800} fill={ink} pointerEvents="none">{dbCls || '–'}</text>
+              <rect x={x - r * 0.6} y={cy + r + 1.2} width={r * 1.2} height={2} rx={1} fill={c.color} />
+              {pats > 0 && <g pointerEvents="none"><circle cx={x + r * 0.78} cy={cy - r * 0.78} r={r * 0.42} fill="#4c1d95" stroke="#ffffff" strokeWidth={0.8} />
+                <text x={x + r * 0.78} y={cy - r * 0.78 + r * 0.16} textAnchor="middle" fontSize={r * 0.5} fontWeight={700} fill="#ffffff">{pats > 9 ? '+' : pats}</text></g>}
+            </g>;
+          })() : <>
+            <circle cx={x} cy={cy} r={r} fill={!pass ? '#fff' : z === 'het' ? '#fff' : c.color} stroke={c.color} strokeWidth={1.6} strokeDasharray={pass ? undefined : '2 1.5'} />
+            {pass && z === 'het' && <path d={`M${x},${cy - r} A${r},${r} 0 0 0 ${x},${cy + r} Z`} fill={c.color} />}
+          </>}
           {(() => {
             const l = labelAt.get(j);
             if (!l) return null;
@@ -7725,6 +7760,11 @@ export default function SashimiViewer({
           <tspan fill="#5b21b6" fontWeight={700}>{sample || file}</tspan>
           {sample && <tspan fill={INK.muted}>{` · ${file}`}</tspan>}
           <tspan fill={d && 'error' in d ? UNIQUE_COLOR : INK.muted}>{'  '}{status}</tspan>
+          {L.isDb && <>
+            <tspan fill={INK.muted}>{'  ·  '}</tspan>
+            {[5, 4, 3, 2, 1, 0].map(c => <tspan key={c} fill={c === 3 ? '#b45309' : VDB_CLASS[c].color} fontWeight={700}>{`● C${c || '–'} `}<title>{`class ${c}: ${VDB_CLASS[c].name}`}</title></tspan>)}
+            <tspan fill="#4c1d95" fontWeight={700}>{'● '}</tspan><tspan fill={INK.muted}>patients</tspan>
+          </>}
           <tspan fill={INK.muted}>{'  ·  '}</tspan>
           {protLink(key)}
         </text>
@@ -9492,7 +9532,7 @@ export default function SashimiViewer({
       show: list([alignView && !anyDna && showReads && 'Reads', alignView && anyRna && showStrands && 'Strands', alignView && anyRna && rnaVariants && !!ds.getVariantSites && `Variants ≥ ${minVafPct} %`, showAllTx && 'All transcripts', onProtein && `Protein${protNoIntrons ? ', no introns' : ''}`, equalIntrons && 'Equal introns']),
       tracks: list([showSnps && 'dbSNP', showCons && 'phyloP', showMultiz && 'Multiz', showCadd && 'CADD', showReg && 'cCREs', shownSignals.some(f => !isSigSample(f)) && `${shownSignals.filter(f => !isSigSample(f)).length} signal${shownSignals.filter(f => !isSigSample(f)).length === 1 ? '' : 's'}`, showClinvar && (clinvarVus ? 'ClinVar + VUS' : 'ClinVar'), showClinvar && !vcfFiles.length && vcfProtein && 'on the protein', gtexTracks.length > 0 && `GTEx ${gtexTracks.length}`, knownOn && 'Known variants']),
       layers: [showCoverage && 'C', coverageVariants && 'V', showMethyl && !!ds.getMethylation && 'M', showReads && 'R'].filter(Boolean).join(' '),
-      vcf: list([protVcf.length > 0 && 'on the protein', vcfOff.length > 0 && `${CONS_CATS.length - vcfOff.length}/${CONS_CATS.length} classes`, vcfMinVaf > 0 && `VAF ≥ ${vcfMinVaf} %`, vcfMaxAf != null && `AF ≤ ${vcfMaxAf * 100} %`, vcfMinCadd != null && `CADD ≥ ${vcfMinCadd}`, vcfMinDbClass > 0 && `class ≥ ${vcfMinDbClass}`]),
+      vcf: list([protVcf.length > 0 && 'on the protein', vcfOff.length > 0 && `${CONS_CATS.length - vcfOff.length}/${CONS_CATS.length} classes`, vcfMinVaf > 0 && `VAF ≥ ${vcfMinVaf} %`, vcfMaxAf != null && `AF ≤ ${vcfMaxAf * 100} %`, vcfMinCadd != null && `CADD ≥ ${vcfMinCadd}`, vcfMinDbClass > 0 && `class ≥ ${vcfMinDbClass}`, vcfDbPatients && 'with patients']),
       depth: `${depthAxis === 'relative' ? '% max' : depthAxis} · ${coverageAuto ? 'auto' : `${coverageH} px`}`,
       filters: list([minMapq > 0 ? `MAPQ ≥ ${mapqThreshold(minMapq)}` : 'MAPQ all', showSecondary && 'secondary', !!minReadLength && `≥ ${minReadLength} bp`]),
     };
@@ -10051,6 +10091,10 @@ export default function SashimiViewer({
                     {[1, 2, 3, 4, 5].map(v => <option key={v} value={v}>{v} · {VDB_CLASS[v].name}</option>)}
                   </select>
                 </label>
+              )}
+              {vcfFiles.some(f => ds.isVariantDb?.(f.file)) && (
+                <Pill size="sm" on={vcfDbPatients} onChange={setVcfDbPatients} label="With patients" icon="filter"
+                  title="The variant database's track: only its variants seen in a patient (a variant_patient row); the number on a disc's corner counts them" />
               )}
               {gnomadAllowed && (
                 <Pill size="sm" on={vcfGnomadApi} onChange={setVcfGnomadApi} label={gnomadStatus && !gnomadStatus.error ? `gnomAD ${gnomadStatus.total ? `${gnomadStatus.done}/${gnomadStatus.total}` : '…'}` : 'gnomAD API'} icon="globe"
