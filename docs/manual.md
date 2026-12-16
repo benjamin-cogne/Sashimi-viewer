@@ -188,9 +188,10 @@ index also opens a file at once. Its chip says how it is read, its samples and i
   high-impact ones (stop, frameshift, splice donor / acceptor); a click zooms in to it. Zoomed in far enough, the discs
   come back.
 - **Protein view** (*Show › Protein*, or *onto the protein* in a variant track's title): the same view on the transcript's own
-  axis, not another picture. Exons keep their width, introns are drawn short (40 exon-base units each) or, with
-  *No introns*, removed (each keeps one base's width, so that every position still has a place and the axis can be
-  zoomed and panned); the flanks are compressed as *Equal introns* compresses them. The **Protein** track, always
+  axis, not another picture. The axis stays the one chosen: the genome, or *Equal introns*; nothing is compressed
+  unless asked. *No introns* (beside *Protein*) removes the introns (each keeps one base's width, so that every
+  position still has a place and the axis can be zoomed and panned; the flanks compressed as *Equal introns*
+  compresses them). The **Protein** track, always
   right under the DNA sequence (its grip opens its menu but does not move it), shows the protein of the transcript,
   each residue at its codon (so it is cut at the introns), its domains (InterPro / Pfam; a domain over several exons in
   pieces; a click zooms in to it) and the first residue of each exon. Every other track (gene model, coverage,
@@ -200,8 +201,13 @@ index also opens a file at once. Its chip says how it is read, its samples and i
 - **Variants on the protein.** The ClinVar and VCF tracks stay tracks of their own, on the view's axis, until one is
   put on the protein: **drag its grip onto the Protein track** (a dashed frame says *draw … on the protein*), or click
   *onto the protein* in its title, or *Draw on the protein* in its grip menu (these two switch the protein view on if
-  it is off). ClinVar is then drawn above the protein, the VCF tracks under it, their lollipops hanging down with their
-  p. names; *off the protein* in the title (or in the Protein track's grip menu) gives the track back its own place.
+  it is off). The track is then drawn **across the protein**, under the Protein title line: the protein (its exons'
+  coding parts and its domains) along the track's middle, the **loss-of-function** variants standing above it
+  (ClinVar's LoF and NMD-escape marks; a VCF's stop / start, frameshift and splice alleles), the **missense** (and a
+  VCF's in-frame) hanging below it, the others on it (ClinVar's other variants as diamonds, a VCF's synonymous, UTR,
+  intronic alleles as small discs). Each track on the protein has its own copy of it, ClinVar first; a VCF's alleles
+  carry their p. names (up to 40 in view), and a dense view becomes the same split histogram, loss of function above,
+  missense below. *off the protein* in the title (or in the Protein track's grip menu) gives the track back its own place.
   Sessions keep which tracks are on the protein; switching *Protein* off draws them by themselves again, and on again
   puts them back.
 - **Consequences**: from the file's own annotation when it has one for the transcript (VEP `CSQ`, SnpEff `ANN`, their
@@ -531,12 +537,9 @@ together), the 20 kept from them: the logo, the counts and the rows are theirs.
   scheme (Crooks et al. 2004): **hydrophobic** A V L I P W F M black, **polar** G S T Y C green, **amide** Q N purple,
   **basic** K R H blue, **acidic** D E red (the key is in the track's title line); bases in the bases' colours.
 - **Human row** under the logo, its residues numbered every 10 codons.
-- **Zoomed out** (a codon narrower than 5 pixels, past about 1 kb on a wide screen): **histograms**. A codon is a bar as
-  tall as its information, stacked from its residues' shares in their class colours, the human residue's colour under
-  it; narrower than a pixel, a bar a pixel, the most informative of its codons (the tooltip says how many it covers). A
-  species' row has a mark a pixel: the residue there least like the human one (a deletion, a short grey bar, before
-  any substitution; else the most dissimilar), paler as it is similar, as zoomed in. The bases outside the coding
-  sequence are not drawn. The histograms are a few paths, one a colour, whatever the view's width.
+- **Zoomed out** the logo stays a logo: its letters are squeezed to the codon's width down to 1 pixel a codon (about
+  4 kb on a wide screen; letters under 2.5 px high left out); narrower, a codon is a bar as tall as its information in
+  its commonest residue's colour. The species' rows write their residues from 5 px a codon, a coloured mark under that.
 - **Species** (the **▸ every species** button at the right of the track's title line, or its grip menu): every species of the alignment, a row each in its
   order (nearest first; letters up to 11 px), its **differences only**: its own residue (or base), a dash for a deletion, a dot for a
   synonymous change. Off by default. A species' own residue is written in its **physicochemical class's colour** (the
