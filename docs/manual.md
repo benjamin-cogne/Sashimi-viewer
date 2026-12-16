@@ -361,7 +361,10 @@ for gene models, their counts and warnings, ×. A list of more than eight has a 
   and ClinVar; the FORMAT fields (where the allele fraction comes from, phasing); the FILTER values.
 
 **Views.** Each gene or locus opened is a tab with its own window, tracks and options. Searching one that has a view
-switches to it; **Shift+Enter** (or Shift+click on *Open*) opens a second view on purpose. × forgets a view; a lone view (no tabs shown) has a red × at the top right of its toolbar instead, which closes it (the files stay loaded).
+switches to it; **Shift+Enter** (or Shift+click on *Open*) opens a second view on purpose. A tab is named by its gene,
+with the locus searched (`BRCA1 · chr17:43,057,000`); a view opened from the **Known variants** list by its gene and
+the variant's c. name (`BRCA1 · c.5266dup`), never by coordinates. A new view takes the options of the view shown, but
+not its splicing predictions: only those of variants inside the new view's gene come along. × forgets a view; a lone view (no tabs shown) has a red × at the top right of its toolbar instead, which closes it (the files stay loaded).
 
 **Samples and groups.** **n / N shown** shows or hides each loaded sample (*Show all*, *Hide all*, *Primary only*).
 A track's *reads* chip shows its reads; *★ make primary* promotes it. **⋯** › *Sample groups…* defines groups; the
@@ -437,7 +440,8 @@ its own frame (start green, stop red), once for all tracks.
 
 ## RNA-seq
 
-The model is **MANE Select** (else RefSeq Select or the longest CDS). With *All transcripts* on, click a model to
+The model is **MANE Select** (else RefSeq Select or the longest CDS). With *All transcripts* on (its track always right
+under the gene model; its grip opens its menu but does not move it), click a model to
 make it the reference for exon numbers, HGVS and usage. **A minus-strand gene is drawn 5′→3′**: positions decrease
 to the right (unlike IGV), with a red *antisense gene* warning. A page of DNA samples keeps genomic orientation.
 

@@ -101,8 +101,30 @@ interface ViewTab {
 /** A search's target: the gene (whole), or the locus searched (its gene opened, the locus pinned). */
 const searchKey = (o: Opened) => (o.mark ? `l:${o.chrom.replace(/^chr/i, '').toUpperCase()}:${o.mark.start}-${o.mark.end}` : `g:${o.geneName.toUpperCase()}`);
 const fmtLocus = (chrom: string, start: number, end: number) => `${chrom}:${start.toLocaleString('en-US')}${end > start ? `-${end.toLocaleString('en-US')}` : ''}`;
-/** Tab label: the gene, with the searched locus when there is one (the window itself is in the tooltip). */
-const labelOf = (o: Opened) => { const at = o.mark ? fmtLocus(o.chrom, o.mark.start, o.mark.end) : ''; return at && at !== o.geneName ? `${o.geneName} · ${at}` : o.geneName; };
+const chromKeyOf = (c: string) => c.replace(/^chr/i, '').toUpperCase();
+/** the known variant a searched locus was opened for (its window from the list, the variant and a few bases each side) */
+const knownOfMark = (o: Opened, known: KnownVariant[]) => {
+  const m = o.mark;
+  if (!m) return undefined;
+  return known.find(v => !!v.chrom && chromKeyOf(v.chrom) === chromKeyOf(o.chrom) && m.start <= v.start + 1 && m.end >= v.end && (m.end - m.start) - (v.end - v.start) <= 200);
+};
+/** a locus written as coordinates (a region opened without a gene is named so) */
+const isCoords = (t: string) => /^(chr)?[\dXYMT]+:[\d,]+(-[\d,]+)?$/i.test(t.trim());
+/**
+ * Tab label: the gene, with the searched locus when there is one (the window itself is in the tooltip); a view opened
+ * on a known variant is named by its gene and its c. name (else its own label), never by coordinates.
+ */
+const labelOf = (o: Opened, known: KnownVariant[] = []) => {
+  const k = knownOfMark(o, known);
+  if (k) {
+    const gene = k.gene || (isCoords(o.geneName) ? '' : o.geneName);
+    const name = k.cdna ? k.cdna.replace(/^[^:]*:/, '') : k.label && !isCoords(k.label) && !/:g\./.test(k.label) ? k.label : '';
+    const out = [gene, name].filter(Boolean).join(' · ');
+    if (out) return out;
+  }
+  const at = o.mark ? fmtLocus(o.chrom, o.mark.start, o.mark.end) : '';
+  return at && at !== o.geneName ? `${o.geneName} · ${at}` : o.geneName;
+};
 /** A tab's state: what its viewer last reported, else (a tab loaded from a session or an export and never opened yet) its region with the options it will start with. */
 const stateOfTab = (t: ViewTab): ViewerState => t.state ?? {
   ...DEFAULT_VIEWER_SETTINGS, ...(t.settings ?? {}),
@@ -284,6 +306,9 @@ function App() {
   const [error, setError] = useState<string | null>(null);
   // ---- Variants of interest (header): drawn on every view through the viewer's known-variant layer ----
   const [knownVars, setKnownVars] = useState<KnownVariant[]>(() => EMBEDDED?.knownVariants ?? LINK?.variants ?? []);
+  /** the variants of interest now, for the tabs' names (callbacks that are not remade when they change) */
+  const knownVarsRef = useRef(knownVars);
+  knownVarsRef.current = knownVars;
   const knownSeq = useRef(0);
   const nextKnownId = useRef(1);
   const [knownLocus, setKnownLocus] = useState('');
@@ -406,14 +431,16 @@ function App() {
   const snapshot = useCallback((tabs: ViewTab[]): ViewTab[] => {
     const st = viewerStateRef.current, id = activeIdRef.current;
     if (!st || id == null) return tabs;
-    return tabs.map(v => (v.id === id && st.gene.chrom ? { ...v, state: st, opened: openedOfState(st, v.opened), label: labelOf(openedOfState(st, v.opened)) } : v));
+    return tabs.map(v => (v.id === id && st.gene.chrom ? { ...v, state: st, opened: openedOfState(st, v.opened), label: labelOf(openedOfState(st, v.opened), knownVarsRef.current) } : v));
   }, []);
   /** Opens a region in a new tab; the current view folds into its tab. The new viewer keeps the current options (a chosen transcript only for the same gene). */
   const openNew = useCallback((o: Opened) => {
     const id = tabSeq.current++;
     const prev = viewerStateRef.current;
-    pendingSettingsRef.current = prev ? { ...prev, transcriptId: prev.gene.name === o.geneName ? prev.transcriptId : undefined } : undefined;
-    setViews(tabs => [...snapshot(tabs), { id, label: labelOf(o), opened: o, state: null, asked: searchKey(o) }]);
+    // the options carried over; the splicing predictions only those of variants in the new view's gene (made for that view's region)
+    const studies = prev?.spliceStudies?.filter(x => chromKeyOf(x.chrom) === chromKeyOf(o.chrom) && x.pos >= Math.min(o.start, o.view?.start ?? o.start) && x.pos <= Math.max(o.end, o.view?.end ?? o.end));
+    pendingSettingsRef.current = prev ? { ...prev, transcriptId: prev.gene.name === o.geneName ? prev.transcriptId : undefined, spliceStudies: studies?.length ? studies : undefined } : undefined;
+    setViews(tabs => [...snapshot(tabs), { id, label: labelOf(o, knownVarsRef.current), opened: o, state: null, asked: searchKey(o) }]);
     setActiveId(id);
     setGene(o.mark ? fmtLocus(o.chrom, o.mark.start, o.mark.end) : o.geneName);
   }, [snapshot]);
@@ -789,7 +816,7 @@ function App() {
       const opened = { ...t.opened, mark: null };
       // the viewer shown mounts again on its window and options, without the mark
       if (t.id === activeIdRef.current) { pendingSettingsRef.current = t.state ?? undefined; setGene(opened.geneName); }
-      return { ...t, opened, label: labelOf(opened), state: t.state && { ...t.state, mark: null } };
+      return { ...t, opened, label: labelOf(opened, knownVarsRef.current), state: t.state && { ...t.state, mark: null } };
     }));
   }, [knownVars, setKnown, snapshot]);
   const removeKnown = useCallback((id: string) => forgetKnown(knownVars.filter(v => v.id !== id)), [knownVars, forgetKnown]);
@@ -798,7 +825,7 @@ function App() {
   /** what the other pages' back controls name: the view shown now (its gene, and the locus pinned), else the viewer */
   const backLabel = (tab: number | null = activeIdRef.current) => {
     const st = tab === activeIdRef.current ? viewerStateRef.current : null;
-    return st?.gene.chrom ? labelOf(openedOfState(st)) : viewsRef.current.find(v => v.id === tab)?.label ?? 'Sashimi viewer';
+    return st?.gene.chrom ? labelOf(openedOfState(st), knownVarsRef.current) : viewsRef.current.find(v => v.id === tab)?.label ?? 'Sashimi viewer';
   };
 
   const changeBuild = (b: Assembly) => { setBuild(b); ds.setReference({ build: b, fasta: fastaRef.current }); if (liftTo === b || !isHumanBuild(b)) setLiftTo(null); };
@@ -877,11 +904,11 @@ function App() {
         const g = liftRange(segs, st.gene.start, st.gene.end), v = liftRange(segs, st.view.start, st.view.end), m = st.mark ? liftRange(segs, st.mark.start, st.mark.end) : null;
         if (!g || !v) throw new Error('no counterpart');
         const o: Opened = { geneName: name, chrom: g.chrom, start: g.start, end: g.end, view: { start: v.start, end: v.end }, mark: m ? { start: m.start, end: m.end } : null, reads: t.opened.reads };
-        return { id: t.id, label: labelOf(o), opened: o, state: null, settings: keep };
+        return { id: t.id, label: labelOf(o, knownVarsRef.current), opened: o, state: null, settings: keep };
       } catch {
         failed.push(name);
         const o: Opened = { geneName: name, chrom, start: st.gene.start, end: st.gene.end, mark: null };
-        return { id: t.id, label: labelOf(o), opened: o, state: null, settings: keep };
+        return { id: t.id, label: labelOf(o, knownVarsRef.current), opened: o, state: null, settings: keep };
       }
     }));
     viewerStateRef.current = null;

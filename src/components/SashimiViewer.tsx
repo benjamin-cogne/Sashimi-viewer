@@ -5412,8 +5412,9 @@ export default function SashimiViewer({
     });
     // an analysis's conditions stay together, the reference first, where its first sample stands
     if (links.length) out.splice(0, out.length, ...groupLinkedKeys(out, links));
-    // the protein track: always right under the sequence (not moved by the grips)
-    const rest = out.filter(k => k !== 'prot');
+    // all transcripts right under the gene model, the protein right under the sequence (neither moved by the grips)
+    const rest = out.filter(k => k !== 'prot' && k !== 'alt');
+    rest.splice(rest.indexOf('tx') + 1, 0, 'alt');
     rest.splice(rest.indexOf('seq') + 1, 0, 'prot');
     return rest;
   }, [panelOrder, displayTracks, annFiles, signalFiles, vcfKeys, links]);
@@ -6035,8 +6036,8 @@ export default function SashimiViewer({
       if (!moved) { setTrackMenu(m => (m?.key === key ? null : { key, x: ev.clientX, y: ev.clientY })); return; }
       // a variant track dropped on the protein track: drawn onto the protein
       if (dropsOnProtein(key, svgPoint(ev).y)) { setOnProtein(key, true); return; }
-      // the protein track stays under the sequence
-      if (key === 'prot') return;
+      // the protein stays under the sequence, all transcripts under the gene model
+      if (key === 'prot' || key === 'alt') return;
       const after = dropAfter(key, svgPoint(ev).y);
       const order = orderKeysRef.current.filter(k => k !== key);
       const first = panelSpansRef.current.find(sp => sp.key !== key)?.key;
@@ -6088,7 +6089,7 @@ export default function SashimiViewer({
             <text x={PLOT_LEFT + 12} y={prot.bottom - 9} fill="#fff" fontSize={10} fontWeight={600}>{`draw ${sp.name} on the protein`}</text>
           </g>
         );
-        if (panelDrag.key === 'prot') return null;
+        if (panelDrag.key === 'prot' || panelDrag.key === 'alt') return null;
         const after = dropAfter(panelDrag.key, panelDrag.y);
         const others = panelSpans.filter(x => x.key !== panelDrag.key);
         const at = after != null ? others.find(x => x.key === after)!.bottom + TRACK_GAP / 2 : (others[0]?.top ?? sp.top) - TRACK_GAP / 2;
