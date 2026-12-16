@@ -9,6 +9,7 @@
  */
 import type { GenomeBuild } from './ensembl';
 import { liftSegments, liftRange } from './liftover';
+import { parseVcfHeader, parseVcfRecord, type VcfHeader, type VcfRecord } from '../components/sashimi/vcfModel';
 
 export interface DbAnnotation { transcript: string; gene: string; hgnc: number | null; c: string; p: string; effect: string; coding: boolean }
 export interface DbHistory { created: string; updated: string; by: string; acmg: string; cls: number | null; note: string; hgnc: number | null }
@@ -33,7 +34,8 @@ export interface DbVariantHit { v: DbVariant; start: number; end: number; lifted
 export const VARIANT_DB_EXT = /\.(db|sqlite3?)$/i;
 
 const chrOf = (c: string) => (/^chr/i.test(c) ? `chr${c.slice(3)}` : `chr${c}`).replace(/^chrMT$/i, 'chrM');
-const s = (x: unknown) => (x == null ? '' : String(x));
+// text, whether the column holds TEXT or a BLOB of its bytes (a database may store the alleles so)
+const s = (x: unknown) => (x == null ? '' : x instanceof Uint8Array ? new TextDecoder().decode(x) : String(x));
 const n = (x: unknown) => (x == null || x === '' ? null : Number(x));
 
 export class VariantDb {
@@ -86,6 +88,11 @@ export class VariantDb {
   }
 }
 
+/** the classes (latest entry of a variant's history): 1 benign … 5 pathogenic, 0 or none not classified */
+export const VDB_CLASS: Record<number, { name: string; color: string; bg: string }> = {
+  0: { name: 'not classified', color: '#64748b', bg: '#f1f5f9' }, 1: { name: 'benign', color: '#15803d', bg: '#dcfce7' }, 2: { name: 'likely benign', color: '#4d7c0f', bg: '#ecfccb' },
+  3: { name: 'uncertain significance', color: '#b45309', bg: '#fef3c7' }, 4: { name: 'likely pathogenic', color: '#c2410c', bg: '#ffedd5' }, 5: { name: 'pathogenic', color: '#b91c1c', bg: '#fee2e2' },
+};
 /** the class of a variant now: its latest history entry's (null: never classified) */
 export const latestClass = (v: DbVariant): number | null => {
   for (let i = v.history.length - 1; i >= 0; i--) if (v.history[i].cls != null) return v.history[i].cls;
@@ -127,3 +134,58 @@ export async function openVariantDb(file: Blob & { name: string }): Promise<Vari
 }
 
 interface SqlJs { Database: new (data: Uint8Array) => { exec(sql: string): { columns: string[]; values: unknown[][] }[]; close(): void } }
+
+const VDB_HEADER_LINES = [
+  '##fileformat=VCFv4.2',
+  '##INFO=<ID=DBID,Number=1,Type=Integer,Description="The variant\'s id in the variant database">',
+  '##INFO=<ID=CLASS,Number=1,Type=Integer,Description="Its latest classification in the database (1 benign, 2 likely benign, 3 uncertain significance, 4 likely pathogenic, 5 pathogenic; 0 not classified)">',
+  '##INFO=<ID=DBG,Number=1,Type=String,Description="Its genomic name in the database, on its own assembly">',
+  '#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO',
+];
+const COMP: Record<string, string> = { A: 'T', C: 'G', G: 'C', T: 'A', N: 'N' };
+const revComp = (s: string) => [...s.toUpperCase()].reverse().map(b => COMP[b] ?? 'N').join('');
+
+/**
+ * The database as a VCF file without samples (vcf.ts's VcfFile, as the viewer reads it): a record a variant over a window,
+ * its alleles written on the view's build from the reference (a deletion, duplication or delins anchored on the base
+ * before it, as VCF does), so that the variants get the VCF tracks' consequences, filters, protein view and panel. Each
+ * record knows its variant (variantOf), whose history and patients the panel shows.
+ */
+export class VariantDbVcf {
+  readonly header: VcfHeader = parseVcfHeader(VDB_HEADER_LINES);
+  readonly info: { name: string; samples: string[]; mode: 'whole'; annotation: null; records: number };
+  private byRecord = new WeakMap<VcfRecord, DbVariant>();
+  constructor(readonly db: VariantDb, private refAt: (chrom: string, start: number, end: number) => Promise<string | null>) {
+    this.info = { name: db.name, samples: [], mode: 'whole', annotation: null, records: db.variants.length };
+  }
+  variantOf(rec: VcfRecord): DbVariant | null { return this.byRecord.get(rec) ?? null; }
+  async records(build: GenomeBuild, chrom: string, start: number, end: number): Promise<{ records: VcfRecord[]; capped: boolean }> {
+    const hits = await this.db.query(build, chrom, start, end);
+    if (!hits.length) return { records: [], capped: false };
+    // the reference over them all and a base each side (the anchors)
+    const a = Math.max(0, Math.min(...hits.map(h => h.start)) - 1), b = Math.max(...hits.map(h => h.end)) + 1;
+    const seq = (await this.refAt(chrom, a, b))?.toUpperCase() ?? null;
+    const base = (p1: number) => (seq ? seq[p1 - 1 - a] ?? 'N' : 'N');
+    const bases = (s1: number, e1: number) => (seq ? seq.slice(s1 - 1 - a, e1 - a) : '');
+    const out: VcfRecord[] = [];
+    for (const h of hits) {
+      const v = h.v, s1 = h.start + 1, e1 = h.end, t = v.type.toLowerCase();
+      // the bases the database gives, turned when the lift found them on the other strand
+      const flip = h.lifted && !!seq && v.ref.length > 0 && bases(s1, e1) === revComp(v.ref) && bases(s1, e1) !== v.ref.toUpperCase();
+      const ins = (flip ? revComp(v.alt) : v.alt).toUpperCase().replace(/[^ACGTN]/g, '');
+      let pos: number, ref: string, alt: string;
+      if (t.startsWith('sub')) { pos = s1; ref = seq ? base(s1) : v.ref.toUpperCase(); alt = ins; }
+      else if (t.startsWith('dup')) { pos = e1; ref = base(e1); alt = ref + bases(s1, e1); }
+      else if (t.startsWith('ins')) { pos = s1; ref = base(s1); alt = ref + ins; }
+      else if (t.startsWith('delins')) { pos = s1 - 1; ref = base(s1 - 1) + bases(s1, e1); alt = base(s1 - 1) + ins; }
+      else { pos = s1 - 1; ref = base(s1 - 1) + bases(s1, e1); alt = base(s1 - 1); }
+      if (!seq && !t.startsWith('sub')) continue;   // an indel needs its anchor base
+      if (!ref || !alt || ref === alt || /[^ACGTN]/.test(ref + alt)) continue;
+      const rec = parseVcfRecord(`${chrom}\t${pos}\t.\t${ref}\t${alt}\t.\tPASS\tDBID=${v.id};CLASS=${latestClass(v) ?? 0};DBG=${v.assembly}:${v.chrom}:${v.g.replace(/[;=\s]/g, '_')}`);
+      if (!rec) continue;
+      this.byRecord.set(rec, v);
+      out.push(rec);
+    }
+    return { records: out.sort((x, y) => x.pos - y.pos), capped: false };
+  }
+}

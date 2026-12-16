@@ -153,8 +153,10 @@ export interface SashimiDataSource {
   visitBamRecords?(sampleId: number, chrom: string, start: number, end: number, visit: (start: number, flags: number, nh: number | null, ops: Uint32Array, n: number) => void, opts?: { signal?: AbortSignal }): Promise<boolean>;
   /** base-wise conservation (phyloP, 100 vertebrates) of [start, end), a value a base (NaN: none); the track read */
   /** The UCSC multiz 100-way vertebrate alignment over a window (at most a few kb): a base of each species under each human base (multiz.ts) */
-  /** a variant database's variants over a window, on the build of the view (variantDb.ts); null when none was given */
-  getDbVariants?(chrom: string, start: number, end: number, opts?: { signal?: AbortSignal }): Promise<import('../../standalone/variantDb').DbVariantHit[] | null>;
+  /** a variant database's variant behind one of its records (the database is one of vcfTrackFiles: variantDb.ts); null for any other */
+  /** the VCF file that is a variant database (variantDb.ts) */
+  isVariantDb?(file: string): boolean;
+  dbVariantOf?(file: string, rec: import('./vcfModel').VcfRecord): import('../../standalone/variantDb').DbVariant | null;
   getMultiz?(chrom: string, start: number, end: number, opts?: { signal?: AbortSignal }): Promise<import('./multizLogo').MultizLike>;
   getConservation?(chrom: string, start: number, end: number, opts?: { signal?: AbortSignal; /** phyloP (default) or phastCons */ score?: 'phylop' | 'phastcons' }): Promise<{ start: number; values: Float32Array; track: string }>;
   /** the signal files (bedGraph, bigWig) of the page: each a track under the gene model */

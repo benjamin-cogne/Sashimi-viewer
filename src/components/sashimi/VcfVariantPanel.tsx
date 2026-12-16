@@ -6,6 +6,7 @@
  * (the ClinVar track) or a known variant (typed by the user) opens here too, its allele as a record without samples: its
  * classification, or its names as typed and on the genome, instead of the call.
  */
+import { latestClass, VDB_CLASS, type DbVariant } from '../../standalone/variantDb';
 import { deltaClass, isShownTx, mergedTranscripts, type SpliceSite, type SpliceTx, type SplicePrediction } from './spliceLookup';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { SashimiDataSource } from './datasource';
@@ -100,6 +101,9 @@ function AllelePanel({ sel, ds, tx, ts, chrom, build, apiFreq, apiCadd, splice, 
   onGo: (locus: { chrom: string; start: number; end: number }) => void;
 }) {
   const { rec, header, a, sampleIdx, clinvar: cv, known: kv } = sel;
+  // a variant database's record: its classification history and patients in place of the call
+  const dbv = useMemo(() => ds.dbVariantOf?.(sel.file, rec) ?? null, [ds, sel.file, rec]);
+  const dbCls = dbv ? latestClass(dbv) ?? 0 : null;
   const al = useMemo(() => alleleOf(rec, a), [rec, a]);
   const span = useMemo(() => alleleSpan(al, rec), [al, rec]);
   const annotated = useMemo(() => annotatedConsequences(rec, header, a), [rec, header, a]);
@@ -203,13 +207,14 @@ function AllelePanel({ sel, ds, tx, ts, chrom, build, apiFreq, apiCadd, splice, 
             <span className="px-1.5 py-0.5 rounded font-semibold text-[11px]" style={{ background: cat.bg, color: cat.fg }}>{main ? termText(main.c.terms[0] ?? '') : 'consequence…'}</span>
             {main?.c.where && <span className="px-1.5 py-0.5 rounded bg-slate-100 text-[11px]">{main.c.where}</span>}
             {sampleIdx != null && <span className="px-1.5 py-0.5 rounded bg-slate-100 text-[11px]">{z ? ZYG_TEXT[z] : 'not carried'} · {header.samples[sampleIdx]}</span>}
+            {dbv && <span className="px-1.5 py-0.5 rounded text-[11px] font-semibold" style={{ background: VDB_CLASS[dbCls ?? 0]?.bg, color: VDB_CLASS[dbCls ?? 0]?.color }} data-vdb-badge>Class {dbCls || '–'} · {VDB_CLASS[dbCls ?? 0]?.name}</span>}
             {clin && <span className={`px-1.5 py-0.5 rounded text-[11px] font-semibold ${/pathogenic/i.test(clin) && !/benign/i.test(clin) ? 'bg-red-50 text-red-800' : /benign/i.test(clin) ? 'bg-blue-50 text-blue-800' : 'bg-amber-50 text-amber-800'}`}>ClinVar: {clin}</span>}
           </div>
         </div>
         <button type="button" onClick={onClose} className="w-7 h-7 grid place-items-center rounded-md text-slate-400 hover:text-slate-700 hover:bg-slate-100 text-lg leading-none" title="Close the panel (Esc)" aria-label="Close the variant panel">×</button>
       </div>
       <div className="flex-1 overflow-y-auto px-4 py-3 space-y-4">
-        {cv ? <ClinvarSection v={cv} /> : kv ? <KnownSection v={kv} rec={rec} /> : (
+        {cv ? <ClinvarSection v={cv} /> : kv ? <KnownSection v={kv} rec={rec} /> : dbv ? <VariantDbSection v={dbv} file={sel.file} build={build} /> : (
         <section>
           <H>Call · {sel.file}</H>
           <div className="grid grid-cols-4 gap-1.5">
@@ -332,7 +337,7 @@ function AllelePanel({ sel, ds, tx, ts, chrom, build, apiFreq, apiCadd, splice, 
           </section>
         )}
 
-        {!cv && !kv && <section>
+        {!cv && !kv && !dbv && <section>
           <details>
             <summary className="cursor-pointer text-[10.5px] font-bold tracking-[.08em] uppercase text-slate-500">All INFO and FORMAT fields</summary>
             <div className="mt-2 space-y-0.5 font-mono text-[10.5px]">
@@ -376,6 +381,89 @@ function KnownSection({ v, rec }: { v: KnownVariant; rec: VcfRecord }) {
         ))}
       </div>
       <div className="text-[10.5px] text-slate-500 mt-1">The genomic name follows the HGVS 3′ rule on the + strand; the c. and p. names below are computed in the page on each transcript from this allele.</div>
+    </section>
+  );
+}
+
+/** a date as the database writes it (ISO, a time after it), shortened to the day */
+const day = (t: string) => (t ? t.replace('T', ' ').slice(0, 10) : '');
+/** ACMG criteria as chips: pathogenic ones (PVS, PS, PM, PP) red to amber, benign ones (BA, BS, BP) green */
+function AcmgChips({ text }: { text: string }) {
+  const list = text.split(/[,;\s]+/).map(x => x.trim()).filter(Boolean);
+  if (!list.length) return null;
+  const tone = (c: string) => (/^PVS/i.test(c) ? 'bg-red-100 text-red-800' : /^PS/i.test(c) ? 'bg-orange-100 text-orange-800' : /^PM/i.test(c) ? 'bg-amber-100 text-amber-800'
+    : /^PP/i.test(c) ? 'bg-yellow-50 text-yellow-800' : /^B/i.test(c) ? 'bg-green-100 text-green-800' : 'bg-slate-100 text-slate-700');
+  return <span className="inline-flex flex-wrap gap-1">{list.map((c, i) => <span key={`${c}${i}`} className={`px-1.5 py-px rounded font-mono text-[10.5px] font-semibold ${tone(c)}`}>{c}</span>)}</span>;
+}
+/** A variant database's record: its latest class and criteria, its names as recorded, its classification history and its patients. */
+function VariantDbSection({ v, file, build }: { v: DbVariant; file: string; build: string }) {
+  const cls = latestClass(v) ?? 0, k = VDB_CLASS[cls] ?? VDB_CLASS[0];
+  const last = [...v.history].reverse().find(e => e.cls != null) ?? v.history[v.history.length - 1];
+  const history = [...v.history].reverse();
+  const [allHist, setAllHist] = useState(false);
+  const shownHist = allHist ? history : history.slice(0, 4);
+  return (
+    <section data-vdb-section>
+      <H>Variant database · {file}</H>
+      <div className="rounded-lg border px-3 py-2" style={{ borderColor: k.color, background: k.bg }}>
+        <div className="flex items-center gap-2">
+          <span className="w-7 h-7 rounded-full grid place-items-center text-white font-bold text-[14px] shrink-0" style={{ background: k.color }}>{cls || '–'}</span>
+          <div className="min-w-0">
+            <div className="font-semibold text-[13px]" style={{ color: k.color }}>{k.name[0].toUpperCase()}{k.name.slice(1)}</div>
+            <div className="text-[11px] text-slate-600">{last ? `${day(last.updated || last.created)}${last.by ? ` · ${last.by}` : ''}` : 'no classification recorded'}</div>
+          </div>
+        </div>
+        {last?.acmg && <div className="mt-1.5"><AcmgChips text={last.acmg} /></div>}
+      </div>
+      <div className="mt-2 space-y-0.5 text-[11.5px]">
+        {v.ann.map((a, i) => (
+          <div key={i} className="font-mono text-[11px] break-all"><span className="font-sans font-semibold">{a.gene}</span> {a.transcript}:{a.c}{a.p ? <span className="text-slate-600"> {a.p}</span> : null}{a.effect ? <span className="font-sans text-slate-500"> · {a.effect}</span> : null}</div>
+        ))}
+        <div className="font-mono text-[11px] text-slate-500 break-all">{v.assembly} {v.chrom}:{v.g}{v.assembly !== build ? <span className="font-sans"> · lifted to {build}</span> : null} · <span className="font-sans">{v.type}</span></div>
+      </div>
+      {history.length > 0 && (
+        <div className="mt-3">
+          <div className="text-[10.5px] font-semibold text-slate-500 mb-1">Classification history · {history.length}</div>
+          <ol className="relative border-l border-slate-200 ml-2 space-y-2" data-vdb-history>
+            {shownHist.map((e, i) => {
+              const ek = VDB_CLASS[e.cls ?? 0] ?? VDB_CLASS[0];
+              return (
+                <li key={i} className="ml-3">
+                  <span className="absolute -left-[5px] mt-1 w-2.5 h-2.5 rounded-full ring-2 ring-white" style={{ background: ek.color }} />
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-[11px] font-semibold" style={{ color: ek.color }}>{e.cls != null ? `class ${e.cls}${e.cls ? ` · ${ek.name}` : ''}` : 'no class'}</span>
+                    <span className="text-[10.5px] text-slate-500">{day(e.updated || e.created)}{e.by ? ` · ${e.by}` : ''}</span>
+                  </div>
+                  {e.acmg && <div className="mt-0.5"><AcmgChips text={e.acmg} /></div>}
+                  {e.note && <div className="mt-0.5 text-[11.5px] text-slate-700 whitespace-pre-wrap break-words">{e.note}</div>}
+                </li>
+              );
+            })}
+          </ol>
+          {history.length > 4 && <button type="button" onClick={() => setAllHist(x => !x)} className="mt-1 text-[11px] text-accent-700 hover:underline">{allHist ? 'show the latest only' : `show all ${history.length}`}</button>}
+        </div>
+      )}
+      {v.patients.length > 0 && (
+        <div className="mt-3" data-vdb-patients>
+          <div className="text-[10.5px] font-semibold text-slate-500 mb-1">Patients · {v.patients.length}</div>
+          <div className="space-y-1.5">
+            {v.patients.map((p, i) => (
+              <div key={i} className="rounded-md border border-slate-200 px-2 py-1.5">
+                <div className="flex flex-wrap items-baseline gap-x-2">
+                  <span className="font-semibold text-[12px]">{p.id}</span>
+                  {p.family && <span className="text-[11px] text-slate-500">family {p.family}</span>}
+                  <span className="ml-auto text-[10.5px] text-slate-400">{day(p.created)}{p.by ? ` · ${p.by}` : ''}</span>
+                </div>
+                {p.phenotype && <div className="text-[11.5px] text-slate-700 mt-0.5">{p.phenotype}</div>}
+                {p.hpo && <div className="flex flex-wrap gap-1 mt-0.5">{p.hpo.split(/[,;|]+/).map(h => h.trim()).filter(Boolean).map((h, j) => <span key={j} className="px-1.5 py-px rounded bg-violet-50 text-violet-800 font-mono text-[10.5px]">{h}</span>)}</div>}
+                {p.rna && <div className="text-[11.5px] mt-0.5"><span className="text-slate-500">RNA analysis:</span> {p.rna}</div>}
+                {p.comment && <div className="text-[11.5px] text-slate-600 mt-0.5 whitespace-pre-wrap break-words">{p.comment}</div>}
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+      <div className="text-[10.5px] text-slate-500 mt-2">Read from the file in this browser; the consequences below are computed in the page from its allele{v.assembly !== build ? ` lifted to ${build}` : ''}.</div>
     </section>
   );
 }

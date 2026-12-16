@@ -4,7 +4,8 @@
  * reference-sequence requests go to the UCSC API (Ensembl REST as fallback), unless a local
  * FASTA is given.
  */
-import type { VariantDb, DbVariantHit } from './variantDb';
+import { VariantDbVcf, type VariantDb, type DbVariant } from './variantDb';
+import type { VcfRecord } from '../components/sashimi/vcfModel';
 import { multizWindow } from './multiz';
 import { SharedBudget } from '@gmod/shared-read-cache';
 import { BamFile } from '@gmod/bam';
@@ -467,7 +468,11 @@ export class LocalDataSource implements SashimiDataSource {
   /** the VCF files of the page (vcf.ts), in the order added */
   private vcfs: VcfFile[] = [];
   setVcfFiles(files: VcfFile[]) { this.vcfs = files; }
-  vcfTrackFiles() { return this.vcfs.map(v => ({ file: v.info.name, samples: v.info.samples, annotation: v.info.annotation })); }
+  vcfTrackFiles() {
+    const out = this.vcfs.map(v => ({ file: v.info.name, samples: v.info.samples, annotation: v.info.annotation }));
+    if (this.dbVcf && !out.some(f => f.file === this.dbVcf!.info.name)) out.push({ file: this.dbVcf.info.name, samples: [], annotation: null });
+    return out;
+  }
   async getSplicePredictions(chrom: string, pos: number, ref: string, alt: string, opts?: { distance?: number; masked?: boolean }) {
     return splicePredictions(this.human('Splicing predictions'), chrom, pos, ref, alt, opts?.distance ?? 500, opts?.masked ?? true);
   }
@@ -490,6 +495,10 @@ export class LocalDataSource implements SashimiDataSource {
     return gnomadFrequencies(this.human('gnomAD frequencies'), chrom, alleles, opts);
   }
   async getVcfRecords(file: string, chrom: string, start: number, end: number) {
+    if (this.dbVcf && this.dbVcf.info.name === file && !this.vcfs.some(x => x.info.name === file)) {
+      const { records, capped } = await this.dbVcf.records(this.human('A variant database'), chrom, start, end);
+      return { header: this.dbVcf.header, records, capped };
+    }
     const v = this.vcfs.find(x => x.info.name === file);
     if (!v) throw new Error(`${file}: not loaded`);
     const { records, capped } = await v.records(chrom, start, end);
@@ -511,12 +520,12 @@ export class LocalDataSource implements SashimiDataSource {
     return new Error(`No gene model for ${geneName} in ${this.annotation?.files.length ? this.annotation.label : 'the annotation: add a GFF3, GTF or BED file'}${wait}`);
   }
 
-  /** a variant database dropped on the page (variantDb.ts): its variants over a window, on this build */
-  variantDb: VariantDb | null = null;
-  async getDbVariants(chrom: string, start: number, end: number, opts?: { signal?: AbortSignal }): Promise<DbVariantHit[] | null> {
-    if (!this.variantDb) return null;
-    return this.variantDb.query(this.human('A variant database'), chrom, start, end, opts?.signal);
-  }
+  /** a variant database dropped on the page (variantDb.ts), read as one more VCF file without samples */
+  private dbVcf: VariantDbVcf | null = null;
+  setVariantDb(db: VariantDb | null): void { this.dbVcf = db ? new VariantDbVcf(db, (c, s, e) => this.getReference(c, s, e).catch(() => null)) : null; }
+  isVariantDb(file: string): boolean { return !!this.dbVcf && this.dbVcf.info.name === file && !this.vcfs.some(x => x.info.name === file); }
+  /** the database's variant behind one of its records (the panel shows its history and patients) */
+  dbVariantOf(file: string, rec: VcfRecord): DbVariant | null { return this.dbVcf && this.dbVcf.info.name === file ? this.dbVcf.variantOf(rec) : null; }
 
   /** Variants handed over by the page URL (deep link), drawn on every sample. */
   knownVariants: KnownVariant[] = [];

@@ -524,9 +524,9 @@ function App() {
   const addVariantDb = useCallback(async (file: File) => {
     try {
       const db = await openVariantDb(file);
-      ds.variantDb = db; setVariantDbSeq(n => n + 1);
+      ds.setVariantDb(db); setVariantDbSeq(n => n + 1);
       const c = db.counts;
-      setNotes(n => [...n, `${file.name}: ${db.variants.length.toLocaleString('en-US')} variants (${Object.entries(c).map(([b, k]) => `${b} ${k!.toLocaleString('en-US')}`).join(', ')}), drawn as a track; those of the other build lifted over.`]);
+      setNotes(n => [...n, `${file.name}: ${db.variants.length.toLocaleString('en-US')} variants (${Object.entries(c).map(([b, k]) => `${b} ${k!.toLocaleString('en-US')}`).join(', ')}), drawn as a variant track; those of the other build lifted over.`]);
     } catch (e: any) { setError(`${file.name} not read: ${e?.message || e}`); }
   }, [ds]);
   const addFiles = useCallback((list: FileList | File[] | PathedFile[], opts: { bedFromFolder?: boolean } = {}) => { void (async () => {
@@ -1071,7 +1071,7 @@ function App() {
   // viewer being remounted (a sample added, the build changed)
   const viewerInit: Partial<ViewerSettings> | undefined = pendingSettingsRef.current ?? (viewerStateRef.current ? { ...viewerStateRef.current } : undefined);
   // order-independent: promoting another sample to primary keeps the viewer (and its view) mounted
-  const viewerKey = useMemo(() => `${activeId}|${opened?.geneName}|${opened?.view ? `${opened.view.start}-${opened.view.end}` : ''}|${opened?.mark ? `${opened.mark.start}-${opened.mark.end}` : ''}|${[...samples.map(s => s.id)].sort((a, b) => a - b).join(',')}|${build}|${fasta?.fa.name || ''}|${annotInfo.map(i => i.file).join(',')}|${vcfInfo.map(v => v.name).join(',')}|${signalInfo.map(x => x.file).join(',')}|${sessionSeq}`, [activeId, opened, samples, build, fasta, annotInfo, vcfInfo, signalInfo, sessionSeq]);
+  const viewerKey = useMemo(() => `${activeId}|${opened?.geneName}|${opened?.view ? `${opened.view.start}-${opened.view.end}` : ''}|${opened?.mark ? `${opened.mark.start}-${opened.mark.end}` : ''}|${[...samples.map(s => s.id)].sort((a, b) => a - b).join(',')}|${build}|${fasta?.fa.name || ''}|${annotInfo.map(i => i.file).join(',')}|${vcfInfo.map(v => v.name).join(',')}|${signalInfo.map(x => x.file).join(',')}|${sessionSeq}|${variantDbSeq}`, [activeId, opened, samples, build, fasta, annotInfo, vcfInfo, signalInfo, sessionSeq, variantDbSeq]);
   /**
    * Where the viewer starts when it is mounted. A tab opened or reopened (or a loaded session) starts at its region. The
    * same tab's viewer remounted (a sample added or removed, the build or the FASTA changed) starts where it was: its gene,
@@ -2075,7 +2075,7 @@ function App() {
           <div className="bg-white border border-slate-200 rounded-[11px] overflow-hidden shadow-[0_1px_2px_rgba(15,23,42,.06)]">
           <SashimiViewer key={viewerKey} geneName={shown!.geneName} geneId={shown!.geneId} chrom={shown!.chrom} geneStart={shown!.start} geneEnd={shown!.end}
             sampleId={samples[0]?.id ?? 0} sampleName={samples[0]?.name ?? ''} runId={0} darkMode={false} onClose={() => { if (activeId != null) closeTab(activeId); }} embedded closable={!EMBEDDED && views.length === 1} dataSource={ds}
-            onNavigator={onNavigator} allowPrimarySwitch onPrimaryChange={makePrimary} initialView={shown!.view} initialMark={shown!.mark} isoformFocus={shown!.isoforms} initialReads={shown!.reads} sampleNames={sampleNames} knownVariantsVersion={knownSeq.current} variantDbVersion={variantDbSeq} onAddKnown={addKnownAllele} sampleTypes={sampleTypes} onLibraryEvidence={onLibraryEvidence} sampleStrands={sampleStrands} onStrandEvidence={onStrandEvidence} liftover={liftover} build={build}
+            onNavigator={onNavigator} allowPrimarySwitch onPrimaryChange={makePrimary} initialView={shown!.view} initialMark={shown!.mark} isoformFocus={shown!.isoforms} initialReads={shown!.reads} sampleNames={sampleNames} knownVariantsVersion={knownSeq.current} onAddKnown={addKnownAllele} sampleTypes={sampleTypes} onLibraryEvidence={onLibraryEvidence} sampleStrands={sampleStrands} onStrandEvidence={onStrandEvidence} liftover={liftover} build={build}
             links={links} initialSettings={viewerInit} onStateChange={s => { viewerStateRef.current = s; pendingSettingsRef.current = undefined; }} />
           </div>
         </div>
