@@ -4,6 +4,7 @@
  * reference-sequence requests go to the UCSC API (Ensembl REST as fallback), unless a local
  * FASTA is given.
  */
+import type { VariantDb, DbVariantHit } from './variantDb';
 import { multizWindow } from './multiz';
 import { SharedBudget } from '@gmod/shared-read-cache';
 import { BamFile } from '@gmod/bam';
@@ -508,6 +509,13 @@ export class LocalDataSource implements SashimiDataSource {
     const reading = this.annotation?.infos.filter(i => i.indexed && !i.indexed.namesReady && !i.indexed.error) ?? [];
     const wait = reading.length ? ` (the names of ${reading.map(i => `${i.file} are still being read, ${Math.round(100 * i.indexed!.namesRead)} %`).join('; ')}: retry in a moment, or type its coordinates)` : '';
     return new Error(`No gene model for ${geneName} in ${this.annotation?.files.length ? this.annotation.label : 'the annotation: add a GFF3, GTF or BED file'}${wait}`);
+  }
+
+  /** a variant database dropped on the page (variantDb.ts): its variants over a window, on this build */
+  variantDb: VariantDb | null = null;
+  async getDbVariants(chrom: string, start: number, end: number, opts?: { signal?: AbortSignal }): Promise<DbVariantHit[] | null> {
+    if (!this.variantDb) return null;
+    return this.variantDb.query(this.human('A variant database'), chrom, start, end, opts?.signal);
   }
 
   /** Variants handed over by the page URL (deep link), drawn on every sample. */

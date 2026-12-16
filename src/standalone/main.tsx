@@ -40,6 +40,7 @@ import { exportedCall, thresholdAt, type MethylWindow } from './methylation';
 import { fileKindOf, kindExtensions, type SampleKind } from './fileKinds';
 import { EMBEDDED_APP, EMBEDDED_VERSION, EmbeddedDataSource, buildExportHtml, embeddedSamples, encodeCoverageV2, encodeMethyl, encodeReadsV2, pageIsUnbuilt, readEmbedded, type EmbeddedExport, type EmbeddedView, type EncodedCoverage, type EncodedCoverageV2, type EncodedReadsV2, type EmbeddedPhase, type EncodedMethyl } from './embedded';
 import { isHumanBuild, humanBuild, type GenomeBuild, type Assembly } from './ensembl';
+import { VARIANT_DB_EXT, openVariantDb } from './variantDb';
 import { ANNOTATION_EXT, ANNOTATION_INDEX_EXT, loadAnnotation, type AnnotationFileInfo } from './annotation';
 import { scanNamesInWorker } from './annotationWorkerClient';
 import { assemblyOfHeader } from './assembly';
@@ -518,6 +519,16 @@ function App() {
     return added;
   }, [ds]);
 
+  /** the variant database given (variantDb.ts): read, handed to the data source; the views ask for its variants again */
+  const [variantDbSeq, setVariantDbSeq] = useState(0);
+  const addVariantDb = useCallback(async (file: File) => {
+    try {
+      const db = await openVariantDb(file);
+      ds.variantDb = db; setVariantDbSeq(n => n + 1);
+      const c = db.counts;
+      setNotes(n => [...n, `${file.name}: ${db.variants.length.toLocaleString('en-US')} variants (${Object.entries(c).map(([b, k]) => `${b} ${k!.toLocaleString('en-US')}`).join(', ')}), drawn as a track; those of the other build lifted over.`]);
+    } catch (e: any) { setError(`${file.name} not read: ${e?.message || e}`); }
+  }, [ds]);
   const addFiles = useCallback((list: FileList | File[] | PathedFile[], opts: { bedFromFolder?: boolean } = {}) => { void (async () => {
     const given = Array.from(list as ArrayLike<File | PathedFile>);
     // signal files: bedGraph / bigWig by their names, a .bed (.gz) that is a bedGraph by its content; each with its index
@@ -528,7 +539,10 @@ function App() {
     const signalNames = new Set(signalFiles.map(x => fileOf(x).name));
     const signalIndexes = given.filter(x => /\.(tbi|csi)$/i.test(fileOf(x).name) && signalNames.has(fileOf(x).name.replace(/\.(tbi|csi)$/i, '')));
     void addSignals(signalFiles.map(x => ({ file: fileOf(x), index: signalIndexes.map(fileOf).find(i => i.name.replace(/\.(tbi|csi)$/i, '') === fileOf(x).name) })));
-    const files = given.filter(x => !signalFiles.includes(x) && !signalIndexes.includes(x));
+    // a variant database (SQLite): read whole into memory, its variants drawn as a track of their own
+    const dbFiles = given.filter(x => VARIANT_DB_EXT.test(fileOf(x).name));
+    if (dbFiles.length) void addVariantDb(fileOf(dbFiles[dbFiles.length - 1]));
+    const files = given.filter(x => !signalFiles.includes(x) && !signalIndexes.includes(x) && !dbFiles.includes(x));
     const { samples: paired, unmatched, fasta: fa, fastaMissing, annotations: annots, annotationIndexes } = pairFiles(files);
     // an index given on its own after its file: the file is read again through it
     for (const x of annotationIndexes) {
@@ -552,7 +566,7 @@ function App() {
     if (fa) { setFasta(fa); ds.setReference({ build, fasta: fa }); msgs.push(`Reference FASTA: ${fa.fa.name}`); }
     if (fastaMissing) msgs.push(`${fastaMissing} needs its .fai index${fastaMissing.toLowerCase().endsWith('.gz') ? ' and .gzi' : ''}`);
     setNotes(n => [...n.filter(x => x.startsWith('Signal: ')), ...msgs]);
-  })(); }, [ds, build, admit, applyAnnotations, addVcfs, addSignals]);
+  })(); }, [ds, build, admit, applyAnnotations, addVcfs, addSignals, addVariantDb]);
 
   /**
    * Alignment files at URLs (remote.ts), each with its index URL and sample name when given; without an index URL the
@@ -2061,7 +2075,7 @@ function App() {
           <div className="bg-white border border-slate-200 rounded-[11px] overflow-hidden shadow-[0_1px_2px_rgba(15,23,42,.06)]">
           <SashimiViewer key={viewerKey} geneName={shown!.geneName} geneId={shown!.geneId} chrom={shown!.chrom} geneStart={shown!.start} geneEnd={shown!.end}
             sampleId={samples[0]?.id ?? 0} sampleName={samples[0]?.name ?? ''} runId={0} darkMode={false} onClose={() => { if (activeId != null) closeTab(activeId); }} embedded closable={!EMBEDDED && views.length === 1} dataSource={ds}
-            onNavigator={onNavigator} allowPrimarySwitch onPrimaryChange={makePrimary} initialView={shown!.view} initialMark={shown!.mark} isoformFocus={shown!.isoforms} initialReads={shown!.reads} sampleNames={sampleNames} knownVariantsVersion={knownSeq.current} onAddKnown={addKnownAllele} sampleTypes={sampleTypes} onLibraryEvidence={onLibraryEvidence} sampleStrands={sampleStrands} onStrandEvidence={onStrandEvidence} liftover={liftover} build={build}
+            onNavigator={onNavigator} allowPrimarySwitch onPrimaryChange={makePrimary} initialView={shown!.view} initialMark={shown!.mark} isoformFocus={shown!.isoforms} initialReads={shown!.reads} sampleNames={sampleNames} knownVariantsVersion={knownSeq.current} variantDbVersion={variantDbSeq} onAddKnown={addKnownAllele} sampleTypes={sampleTypes} onLibraryEvidence={onLibraryEvidence} sampleStrands={sampleStrands} onStrandEvidence={onStrandEvidence} liftover={liftover} build={build}
             links={links} initialSettings={viewerInit} onStateChange={s => { viewerStateRef.current = s; pendingSettingsRef.current = undefined; }} />
           </div>
         </div>

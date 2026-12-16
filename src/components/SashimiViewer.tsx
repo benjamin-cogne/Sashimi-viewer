@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useReducer, useRef, useState } 
 import { serializePlotSvg } from './sashimi/svgExport';
 import { groupLinkedKeys, primaryAnalysis, type SampleLink } from './sashimi/sampleLinks';
 import { logoColumns, similarity, splitCodonNeeds, type LogoColumn, type MultizLike } from './sashimi/multizLogo';
+import { latestClass, type DbVariantHit } from '../standalone/variantDb';
 import { MULTIZ_MAX_BP, MULTIZ_SPECIES } from '../standalone/multiz';
 import type { ElsewhereLink, LibraryStrand, LibraryType, StructuralEvidence } from './sashimi/types';
 import { READS_WINDOW_CHOICES_BP, readsWindowOf, type SashimiDataSource } from './sashimi/datasource';
@@ -110,6 +111,8 @@ interface SashimiViewerProps {
   sampleNames?: Record<number, string>;
   /** Bumped by the host when the known variants of the samples changed (variants of interest added or removed): they are fetched again. */
   knownVariantsVersion?: number;
+  /** Bumped by the host when a variant database was given (dataSource.getDbVariants): its track shows, its variants read again. */
+  variantDbVersion?: number;
   /** Adds a variant created on the reference bases (right click once they show) to the known variants; resolves to an error message, or null. */
   onAddKnown?: (v: { chrom: string; pos: number; ref: string; alt: string; label: string }) => Promise<string | null>;
   /** Library type of each sample (RNA-seq or genomic DNA), by sample id: DNA tracks show no junction arcs and no usage. */
@@ -684,6 +687,12 @@ function baseRun(chunks: { start: number; values: Float32Array[] }[]): { start: 
 }
 /** the header of a record without sample or INFO (a ClinVar or a known variant), for the variant panel */
 const CLINVAR_HEADER = parseVcfHeader(['#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO']);
+/** a variant database's classes (latest entry of a variant's history): 1 benign … 5 pathogenic, 0 or none not classified */
+const VDB_CLASS: Record<number, { name: string; color: string }> = {
+  0: { name: 'not classified', color: '#94a3b8' }, 1: { name: 'benign', color: '#15803d' }, 2: { name: 'likely benign', color: '#65a30d' },
+  3: { name: 'uncertain significance', color: '#d97706' }, 4: { name: 'likely pathogenic', color: '#ea580c' }, 5: { name: 'pathogenic', color: '#b91c1c' },
+};
+const VDB_TRACK_H = 58, VDB_MAX_WINDOW = 5_000_000;
 const CLIN_COLOR = { lof: '#be123c', lofesc: '#ea580c', missense: '#6d28d9', inframe: '#64748b', other: '#94a3b8' } as const;
 const SNP_PANEL_H = 46;        // common-SNP track: header + lollipops
 const KNOWN_ROW_H = 15;        // known-variant panel: one row per stacked variant; the first row shares the line with the panel title
@@ -754,8 +763,8 @@ const READS_SUPPORT_MAX_ROWS = 1000;
 /** Widest view whose variants are scanned (every DNA track, while Variants is on): a whole gene such as DMD (2.2 Mb) fits. */
 const VARIANTS_MAX_VIEW_BP = 3_000_000;
 /** the annotation panels under the ruler, in their default order: gene model, sequence, known variants, SNPs, all transcripts */
-const ANNOT_KEYS = ['tx', 'seq', 'reg', 'cons', 'mz', 'cadd', 'known', 'snps', 'clinvar', 'prot', 'splice', 'alt'];
-const ANNOT_NAMES: Record<string, string> = { tx: 'the gene model', seq: 'the sequence strip', known: 'the known variants', snps: 'the common SNPs (dbSNP)', alt: 'all transcripts', cons: 'the conservation (phyloP)', mz: 'the Multiz alignment', cadd: 'the CADD track', reg: 'the regulatory elements (ENCODE cCREs)', clinvar: 'the ClinVar track', prot: 'the protein', splice: 'the splicing predictions' };
+const ANNOT_KEYS = ['tx', 'seq', 'reg', 'cons', 'mz', 'cadd', 'known', 'snps', 'clinvar', 'vdb', 'prot', 'splice', 'alt'];
+const ANNOT_NAMES: Record<string, string> = { tx: 'the gene model', seq: 'the sequence strip', known: 'the known variants', snps: 'the common SNPs (dbSNP)', alt: 'all transcripts', cons: 'the conservation (phyloP)', mz: 'the Multiz alignment', cadd: 'the CADD track', reg: 'the regulatory elements (ENCODE cCREs)', clinvar: 'the ClinVar track', vdb: 'the variant database', prot: 'the protein', splice: 'the splicing predictions' };
 /** a sample, group or GTEx track's key in the panel order */
 const panelKeyOf = (t: { sampleId: number; gtex?: { tissue: { id: string } }; group?: { id: number } }) => (t.gtex ? `gtex:${t.gtex.tissue.id}` : t.group ? `grp:${t.group.id}` : `s:${t.sampleId}`);
 /** a retained intron's bases are read for its stop codons up to this length */
@@ -1472,7 +1481,7 @@ function renderFrameGlyph(cx: number, cy: number, f: FrameInfo, key: string): JS
 
 export default function SashimiViewer({
   geneName, geneId, chrom, geneStart, geneEnd, sampleId, sampleName, runId, onClose, embedded, closable, onSnapshot,
-  dataSource, links: linksProp, toolbarExtra, onNavigator, hideSamplePicker, allowPrimarySwitch, onPrimaryChange, initialView, initialMark, initialReads, sampleNames, knownVariantsVersion, onAddKnown, isoformFocus, sampleTypes, sampleStrands, onStrandEvidence, onLibraryEvidence, initialSettings, onStateChange, svHints = true, liftover = null, build = 'GRCh38', bare = false, idPrefix = '',
+  dataSource, links: linksProp, toolbarExtra, onNavigator, hideSamplePicker, allowPrimarySwitch, onPrimaryChange, initialView, initialMark, initialReads, sampleNames, knownVariantsVersion, variantDbVersion = 0, onAddKnown, isoformFocus, sampleTypes, sampleStrands, onStrandEvidence, onLibraryEvidence, initialSettings, onStateChange, svHints = true, liftover = null, build = 'GRCh38', bare = false, idPrefix = '',
 }: SashimiViewerProps) {
   const init = initialSettings ?? {};
   // the ruler grows by a line when the other build's coordinates are shown
@@ -5298,6 +5307,41 @@ export default function SashimiViewer({
   })();
   const clinvarH = clinvarLayout.h;
   const clinvarPanelH = showClinvar ? clinvarH : 0;
+  // ---- a variant database given to the page (variantDb.ts): its track shows once given, hidden by its grip menu ----
+  const [showVdb, setShowVdb] = useState(true);
+  const vdbSeen = useRef(variantDbVersion);
+  if (vdbSeen.current !== variantDbVersion) { vdbSeen.current = variantDbVersion; if (!showVdb) setShowVdb(true); }
+  const [vdb, setVdb] = useState<{ chrom: string; start: number; end: number; version: number; hits: DbVariantHit[]; error?: string } | null>(null);
+  const vdbOn = variantDbVersion > 0 && showVdb && !!ds.getDbVariants;
+  const vdbTooWide = viewEnd - viewStart > VDB_MAX_WINDOW;
+  // a view and a half each side read at once (panning stays inside it); asked again only when the view leaves it
+  const vdbInFlight = useRef<string | null>(null);
+  const vdbHas = !!vdb && vdb.version === variantDbVersion && vdb.chrom === currentChrom && vdb.start <= viewStart && vdb.end >= viewEnd;
+  useEffect(() => {
+    if (!vdbOn || vdbTooWide || vdbHas) return;
+    const span = viewEnd - viewStart, a = Math.max(0, Math.floor(viewStart - 1.5 * span)), b = Math.ceil(viewEnd + 1.5 * span);
+    const chrom = currentChrom, version = variantDbVersion, key = `${version}:${chrom}:${a}-${b}`;
+    if (vdbInFlight.current?.startsWith(`${version}:${chrom}:`)) {
+      // one request at a time: the last one asked for wins when it lands
+      const [s0, e0] = vdbInFlight.current.split(':')[2].split('-').map(Number);
+      if (s0 <= viewStart && e0 >= viewEnd) return;
+    }
+    vdbInFlight.current = key;
+    ds.getDbVariants!(chrom, a, b)
+      .then(hits => { if (vdbInFlight.current === key) { vdbInFlight.current = null; setVdb({ chrom, start: a, end: b, version, hits: hits ?? [] }); } })
+      .catch(e => { if (vdbInFlight.current === key) { vdbInFlight.current = null; setVdb({ chrom, start: a, end: b, version, hits: [], error: e?.message || String(e) }); } });
+  }, [vdbOn, vdbTooWide, vdbHas, variantDbVersion, currentChrom, viewStart, viewEnd, ds]);
+  /** the track's layout: the variants in view, their marks and their names (packNames, as the VCF tracks' c. names) */
+  const vdbLayout = (() => {
+    if (!vdbOn) return null;
+    const plotRight = PLOT_LEFT + plotWidth;
+    const hits = vdb && vdb.chrom === currentChrom ? vdb.hits.filter(h => h.end > viewStart && h.start < viewEnd) : [];
+    const placed = hits.map(h => ({ h, x: scale.x((h.start + h.end) / 2), cls: latestClass(h.v) ?? 0 })).filter(p => p.x >= PLOT_LEFT - 2 && p.x <= plotRight + 2).sort((p, q) => p.x - q.x);
+    const short = (h: DbVariantHit) => { const a = h.v.ann[0]; return a?.c ? a.c : h.v.g; };
+    const pk = placed.length <= 150 ? packNames(placed.map(p => ({ x: p.x, text: short(p.h), prio: p.cls })), PLOT_LEFT, plotRight) : { labels: [], band: 0 };
+    return { placed, labels: new Map(pk.labels.map(l => [l.i, l])), band: pk.band, h: VDB_TRACK_H + pk.band };
+  })();
+  const vdbPanelH = vdbLayout?.h ?? 0;
   /** the annotation panels' heights, by their key in the panel order (0: not shown, no room taken) */
   /**
    * A VCF track's layout: its alleles in view (filtered), whether they are too many for a disc each, and on the genome
@@ -5406,7 +5450,7 @@ export default function SashimiViewer({
   const mzTooWide = viewEnd - viewStart > MULTIZ_MAX_BP;
   const mzCols = useMemo(() => (showMultiz && mzWins && !mzTooWide ? logoColumns(mzWins, tx, mzWins[0].start, mzWins[0].end) : null), [showMultiz, mzWins, tx, mzTooWide]);
   const multizH = !showMultiz ? 0 : !mzCols ? MZ_HEAD + 18 : MZ_HEAD + MZ_LOGO + MZ_HUMAN + 6 + (multizRows && mzWin ? mzWin.species.length * MZ_ROW + 6 : 0);
-  const annotH: Record<string, number> = { tx: transcriptPanelH, seq: seqPanelH, known: knownPanelH, cons: showCons ? CONS_PANEL_H : 0, mz: multizH, cadd: showCadd ? CADD_PANEL_H : 0, reg: showReg ? REG_PANEL_H : 0, snps: snpPanelH, clinvar: protClinvar ? 0 : clinvarPanelH, prot: proteinShown ? (protClinvar || protVcf.length ? PROT_HEAD_H + (protClinvar ? clinvarPanelH : 0) + protVcf.reduce((t, k) => t + vcfLayout(k).h, 0) : PROT_PANEL_H) : 0, splice: spliceLayout.h, alt: altPanelH, ...Object.fromEntries(annFiles.map(f => [`ann:${f}`, annPanelH(f)])), ...Object.fromEntries(shownSignals.map(f => [`sig:${f.file}`, sigOpt(f).height])),
+  const annotH: Record<string, number> = { tx: transcriptPanelH, seq: seqPanelH, known: knownPanelH, cons: showCons ? CONS_PANEL_H : 0, mz: multizH, cadd: showCadd ? CADD_PANEL_H : 0, reg: showReg ? REG_PANEL_H : 0, snps: snpPanelH, clinvar: protClinvar ? 0 : clinvarPanelH, vdb: vdbPanelH, prot: proteinShown ? (protClinvar || protVcf.length ? PROT_HEAD_H + (protClinvar ? clinvarPanelH : 0) + protVcf.reduce((t, k) => t + vcfLayout(k).h, 0) : PROT_PANEL_H) : 0, splice: spliceLayout.h, alt: altPanelH, ...Object.fromEntries(annFiles.map(f => [`ann:${f}`, annPanelH(f)])), ...Object.fromEntries(shownSignals.map(f => [`sig:${f.file}`, sigOpt(f).height])),
     ...Object.fromEntries(vcfKeys.map(k => [k, protVcf.includes(k) ? 0 : vcfLayout(k).h])) };
   /**
    * The panels under the ruler in the order drawn: the stored order (panels dragged by their grips) of those shown, each
@@ -8582,6 +8626,66 @@ export default function SashimiViewer({
     const v = primaryKnown.find(x => !openAdded.current!.has(x.id) && x.vcf);
     if (v) { openAdded.current = null; openKnown(v); }
   }, [primaryKnown]); // eslint-disable-line react-hooks/exhaustive-deps
+  /**
+   * The variant database's track: a lollipop a variant, as tall and as coloured as its latest class (1 benign … 5
+   * pathogenic, grey when not classified), dashed when lifted from the other build; its c. name above (packNames). The
+   * tooltip holds its names, its classification history (date, class, ACMG criteria, author, note) and its patients; a
+   * click opens a substitution in the variant panel, zooms in to any other.
+   */
+  const renderVdb = (yOff: number) => {
+    const L = vdbLayout!, H = L.h, plotRight = PLOT_LEFT + plotWidth, base = yOff + H - 8, bandBottom = yOff + 18 + L.band;
+    const cut = (t: string, k: number) => (t.length > k ? `${t.slice(0, k - 1)}…` : t);
+    const tip = (h: DbVariantHit) => {
+      const v = h.v, cls = latestClass(v);
+      const names = v.ann.map(a => `${a.gene} ${a.transcript}:${a.c}${a.p ? ` ${a.p}` : ''}${a.effect ? ` · ${a.effect}` : ''}`).join('\n');
+      const hist = [...v.history].reverse().slice(0, 8).map(e => `${(e.updated || e.created).slice(0, 10)} · ${e.cls != null ? `class ${e.cls}` : 'no class'}${e.acmg ? ` · ${e.acmg}` : ''}${e.by ? ` · ${e.by}` : ''}${e.note ? `\n   ${cut(e.note.replace(/\s+/g, ' '), 220)}` : ''}`).join('\n');
+      const pats = v.patients.slice(0, 6).map(p => `${p.id}${p.family ? ` (family ${p.family})` : ''}${p.phenotype ? ` · ${cut(p.phenotype, 90)}` : ''}${p.hpo ? ` · ${cut(p.hpo, 60)}` : ''}${p.rna ? ` · RNA: ${cut(p.rna, 60)}` : ''}${p.comment ? ` · ${cut(p.comment, 90)}` : ''}`).join('\n');
+      return `${names || v.g}\n${v.assembly} ${v.chrom}:${v.g}${h.lifted ? ` (lifted to ${build})` : ''} · ${v.type}\n` +
+        `class ${cls ?? '–'}: ${VDB_CLASS[cls ?? 0]?.name ?? cls}\n${hist ? `history (latest first):\n${hist}${v.history.length > 8 ? `\n… ${v.history.length - 8} older` : ''}` : ''}` +
+        `${v.patients.length ? `\n${v.patients.length} patient${v.patients.length > 1 ? 's' : ''}:\n${pats}${v.patients.length > 6 ? '\n…' : ''}` : ''}\nclick: ${v.type === 'Substitution' && !h.lifted ? 'its details' : 'zoom in to it'}`;
+    };
+    const open = (h: DbVariantHit) => (e: React.MouseEvent) => {
+      e.stopPropagation();
+      const v = h.v;
+      if (v.type === 'Substitution' && !h.lifted && /^[ACGT]$/i.test(v.ref) && /^[ACGT]$/i.test(v.alt)) {
+        const rec = parseVcfRecord(`${currentChrom}\t${v.start}\t.\t${v.ref.toUpperCase()}\t${v.alt.toUpperCase()}\t.\t.\t.`);
+        if (rec) { setVcfSel({ file: 'Variant database', header: CLINVAR_HEADER, rec, a: 1, sampleIdx: null }); return; }
+      }
+      void goToLocus({ chrom: currentChrom, start: h.start + 1, end: h.end }, 40);
+    };
+    const levels = stackLevels(L.placed.map(p => p.x), 4);
+    const status = vdbTooWide ? `zoom in below ${formatBp(VDB_MAX_WINDOW)} to read it` : vdb?.error ? `not read: ${vdb.error.slice(0, 80)}` : !vdb || vdb.chrom !== currentChrom ? 'reading…'
+      : `${L.placed.length.toLocaleString('en-US')} variant${L.placed.length === 1 ? '' : 's'} in view`;
+    return (
+      <g fontFamily={FONT} data-vdb-track>
+        <defs><clipPath id={`${idPrefix}sashimi-clip-vdb`}><rect x={PLOT_LEFT - 6} y={yOff} width={plotWidth + 12} height={H} /></clipPath></defs>
+        <rect x={PLOT_LEFT} y={yOff} width={plotWidth} height={H} fill="none" stroke={INK.grid} strokeWidth={1} rx={4} />
+        <text x={PLOT_LEFT + 8} y={yOff + 13} fontSize={10}>
+          <tspan fill={INK.text} fontWeight={700}>Variant database</tspan>
+          <tspan fill={vdb?.error ? UNIQUE_COLOR : INK.muted}>{`  ${status}  ·  `}</tspan>
+          {[5, 4, 3, 2, 1, 0].map(c => <tspan key={c} fill={VDB_CLASS[c].color}>{`● ${c ? c : '–'} `}<title>{`class ${c}: ${VDB_CLASS[c].name}`}</title></tspan>)}
+        </text>
+        <line x1={PLOT_LEFT} y1={base} x2={plotRight} y2={base} stroke={INK.grid} />
+        <g clipPath={`url(#${idPrefix}sashimi-clip-vdb)`}>
+          {L.placed.map((p, j) => {
+            const c = VDB_CLASS[p.cls] ?? VDB_CLASS[0], stem = 9 + 3 * Math.max(0, Math.min(5, p.cls)), cy = base - stem - levels[j] * 7, l = L.labels.get(j);
+            return (
+              <g key={`${p.h.v.id}:${j}`} style={{ cursor: 'pointer' }} onClick={open(p.h)} data-vdb-mark={p.cls}>
+                <title>{tip(p.h)}</title>
+                <rect x={p.x - 5} y={cy - 5} width={10} height={base - cy + 5} fill="transparent" />
+                <line x1={p.x} y1={base} x2={p.x} y2={cy + 3.5} stroke={c.color} strokeOpacity={0.6} strokeWidth={1.1} />
+                <circle cx={p.x} cy={cy} r={3.5} fill={p.cls >= 4 ? c.color : '#ffffff'} stroke={c.color} strokeWidth={1.4} strokeDasharray={p.h.lifted ? '2 1.4' : undefined} />
+                {p.h.v.patients.length > 0 && <circle cx={p.x} cy={cy} r={1.3} fill={p.cls >= 4 ? '#ffffff' : c.color} />}
+                {l && (!l.slant
+                  ? <text x={l.lx + l.w / 2} y={bandBottom - 4 - l.row * 13} textAnchor="middle" fontSize={10} fontWeight={600} fill={c.color}>{l.text}</text>
+                  : <text x={p.x} y={bandBottom - 2} fontSize={10} fontWeight={600} fill={c.color} textAnchor={l.slant === 'back' ? 'end' : 'start'} transform={`rotate(${l.slant === 'back' ? 35 : -35} ${p.x} ${bandBottom - 2})`}>{l.text}</text>)}
+              </g>
+            );
+          })}
+        </g>
+      </g>
+    );
+  };
   const renderClinvar = (yOff: number) => {
     const CL = clinvarLayout, H = clinvarH, half = CL.half;
     // the marks' area between the two bands of names: the line at its middle
@@ -9507,7 +9611,7 @@ export default function SashimiViewer({
     const L = !(key in annotH) ? layouts.find(l => panelKeyOf(l.track) === key) : undefined;
     const hide: (() => void) | null =
       key === 'snps' ? () => setShowSnps(false) : key === 'cons' ? () => setShowCons(false) : key === 'mz' ? () => setShowMultiz(false) : key === 'cadd' ? () => setShowCadd(false) : key === 'reg' ? () => setShowReg(false)
-      : key === 'clinvar' ? () => setShowClinvar(false) : key === 'known' ? () => setShowKnown(false) : key === 'alt' ? () => setShowAllTx(false)
+      : key === 'clinvar' ? () => setShowClinvar(false) : key === 'vdb' ? () => setShowVdb(false) : key === 'known' ? () => setShowKnown(false) : key === 'alt' ? () => setShowAllTx(false)
       : key === 'splice' ? () => setSpliceStudies([]) : key === 'prot' ? () => { setVcfProtein(false); setJunctionOffsets({}); }
       : key.startsWith('ann:') ? () => setHiddenAnnTracks(p => [...p, key.slice(4)])
       : key.startsWith('sig:') ? () => setHiddenSignals(p => [...p, key.slice(4)])
@@ -10275,6 +10379,7 @@ export default function SashimiViewer({
           {knownPanelH > 0 && renderKnown(knownY)}
           {showSnps && renderSnps(snpY)}
           {showClinvar && !protClinvar && renderClinvar(clinvarY)}
+          {vdbPanelH > 0 && renderVdb(annotY.vdb ?? RULER_H)}
           {showCons && renderCons(consY)}
           {showMultiz && annotH.mz > 0 && renderMultiz(annotY.mz ?? RULER_H)}
           {showCadd && renderCadd(caddY)}
