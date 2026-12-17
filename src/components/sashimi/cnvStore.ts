@@ -12,7 +12,7 @@ import { NeedsMapping, findMap, splitRecords, splitDelimited, lrSignalOf, signal
 import { decodeText, gunzip, isGzip, isOle, isZip, xlsxText, OLE_MESSAGE, UNPACK_MAX, TOO_BIG } from './cnvFormats';
 import { isVcf, parseVcf } from './cnvVcf';
 import { parseProbes, probeSampleOf, probeLayoutOf, needsSignal, type CghProbes, type CghProbeChrom, type ProbeSpec } from './cnvProbes';
-import { seriesOf, hiddenBySex, resetSeries } from './cnvSeries';
+import { seriesOf, hiddenBySex, resetSeries, bestOverlap, trioVerdict } from './cnvSeries';
 import { detect, SEG_DEFAULTS, type ProbeCalls, type ProbeEvent, type SegOpts } from './cnvSegment';
 import ProbeWorker from './cnvProbeWorker?worker&inline';
 import { isPageCall, isProbeOnly, isScan, pageCalls, probeBuildOf, probeOnlyCnvs, probeOnlyFile } from './cnvProbeOnly';
@@ -114,6 +114,8 @@ export interface CghState {
   binOff: Record<string, true>;
   /** the cytobands of each build as read for the WisecondorX patients' mask (absent: not asked yet) */
   cenBands: Partial<Record<GenomeBuild, 'reading' | 'ok' | 'failed'>>;
+  /** the Compare tab: on or not, stacked or trio, the patients picked or the trio's roles (sample keys; this tab only, never stored) */
+  cmp: CghCompare;
 }
 /** `iscnClasses`: the classes whose calls make the patient's ISCN */
 /** a probe log-ratio file not given with a table read by itself (alone, or in a zip whose table waits for its columns) */
@@ -147,7 +149,8 @@ const loadFilter = (): CghFilter => {
   try { const v = JSON.parse(localStorage.getItem(FILTER_KEY) ?? 'null') as Partial<CghFilter> | null; return v ? { ...d, ...v, query: '', series: 'any', lab: 'any', ...(CNV_SORT_KEYS.includes(v.sort as CnvSortKey) ? {} : { sort: 'position', sortDesc: false }) } : d; } catch { return d; }
 };
 
-let state: CghState = { files: [], classes: {}, sample: null, tech: 'all', picked: [], filter: loadFilter(), shown: null, pending: null, toMap: [], dirty: false, dirtyKeys: {}, open: false, ann: {}, modes: {}, sex: {}, notes: {}, lab: loadStoredLab(), labStored: true, revealed: {}, help: false, leaving: false, back: null, viewReset: 0, probeOpts: loadProbeOpts(), probeCalls: {}, probeErrors: {}, probeOpen: {}, view: loadView(), ungrouped: {}, manual: {}, collapsed: {}, binOff: {}, cenBands: {} };
+const CMP0: CghCompare = { on: false, trio: false, picked: [], roles: { index: '', mother: '', father: '' } };
+let state: CghState = { files: [], classes: {}, sample: null, tech: 'all', picked: [], filter: loadFilter(), shown: null, pending: null, toMap: [], dirty: false, dirtyKeys: {}, open: false, ann: {}, modes: {}, sex: {}, notes: {}, lab: loadStoredLab(), labStored: true, revealed: {}, help: false, leaving: false, back: null, viewReset: 0, probeOpts: loadProbeOpts(), probeCalls: {}, probeErrors: {}, probeOpen: {}, view: loadView(), ungrouped: {}, manual: {}, collapsed: {}, binOff: {}, cenBands: {}, cmp: CMP0 };
 const subs = new Set<() => void>();
 const set = (patch: Partial<CghState>) => {
   state = { ...state, ...patch };
@@ -160,6 +163,22 @@ export type CghTech = 'all' | 'cgh' | 'wgs' | 'scan';
 export const CGH_TECHS: [CghTech, string][] = [['all', 'All'], ['cgh', 'Array-CGH'], ['wgs', 'Sequencing'], ['scan', 'CNV screen']];
 export const techOf = (f: CghFile): CghTech => f.wcx || f.seq ? 'wgs' : isScan(f) ? 'scan' : 'cgh';
 export type CghEntry = { x: CghSample; f: CghFile };
+export type CmpRole = 'index' | 'mother' | 'father';
+export const CMP_ROLES: CmpRole[] = ['index', 'mother', 'father'];
+export interface CghCompare { on: boolean; trio: boolean; picked: string[]; roles: Record<CmpRole, string> }
+/** the patients compared (Compare tab): the trio's index, mother, father; else those picked, none picked the first three of the first patient's build */
+export function compared(s: CghState): CghEntry[] {
+  const all = entriesOf(s), c = s.cmp, b = (e: CghEntry) => e.f.build ?? 'GRCh37';
+  const keys = c.trio ? CMP_ROLES.map(r => c.roles[r]) : c.picked.length ? c.picked : all.filter(e => b(e) === b(all[0])).slice(0, 3).map(e => e.x.key);
+  return [...new Set(keys)].flatMap(k => all.filter(e => e.x.key === k));
+}
+/** trio: each call of the index against all the calls of each parent (same type, reciprocal overlap, as the series), by call id; null without an index and a parent */
+export function trioOf(s: CghState) {
+  if (!s.cmp.trio) return null;
+  const of = (r: CmpRole) => entriesOf(s).find(e => e.x.key === s.cmp.roles[r]), idx = of('index'), mo = of('mother'), fa = of('father');
+  if (!idx || (!mo && !fa)) return null;
+  return { mo: !!mo, fa: !!fa, rows: new Map(idx.x.cnvs.map(c => { const m = mo ? bestOverlap(c, mo.x.cnvs) : null, f = fa ? bestOverlap(c, fa.x.cnvs) : null; return [c.id, { m, f, v: trioVerdict(m, f) }]; })) };
+}
 export const entriesOf = (s: CghState, t: CghTech = 'all'): CghEntry[] => s.files.flatMap(f => f.samples.map(x => ({ x, f }))).filter(e => t === 'all' || techOf(e.f) === t);
 /**
  * The patients shown (the tabs, the table, the whole genome): those picked, whatever their technique; none picked, the
@@ -972,7 +991,9 @@ export const cgh = {
     try { localStorage.setItem(FILTER_KEY, JSON.stringify({ ...filter, query: '' })); } catch { /* storage blocked */ }
     set({ filter });
   },
-  setSample(key: string | null) { set({ sample: key }); },
+  setSample(key: string | null) { set({ sample: key, cmp: { ...state.cmp, on: false } }); },
+  /** the Compare tab's settings; turned on, no single patient's tab */
+  setCmp(p: Partial<CghCompare>) { set({ cmp: { ...state.cmp, ...p }, ...(p.on ? { sample: null } : {}) }); },
   /** a technique's pill: its patients (its only one opened), the picks dropped */
   pickTech(t: CghTech) { const ps = entriesOf(state, t); set({ tech: t, picked: [], sample: ps.length === 1 ? ps[0].x.key : null }); },
   /** a patient picked in a pill's menu, or unpicked: the picks shown together (one: opened; one more: all of them); none left, the technique's patients */
@@ -1016,7 +1037,7 @@ export const cgh = {
     if (state.pending) cgh.cancel();
     resetSeries();
     for (const k of state.files.flatMap(f => f.samples.map(x => x.key))) cgh.remove(k);
-    set({ shown: null, viewReset: state.viewReset + 1 });
+    set({ shown: null, viewReset: state.viewReset + 1, cmp: CMP0 });
   },
   /** these patients' classes and notes written to a file */
   exported(keys: string[]) { set(exportedOf(keys)); },

@@ -14,7 +14,7 @@ import { segmentColors } from './svColors';
 import { chromLength } from '../../standalone/assembly';
 import type { GenomeBuild } from '../../standalone/ensembl';
 import { CghFrame, CghProbeDialog, CghExamplesMenu, CghTechPills, CghAddMenu, ScanLauncher, SCAN_WHAT, SCAN_NEEDS, CGH_FORMATS, type CnvScreenLaunch } from './CnvPanel';
-import { cgh, useCgh, refMismatch, displayed, CGH_ACCEPT, CGH_FILES_TEXT } from './cnvStore';
+import { cgh, useCgh, refMismatch, displayed, compared, CGH_ACCEPT, CGH_FILES_TEXT } from './cnvStore';
 import { MISMATCH_TIP } from './cnvGroups';
 import type { CghCnv, CghFile } from './cnvIntervals';
 import { bandOfCall } from './cnvAnnotate';
@@ -133,6 +133,8 @@ export default function CghPage({ loadersFor, onBack, screen, viewerFiles }: { l
   });
   // the whole genome stands where the call window does: open while no call is, folded to a strip once one is (and the other way round)
   const [genome, setGenome] = useState(() => !drawn);
+  // the Compare tab opens its patients' whole genomes
+  useEffect(() => { if (s.cmp.on) setGenome(true); }, [s.cmp.on]);
   const [error, setError] = useState<string | null>(null);
   const [over, setOver] = useState(false);
   // the ClinGen track folded by default: HI 3 / TS 3 regions only, the recurrent list and its LCRs on demand
@@ -140,7 +142,7 @@ export default function CghPage({ loadersFor, onBack, screen, viewerFiles }: { l
   /** a call clicked: DEL / DUP over its positions, on the file's build (GRCh37 when it states none) */
   const show = (c: CghCnv, f: CghFile) => {
     // a sequencing patient (WisecondorX, a bedGraph / .cnr) keeps its whole genome above the call window (both are read together); any other folds it
-    if (!f.wcx && !f.seq) setGenome(false);
+    if (!f.wcx && !f.seq && !cgh.get().cmp.on) setGenome(false);
     try { setDrawn(drawOf(c, f)); setError(null); } catch (e) { setError(`${c.chrom}:${c.start}-${c.end}: ${(e as Error).message}`); }
   };
   const loaders = useMemo(() => (drawn ? loadersFor(drawn.build) : null), [drawn?.build, loadersFor]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -159,7 +161,7 @@ export default function CghPage({ loadersFor, onBack, screen, viewerFiles }: { l
     setDrawn(m ?? null); setError(null); cgh.setShown(m?.cnv.id ?? null);
   }, [s.sample]); // eslint-disable-line react-hooks/exhaustive-deps
   // the call drawn, while its patient is on the list (and is the tab's, before the effect above has run)
-  const c = drawn && (s.sample == null || drawn.cnv.sampleKey === s.sample) && displayed(s).list.some(e => e.x.key === drawn.cnv.sampleKey)
+  const c = drawn && (s.sample == null || drawn.cnv.sampleKey === s.sample) && (s.cmp.on ? compared(s) : displayed(s).list).some(e => e.x.key === drawn.cnv.sampleKey)
     // the call as the store holds it now (a WisecondorX call's bins are counted again when read or masked); a probe call is not in the files
     ? s.files.flatMap(f => f.samples).find(x => x.key === drawn.cnv.sampleKey)?.cnvs.find(x => x.id === drawn.cnv.id) ?? drawn.cnv : undefined;
   // a male's chrX and chrY outside the PARs (of the call's build): one copy, the call on it (no other homologue)
@@ -239,8 +241,9 @@ export default function CghPage({ loadersFor, onBack, screen, viewerFiles }: { l
         )}
         <CghFrame onShow={show} dropping={over} loadersFor={loadersFor} scan={screen} />
         {error && <div className="mx-4 mt-2 text-[12px] text-red-700">{error}</div>}
-        {s.files.length > 0 && <CghGenomePanel open={genome} onToggle={() => setGenome(g => !g)} onOpen={show} loadersFor={loadersFor} />}
-        {s.files.length > 0 && <CnvCompare onShow={show} getBands={b => loadersFor(b).getCytobands} />}
+        {s.files.length > 0 && (s.cmp.on
+          ? <CnvCompare open={genome} onToggle={() => setGenome(g => !g)} onShow={show} loadersFor={loadersFor} />
+          : <CghGenomePanel open={genome} onToggle={() => setGenome(g => !g)} onOpen={show} loadersFor={loadersFor} />)}
         {genome && !wx && drawn && rec && full && c && <button onClick={() => setGenome(false)} data-cgh-call-strip className="mx-4 mt-3 block w-[calc(100%-2rem)] text-left px-5 py-1.5 bg-white border border-slate-200 rounded-xl shadow-sm text-xs font-semibold text-slate-800 hover:border-accent-300"
           title="Show the call window again (folds the whole genome)">▸ Call — {c.sample} · {c.chrom}:{c.start.toLocaleString('en-US')}-{c.end.toLocaleString('en-US')} ({c.kind})</button>}
         {(!genome || wx) && drawn && rec && full && c && (

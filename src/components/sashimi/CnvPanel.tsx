@@ -16,7 +16,8 @@ import { decodeText } from './cnvFormats';
 import { Icon, Stepper, Segmented, Pill, Popover, CategoryBar, Category } from './controls';
 import { CGH_EXAMPLES, WGS_EXAMPLE, loadExamples } from './cnvExamples';
 import { PILL_TONES } from '../../standalone/FileGroups';
-import { cgh, useCgh, SORT_DESC_FIRST, type CnvSortKey, displayed, entriesOf, CGH_TECHS, type CghTech, type CghEntry, probeOptsOf, passes, classOf, noteOf, isAnalysed, analysedBy, activeGroups, groupsOf, refMismatch, largestFirst, CGH_ACCEPT, CGH_FILES_TEXT, CGH_MIN_PROBES_DEFAULT, CGH_MAX_ANNOTATED, SERIES_OPS, type SeriesOp, type CghState } from './cnvStore';
+import { cgh, useCgh, SORT_DESC_FIRST, type CnvSortKey, displayed, entriesOf, compared, trioOf, CGH_TECHS, type CghTech, type CghEntry, probeOptsOf, passes, classOf, noteOf, isAnalysed, analysedBy, activeGroups, groupsOf, refMismatch, largestFirst, CGH_ACCEPT, CGH_FILES_TEXT, CGH_MIN_PROBES_DEFAULT, CGH_MAX_ANNOTATED, SERIES_OPS, type SeriesOp, type CghState } from './cnvStore';
+import { CompareBar, cmpInk, VERDICT } from './CnvCompare';
 import { fmtBp as fmt, sizeText, CGH_CLASSES, classColor, cnvHubUrl, copyText, exportCghFile, type CghCnv, type CghFile, type CghSample, type CghSex } from './cnvIntervals';
 import { annotate, retry, viewOf, CGH_SOURCES, type CghSource, bandOfCall, PANEL_SOURCE, PANELAPP_MAX_GENES, DGV_COVER, type DgvRelation } from './cnvAnnotate';
 import { LEVEL_RANK, LEVEL_STYLE, type CnvGene, type GeneView, type Level, type RegionHit } from './cnvScore';
@@ -438,7 +439,9 @@ export function CghFrame({ onShow, dropping, loadersFor, scan }: { onShow: (c: C
   const samples = entriesOf(s);
   // the patients shown (picked, else the technique's) as tabs; the table lists the tab's patient, or all of them
   const { list: shown, cur } = displayed(s);
-  const listed = cur && shown.includes(cur) ? [cur] : shown;
+  // the Compare tab: the compared patients' calls; a trio, the index's alone, each with its inheritance
+  const cmpOn = s.cmp.on && samples.length > 1, cmpList = cmpOn ? compared(s) : [], trio = cmpOn ? trioOf(s) : null;
+  const listed = cmpOn ? (s.cmp.trio ? cmpList.filter(e => e.x.key === s.cmp.roles.index) : cmpList) : cur && shown.includes(cur) ? [cur] : shown;
   const all = listed.flatMap(({ x, f }) => x.cnvs.map(c => ({ c, f })));
   const series = seriesOf(s.files, s.sex), nSeries = seriesSize(), inSeries = nSeries > 1, goneN = seriesGone(s.files);
   const lab = labHits(s.files, s.lab);
@@ -504,7 +507,7 @@ export function CghFrame({ onShow, dropping, loadersFor, scan }: { onShow: (c: C
   const anySuppressed = all.some(({ c }) => c.suppressed);
   // a column the files leave empty (a BED: no probe count, no log ratio) is not shown
   const hasProbeCol = all.some(({ c }) => c.probes != null), hasLrCol = all.some(({ c }) => c.logRatio != null);
-  const withSample = listed.length > 1;
+  const withSample = listed.length > 1 || (cmpOn && s.cmp.trio);
   // WisecondorX patients listed: the calls' z-score and their source as two more columns; the ratio's own header when no other patient is listed
   const hasWcx = listed.some(e => e.f.wcx), onlyWcx = hasWcx && listed.every(e => e.f.wcx), SPAN = hasWcx ? 16 : 14;
   const nCols = 10 + (withSample ? 1 : 0) + (hasProbeCol ? 1 : 0) + (hasLrCol ? 1 : 0) + (inSeries ? 1 : 0) + (hasWcx ? 2 : 0);
@@ -586,7 +589,7 @@ export function CghFrame({ onShow, dropping, loadersFor, scan }: { onShow: (c: C
     const sx = s.sex[g.sampleKey], folded = !!s.collapsed[g.id];
     return [
       <tr key={g.id} data-cgh-group={g.id} data-cgh-group-folded={folded || undefined} className={`bg-violet-50 ${GRP_TOP} ${folded && groupNote !== g.id ? GRP_BOTTOM : ''}`}>
-        {withSample && <td className="px-1.5 py-1 text-slate-600 whitespace-nowrap">{g.sample}{sx ? ` ${SEX_MARK[sx]}` : ''}</td>}
+        {withSample && <td className="px-1.5 py-1 text-slate-600 whitespace-nowrap">{cmpOn && s.cmp.trio ? '' : g.sample}{sx && !(cmpOn && s.cmp.trio) ? ` ${SEX_MARK[sx]}` : ''}</td>}
         <td className="px-1.5 py-1 whitespace-nowrap font-semibold text-violet-800" title="CNV group: calls of one direction covering a whole arm or chromosome"><button onClick={() => cgh.setCollapsed(g.id, !folded)} data-cgh-group-toggle aria-expanded={!folded}
             aria-label={folded ? `Show the ${g.members.length} calls of the group` : 'Fold the group to this row'} title={folded ? `Show the ${g.members.length} calls of the group` : 'Fold the group to this row (this session)'}
             className="mr-1 w-4 text-violet-700 hover:text-violet-900 font-bold">{folded ? '▸' : '▾'}</button><span className="mr-1 px-1 rounded bg-violet-600 text-white text-[11px] font-bold align-middle">GROUP</span>{g.chrom.replace(/^chr/, '')}{g.scope === 'chr' ? '' : g.scope}</td>
@@ -657,11 +660,14 @@ export function CghFrame({ onShow, dropping, loadersFor, scan }: { onShow: (c: C
                 <Icon name="download" size={13} />Export classified table{listedDirty ? ' •' : ''}</button>}
         </span>
         <div className="basis-[calc(100%+2.5rem)] -mx-5 -mb-2 px-5 pt-1.5 flex flex-wrap items-end gap-1 bg-slate-100 border-t border-slate-200" role="tablist" aria-label="Patients">
-          {shown.length > 1 && <span role="tab" aria-selected={listed.length > 1} className={`${tab(listed.length > 1)} pr-2.5`}>
+          {shown.length > 1 && <span role="tab" aria-selected={!cmpOn && listed.length > 1} className={`${tab(!cmpOn && listed.length > 1)} pr-2.5`}>
             <button onClick={() => cgh.setSample(null)} title="These patients in one table, the sample as a column">All <span className="text-slate-500 font-normal tabular-nums">· {callsOf(shown)} calls</span></button>
           </span>}
+          {samples.length > 1 && <span role="tab" aria-selected={cmpOn} className={`${tab(cmpOn)} pr-2.5`} data-cgh-compare-tab>
+            <button onClick={() => cgh.setCmp({ on: true })} title="Several patients compared: their calls here (a trio: the index's, with their inheritance), their whole genomes one under the other">Compare <span className="text-slate-500 font-normal">· {s.cmp.trio ? 'trio' : 'stacked'}</span></button>
+          </span>}
           {shown.map(({ x, f: fl }) => {
-            const on = listed.length === 1 && listed[0].x.key === x.key;
+            const on = !cmpOn && listed.length === 1 && listed[0].x.key === x.key;
             return <span key={x.key} role="tab" aria-selected={on} className={tab(on)}>
               <button onClick={() => cgh.setSample(x.key)} title={tip(x, fl)}>{who(x, fl)}</button>
               {rm(x)}
@@ -670,6 +676,7 @@ export function CghFrame({ onShow, dropping, loadersFor, scan }: { onShow: (c: C
         </div>
       </div>
       <div className="pt-2" />
+      {cmpOn && <CompareBar />}
       <div className="px-5 pb-2 text-xs" data-cgh-filters>
         {/* as the viewer's bar: the patient's sex, then one Filters chip (what differs from the defaults), its card holding every filter; the search and the order at the end */}
         <CategoryBar pinned={pinnedF} onPinned={setPinnedF} end={<>
@@ -727,7 +734,7 @@ export function CghFrame({ onShow, dropping, loadersFor, scan }: { onShow: (c: C
         <table className={`text-[11.5px] border-collapse [&_th]:border-r [&_th]:border-r-[#3d5f8a] [&_td]:border-r [&_td]:border-r-[#d3deec] ${cols.fixed ? '[&_td]:overflow-hidden [&_td]:text-ellipsis' : 'w-full'}`} style={cols.tableStyle([...(withSample ? ['sample'] : []), 'band', 'pos', 'size', 'type', ...(hasProbeCol ? ['probes'] : []), ...(hasLrCol ? ['logr'] : []), ...(hasWcx ? ['zscore'] : []), ...(samples.length > 1 ? ['series'] : []), 'genes', 'panelapp', 'dosage', ...(hasWcx ? ['source'] : []), 'priority', 'class', 'links'])} data-cgh-table>
           <thead data-cgh-thead className="sticky top-0 z-10 bg-[#24456f] text-[#f1f5f9] text-left whitespace-nowrap">
             <tr className="border-b border-[#13253b]">
-              {withSample && <th {...cols.th('sample')} className="relative px-1.5 py-0.5 font-medium">Sample{cols.grip('sample')}</th>}
+              {withSample && <th {...cols.th('sample')} className="relative px-1.5 py-0.5 font-medium">{cmpOn && s.cmp.trio ? 'Inheritance' : 'Sample'}{cols.grip('sample')}</th>}
               <th {...cols.th('band')} className="relative px-1.5 py-0.5 font-medium">Band{rc('bands')}{cols.grip('band')}</th><th aria-sort={ariaSort('position')} {...cols.th('pos')} className="relative px-1.5 py-0.5 font-medium">{sortBtn('position', `Position (${filesBuilds.join(' / ') || 'GRCh37'})`)}{cols.grip('pos')}</th>
               <th aria-sort={ariaSort('size')} {...cols.th('size')} className="relative px-1.5 py-0.5 font-medium text-right">{sortBtn('size', 'Size')}{cols.grip('size')}</th><th aria-sort={ariaSort('type')} {...cols.th('type')} className="relative px-1.5 py-0.5 font-medium">{sortBtn('type', 'Type')}{rc('dgv')}{cols.grip('type')}</th>
               {hasProbeCol && <th aria-sort={ariaSort('probes')} {...cols.th('probes')} className="relative px-1.5 py-0.5 font-medium text-right" title={`Number of ${U.many} of the call`} data-cgh-th-probes>{sortBtn('probes', U.Many)}{cols.grip('probes')}</th>}
@@ -769,7 +776,9 @@ export function CghFrame({ onShow, dropping, loadersFor, scan }: { onShow: (c: C
               return [
                 <tr key={c.id} data-cgh-row data-cgh-call={c.id} data-cgh-below={low || undefined} data-shown={on || undefined} onClick={() => show(i, true)} title={`${iscnTip(iscnOfCall(s, c, fl.build ?? 'GRCh37'))}${c.suppressed ? '\nSuppressed in CytoGenomics' : ''}\nClick: draw it in the browser below`}
                   className={`border-b border-[#d3e0f0] cursor-pointer ${on ? 'bg-accent-50 [&>td]:border-t-2 [&>td]:border-t-accent-600 [&>td:first-child]:border-l-2 [&>td:first-child]:border-l-accent-600 [&>td:last-child]:border-r-2 [&>td:last-child]:border-r-accent-600' : 'bg-[#eef4fb] hover:bg-[#d9e6f5]'} ${c.suppressed ? 'opacity-60' : ''} ${low ? 'text-slate-500' : ''} ${grp ? `${GRP_SIDE} ${grp.last ? GRP_BOTTOM : ''}` : ''}`} data-cgh-member={grp?.g.id}>
-                  {withSample && <td className="px-1.5 py-0.5 text-slate-600 whitespace-nowrap">{c.sample}{s.sex[c.sampleKey] ? ` ${SEX_MARK[s.sex[c.sampleKey]]}` : ''}</td>}
+                  {withSample && (cmpOn && s.cmp.trio ? (r => <td className={`px-1.5 py-0.5 whitespace-nowrap ${r ? VERDICT[r.v].cls : 'text-slate-500'}`} data-cgh-trio-cell={r?.v}
+                      title={r ? `Mother: ${trio!.mo ? (r.m != null ? `${Math.round(r.m * 100)} % reciprocal overlap` : 'not in her calls') : 'not chosen'} · Father: ${trio!.fa ? (r.f != null ? `${Math.round(r.f * 100)} % reciprocal overlap` : 'not in his calls') : 'not chosen'}` : 'Choose at least one parent above'}>{r ? VERDICT[r.v].word : '—'}</td>)(trio?.rows.get(c.id))
+                    : <td className="px-1.5 py-0.5 text-slate-600 whitespace-nowrap" style={cmpOn ? { color: cmpInk(cmpList, c.sampleKey), fontWeight: 600 } : undefined}>{c.sample}{s.sex[c.sampleKey] ? ` ${SEX_MARK[s.sex[c.sampleKey]]}` : ''}</td>)}
                   <td className="px-1.5 py-0.5 font-semibold whitespace-nowrap" title={!c.cytoband && v.ann?.band ? 'Band read from the cytogenetic bands (the file gives none)' : undefined}>{grp && <span className={`mr-1 font-normal ${grp.g.nested.has(c.id) ? 'text-violet-400' : 'text-violet-600'}`} title={grp.g.nested.has(c.id) ? `Nested in a larger call of the group: not counted in its ${U.many} nor weighted in its log ratio` : 'A call of the CNV group above'}>{grp.g.nested.has(c.id) ? '└╴' : '│'}</span>}{c.chrom.replace(/^chr/, '')}{bandOfCall(c, v.ann).replace(/\s+/g, '')}{grp?.g.manual.has(c.id) && <span data-cgh-manual className="ml-1 px-1 rounded border border-violet-300 bg-violet-50 text-violet-700 text-[11px] font-semibold align-middle" title="Added to the group by hand (this session); “remove from group” in its detail takes it out">manual</span>}<TopoTag c={c} v={v} hints={hints.get(c.id)} />{c.maskShare != null && <span data-cgh-cen-chip className="ml-1 px-1 rounded border border-amber-300 bg-amber-50 text-amber-800 text-[11px] font-semibold align-middle" title={`${Math.round(c.maskShare * 100)} % of this call lies in centromere / heterochromatin bands (${MASK_WORDS}). Such a band is wider than the centromere itself: the tool may measure and call normally there. While these bands are masked, the call's bins are left out (Bins counts those left); the switch “Centromeres / heterochromatin: shown” gives them back.`}>centromeric band</span>}</td>
                   <td className="px-1.5 py-0.5 font-mono text-[11px] text-slate-700 whitespace-nowrap">{c.chrom}:{fmt(c.start)}-{fmt(c.end)}</td>
                   <td className="px-1.5 py-0.5 text-right tabular-nums whitespace-nowrap">{sizeText(c.sizeKb)}{low && !hasProbeCol && <BelowTag c={c} minProbes={f.minProbes} minKb={f.minKb} U={isScan(fl) || fl.wcx || fl.seq ? unitWords([fl]) : PROBE_WORDS} />}</td>

@@ -5,7 +5,7 @@
  * without a probe file: its calls only, as bars over the chromosomes drawn to scale (no log-ratio axis, no chromosome view).
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { cgh, useCgh, displayed, classOf, passes, activeGroups, refMismatch, probeCnv, buildOfKey, LR_SCALES, LR_PRESETS, SCAN_CHROM_SCALES, SCAN_CHROM_PRESETS, type CghState } from './cnvStore';
+import { cgh, useCgh, displayed, entriesOf, classOf, passes, activeGroups, refMismatch, probeCnv, buildOfKey, LR_SCALES, LR_PRESETS, SCAN_CHROM_SCALES, SCAN_CHROM_PRESETS, type CghState } from './cnvStore';
 import { fmtBp as fmt, sizeText, type CghCnv, type CghFile } from './cnvIntervals';
 import { lowerBound } from './cnvProbes';
 import { chromLength } from '../../standalone/assembly';
@@ -104,18 +104,20 @@ const median = (v: number[]) => { const a = Float64Array.from(v).sort(), h = a.l
 /** a pixel's median line point: over 201 evenly spaced probes of it when it holds more (1M-probe arrays; a 60k array has under 100 a pixel) */
 const cellMedian = (v: number[]) => (v.length <= 201 ? median(v) : median(Array.from({ length: 201 }, (_, k) => v[Math.floor((k * (v.length - 1)) / 200)])));
 
-export function CghGenomePanel({ open, onToggle, onOpen, loadersFor }: { open: boolean; onToggle: () => void; onOpen: (c: CghCnv, f: CghFile) => void; loadersFor: (b: GenomeBuild) => Pick<SvGeneLoaders, 'getCytobands'> }) {
+export function CghGenomePanel({ open, onToggle, onOpen, loadersFor, only, cmp }: { open: boolean; onToggle: () => void; onOpen: (c: CghCnv, f: CghFile) => void; loadersFor: (b: GenomeBuild) => Pick<SvGeneLoaders, 'getCytobands'>;
+  /** the Compare tab: this patient, in a frame of its colour under its head line; the chromosome opened and its window shared by every patient compared */
+  only?: string; cmp?: { color: string; head: React.ReactNode; chrom: string | null; onChrom: React.Dispatch<React.SetStateAction<string | null>>; win: [number, number] | undefined; onWin: (w: [number, number]) => void } }) {
   const s = useCgh();
   // the patients shown by the bar's pills (picked, else the technique's)
   const all = useMemo(() => displayed(s).list, [s.files, s.picked, s.tech, s.sample]); // eslint-disable-line react-hooks/exhaustive-deps
   const [pick, setPick] = useState<string | null>(null);
   // the active tab's patient; in All patients, the one picked here
-  const cur = all.find(a => a.x.key === s.sample) ?? all.find(a => a.x.key === pick) ?? all[0];
+  const cur = only ? entriesOf(s).find(a => a.x.key === only) : all.find(a => a.x.key === s.sample) ?? all.find(a => a.x.key === pick) ?? all[0];
   // the patient drawn: an array's probes, a read-depth scan's bins
   const U = unitWords([cur?.f]);
   const key = cur?.x.key ?? '', build = cur?.f.build ?? 'GRCh37';
   const probesOk = !!key && cgh.hasProbes(key);
-  const [chromSel, setChrom] = useState<string | null>(null), chrom = probesOk ? chromSel : null;
+  const [chromOwn, setChromOwn] = useState<string | null>(null), chromSel = cmp ? cmp.chrom : chromOwn, setChrom = cmp ? cmp.onChrom : setChromOwn, chrom = probesOk ? chromSel : null;
   const [w, setW] = useState(0);
   const [hover, setHover] = useState<{ x: number; y: number; title: string; lines: string[]; dot?: [number, number] } | null>(null);
   // Esc back to the page's base view: the whole genome again, not a chromosome, when it is next opened
@@ -352,10 +354,10 @@ export function CghGenomePanel({ open, onToggle, onOpen, loadersFor }: { open: b
   const step = (d: number) => setChrom(c => CHS[(CHS.indexOf(c!) + d + CHS.length) % CHS.length]);
   const lay = s.view.layout;
   return (
-    <div className="mx-4 mt-3 bg-white border border-slate-200 rounded-xl shadow-sm pb-2" data-cgh-genome>
-      <div className="px-5 pt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-slate-600">
-        <button onClick={onToggle} className="text-xs font-semibold text-slate-900 hover:text-accent-700" title="Fold the whole genome">▾ Whole genome</button>
-        {!s.sample && all.length > 1
+    <div className={cmp ? 'mx-3 mt-2 pb-1 bg-white border-2 rounded-lg' : 'mx-4 mt-3 bg-white border border-slate-200 rounded-xl shadow-sm pb-2'} style={cmp ? { borderColor: `${cmp.color}80` } : undefined} data-cgh-genome={only ?? ''}>
+      <div className={`${cmp ? 'px-2' : 'px-5'} pt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-slate-600`}>
+        {cmp ? cmp.head : <button onClick={onToggle} className="text-xs font-semibold text-slate-900 hover:text-accent-700" title="Fold the whole genome">▾ Whole genome</button>}
+        {cmp ? null : !s.sample && all.length > 1
           ? <select value={key} onChange={e => setPick(e.target.value)} aria-label="Patient" data-cgh-genome-pick className="h-6 rounded border border-slate-200 bg-white text-[12px] font-semibold outline-none cursor-pointer">{all.map(a => <option key={a.x.key} value={a.x.key}>{a.x.name}</option>)}</select>
           : <span className="text-sm font-bold text-slate-900">{name}</span>}
         {chrom && <span className="inline-flex items-center gap-1">
@@ -363,7 +365,7 @@ export function CghGenomePanel({ open, onToggle, onOpen, loadersFor }: { open: b
           <button className={BTN} onClick={() => step(-1)} title="Previous chromosome" aria-label="Previous chromosome">←</button>
           <span className="font-semibold text-slate-900 text-xs">{chrom}</span>
           <button className={BTN} onClick={() => step(1)} title="Next chromosome" aria-label="Next chromosome">→</button></span>}
-        {!chrom && probesOk && <span className="inline-flex rounded border border-slate-200 overflow-hidden" role="group" aria-label="Layout" data-cgh-layout title="Chromosomes side by side (position across), or as columns (position down from pter, log ratio across); kept as a setting. A chromosome's own view stays horizontal.">
+        {!chrom && probesOk && !cmp && <span className="inline-flex rounded border border-slate-200 overflow-hidden" role="group" aria-label="Layout" data-cgh-layout title="Chromosomes side by side (position across), or as columns (position down from pter, log ratio across); kept as a setting. A chromosome's own view stays horizontal.">
           {(['horizontal', 'vertical'] as const).map(v => <button key={v} onClick={() => cgh.setView({ layout: v })} aria-pressed={lay === v} className={`h-6 px-1.5 text-[11px] ${lay === v ? 'bg-accent-50 text-accent-700 font-semibold' : 'bg-white text-slate-600 hover:bg-slate-50'}`}>{v}</button>)}</span>}
         {probesOk && !(chromPanel && pr) && <DotsToggle U={U} />}
         {!(chromPanel && pr) && (!probesOk
@@ -379,7 +381,7 @@ export function CghGenomePanel({ open, onToggle, onOpen, loadersFor }: { open: b
                 {male && <div>Male: X and Y near −1 (one copy against a reference of two), not normalised.</div>}
               </Info></Legend>)}
       </div>
-      {chromPanel && pr ? <CghProbePanel key={`${key}|${chrom}`} at={{ sampleKey: key, chrom }} chromLen={chromLength(build, chrom) ?? 0} segs={cgh.probeCallsOf(key)?.segs.get(chrom)} getBands={loadersFor(build).getCytobands}
+      {chromPanel && pr ? <CghProbePanel key={`${key}|${chrom}`} at={{ sampleKey: key, chrom }} chromLen={chromLength(build, chrom) ?? 0} win={cmp?.win} onWin={cmp?.onWin} segs={cgh.probeCallsOf(key)?.segs.get(chrom)} getBands={loadersFor(build).getCytobands}
         calls={[...calls, ...events].filter(c => c.chrom === chrom)} onCall={c => { cgh.setShown(c.id); onOpen(c, cur.f); }} />
       : <div ref={box} className="relative mt-1 mx-1 select-none cursor-pointer" onMouseMove={onMove} onMouseLeave={() => setHover(null)} onClick={onClick}>
         <canvas ref={base} role="img" aria-label={`${cur?.x.name ?? ''}: ${chrom ?? 'whole genome'} log ratios, ${calls.length} calls listed`} style={{ width: '100%', height: H, display: 'block' }} data-cgh-genome-probes data-layout={vert ? 'vertical' : 'horizontal'} />

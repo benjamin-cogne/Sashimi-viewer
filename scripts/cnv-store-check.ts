@@ -5,7 +5,7 @@
 // The worker is a stand-in (globalThis.TestWorker). Run:
 // node -e "require('esbuild').build({entryPoints:['scripts/cnv-store-check.ts'],bundle:true,platform:'node',outfile:'/tmp/cnv-store-check.cjs',logLevel:'warning',plugins:[{name:'w',setup(b){b.onResolve({filter:/[?]worker/},()=>({path:'w',namespace:'w'}));b.onLoad({filter:/.*/,namespace:'w'},()=>({contents:'export default class{constructor(){return new globalThis.TestWorker()}}',loader:'js'}))}}]})" && node /tmp/cnv-store-check.cjs
 import { zipSync, strToU8 } from 'fflate';
-import { cgh, displayed } from '../src/components/sashimi/cnvStore';
+import { cgh, displayed, compared, trioOf } from '../src/components/sashimi/cnvStore';
 import { parseCghFile } from '../src/components/sashimi/cnvIntervals';
 import { parseProbes } from '../src/components/sashimi/cnvProbes';
 import { detect } from '../src/components/sashimi/cnvSegment';
@@ -251,6 +251,17 @@ const spec = { cols: { chrom: 0, start: 1, stop: 2, pos: -1, type: 3, copies: -1
   { const x = cgh.get().files.flatMap(f => f.samples).find(y => y.cnvs.length)!, c = x.cnvs[0];
     cgh.setClass(c, 'Pathogenic'); cgh.setNote(c, 'n'); cgh.remove(x.key);
     eq('removed: its class and note gone', [c.id in cgh.get().classes, c.id in cgh.get().notes], [false, false]); }
+  // the Compare tab: the trio's index call matched in a parent's calls (reciprocal overlap), de novo when in neither
+  { const t3 = (name: string, start: number) => `Record Name\t${name}\nChromosome\tStart\tStop\tType\nchr1\t${start}\t${start + 100000}\tDeletion\nchr2\t5000000\t5200000\tDeletion\n`;
+    cgh.clear(); await cgh.add([file('kid.txt', t3('KID', 3000000)), file('mum.txt', t3('MUM', 3010000)), file('dad.txt', `Record Name\tDAD\nChromosome\tStart\tStop\tType\nchr3\t1\t200000\tDeletion\n`)]); cgh.accept(1);
+    const k = (n: string) => cgh.get().files.flatMap(f => f.samples).find(x => x.name === n)!.key;
+    cgh.setSample(k('KID')); cgh.setCmp({ on: true });
+    eq('compare on: no tab of one patient, the first three by default', [cgh.get().sample, compared(cgh.get()).length], [null, 3]);
+    cgh.setCmp({ trio: true, roles: { index: k('KID'), mother: k('MUM'), father: k('DAD') } });
+    eq('trio: index, mother, father; both index calls from the mother', [compared(cgh.get()).map(e => e.x.name), [...trioOf(cgh.get())!.rows.values()].map(r => r.v)], [['KID', 'MUM', 'DAD'], ['mother', 'mother']]);
+    cgh.setCmp({ roles: { index: k('KID'), mother: '', father: k('DAD') } });
+    eq('trio without the mother: de novo?', [...trioOf(cgh.get())!.rows.values()].map(r => r.v), ['denovo', 'denovo']);
+    cgh.setSample(k('MUM')); eq('a patient tab: compare off', cgh.get().cmp.on, false); }
   // the page's Clear: every patient off, nothing left to export, the view folded
   await loadExamples('mosaic12'); for (let i = 0; i < 200 && !cgh.get().pending; i++) await wait(10); cgh.accept(3);
   const r0 = cgh.get().viewReset; cgh.setShown('x'); cgh.clear();
