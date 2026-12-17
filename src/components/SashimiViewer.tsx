@@ -657,8 +657,6 @@ const CONS_PANEL_H = 86, CONS_MAX_BP = 100_000;
 const MZ_HEAD = 17, MZ_LOGO = 52, MZ_HUMAN = 15, MZ_ROW = 13;
 /** the depth row (clades keeping the human residue: none, then one more each, primates to fish) and the clade rows' colours */
 const MZ_DEPTH = ['#fda4af', '#ccfbf1', '#99f6e4', '#5eead4', '#2dd4bf', '#14b8a6', '#0d9488', '#0f766e'];
-/** the region row: pale to dark blue as the codon and its neighbours are conserved */
-const MZ_REGION = ['#f8fafc', '#dbeafe', '#bfdbfe', '#93c5fd', '#60a5fa', '#3b82f6', '#2563eb', '#1d4ed8', '#1e3a8a'];
 const MZ_KEPT = '#0f766e', MZ_CONSERVATIVE = '#d97706', MZ_RADICAL = '#dc2626';
 /** a human residue most vertebrates do not carry: its box in the human row */
 const MZ_DERIVED = '#c2410c', MZ_DERIVED_BG = '#ffedd5';
@@ -8363,8 +8361,14 @@ export default function SashimiViewer({
         mzRowList.forEach((row, r) => {
           const yy = rowsTop + r * MZ_ROW;
           // the depth: how many clades, from the closest, keep the human residue (the darker, the deeper)
-          if (row.kind === 'region') { const v = mzRegion?.get(c); if (v != null) els.push(<rect key={`rg${r}`} x={x} y={yy + 1} width={Math.max(0.6, w)} height={MZ_ROW - 2} fill={MZ_REGION[Math.round(v * (MZ_REGION.length - 1))]} />); return; }
-          if (row.kind === 'depth') { const d = keptDepth(cc!); els.push(<rect key={`dp${r}`} x={x} y={yy + 1} width={Math.max(0.6, w)} height={MZ_ROW - 2} fill={MZ_DEPTH[Math.min(d, MZ_DEPTH.length - 1)]} />); return; }
+          // depth and region in one row over two slots: a bar as tall as the region score (the codon with its neighbours),
+          // in the depth's colour (how far down the tree it is kept); the second slot draws nothing of its own
+          if (row.kind === 'region') return;
+          if (row.kind === 'depth') {
+            const d = keptDepth(cc!), v = mzRegion?.get(c) ?? c.keep, H = 2 * MZ_ROW - 2, bh = Math.max(1.5, v * H);
+            els.push(<rect key={`dp${r}`} x={x} y={yy + 1 + H - bh} width={Math.max(0.6, w * (w >= 3 ? 0.86 : 1))} height={bh} fill={MZ_DEPTH[Math.min(d, MZ_DEPTH.length - 1)]} />);
+            return;
+          }
           // a clade: the share of its species keeping the human residue (teal, as deep as kept), else its commonest residue
           // (amber a conservative substitution, red a radical one), grey for deletions; its letter where there is room
           if (row.kind === 'clade') {
@@ -8376,7 +8380,7 @@ export default function SashimiViewer({
             return;
           }
           // a species of an unfolded clade: only its differences from human written, every other column on a light ground
-          if (((c.codon ?? c.cells[0][0]) & 1) && w >= 2) els.push(<rect key={`st${r}`} x={x} y={yy} width={w} height={MZ_ROW} fill={INK.grid} opacity={0.6} />);
+          if (((c.codon ?? c.cells[0][0]) & 1) && w >= 2) els.push(<rect key={`st${r}`} x={x} y={yy} width={w} height={MZ_ROW} fill="#cbd5e1" opacity={0.8} />);
           const cell = c.bySpecies[row.sp];
           if (!cell) return;
           if (cell === 'gap') els.push(<path key={`g${r}`} d={`M${x + w * 0.15} ${yy + MZ_ROW / 2}h${Math.max(0.8, w * 0.7)}`} stroke={INK.muted} strokeWidth={1.4} />);
@@ -8402,7 +8406,7 @@ export default function SashimiViewer({
     const nMajor = inView?.filter(c => c.major && c.kind === 'codon').length ?? 0;
     const status = tooWide ? `zoom in below ${formatBp(MULTIZ_MAX_BP)} to read it` : mz?.error && !mzCols ? `not read: ${mz.error.slice(0, 90)}` : !mzCols ? 'reading the alignment…'
       : !inView!.some(c => c.kind === 'codon') ? `${(mzWin?.species.length ?? 0) + 1} vertebrates · no coding sequence in view: the bases' conservation is the conservation track's (phyloP / phastCons)${mz?.loading ? ' · updating…' : ''}`
-      : `${(mzWin?.species.length ?? 0) + 1} vertebrates · residues as tall as the codon's information${multizRows ? ' · depth: how far down the tree it is kept · region: with its neighbours · clades: teal kept, amber conservative, red radical (BLOSUM62)' : ''}${mz?.loading ? ' · updating…' : ''}`;
+      : `${(mzWin?.species.length ?? 0) + 1} vertebrates · residues as tall as the codon's information${multizRows ? ' · depth · region and clades (their names explain them)' : ''}${mz?.loading ? ' · updating…' : ''}`;
     const name = (sp: string) => { const n = MULTIZ_SPECIES[sp]?.[0] ?? sp; return n.length > 11 ? `${n.slice(0, 10)}…` : n; };
     return (
       <g fontFamily={FONT} data-multiz-track>
@@ -8420,15 +8424,15 @@ export default function SashimiViewer({
           <g transform={`translate(${panDx},${yOff})`}>{mzBody}</g>
           {mzCols && <line x1={PLOT_LEFT} y1={base + 0.5} x2={plotRight} y2={base + 0.5} stroke={INK.grid} />}
           {mzCols && mzRowList.map((row, r) => row.kind === 'species' && (
-            <line key={`band${r}`} x1={PLOT_LEFT} y1={rowsTop + (r + 1) * MZ_ROW - 0.5} x2={PLOT_LEFT + plotWidth} y2={rowsTop + (r + 1) * MZ_ROW - 0.5} stroke={INK.grid} strokeWidth={0.8} pointerEvents="none" />
+            <line key={`band${r}`} x1={PLOT_LEFT} y1={rowsTop + (r + 1) * MZ_ROW - 0.5} x2={PLOT_LEFT + plotWidth} y2={rowsTop + (r + 1) * MZ_ROW - 0.5} stroke="#94a3b8" strokeWidth={0.8} pointerEvents="none" />
           ))}
         </g>
         {mzCols && mzRowList.map((row, r) => {
           const y = rowsTop + r * MZ_ROW + MZ_ROW - 3;
-          if (row.kind === 'depth') return <text key="ndepth" x={PLOT_LEFT - 4} y={y} textAnchor="end" fontSize={9} fontWeight={600} fill={INK.text} data-mz-depth-label>
-            Depth<title>{`How far down the tree the human residue is kept: the clades, from the closest, keeping it in most of their species (a clade with nothing aligned there is passed over). Pink: not even the primates; then darker for each clade more, down to ${MZ_DEPTH.length - 1 >= mzClades.length ? mzClades[mzClades.length - 1]?.name.toLowerCase() : 'fish'}.`}</title></text>;
-          if (row.kind === 'region') return <text key="nregion" x={PLOT_LEFT - 4} y={y} textAnchor="end" fontSize={9} fontWeight={600} fill={INK.text} data-mz-region-label>
-            Region<title>{'Each codon\'s conservation mixed with its neighbours\': half its own share of vertebrates keeping the human residue, half the mean of the codons within 3 on each side (after Capra & Singh, Bioinformatics 2007). Dark blue: a residue inside a stretch conserved all along; pale: conserved alone, or in a variable stretch.'}</title></text>;
+          if (row.kind === 'depth') return <text key="ndepth" x={PLOT_LEFT - 4} y={y + 2} textAnchor="end" fontSize={9} fontWeight={600} fill={INK.text} data-mz-depth-label>
+            <tspan x={PLOT_LEFT - 4} dy={-3}>Depth</tspan><tspan x={PLOT_LEFT - 4} dy={10} fontWeight={400} fill={INK.muted}>· region</tspan>
+            <title>{'Each codon a bar. Its colour: the depth, how far down the tree the human residue is kept (the clades, from the closest, keeping it in most of their species; pink: not even the primates, then darker for each clade more, down to the fish). Its height: the region, the codon\'s conservation mixed with its neighbours\' (half its own share of vertebrates keeping the human residue, half the mean of the codons within 3 on each side; after Capra & Singh, Bioinformatics 2007). Tall and dark: kept deep in the tree, inside a stretch conserved all along.'}</title></text>;
+          if (row.kind === 'region') return null;
           if (row.kind === 'clade') { const cl = mzClades[row.i], open = mzOpen.includes(cl.name); return (
             <g key={`n${cl.name}`} style={{ cursor: 'pointer' }} data-export="skip" data-mz-clade={cl.name} onClick={() => setMzOpen(o => (open ? o.filter(x => x !== cl.name) : [...o, cl.name]))}>
               <text x={PLOT_LEFT - 4} y={y} textAnchor="end" fontSize={9} fontWeight={600} fill={INK.select}>{`${open ? '▾' : '▸'} ${CLADE_SHORT[cl.name] ?? cl.name}`}</text>
