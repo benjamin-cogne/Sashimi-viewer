@@ -538,9 +538,10 @@ together), the 20 kept from them: the logo, the counts and the rows are theirs.
 - **Columns.** In the coding sequence of the transcript shown, a column is a **codon**: the residues the vertebrates
   have there, translated on the transcript's strand. A codon split by an intron at an exon's end is read whole: its
   other bases are read across the intron, in the next exon, and it is drawn over its longer piece. Outside the coding
-  sequence (UTRs, introns, intergenic) there is **no logo**: a base's conservation is the conservation track's
-  (phyloP or phastCons, computed from the same alignment with its tree); the human bases are written faintly and the
-  species' rows still show their bases.
+  sequence (UTRs, introns, intergenic) the track draws **nothing**: a base's conservation is the conservation track's
+  (phyloP or phastCons, computed from the same alignment with its tree), and its CADD score the CADD track's. The
+  region score and the depth line take codons only (the region's neighbours are codons, found by their number in the
+  protein, across the introns; the depth line joins each codon to the one before it).
 - **Letters.** Stacked with the commonest on top, each as tall as its share; the stack as tall as the column's
   **information** (up to log2 20 = 4.3 bits for a codon, 2 bits for a base; Schneider's small-sample correction) times
   the share of vertebrates aligned there, so that a stretch only the mammals align (most introns) is not drawn as

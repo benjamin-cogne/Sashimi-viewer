@@ -5467,7 +5467,7 @@ export default function SashimiViewer({
   // each codon's conservation mixed with its neighbours' (regionScores): a residue inside a conserved stretch darker
   const mzRegion = useMemo(() => (mzCols ? regionScores(mzCols) : null), [mzCols]);
   // the depth of each column: the number of clades, from the closest, keeping the human residue (the depth line)
-  const mzDepth = useMemo(() => (mzCols && mzClades.length ? new Map(mzCols.map(c => [c, keptDepth(cladeCells(c, mzClades))])) : null), [mzCols, mzClades]);
+  const mzDepth = useMemo(() => (mzCols && mzClades.length ? new Map(mzCols.filter(c => c.kind === 'codon').map(c => [c, keptDepth(cladeCells(c, mzClades))])) : null), [mzCols, mzClades]);
   const mzRowList = useMemo<MzRow[]>(() => (multizRows && mzWin ? [{ kind: 'region' }, { kind: 'pad' }, ...mzClades.flatMap((cl, i): MzRow[] => [{ kind: 'clade', i }, ...(mzOpen.includes(cl.name) ? cl.species.map(sp => ({ kind: 'species' as const, sp })) : [])])] : []), [multizRows, mzWin, mzClades, mzOpen]);
   /** each clade's last row (its species' when unfolded), and the first clade row: where the depth line is drawn */
   const mzCladeEnd = useMemo(() => { const end: number[] & { first: number } = Object.assign([], { first: 0 }); let first = -1;
@@ -8337,16 +8337,19 @@ export default function SashimiViewer({
         return `${rg != null ? `\nregion (± 3 codons): ${rg.toFixed(2)} (own ${c.keep.toFixed(2)})` : ''}\nkept down to: ${d ? mzClades[d - 1].name.toLowerCase() : 'not even the primates'}\n${mzClades.map((cl, i) => `${cl.name}: ${cc[i].aligned ? `${cc[i].kept} of ${cc[i].aligned}${cc[i].other ? ` (else ${cc[i].other})` : ''}${cc[i].gaps ? `, ${cc[i].gaps} deleted` : ''}` : 'not aligned'}`).join('\n')}`;
       })()}`;
     };
+    // the coding sequence only: outside it (introns, UTRs) a base's conservation is the conservation track's (phyloP,
+    // phastCons) and CADD's; the depth line joins each codon to the codon before it
+    let lastCodon: LogoColumn | null = null;
     return <>
           {mzCols?.map((c, k) => {
+        if (c.kind !== 'codon') return null;
+        const prevCodon = lastCodon; lastCodon = c;
         const { x, w } = span(c);
         if (x + w < PLOT_LEFT || x > plotRight) return null;
         const H = (c.info / c.maxInfo) * c.weight * MZ_LOGO;
         const els: JSX.Element[] = [];
         const colorOf = (ch: string) => (c.kind === 'codon' ? AA_COLORS[ch] : BASE_COLORS[ch]) ?? INK.faint;
-        // outside the coding sequence no logo: a base's conservation is phyloP's or phastCons's (the conservation
-        // track), from the same alignment; the species' rows still write their bases there
-        if (c.kind === 'base') { /* no stack */ } else if (w < 1) {
+        if (w < 1) {
           // narrower than a pixel a codon: a bar as tall as the information, in its commonest residue's colour
           els.push(<rect key="b" x={x + w * 0.1} y={base - H} width={Math.max(0.6, w * 0.8)} height={H} fill={colorOf(c.letters[c.letters.length - 1]?.ch ?? c.human)} />);
         } else {
@@ -8360,7 +8363,7 @@ export default function SashimiViewer({
         }
         // most vertebrates carry another residue: the human one boxed in orange, the vertebrates' one above it
         if (c.major && c.kind === 'codon' && w >= 2) els.push(<rect key="mj" x={x + 0.5} y={humanY - 10} width={Math.max(1, w - 1)} height={13} rx={2} fill={MZ_DERIVED_BG} stroke={MZ_DERIVED} strokeWidth={1} data-mz-derived />);
-        if (w >= 6) els.push(<text key="h" x={x + w / 2} y={humanY} textAnchor="middle" fontSize={Math.min(11, w * 0.9)} fontWeight={c.kind === 'base' ? 400 : 600} fontFamily={MONO_F} fill={c.kind === 'base' ? INK.faint : c.major ? MZ_DERIVED : INK.text}>{c.human}</text>);
+        if (w >= 6) els.push(<text key="h" x={x + w / 2} y={humanY} textAnchor="middle" fontSize={Math.min(11, w * 0.9)} fontWeight={600} fontFamily={MONO_F} fill={c.major ? MZ_DERIVED : INK.text}>{c.human}</text>);
         else if (w >= 2) els.push(<rect key="h" x={x} y={humanY - 6} width={w} height={5} fill={colorOf(c.human)} opacity={0.7} />);
         if (c.kind === 'codon' && c.codon! % 10 === 0 && w * 10 >= 34) els.push(<text key="n" x={x + w / 2} y={logoTop + 7} textAnchor="middle" fontSize={8} fill={INK.faint}>{c.codon}</text>);
         const cc = mzRowList.length ? cladeCells(c, mzClades) : null;
@@ -8399,10 +8402,10 @@ export default function SashimiViewer({
         // (a pseudo-histogram: the lower, the deeper it is kept)
         if (cc && mzDepth && mzCladeEnd.length && cc.some(z => z.aligned)) {
           const lvl = (col: LogoColumn) => { const d = mzDepth.get(col) ?? 0; return d > 0 ? rowsTop + (mzCladeEnd[d - 1] + 1) * MZ_ROW - 1 : rowsTop + mzCladeEnd.first * MZ_ROW + 1; };
-          const y1 = lvl(c), prev = mzCols[k - 1];
+          const y1 = lvl(c), prev = prevCodon;
           // the previous codon is on the left, or on the right when the axis runs 3' to 5' (a gene on the minus strand)
           const p = prev ? span(prev) : null, left = p && Math.abs(p.x + p.w - x) < 2, right = p && Math.abs(x + w - p.x) < 2;
-          els.push(<path key="depth" d={left ? `M${x} ${lvl(prev)}V${y1}H${x + w}` : right ? `M${x} ${y1}H${x + w}V${lvl(prev)}` : `M${x} ${y1}H${x + w}`} fill="none" stroke={INK.text} strokeWidth={2.2} strokeLinecap="square" data-mz-depth={mzDepth.get(c) ?? 0} />);
+          els.push(<path key="depth" d={prev && left ? `M${x} ${lvl(prev)}V${y1}H${x + w}` : prev && right ? `M${x} ${y1}H${x + w}V${lvl(prev)}` : `M${x} ${y1}H${x + w}`} fill="none" stroke={INK.text} strokeWidth={2.2} strokeLinecap="square" data-mz-depth={mzDepth.get(c) ?? 0} />);
         }
         els.push(<rect key="t" x={x} y={logoTop} width={Math.max(1, w)} height={MZ_LOGO + MZ_HUMAN} fill="transparent" data-export="skip"><title>{tip(c)}</title></rect>);
         return <g key={k} data-mz-col={c.kind === 'codon' ? `c${c.codon}` : `b${c.cells[0][0]}`} data-mz-keep={c.keep.toFixed(3)}>{els}</g>;
