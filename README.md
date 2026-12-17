@@ -36,7 +36,7 @@ files, the server must also allow it by CORS: `Access-Control-Allow-Origin` and 
 `Access-Control-Allow-Headers` (`Content-Range` in `Access-Control-Expose-Headers` is optional: without it the size
 comes from a `HEAD` request, or stays unknown, which BAM and CRAM do not need). Putting `sashimi-viewer.html` on
 that server, next to the data, needs no CORS at all, and the server's own login keeps working. Local files are added
-as before; sessions record URL samples by their URL and reopen them by themselves.
+as before; sessions record URL samples by their URL and reopen them once their servers are confirmed.
 
 GRCh38 or GRCh37, read from the files' headers. Gene models (RefSeq, MANE Select) come from the UCSC API, or from
 Ensembl when it fails. Reference bases come from the same APIs, or from a FASTA (+ `.fai`) you add. Any other genome

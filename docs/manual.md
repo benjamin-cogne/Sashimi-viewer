@@ -84,7 +84,8 @@ by HTTP Range requests (128 kB blocks, 32 MB kept per file).
   unknown, which BAM and CRAM do not need.
 - Each URL is checked before it is added, and a failure is said for that line: not found, access denied, Range
   ignored, compressed on the fly, or why the server could not be reached (CORS, mixed http / https, server down).
-- Sessions record such samples by their URL and reopen them by themselves. Deep links open them too: `bam=`, `cram=`,
+- Sessions record such samples by their URL and reopen them once asked: a session's servers are named first, *Open the
+  files* or *Ignore* (a session file of unknown origin never reaches a server unasked). Deep links open them too: `bam=`, `cram=`,
   `file=` (see [Variants of interest and deep links](#variants-of-interest-and-deep-links)).
 
 **Chips.** The badge says **RNA**, **DNA** or **?** (treated as RNA), read from the aligner in the header (`@PG`,
@@ -133,7 +134,7 @@ index also opens a file at once. Its chip says how it is read, its samples and i
   region by region; one without its index is downloaded whole, within the same limits (and only if the server gives
   its size). A link takes it too: `?vcf=https://server/run42/family.vcf.gz&locus=chr17:43044295-43125483`.
 - **Sessions** keep the VCFs (name, size, path in the run folder, index; their URLs for those read from a server),
-  the *Protein* switch and the consequence filters. Reopening a session reads the VCFs at URLs again by themselves; those
+  the *Protein* switch and the consequence filters. Reopening a session reads the VCFs at URLs again once asked (as its samples); those
   of this computer are found with the samples in the run folder, else the note asks for them.
 - **The HTML export** carries each VCF's records over each view's window and its transcript (at most 20,000 per file
   and view), with the reference bases around the transcript's exons and its protein's domains: the tracks, the protein
@@ -270,8 +271,8 @@ index also opens a file at once. Its chip says how it is read, its samples and i
   both alleles are left out; the variant as a
   dashed violet line through both lanes; on the view's axis, so they line up with the sequence, the exons and an RNA-seq
   sample's junctions; *zoom* frames the variant and its sites, *remove* / *clear* drop rows. The answers are kept:
-  a variant is never asked twice: the browser keeps the last 200 answers across visits (its local storage; not in a
-  private window), sessions and HTML exports carry them (an exported page shows them offline). The
+  a variant is never asked twice while the tab is open (the last 200 answers, in this tab only: not left in the browser
+  for another page to read), sessions and HTML exports carry them (an exported page shows them offline). The
   servers are for interactive use only (blocked past about 150 variants in 7 minutes from an address): nothing is
   asked but what is clicked, one variant at a time, and their refusal is shown as it comes.
 - **NMD test** on the transcript chosen (the one shown, or any row clicked): the transcript built with the allele and
@@ -1663,7 +1664,7 @@ moved files and a missing FASTA are named. Add files as a **run folder** so sess
 **Export › Export HTML** writes one page with the data of every view embedded, for readers without the alignments.
 The dialog sets the **window** (the view · the view with half its width on each side, recommended · the widest the
 viewer loads: 2 Mb of coverage, the reads window for reads) and the **reads per sample** (as displayed, up to 20,000 ·
-dense, 100,000 · all). Each view carries its gene models; every sample's coverage, junctions and retention counts
+dense, 100,000 · all, up to 500,000, sampled evenly beyond: the memory of the export). Each view carries its gene models; every sample's coverage, junctions and retention counts
 **with the view's own filters** (MAPQ, secondary); the **reads** of views whose reads track is on (mates joined,
 clips, haplotags; names replaced by numbers); the **methylation** and reads' CpG calls of views with **M** on; and the
 **page's phasing** of views grouped *phased here*. The reader can switch views, zoom and pan within the windows, click
@@ -1761,8 +1762,9 @@ split reads elsewhere are named `chrN`.
 On **GRCh38 / GRCh37** the same files can be added: their genes come first (searched by name, drawn as neighbours),
 then RefSeq's.
 
-Sessions keep the genome, the FASTA and the annotation files with their indexes (by name and run-folder path; Chromium
-reopens them like the samples). An HTML export of a custom genome carries the gene models of its views and the reference bases of their
+Sessions keep the genome, the FASTA and the annotation files with their indexes (by name and run-folder path, found in the
+run folder like the samples; Chromium keeps the run folder's handle, no longer each file's: their names were readable
+by any page opened from this computer). An HTML export of a custom genome carries the gene models of its views and the reference bases of their
 windows (up to 5 Mb each), so it opens offline.
 
 ## Privacy
