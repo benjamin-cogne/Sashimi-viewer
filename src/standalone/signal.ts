@@ -29,8 +29,6 @@ import { resolveContig } from '../components/sashimi/geometry';
 
 export const SIGNAL_EXT = /\.(bedgraph|bdg|bg)(\.gz)?$/i;
 export const BIGWIG_EXT = /\.(bw|bigwig)$/i;
-/** the tabix index of a bgzipped bedGraph (a `.bed.gz` too: told a bedGraph by its content) */
-export const SIGNAL_INDEX_EXT = /\.(bedgraph|bdg|bg|bed)\.gz\.(tbi|csi)$/i;
 /** a bedGraph held whole up to this many intervals (~60 MB); past it, bgzip and tabix it */
 export const SIGNAL_WHOLE_MAX = 5_000_000;
 /** a window's raw intervals up to this many; past it, merged into bins of the resolution asked */

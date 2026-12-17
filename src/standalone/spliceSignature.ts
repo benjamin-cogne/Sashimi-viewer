@@ -200,18 +200,7 @@ type Op = { len: number; t: string };
 const parseOps = (cigar: string): Op[] => { const out: Op[] = []; CIGAR_RE.lastIndex = 0; let m: RegExpExecArray | null; while ((m = CIGAR_RE.exec(cigar))) out.push({ len: +m[1], t: m[2] }); return out; };
 const OP_CHARS = 'MIDNSHP=X';
 /** a packed CIGAR (BAM: length << 4 | op) as operations */
-const unpackOps = (ops: ArrayLike<number>): Op[] => { const out: Op[] = []; for (let i = 0; i < ops.length; i++) out.push({ len: ops[i] >>> 4, t: OP_CHARS[ops[i] & 15] ?? '?' }); return out; };
 
-/** drop_clipping_info: clipping at the ends removed; clipping inside the read makes it invalid. */
-function dropClipping(ops: Op[]): { ops: Op[]; clipped: number; wasClipped: boolean; invalid: boolean } {
-  let i = 0, clipped = 0;
-  while (i < ops.length && (ops[i].t === 'S' || ops[i].t === 'H')) clipped += ops[i++].len;
-  const kept: Op[] = [];
-  while (i < ops.length && ops[i].t !== 'S' && ops[i].t !== 'H') kept.push(ops[i++]);
-  let invalid = false;
-  for (; i < ops.length; i++) { if (ops[i].t === 'S' || ops[i].t === 'H') clipped += ops[i].len; else { invalid = true; break; } }
-  return { ops: kept, clipped, wasClipped: kept.length !== ops.length, invalid };
-}
 
 const F_PAIRED = 0x1, F_PROPER = 0x2, F_REV = 0x10, F_MATE_REV = 0x20, F_FIRST = 0x40, F_SECOND = 0x80;
 /** check_strand: the transcript strand a read stands for, '.' when its flags cannot tell (rMATS drops it in a stranded library). */
@@ -429,8 +418,6 @@ export function libraryOfReads(windows: { strand: '+' | '-'; records: AlignmentR
  * count: reading them was work for nothing (the flanking exon is often as deep as the event's).
  */
 export const eventWindow = (e: A5ssEvent): { start: number; end: number } => ({ start: Math.min(e.ls, e.ss), end: Math.max(e.le, e.se) });
-/** The event's whole span, flanking exon included (the region to show it in). */
-export const eventSpan = (e: A5ssEvent): { start: number; end: number } => ({ start: Math.min(e.ls, e.fs), end: Math.max(e.le, e.fe) });
 
 export type EventCounts = { ijc: number; sjc: number; longToFlanking: number; acrossShort: number };
 export const emptyOutcome = (): CountOutcome => ({ used: 0, notPaired: 0, notNh1: 0, noNh: 0, clipped: 0, badCigar: 0, wrongLength: 0, wrongStrand: 0 });

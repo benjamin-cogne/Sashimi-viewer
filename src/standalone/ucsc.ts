@@ -24,7 +24,6 @@ const GENOME: Record<GenomeBuild, string> = { GRCh38: 'hg38', GRCh37: 'hg19' };
 
 /** Set when the UCSC API refused or failed a request at the network level; later calls go to Ensembl. */
 let ucscBroken: string | null = null;
-export function annotationSourceLabel(): string { return ucscBroken ? 'Ensembl (UCSC API unavailable)' : 'RefSeq (UCSC)'; }
 
 const ucscChrom = (chrom: string): string => {
   const bare = chrom.startsWith('chr') ? chrom.slice(3) : chrom;
@@ -637,4 +636,3 @@ export async function getRefseqTranscript(build: GenomeBuild, accession: string)
   return null;
 }
 
-export const _internal = { parseGenePred, codingOffset, searchHits, trackItems };

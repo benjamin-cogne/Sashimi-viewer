@@ -36,8 +36,6 @@ const JUNC_LEN = 8_388_608;
 /** Mean aligned bases per read above which the layers hold long reads (localSource.ts, isLongRead: 1 kb). */
 const LONG_READ_BASES = 1000;
 
-/** BAM CIGAR operation codes, as packed in NUMERIC_CIGAR (length << 4 | op). */
-export const CIGAR_OP = { M: 0, I: 1, D: 2, N: 3, S: 4, H: 5, P: 6, EQ: 7, X: 8 } as const;
 const OP_CODE: Record<string, number> = { M: 0, I: 1, D: 2, N: 3, S: 4, H: 5, P: 6, '=': 7, X: 8 };
 /** A CIGAR string packed the way BAM stores it, for records (CRAM) that only give the string. */
 export function packCigar(cigar: string): number[] {

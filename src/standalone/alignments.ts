@@ -3,7 +3,7 @@
  * read encoding the viewer consumes, plus coverage runs and junction counts.
  * All coordinates are 0-based half-open.
  */
-import type { AlignedRead, DiscordantArc, JunctionArc, StructuralEvidence, RealignedClip, Breakpoint, RescuedClips, ClipCluster, ElsewhereLink, SvArc, SvDiagnostics } from '../components/sashimi/types';
+import type { AlignedRead, DiscordantArc, StructuralEvidence, RealignedClip, Breakpoint, RescuedClips, ClipCluster, ElsewhereLink, SvArc, SvDiagnostics } from '../components/sashimi/types';
 import { clusterSv, type SvMember } from './svmerge';
 
 /** Aligner-agnostic view of one record (BAM or CRAM). */
@@ -49,7 +49,6 @@ export const DROP_FLAGS = FLAG_UNMAPPED | FLAG_SECONDARY | FLAG_QCFAIL | FLAG_DU
 export const keepFlags = (flags: number): boolean => (flags & DROP_FLAGS) === 0;
 /** keepFlags, secondary alignments (0x100, the other placements of a multi-mapped read) kept when `secondary`, as IGV shows them. */
 export const keepFlagsWith = (flags: number, secondary: boolean): boolean => (flags & (secondary ? DROP_FLAGS & ~FLAG_SECONDARY : DROP_FLAGS)) === 0;
-export function keepRead(r: RawRead): boolean { return keepFlags(r.flags); }
 
 const CIGAR_RE = /(\d+)([MIDNSHP=X])/g;
 
@@ -323,7 +322,6 @@ export const CROSSING_MIN_CLIP = 10;
 const TANDEM_PROBE = 24, TANDEM_SLACK = 60;
 const FLAG_PROPER = 2, FLAG_MATE_UNMAPPED = 8, FLAG_MATE_REVERSE = 32, FLAG_SUPPLEMENTARY = 2048;
 
-const cigarRefLen = (cigar: string) => parseCigar(cigar).reduce((n, [len, op]) => n + ('MDN=X'.includes(op) ? len : 0), 0);
 const sameChrom = (a: string, b: string) => a.replace(/^chr/i, '').toUpperCase() === b.replace(/^chr/i, '').toUpperCase();
 
 /** One aligned part of a read: reference interval (0-based half-open), strand, and the read (query) interval it covers. */

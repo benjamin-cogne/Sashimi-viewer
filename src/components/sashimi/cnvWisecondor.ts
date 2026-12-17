@@ -134,7 +134,6 @@ export function wcxFile(stem: string, fileName: string, build: GenomeBuild | nul
 }
 /** the header lines of the patient's tab tooltip */
 export const wcxMeta = (w: NonNullable<CghFile['wcx']>): [string, string][] => [['Source', `${WCX} files (shallow whole-genome sequencing)`], ['Calls file', w.calls ?? 'none (bins only)'], ['Bins file', w.bins ?? 'none'], ...(w.bin ? [['Bin size', binSizeText(w.bin)] as [string, string]] : []), ...(w.segs ? [['Segments', 'given (drawn as lines)'] as [string, string]] : [])];
-export const isWcx = (f: CghFile | undefined | null): boolean => !!f?.wcx;
 
 // ---- the bins: counts, noise, pooling (display only) ----
 /** the bins with a value lying wholly inside [start, end] */

@@ -19,7 +19,7 @@ import type { GenomeBuild } from '../../standalone/ensembl';
 import { Info, Legend, Swatch } from './CnvInfo';
 import { POOL_GENOME, poolWidth, binSizeText, type PooledChrom } from './cnvWisecondor';
 
-const CHROMS = [...Array.from({ length: 22 }, (_, i) => `chr${i + 1}`), 'chrX', 'chrY'];
+export const CHROMS = [...Array.from({ length: 22 }, (_, i) => `chr${i + 1}`), 'chrX', 'chrY'];
 /** L: the left margin, holding the log-ratio range buttons (`LrScale`, LRS_W wide) and the axis labels; L0 without probes (no axis) */
 export const LRS_W = 24;
 const L = 60, L0 = 34, R = 8, PT = 24, PH = 170, PB = PT + PH, HH = PB + 18, THR = 0.2, GAP = 2;

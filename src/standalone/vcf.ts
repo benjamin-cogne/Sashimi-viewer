@@ -13,7 +13,6 @@ import { parseVcfHeader, parseVcfRecord, type VcfHeader, type VcfRecord } from '
 import { encodeVcf, readVcfBlock, readVcfStream, type VcfBlock, type VcfStream } from './vcfColumnar';
 
 export const VCF_EXT = /\.vcf(\.gz|\.bgz)?$/i;
-export const VCF_INDEX_EXT = /\.vcf(\.gz|\.bgz)?\.(tbi|csi)$/i;
 /** a VCF read whole without an index: up to this size (plain text), and gzipped (its text several times larger) */
 export const VCF_WHOLE_MAX_BYTES = 2048 * 1024 * 1024, VCF_WHOLE_GZ_MAX_BYTES = 400 * 1024 * 1024;
 /** a VCF at a URL without its index is downloaded whole: up to this size */

@@ -18,7 +18,6 @@ const T_JOIN = 5.2;     // exons slide together
 const T_MRNA = 6.2;     // cap, poly(A), EJCs
 const T_TRANS = 11.2;   // translation
 const T_END = 14.5;     // verdict
-export const CARTOON_DURATION = T_END;
 /**
  * A fusion opens with its own act before the splicing: the two partners appear, a breakpoint marks the part of each
  * that goes into the fusion, and those exons travel to the middle row where they meet at the fusion junction. The
@@ -66,7 +65,6 @@ const ROWS3: RowY[] = [{ mrna: 116, protein: 194 }, { mrna: 332, protein: 410 },
 const VH3 = 760;
 const EXON_H = 26, UTR_H = 14;
 const GAP_PRE = 44;                        // intron width in the pre-mRNA
-const CHAIN_Y_OFF = 0;
 
 interface Placed extends Block {
   w: number;            // width (px)
@@ -401,7 +399,6 @@ interface RowProps {
 
 function Row({ iso, placed: placed0, expand, row, ys, t, tx, story, kind, color, label, appearP, fly, keep, explore, onHover, selected, onSelect }: RowProps) {
   const y = ys.mrna, yP = ys.protein;
-  const plus = tx.strand > 0;
   const appear = appearP ?? phase(t, 0.1 + row * 0.25, T_PRE, easeOut);
   const loop = phase(t, T_PRE, T_LOOP);
   const cut = phase(t, T_LOOP, T_CUT, easeOut);

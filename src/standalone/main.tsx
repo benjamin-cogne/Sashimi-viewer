@@ -16,7 +16,7 @@ import RecorderHost, { type RecorderHandle } from '../components/recorder/Record
 import SashimiViewer, { DEFAULT_VIEWER_SETTINGS, defaultGeneView, splitsStrands, type IsoformFocus, type ViewerSettings, type ViewerState } from '../components/SashimiViewer';
 import { readsWindowOf } from '../components/sashimi/datasource';
 import { buildSession, defaultSessionName, matchSession, parseSession, viewerSettingsOf, linksOf, type SessionFile } from './session';
-import { unreadableNote, FOLDER_MAX_FILES, fileInFolder, filesFromDrop, filesFromFolderInput, filesInFolder, hasFileSystemAccess, permitted, pickFiles, pickFolder, recallFile, recallFolder, rememberFolder, type FSDirHandle, type FSHandle, type PathedFile } from './handles';
+import { unreadableNote, FOLDER_MAX_FILES, fileInFolder, filesFromDrop, filesFromFolderInput, filesInFolder, hasFileSystemAccess, permitted, pickFiles, pickFolder, recallFolder, rememberFolder, type FSDirHandle, type PathedFile } from './handles';
 import { LocalDataSource, METHYL_MAX_BP, type LocalSample } from './localSource';
 import { DepthScanButton, type CnvScan } from './DepthScan';
 import { AppsMenu, APP_LOOK, type AppEntry } from './AppsMenu';
@@ -155,7 +155,6 @@ const strandTitle = (e: StrandEvidence | undefined) => `${!e ? 'Library orientat
   + ' · click to set it (reverse → forward → unstranded); the Strands option of the plot splits the coverage of the stranded samples';
 
 const ALIGN_EXT = /\.(bam|cram)$/i;
-const INDEX_EXT = /\.(bai|crai)$/i;
 const FASTA_EXT = /\.(fa|fasta|fna)(\.gz)?$/i;
 /** a region opened without a gene (a whole contig typed by name): at most this much of it is shown at first */
 const GENELESS_MAX_BP = 1_000_000;
@@ -336,7 +335,6 @@ function App() {
   const togglePanel = () => setPanelHidden(h => { try { localStorage.setItem('sashimi.panel', h ? 'shown' : 'hidden'); } catch { /* private mode */ } return !h; });
   /** The run folder the sample paths are relative to; the handle (Chromium) lets a session reopen it later. */
   const [runFolder, setRunFolder] = useState<{ name: string; handle: FSDirHandle | null } | null>(null);
-  const fileHandlesRef = useRef(new Map<string, FSHandle>());   // Chromium bookmarks of individually added files, by name
   const [reopenState, setReopenState] = useState<{ folder: string; ready: boolean; note?: string } | null>(null);
   const nextId = useRef(EMBEDDED ? Math.max(0, ...EMBEDDED.samples.map(s => s.id)) + 1 : 1);
   const dsRef = useRef<LocalDataSource>();
@@ -667,7 +665,6 @@ function App() {
     if (typeof (window as any).showOpenFilePicker !== 'function') { fileInputRef.current?.click(); return; }
     try {
       const picked = await pickFiles();
-      for (const p of picked) fileHandlesRef.current.set(p.file.name, p.handle);
       addFiles(picked.map(p => p.file));
     } catch (e: any) { if (e?.name !== 'AbortError') setError(`Could not open the files: ${e.message}`); }
   }, [addFiles]);
@@ -680,8 +677,7 @@ function App() {
   const onDropFiles = useCallback(async (dt: DataTransfer) => {
     setIntake('Reading what was dropped…');
     try {
-      const { folder, folderHandle, files, fileHandles, others, unreadable } = await filesFromDrop(dt);
-      for (const [n, h] of fileHandles) fileHandlesRef.current.set(n, h);
+      const { folder, folderHandle, files, others, unreadable } = await filesFromDrop(dt);
       if (folder) addFolder(folder, folderHandle, files); else if (files.length) addFiles(files);
       if (unreadable.length) {
         const note = unreadableNote(folder ?? 'the drop', unreadable);
@@ -771,7 +767,6 @@ function App() {
   /** the filter of the known variants' list (shown past 8 of them) */
   const [knownFilter, setKnownFilter] = useState('');
   /** the reference bases for the resolver (variantResolve.ts) */
-  const refAt = useCallback((chrom: string, start: number, end: number) => ds.getReference(chrom, start, end).catch(() => null), [ds]);
   /** the context of the variant resolver (knownText.ts): the data source, the build, new ids */
   const knownCtx = useMemo(() => ({ ds, build, nextId: () => `user${nextKnownId.current++}` }), [ds, build]);
   const alignKnown = useCallback((v: KnownVariant, text?: string) => alignKnownIn(knownCtx, v, text), [knownCtx]);
@@ -1480,31 +1475,9 @@ function App() {
         } else needPermission = true;
       }
     }
-    // individual bookmarks for what the folder did not give: each on its own, so a file moved or deleted since (its
-    // bookmark then fails) or replaced by another of the same name (another size) leaves the others to be reopened
-    const got = new Set(out.map(x => x.file.name));
-    for (const m of missing) {
-      if (got.has(m.file)) continue;
-      try {
-        const [fh, ih] = await Promise.all([recallFile(m.file), recallFile(m.index)]);
-        if (!fh || !ih) continue;
-        if (await permitted(fh, ask) && await permitted(ih, ask)) {
-          const [f, i] = await Promise.all([fh.getFile(), ih.getFile()]);
-          if (!sameSize(f, m.size)) { changed.push(m.file); continue; }
-          out.push({ file: f }, { file: i });
-          fileHandlesRef.current.set(m.file, fh); fileHandlesRef.current.set(m.index, ih);
-        } else needPermission = true;
-      } catch { gone.push(m.file); }
-    }
     for (const e of extra) {
       let f: File | null = null;
       if (dir && e.path && !needPermission) f = await fileInFolder(dir, e.path).catch(() => null);
-      if (!f) {
-        try {
-          const h = await recallFile(e.file);
-          if (h && await permitted(h, ask)) { f = await h.getFile(); fileHandlesRef.current.set(e.file, h); }
-        } catch { /* moved or deleted: the note of the loaded session names it */ }
-      }
       if (f && sameSize(f, e.size ?? 0)) out.push(e.path && dir ? { file: f, path: e.path } : { file: f });
     }
     if (out.length) addFiles(out, { bedFromFolder: true });

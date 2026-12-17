@@ -71,7 +71,6 @@ async function forgetFiles() {
   db.close();
 }
 if (hasFileSystemAccess()) forgetFiles().catch(() => { /* no IndexedDB */ });
-export const recallFile = async (name: string): Promise<FSHandle | null> => (await get(`file:${name}`))?.handle ?? null;
 
 /** Read permission on a handle; `ask` lets the browser prompt (needs a user gesture). */
 export async function permitted(h: Permissioned, ask: boolean): Promise<boolean> {

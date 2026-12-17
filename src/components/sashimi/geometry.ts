@@ -248,15 +248,6 @@ export function depthAt(runs: CoverageRun[], pos: number): number {
   return 0;
 }
 
-/** Index of the first run whose end is > pos (i.e. first run overlapping [pos, ∞)). */
-function firstRunFrom(runs: CoverageRun[], pos: number): number {
-  let lo = 0, hi = runs.length;
-  while (lo < hi) {
-    const mid = (lo + hi) >> 1;
-    if (runs[mid].end <= pos) lo = mid + 1; else hi = mid;
-  }
-  return lo;
-}
 
 // ======================== Coverage: min/max pyramid ========================
 //
@@ -1185,19 +1176,6 @@ export function exonSiteUsage(exon: { start: number; end: number }, junctions: J
 
 export interface JunctionPsi { psi5: number | null; psi3: number | null; donorTotal: number; acceptorTotal: number }
 
-/**
- * FRASER-style ψ5 and ψ3 of a junction: its reads over all junctions sharing its donor
- * (ψ5) or its acceptor (ψ3), donor/acceptor taken in transcription direction.
- */
-export function junctionPsi(j: JunctionArc, junctions: JunctionArc[], strand: number): JunctionPsi {
-  const donorKey = strand > 0 ? 'start' : 'end', acceptorKey = strand > 0 ? 'end' : 'start';
-  let donorTotal = 0, acceptorTotal = 0;
-  for (const k of junctions) {
-    if (k[donorKey] === j[donorKey]) donorTotal += k.count;
-    if (k[acceptorKey] === j[acceptorKey]) acceptorTotal += k.count;
-  }
-  return { psi5: donorTotal ? j.count / donorTotal : null, psi3: acceptorTotal ? j.count / acceptorTotal : null, donorTotal, acceptorTotal };
-}
 
 // ======================== Reading frame of a splicing anomaly ========================
 

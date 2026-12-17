@@ -152,57 +152,8 @@ export function parseVariantText(text: string, fallbackChrom = ''): Parsed | nul
   return parseHgvsGenomic(text, fallbackChrom) ?? parseIscnArray(text) ?? parseSpan(text);
 }
 
-const SV_KIND: Record<string, KnownVariantKind> = { DEL: 'del', DUP: 'dup', INV: 'inv', INS: 'ins', CNV: 'cnv', BND: 'bnd' };
 
-/** Short c. notation (`c.123A>G`) without its transcript prefix. */
-const shortC = (s: string) => String(s || '').trim().replace(/^[^:]+:/, '');
 
-/**
- * Every placeable variant of a sample record (the `/samples/{id}` payload), clinical indication first,
- * then diagnostic, then chromosome map; the same locus is listed once.
- */
-export function knownVariantsOfSample(sample: any): KnownVariant[] {
-  const out: KnownVariant[] = [];
-  const seen = new Map<string, KnownVariant>();
-  let seq = 0;
-  const push = (p: Parsed | null, text: string, source: KnownVariant['source'], extra: { gene?: string; cdna?: string; protein?: string; label?: string } = {}) => {
-    if (!p) return;
-    const key = `${p.chrom}:${p.start}-${p.end}:${p.kind}`;
-    const prev = seen.get(key);
-    if (prev) { prev.cdna ||= extra.cdna; prev.protein ||= extra.protein; prev.gene ||= extra.gene; return; }
-    const label = extra.cdna ? shortC(extra.cdna) : extra.protein ? shortC(extra.protein) : extra.label ?? p.label;
-    const v: KnownVariant = { id: `kv${++seq}`, kind: p.kind, chrom: p.chrom, start: p.start, end: p.end, label, text, source, build: p.build,
-      gene: extra.gene || undefined, cdna: extra.cdna || undefined, protein: extra.protein || undefined };
-    seen.set(key, v);
-    out.push(v);
-  };
-  const snv = (gene: string, g: string, c: string, pr: string, source: KnownVariant['source']) => {
-    if (!String(g || '').trim()) return;
-    push(parseVariantText(g), g, source, { gene, cdna: c, protein: pr });
-  };
-  if (sample) {
-    snv(sample.gene_name, sample.hgvs_genomic, sample.hgvs_cdna, sample.hgvs_protein, 'indication');
-    for (const v of Array.isArray(sample.extra_variants) ? sample.extra_variants : []) snv(v?.gene_name, v?.hgvs_genomic, v?.hgvs_cdna, v?.hgvs_protein, 'indication');
-    const d = sample.diagnostic;
-    if (d) {
-      snv(d.diag_gene_name, d.diag_hgvs_genomic, d.diag_hgvs_cdna, d.diag_hgvs_protein, 'diagnostic');
-      for (const v of Array.isArray(d.diag_extra_variants) ? d.diag_extra_variants : []) snv(v?.gene_name, v?.hgvs_genomic, v?.hgvs_cdna, v?.hgvs_protein, 'diagnostic');
-      for (const line of String(d.diag_nomenclature || '').split(/[\n;]+/)) {
-        const t = line.trim();
-        if (t) push(parseVariantText(t), t, 'diagnostic', { gene: d.diag_gene_name || undefined });
-      }
-    }
-    for (const r of Array.isArray(sample.sv_regions) ? sample.sv_regions : []) {
-      const chrom = normalizeChrom(String(r?.chrom ?? ''));
-      const start = Number(r?.start), end = Number(r?.end);
-      if (!chrom || !Number.isFinite(start) || !Number.isFinite(end)) continue;
-      const type = String(r?.type ?? 'CNV').toUpperCase();
-      const kind = SV_KIND[type] ?? 'cnv';
-      push({ kind, chrom, start: Math.min(start, end), end: Math.max(start, end, Math.min(start, end) + 1), build: null, label: type }, `${type} ${chrom}:${start}-${end}${r?.label ? ` ${r.label}` : ''}`, 'chromosome_map', { label: r?.label ? `${type} · ${r.label}` : type });
-    }
-  }
-  return out;
-}
 
 /** Colours of the markers: small variants amber-red, structural types as on the chromosome map. */
 export const KNOWN_VARIANT_COLORS: Record<KnownVariantKind, string> = {

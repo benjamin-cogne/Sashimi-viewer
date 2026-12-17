@@ -10,7 +10,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { cgh, useCgh, passes } from './cnvStore';
 import { CghProbePanel, callWindow, clampWindow } from './CnvProbePanel';
-import { BTN, DotsToggle } from './CnvGenome';
+import { BTN, CHROMS, DotsToggle } from './CnvGenome';
 import { Info } from './CnvInfo';
 import { bestOverlap, trioVerdict, SERIES_OVERLAP, type TrioVerdict } from './cnvSeries';
 import { isScan, pageCalls } from './cnvProbeOnly';
@@ -19,7 +19,6 @@ import { chromLength } from '../../standalone/assembly';
 import type { GenomeBuild } from '../../standalone/ensembl';
 import type { Cytoband } from './svNomenclature';
 
-const CHROMS = [...Array.from({ length: 22 }, (_, i) => `chr${i + 1}`), 'chrX', 'chrY'];
 /** the strips' log-ratio range: narrower than the plots' (a column's mean is flatter than its probes) */
 const MAX = 6, STRIP_H = 44, STRIP_L = 206, CLIP = 0.6;
 /** each patient's colour in the comparison (its name, its strip, its column, its plot), in the order shown */
@@ -160,6 +159,13 @@ export function CnvCompare({ onShow, getBands }: { onShow: (c: CghCnv, f: CghFil
   );
 }
 
+/** a chromosome's measures summed into n cells along its length (a strip's columns, a column's rows): the mean is sum / cnt */
+function columnMeans(p: { start: ArrayLike<number>; lr: ArrayLike<number> }, n: number, len: number) {
+  const sum = new Float64Array(n), cnt = new Uint32Array(n), k = n / len;
+  for (let i = 0; i < p.lr.length; i++) { const v = p.lr[i]; if (!Number.isFinite(v)) continue; const c = Math.min(n - 1, Math.floor(p.start[i] * k)); sum[c] += v; cnt[c]++; }
+  return { sum, cnt };
+}
+
 /** one patient's whole genome on one line: each pixel column the mean log ratio of its probes / bins, its calls as bars under it */
 function GenomeStrip({ e, color, build, label, chrom, onChrom }: { e: Entry; color: string; build: GenomeBuild; label: React.ReactNode; chrom: string | null; onChrom: (ch: string) => void }) {
   const s = useCgh(), box = useRef<HTMLDivElement>(null), cv = useRef<HTMLCanvasElement>(null), [w, setW] = useState(0);
@@ -179,8 +185,7 @@ function GenomeStrip({ e, color, build, label, chrom, onChrom }: { e: Entry; col
       g.strokeStyle = '#cbd5e1'; g.beginPath(); g.moveTo(sg.x0, y(0) + 0.5); g.lineTo(sg.x1, y(0) + 0.5); g.stroke();
       const p = pr.byChrom.get(sg.ch); if (!p) continue;
       // the mean of each pixel column's measures, coloured as the dots (green above +0.2, red below -0.2; blue above for bins)
-      const n = Math.max(1, Math.ceil(sg.x1 - sg.x0)), sum = new Float64Array(n), cnt = new Uint32Array(n), k = n / sg.len;
-      for (let i = 0; i < p.lr.length; i++) { const v = p.lr[i]; if (!Number.isFinite(v)) continue; const c = Math.min(n - 1, Math.floor(p.start[i] * k)); sum[c] += v; cnt[c]++; }
+      const n = Math.max(1, Math.ceil(sg.x1 - sg.x0)), { sum, cnt } = columnMeans(p, n, sg.len);
       for (let c = 0; c < n; c++) if (cnt[c]) { const v = sum[c] / cnt[c]; g.fillStyle = v > 0.2 ? (e.f.wcx || e.f.seq ? '#2563eb' : '#16a34a') : v < -0.2 ? '#dc2626' : '#334155'; g.fillRect(sg.x0 + c, y(v) - 1, 1.2, 2); }
     }
     // the calls, under the profile
@@ -226,8 +231,7 @@ function GenomeColumns({ list, build, chrom, onChrom }: { list: { e: Entry; colo
         g.strokeStyle = `${color}66`; g.lineWidth = 1; g.beginPath(); g.moveTo(cx + 0.5, TOP); g.lineTo(cx + 0.5, TOP + h); g.stroke();
         const p = cgh.probes(e.x.key)?.byChrom.get(ch);
         if (p) {
-          const n = Math.max(1, Math.ceil(h)), sum = new Float64Array(n), cnt = new Uint32Array(n), r = n / lens[i];
-          for (let q = 0; q < p.lr.length; q++) { const v = p.lr[q]; if (!Number.isFinite(v)) continue; const c = Math.min(n - 1, Math.floor(p.start[q] * r)); sum[c] += v; cnt[c]++; }
+          const n = Math.max(1, Math.ceil(h)), { sum, cnt } = columnMeans(p, n, lens[i]);
           for (let c = 0; c < n; c++) if (cnt[c]) { const v = sum[c] / cnt[c]; g.fillStyle = v > 0.2 ? (e.f.wcx || e.f.seq ? '#2563eb' : '#16a34a') : v < -0.2 ? '#dc2626' : '#334155'; g.fillRect(cx + (Math.max(-CLIP, Math.min(CLIP, v)) / CLIP) * half - 0.6, TOP + c, 1.4, 1.2); }
         }
         for (const c of e.x.cnvs) if (c.chrom === ch && passes(s, c)) { g.fillStyle = c.kind === 'loss' ? '#dc2626' : '#2563eb'; g.fillRect(sx + cw - 2, TOP + c.start * k, 2, Math.max(1.5, (c.end - c.start) * k)); }

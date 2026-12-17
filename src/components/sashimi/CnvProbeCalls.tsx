@@ -34,8 +34,6 @@ export const segWords = (r: Pick<ProbeCalls, 'status' | 'reason'> | null, err?: 
 /** the status alone, for a chip (the reason goes in its tooltip) */
 export const segShort = (r: Pick<ProbeCalls, 'status'> | null, err?: string | null): string | null =>
   err || r?.status === 'failed' ? 'Segmentation failed' : r?.status === 'notPerformed' ? 'Segmentation not performed' : r?.status === 'partial' ? 'Partial analysis' : null;
-/** what a segmentation that did not complete means, for the tooltips */
-export const SEG_NO_RESULT = 'No result to conclude from, and not a normal one.';
 export const segProblem = (key: string): string | null => { const r = cgh.probeCallsOf(key); return segWords(r, cgh.probeErrorOf(key)) ?? (r ? null : 'segmentation being computed'); };
 
 
