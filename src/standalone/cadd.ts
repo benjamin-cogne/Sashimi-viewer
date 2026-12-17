@@ -47,6 +47,8 @@ function trackWindow(build: GenomeBuild, tracks: string[], chrom: string, start:
       if (!r.ok || !body) throw new Error(`UCSC CADD: ${body?.error ?? `HTTP ${r.status}`}`);
       return Object.fromEntries(tracks.map(t => { const items = body[t]; return [t, Array.isArray(items) ? items : items ? Object.values(items).flat() as any[] : []]; }));
     });
+    // at most 64 windows kept, the oldest let go (the scores themselves are kept by the viewer)
+    if (windows.size >= 64) windows.delete(windows.keys().next().value!);
     windows.set(key, p);
     p.catch(() => windows.delete(key));
   }

@@ -47,6 +47,8 @@ export const cghReads = {
   /** the windows loaded for a call, kept for the session */
   cached: (key: string, c: Span) => cache.get(`${key}|${c.chrom}:${c.start}-${c.end}`),
   keep(key: string, c: Span, d: ReadsWindowData[]) { cache.set(`${key}|${c.chrom}:${c.start}-${c.end}`, d); },
+  /** a patient removed: its source and its windows let go */
+  drop(key: string) { sources.delete(key); for (const k of [...cache.keys()]) if (k.startsWith(`${key}|`)) cache.delete(k); },
 };
 
 type Span = { chrom: string; start: number; end: number };

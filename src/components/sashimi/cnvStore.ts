@@ -1000,7 +1000,7 @@ export const cgh = {
   remove(sampleKey: string) {
     const files = state.files.map(f => ({ ...f, samples: f.samples.filter(s => s.key !== sampleKey) })).filter(f => f.samples.length);
     const left = files.flatMap(f => f.samples);
-    dropProbes([sampleKey]);
+    dropProbes([sampleKey]); syncMemo.delete(sampleKey); optsOver.delete(sampleKey);
     const probeCalls = { ...state.probeCalls }; delete probeCalls[sampleKey];
     const picked = state.picked.filter(k => k !== sampleKey);
     set({ files, probeCalls, picked, sample: picked.length === 1 ? picked[0] : state.sample !== sampleKey ? state.sample : picked.length ? null : left[0]?.key ?? null, ...exportedOf([sampleKey]) });

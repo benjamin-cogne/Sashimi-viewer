@@ -7,6 +7,7 @@
  * samples; the verdict is written in the call's note, kept with the classification and exported). The scans' state lives
  * here, outside the components: a check goes on while the page is left. Also the scan's shortcut in the views bar.
  */
+import { cghReads } from '../components/sashimi/cnvReads';
 import { useSyncExternalStore } from 'react';
 import { Icon } from '../components/sashimi/controls';
 import { Info, Warn } from '../components/sashimi/CnvInfo';
@@ -55,7 +56,7 @@ export function registerScan(scan: CnvScan, ds: LocalDataSource) {
   notify();
 }
 function sweep() {
-  for (const [k, e] of entries) if (!patientOf(k)) { e.abort?.abort(); entries.delete(k); cghScanExtras.drop(k); }
+  for (const [k, e] of entries) if (!patientOf(k)) { e.abort?.abort(); entries.delete(k); cghScanExtras.drop(k); cghReads.drop(k); }
 }
 // the store's changes: a patient gone, and the read check run by itself once the calls are made
 cgh.subscribe(() => {

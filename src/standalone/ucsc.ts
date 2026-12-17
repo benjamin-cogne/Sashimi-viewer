@@ -99,6 +99,7 @@ function trackWindow(build: GenomeBuild, track: string, chrom: string, start: nu
     const url = `${UCSC_API}/getData/track?genome=${GENOME[build]};track=${track};chrom=${encodeURIComponent(ucscChrom(chrom))};start=${Math.max(0, start)};end=${end};maxItemsOutput=100000`;
     if (!keep) return getJson(url).then(d => trackItems(d, track));
     trackCache.set(key, getJson(url).then(d => trackItems(d, track)).catch(e => { trackCache.delete(key); throw e; }));
+    if (trackCache.size > CACHE_MAX) trackCache.delete(trackCache.keys().next().value!); // shortcut: oldest out (FIFO), not least used; fine at this size
   }
   return trackCache.get(key)!;
 }
@@ -355,6 +356,8 @@ export function getRegionGenes(build: GenomeBuild, chrom: string, start: number,
 
 const CHUNK = 1 << 17;
 const MAX_PARALLEL = 6;
+/** the windows of a track, and the reference's chunks, kept at most (the oldest let go): a long session stays bounded */
+const CACHE_MAX = 512;
 const chunkCache = new Map<string, Promise<string | null>>();
 let running = 0;
 const waiting: (() => void)[] = [];
@@ -364,6 +367,7 @@ const release = () => { running--; const next = waiting.shift(); if (next) next(
 function fetchChunk(build: GenomeBuild, chrom: string, idx: number): Promise<string | null> {
   const key = `${build}|${chrom}|${idx}`;
   if (!chunkCache.has(key)) {
+    if (chunkCache.size >= CACHE_MAX) chunkCache.delete(chunkCache.keys().next().value!);
     chunkCache.set(key, (async () => {
       await acquire();
       try {

@@ -192,6 +192,8 @@ export default function SplicingSignaturePage({ ds, makeCounter, samples, build,
       const keyOf = (id: number, e: A5ssEvent) => { const o = optsOf(id); return `${o.libType}|${o.anchor}|${o.allowClipping}|${o.readLength}|${e.id}`; };
       const cacheOf = (id: number) => {
         const file = (ds as { sampleFiles?: (id: number) => { file?: unknown } | undefined }).sampleFiles?.(id)?.file ?? id;
+        // the counts of files no longer loaded let go
+        for (const k of COUNTED.keys()) if (!samples.some(s => ((ds as { sampleFiles?: (id: number) => { file?: unknown } | undefined }).sampleFiles?.(s.id)?.file ?? s.id) === k)) COUNTED.delete(k);
         let m = COUNTED.get(file);
         if (!m) COUNTED.set(file, m = new Map());
         return m;

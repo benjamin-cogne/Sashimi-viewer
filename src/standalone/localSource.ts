@@ -559,7 +559,8 @@ export class LocalDataSource implements SashimiDataSource {
     // the cached blocks of a URL go with the last sample reading it
     const gone = this.samples.get(id);
     if (gone) for (const f of [gone.file, gone.index]) if (![...this.samples.values()].some(o => o.id !== id && (sameSource(o.file, f) || sameSource(o.index, f)))) forgetRemote(f);
-    this.providers.get(id)?.dispose?.(); this.providers.delete(id); this.samples.delete(id); this.opened.delete(id); this.headers.delete(id); this.coverage.delete(id); this.alleleStates.delete(id); this.methylStates.delete(id); this.variantScanner?.forget(id); }
+    this.providers.get(id)?.dispose?.(); this.providers.delete(id); this.samples.delete(id); this.opened.delete(id); this.headers.delete(id); this.coverage.delete(id); this.alleleStates.delete(id); this.methylStates.delete(id); this.variantScanner?.forget(id);
+    for (const m of [this.coverageLocks, this.alleleLocks, this.methylLocks, this.bytesPerRead, this.strandCalls]) m.delete(id); }
   /** one byte budget for the decoded records of every alignment file of this source (see RECORD_CACHE_BYTES) */
   private recordBudget = new SharedBudget(RECORD_CACHE_BYTES);
   /**
@@ -1521,7 +1522,8 @@ export class LocalDataSource implements SashimiDataSource {
 
   private locked<T>(locks: Map<number, Promise<unknown>>, id: number, job: () => Promise<T>): Promise<T> {
     const run = (locks.get(id) ?? Promise.resolve()).catch(() => undefined).then(job);
-    locks.set(id, run.catch(() => undefined));
+    // the lock holds that the job ended, not its result (else each sample's last result stays for the page's life)
+    locks.set(id, run.then(() => undefined, () => undefined));
     return run;
   }
 

@@ -12,8 +12,20 @@ import type { MethylWindow } from './methylation';
 import type { SampleFile } from './remote';
 
 export function attachVariantWorker(ds: LocalDataSource): boolean {
-  let worker: Worker;
-  try { worker = new VariantWorker(); } catch (e) { console.warn('[sashimi] variant scans stay on the page (no worker):', e); return false; }
+  // built on the first scan, not as the page starts (its code decoded and its thread started only when used); if it
+  // cannot be built, that scan fails and the next ones run on the page
+  let real: Worker | null = null;
+  const worker = {
+    onmessage: null as ((e: MessageEvent<any>) => void) | null, onerror: null as ((e: ErrorEvent) => void) | null,
+    postMessage(m: unknown) {
+      if (!real) {
+        try { real = new VariantWorker(); } catch (e) { console.warn('[sashimi] variant scans stay on the page (no worker):', e); if (ds.variantScanner === scanner) ds.variantScanner = undefined; throw e; }
+        real.onmessage = worker.onmessage; real.onerror = worker.onerror;
+      }
+      real.postMessage(m);
+    },
+    terminate() { real?.terminate(); },
+  };
   let req = 0;
   const pending = new Map<number, { resolve: (r: any) => void; reject: (e: Error) => void; onProgress?: (f: number) => void }>();
   /** the sample files (File objects, or URLs: remote.ts) and the reference the worker has, by identity */

@@ -187,6 +187,8 @@ async function fetchChunk(build: GenomeBuild, chrom: string, idx: number): Promi
     const url = `${HOSTS[build]}/sequence/region/human/${bare}:${idx * CHUNK + 1}..${(idx + 1) * CHUNK}:1?content-type=text/plain`;
     // a chunk the API does not have (4xx) stays unavailable; a failed request (network, 429, 5xx) is asked again next time
     const retry = () => { chunkCache.delete(key); return null; };
+    // at most 512 chunks kept, the oldest let go: a long session stays bounded
+    if (chunkCache.size >= 512) chunkCache.delete(chunkCache.keys().next().value!);
     chunkCache.set(key, fetch(url, { headers: { Accept: 'text/plain' } })
       .then(async r => (r.ok ? (await r.text()).trim().toUpperCase() : r.status === 429 || r.status >= 500 ? retry() : null)).catch(retry));
   }
