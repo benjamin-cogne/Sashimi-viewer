@@ -237,7 +237,7 @@ export const pageIsUnbuilt = (): boolean => !!document.querySelector('script[typ
  * opened from disk it is rebuilt from the live document (the rendered application removed, the inline
  * scripts and styles kept, which is everything the single-file build needs).
  */
-export async function buildExportHtml(payload: EmbeddedExport): Promise<string> {
+export async function buildExportHtml(payload: EmbeddedExport): Promise<Blob> {
   let html: string | null = null;
   if (/^https?:$/.test(location.protocol)) {
     try {
@@ -255,10 +255,10 @@ export async function buildExportHtml(payload: EmbeddedExport): Promise<string> 
   } else {
     html = html.replace(new RegExp(`<script id="${EMBEDDED_TAG_ID}"[^>]*>[\\s\\S]*?</script>\\s*`), '');
   }
+  // in parts, not one string: the data is the bulk of the file, and its copies the peak of the export
   const json = JSON.stringify(payload).replace(/</g, '\\u003c');
-  const tag = `<script id="${EMBEDDED_TAG_ID}" type="application/json">${json}</script>`;
-  const i = html.lastIndexOf('</body>');
-  return i >= 0 ? `${html.slice(0, i)}${tag}\n${html.slice(i)}` : html + tag;
+  const i = html.lastIndexOf('</body>'), at = i >= 0 ? i : html.length;
+  return new Blob([html.slice(0, at), `<script id="${EMBEDDED_TAG_ID}" type="application/json">`, json, '</script>\n', html.slice(at)], { type: 'text/html' });
 }
 
 /** Placeholder sample records of an export: the page shows them as chips, the data source serves them from the payload. */

@@ -16,7 +16,7 @@ import RecorderHost, { type RecorderHandle } from '../components/recorder/Record
 import SashimiViewer, { DEFAULT_VIEWER_SETTINGS, defaultGeneView, splitsStrands, type IsoformFocus, type ViewerSettings, type ViewerState } from '../components/SashimiViewer';
 import { readsWindowOf } from '../components/sashimi/datasource';
 import { buildSession, defaultSessionName, matchSession, parseSession, viewerSettingsOf, linksOf, type SessionFile } from './session';
-import { unreadableNote, FOLDER_MAX_FILES, fileInFolder, filesFromDrop, filesFromFolderInput, filesInFolder, hasFileSystemAccess, permitted, pickFiles, pickFolder, recallFile, recallFolder, rememberFiles, rememberFolder, type FSDirHandle, type FSHandle, type PathedFile } from './handles';
+import { unreadableNote, FOLDER_MAX_FILES, fileInFolder, filesFromDrop, filesFromFolderInput, filesInFolder, hasFileSystemAccess, permitted, pickFiles, pickFolder, recallFile, recallFolder, rememberFolder, type FSDirHandle, type FSHandle, type PathedFile } from './handles';
 import { LocalDataSource, METHYL_MAX_BP, type LocalSample } from './localSource';
 import { DepthScanButton, type CnvScan } from './DepthScan';
 import { AppsMenu, APP_LOOK, type AppEntry } from './AppsMenu';
@@ -966,7 +966,7 @@ function App() {
    * The files a link names: opened at once from the page's own server; from another server only once the user agrees,
    * since a link could otherwise show that server's data as theirs. The question names the servers.
    */
-  const [linkAsk, setLinkAsk] = useState<{ files: LinkFile[]; hosts: string[]; /** the files from those servers */ foreign: LinkFile[] } | null>(null);
+  const [linkAsk, setLinkAsk] = useState<{ files: LinkFile[]; hosts: string[]; /** the files from those servers */ foreign: LinkFile[]; /** asked by a session file */ session?: boolean } | null>(null);
   const linkFilesTaken = useRef(false);
   useEffect(() => {
     if (EMBEDDED || !LINK_FILES.length || linkFilesTaken.current) return;
@@ -1098,11 +1098,6 @@ function App() {
   const saveSession = useCallback(() => {
     const { tabs, activeIndex } = currentViews();
     const session = buildSession({ links, build, folder: runFolder?.name ?? null, samples, fasta, annotations, vcfs: vcfRef.current.map(v => ({ file: { name: v.file.name, size: v.file.size, url: isRemote(v.file) ? v.file.url : undefined }, path: v.path, index: v.index ? { name: v.index.name, url: isRemote(v.index) ? v.index.url : undefined } : undefined, indexPath: v.indexPath })), state: opened ? viewerStateRef.current : null, views: tabs.map(t => ({ label: t.label, state: t.state! })), activeView: activeIndex, knownVariants: knownVars, signals: signalRef.current.map(x => ({ file: x.info.file })) });
-    if (hasFileSystemAccess()) {
-      const entries = [...samples.flatMap(s => [s.file, s.index]), ...(fasta ? [fasta.fa, fasta.fai, ...(fasta.gzi ? [fasta.gzi] : [])] : []), ...annotations.flatMap(a => (a.index ? [a.file, a.index] : [a.file]))]
-        .map(f => ({ name: f.name, size: f.size, handle: fileHandlesRef.current.get(f.name)! })).filter(e => e.handle);
-      rememberFiles(entries);
-    }
     const name = (sessionName.trim() || defaultSessionName(session.gene?.name)).replace(/\.json$/i, '') + '.json';
     const url = URL.createObjectURL(new Blob([JSON.stringify(session, null, 2)], { type: 'application/json' }));
     const a = document.createElement('a'); a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
@@ -1323,11 +1318,11 @@ function App() {
       const html = await buildExportHtml(payload);
       done = total; progress('Starting the download…');
       const name = (sessionName.trim() || defaultSessionName(tabs[activeIndex].state!.gene.name)).replace(/\.json$/i, '').replace(/\.html$/i, '') + '.html';
-      const url = URL.createObjectURL(new Blob([html], { type: 'text/html' }));
+      const url = URL.createObjectURL(html);
       const a = document.createElement('a'); a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
       setNotes([
-        `Exported ${name} (${(html.length / 1048576).toFixed(1)} MB): ${evs.length} view${evs.length === 1 ? '' : 's'}, ${samples.length} sample${samples.length === 1 ? '' : 's'}${nReadSets ? `, ${nReads.toLocaleString('en-US')} reads in ${nReadSets} reads track${nReadSets === 1 ? '' : 's'} (with reference bases and mismatches; read names replaced by numbers)` : ''}. The file opens in any browser without the alignment files.`,
+        `Exported ${name} (${(html.size / 1048576).toFixed(1)} MB): ${evs.length} view${evs.length === 1 ? '' : 's'}, ${samples.length} sample${samples.length === 1 ? '' : 's'}${nReadSets ? `, ${nReads.toLocaleString('en-US')} reads in ${nReadSets} reads track${nReadSets === 1 ? '' : 's'} (with reference bases and mismatches; read names replaced by numbers)` : ''}. The file opens in any browser without the alignment files.`,
         ...(skipped.length ? [`Reads not exported for ${skipped.join('; ')}`] : []),
         ...(annCut.length ? [`Annotation tracks cut in ${annCut.join('; ')}: zoom the view in to embed all its entities`] : []),
         ...(vcfCut.length ? [`Variants cut in ${vcfCut.join('; ')}`] : []),
@@ -1539,7 +1534,12 @@ function App() {
       // the samples and variants read from URLs are opened again from them, then the files of this computer are looked for
       const remote = [...matchSession(session, samplesRef.current).missing.filter(m => m.url),
         ...(session.vcfs ?? []).filter(v => v.url && !vcfRef.current.some(x => x.file.name === v.file))];
-      if (remote.length) await addUrls(remote.map(m => (m.indexUrl ? `${m.url} ${m.indexUrl}` : m.url)).join('\n'));
+      // a session file's servers are asked first, whatever they are (a file of unknown origin must not reach a server unasked)
+      if (remote.length) {
+        const files: LinkFile[] = remote.map(m => ({ url: m.url!, ...(m.indexUrl ? { index: m.indexUrl } : {}) }));
+        const hosts = [...new Set(files.flatMap(f => [f.url, f.index]).filter((u): u is string => !!u).map(u => { try { return new URL(u, location.href).origin; } catch { return u; } }))];
+        setLinkAsk({ files, hosts, foreign: files, session: true });
+      }
       setPendingSession({ file: session, name: file.name });
       void reopenSession(session, true);
     } catch (e: any) {
@@ -2021,7 +2021,7 @@ function App() {
       {linkAsk && (
         <div className="mx-5 mt-2 px-3 py-2 text-xs rounded-lg border border-amber-200 bg-amber-50 text-amber-900 flex flex-wrap items-center gap-2" role="alert">
           <span className="flex-1 min-w-[240px]">
-            This link asks to open {linkAsk.foreign.length === 1 ? 'a file' : `${linkAsk.foreign.length} files`} from {linkAsk.hosts.map((h, i) => <span key={h}>{i ? ', ' : ''}<b className="font-mono">{h}</b></span>)}: {linkAsk.foreign.map(linkFileName).join(', ')}{linkAsk.files.length > linkAsk.foreign.length ? `, with ${linkAsk.files.length - linkAsk.foreign.length === 1 ? 'one' : linkAsk.files.length - linkAsk.foreign.length} from this page's server` : ''}. Open {linkAsk.files.length === 1 ? 'it' : 'them'} only if you trust {linkAsk.hosts.length === 1 ? 'that server' : 'those servers'}.
+            This {linkAsk.session ? 'session' : 'link'} asks to open {linkAsk.foreign.length === 1 ? 'a file' : `${linkAsk.foreign.length} files`} from {linkAsk.hosts.map((h, i) => <span key={h}>{i ? ', ' : ''}<b className="font-mono">{h}</b></span>)}: {linkAsk.foreign.map(linkFileName).join(', ')}{linkAsk.files.length > linkAsk.foreign.length ? `, with ${linkAsk.files.length - linkAsk.foreign.length === 1 ? 'one' : linkAsk.files.length - linkAsk.foreign.length} from this page's server` : ''}. Open {linkAsk.files.length === 1 ? 'it' : 'them'} only if you trust {linkAsk.hosts.length === 1 ? 'that server' : 'those servers'}.
           </span>
           <button onClick={() => { const f = linkAsk.files; setLinkAsk(null); void addUrlItems(f); }} className="px-2.5 h-7 rounded-md font-medium bg-accent-600 text-white hover:bg-accent-700">Open the files</button>
           <button onClick={() => setLinkAsk(null)} className="px-2.5 h-7 rounded-md border border-amber-300 bg-white hover:bg-amber-100">Ignore</button>

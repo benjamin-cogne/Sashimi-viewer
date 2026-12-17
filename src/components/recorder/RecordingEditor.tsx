@@ -127,14 +127,30 @@ export default function RecordingEditor({ rec, names, initial, onClose, onAgain 
   // ---- preview: the HTML page itself, in a frame; its time is kept when it is rebuilt ----
   const frame = useRef<HTMLIFrameElement>(null);
   const keep = useRef<{ t: number; paused: boolean }>({ t: 0, paused: false });
-  const player = () => (frame.current?.contentWindow as any)?.recPlayer as { pause(): void; play(): void; seek(ms: number): void; time(): number; paused(): boolean } | undefined;
+  // the preview runs sandboxed (another origin: a recording opened from a file cannot reach this page), driven by
+  // messages; each reply carries its time and state, kept in `keep`
+  const replies = useRef(new Map<number, (v: unknown) => void>()), seq = useRef(0);
+  const call = (win: Window | null | undefined, name: string, ...args: unknown[]) => new Promise<unknown>(res => {
+    if (!win) { res(undefined); return; }
+    const id = ++seq.current; replies.current.set(id, res); win.postMessage({ recCall: name, args, id }, '*');
+  });
+  useEffect(() => {
+    const on = (e: MessageEvent) => {
+      const d = e.data; if (!d || typeof d.recReply !== 'number') return;
+      if (e.source === frame.current?.contentWindow && ready.current && typeof d.t === 'number') keep.current = { t: d.t, paused: !!d.paused };
+      replies.current.get(d.recReply)?.(d.value); replies.current.delete(d.recReply);
+    };
+    addEventListener('message', on); return () => removeEventListener('message', on);
+  }, []);
+  // shortcut: time() and paused() are the last reply's (at most 200 ms old while it plays); exact once paused
+  const player = () => { const w = frame.current?.contentWindow; return w ? { pause: () => void call(w, 'pause'), play: () => void call(w, 'play'), seek: (ms: number) => void call(w, 'seek', ms), time: () => keep.current.t, paused: () => keep.current.paused } : undefined; };
   const ready = useRef(false);
   // the rebuilt preview takes up where it was: its time, paused or playing (a page with a stop at the start opens still,
   // which shows at the start only)
   const onFrameLoad = () => { const p = player(); if (!p) return; if (keep.current.t > 0) { p.seek(keep.current.t); if (keep.current.paused) p.pause(); else p.play(); } else if (keep.current.paused) p.pause(); ready.current = true; };
   useEffect(() => { ready.current = false; }, [preview]);
   useEffect(() => {
-    const id = setInterval(() => { const p = player(); if (p && ready.current) keep.current = { t: p.time(), paused: p.paused() }; }, 200);
+    const id = setInterval(() => { if (ready.current) void call(frame.current?.contentWindow, 'time'); }, 200);
     return () => clearInterval(id);
   }, []);
   /** The preview's moment, as recorded time (the preview pauses). */
@@ -153,17 +169,17 @@ export default function RecordingEditor({ rec, names, initial, onClose, onAgain 
   }, [pick.what]);
   const startPick = (what: Pick, onDone: (r: Rect | [number, number]) => void) => { const p = player(); if (p) { p.pause(); keep.current = { t: p.time(), paused: true }; } setPick({ what, onDone }); };
   /** A point of the preview (its window's coordinates) on the page, under the preview's current zoom. */
-  const toPage = (x: number, y: number): [number, number] | null => {
-    const v = (frame.current?.contentWindow as any)?.recPlayer?.toView?.(x, y) as [number, number] | undefined;
+  const toPage = async (x: number, y: number): Promise<[number, number] | null> => {
+    const v = await call(frame.current?.contentWindow, 'toView', x, y) as [number, number] | undefined;
     return v ? [Math.round(v[0] + out.bounds[0]), Math.round(v[1] + out.bounds[1])] : null;
   };
-  const finishPick = () => {
+  const finishPick = async () => {
     const d = drag, done = pick.onDone, what = pick.what;
     setDrag(null); setPick({ what: null });
     if (!d || !done) return;
-    if (what === 'callout') { const p = toPage(d.x1, d.y1); if (p) done(p); return; }
+    if (what === 'callout') { const p = await toPage(d.x1, d.y1); if (p) done(p); return; }
     if (Math.abs(d.x1 - d.x0) < 12 || Math.abs(d.y1 - d.y0) < 12) return;
-    const a = toPage(Math.min(d.x0, d.x1), Math.min(d.y0, d.y1)), b = toPage(Math.max(d.x0, d.x1), Math.max(d.y0, d.y1));
+    const [a, b] = await Promise.all([toPage(Math.min(d.x0, d.x1), Math.min(d.y0, d.y1)), toPage(Math.max(d.x0, d.x1), Math.max(d.y0, d.y1))]);
     if (a && b) done([a[0], a[1], b[0] - a[0], b[1] - a[1]]);
   };
   const pos = (e: React.MouseEvent) => { const r = (e.currentTarget as HTMLElement).getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
@@ -291,7 +307,7 @@ export default function RecordingEditor({ rec, names, initial, onClose, onAgain 
       mr.ondataavailable = e => { if (e.data.size) parts.push(e.data); };
       const stopped = new Promise(r => { mr.onstop = r; });
       mr.start(250);
-      (videoFrame.current?.contentWindow as any)?.recPlayer?.play();
+      void call(videoFrame.current?.contentWindow, 'play');
       await sleep(duration + 500);
       mr.stop(); await stopped;
       stream.getTracks().forEach(t => t.stop());
@@ -333,7 +349,7 @@ export default function RecordingEditor({ rec, names, initial, onClose, onAgain 
         </div>
         <div className="px-5">
           <div className="relative rounded-lg border border-gray-200 overflow-hidden" style={{ height: '56vh' }}>
-            <iframe ref={frame} title="Preview" srcDoc={preview} onLoad={onFrameLoad} className="w-full h-full block" />
+            <iframe ref={frame} title="Preview" sandbox="allow-scripts" srcDoc={preview} onLoad={onFrameLoad} className="w-full h-full block" />
             {pick.what && (
               <div className="absolute inset-0 cursor-crosshair bg-accent-500/5" onMouseDown={e => { const p = pos(e); setDrag({ x0: p.x, y0: p.y, x1: p.x, y1: p.y }); }}
                 onMouseMove={e => { if (drag) { const p = pos(e); setDrag({ ...drag, x1: p.x, y1: p.y }); } }} onMouseUp={finishPick}>
@@ -530,7 +546,7 @@ export default function RecordingEditor({ rec, names, initial, onClose, onAgain 
           <button onClick={() => void save()} disabled={saving} className="h-8 px-4 rounded-md bg-accent-600 text-white font-semibold hover:bg-accent-700 disabled:opacity-60">{saving ? 'Packing…' : 'Download'}</button>
         </div>
       </div>
-      {video && <iframe ref={videoFrame} title="Video" srcDoc={video.html} onLoad={runVideo} className="fixed inset-0 w-screen h-screen z-[100] bg-white border-0" />}
+      {video && <iframe ref={videoFrame} title="Video" sandbox="allow-scripts" srcDoc={video.html} onLoad={runVideo} className="fixed inset-0 w-screen h-screen z-[100] bg-white border-0" />}
     </div>
   );
 }

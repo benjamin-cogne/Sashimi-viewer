@@ -56,8 +56,20 @@ const colIndex = (ref: string) => { let n = 0; for (const ch of ref.toUpperCase(
 const numText = (v: string) => { const n = Number(v); return Number.isFinite(n) && !Number.isInteger(n) ? String(Number(n.toPrecision(15))) : v; };
 
 /** the rows of an .xlsx's first worksheet (shared strings, inline strings, numbers, booleans), trailing empty cells dropped */
+/**
+ * Each <tag …>body</tag> or <tag …/> of an XML text, in order, in linear time: cut at the closing tags first (a lazy
+ * regex over the whole text is quadratic on unclosed tags: a crafted 2 MB sheet froze the page for minutes).
+ */
+function each(xml: string, tag: string, f: (attrs: string, body: string) => void) {
+  const open = new RegExp(`<${tag}\\b([^>]*?)(/?)>`, 'g');
+  for (const piece of xml.split(`</${tag}>`)) {
+    const ms = [...piece.matchAll(open)];
+    ms.forEach((m, i) => f(m[1], m[2] ? '' : piece.slice(m.index! + m[0].length, ms[i + 1]?.index ?? piece.length)));
+  }
+}
 export function xlsxRows(bytes: Uint8Array): string[][] {
-  const z = unzipSync(bytes, { filter: f => /^xl\/(workbook\.xml|_rels\/workbook\.xml\.rels|sharedStrings\.xml|worksheets\/[^/]+\.xml)$/i.test(f.name) });
+  let left = UNPACK_MAX;
+  const z = unzipSync(bytes, { filter: f => { if (!/^xl\/(workbook\.xml|_rels\/workbook\.xml\.rels|sharedStrings\.xml|worksheets\/[^/]+\.xml)$/i.test(f.name)) return false; if ((left -= f.originalSize) < 0) throw new Error(TOO_BIG); return true; } });
   const get = (p: string) => { const k = Object.keys(z).find(x => x.toLowerCase() === p.toLowerCase()); return k ? new TextDecoder().decode(z[k]) : ''; };
   // the first sheet of the workbook, by its relationship; else the first worksheet file
   const rid = get('xl/workbook.xml').match(/<sheet\b[^>]*?\br:id="([^"]+)"/)?.[1];
@@ -66,27 +78,27 @@ export function xlsxRows(bytes: Uint8Array): string[][] {
   const sheetPath = target ? (target.startsWith('/') ? target.slice(1) : `xl/${target.replace(/^\.\//, '')}`) : Object.keys(z).filter(k => /^xl\/worksheets\//i.test(k)).sort((a, b) => a.localeCompare(b, 'en', { numeric: true }))[0];
   const sheet = sheetPath ? get(sheetPath) : '';
   if (!sheet) throw new Error('no worksheet in this .xlsx');
-  const shared = [...get('xl/sharedStrings.xml').matchAll(/<si\b[^>]*>([\s\S]*?)<\/si>|<si\b[^>]*\/>/g)].map(m => (m[1] ? runs(m[1]) : ''));
+  const shared: string[] = []; each(get('xl/sharedStrings.xml'), 'si', (_, body) => shared.push(body ? runs(body) : ''));
   const rows: string[][] = [];
   let next = 0;
-  for (const rm of sheet.matchAll(/<row\b([^>]*?)(?:\/>|>([\s\S]*?)<\/row>)/g)) {
-    const r = Number(rm[1].match(/\br="(\d+)"/)?.[1] ?? next + 1) - 1;
+  each(sheet, 'row', (rowAttrs, rowBody) => {
+    const r = Number(rowAttrs.match(/\br="(\d+)"/)?.[1] ?? next + 1) - 1;
     next = r + 1;
     const cells: string[] = [];
     let ci = 0;
-    for (const cm of (rm[2] ?? '').matchAll(/<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g)) {
-      const ref = cm[1].match(/\br="([A-Z]+\d*)"/i)?.[1];
+    each(rowBody, 'c', (cAttrs, body) => {
+      const ref = cAttrs.match(/\br="([A-Z]+\d*)"/i)?.[1];
       const j = ref ? colIndex(ref) : ci;
       ci = j + 1;
-      const t = cm[1].match(/\bt="(\w+)"/)?.[1] ?? 'n', body = cm[2] ?? '';
+      const t = cAttrs.match(/\bt="(\w+)"/)?.[1] ?? 'n';
       const v = body.match(/<v>([\s\S]*?)<\/v>/)?.[1];
       const text = t === 's' ? shared[Number(v)] ?? '' : t === 'inlineStr' ? runs(body.match(/<is>([\s\S]*?)<\/is>/)?.[1] ?? '') : t === 'b' ? (v === '1' ? 'TRUE' : 'FALSE') : v == null ? '' : t === 'n' ? numText(v) : xmlText(v);
       while (cells.length < j) cells.push('');
       cells[j] = text;
-    }
+    });
     while (cells.length && !cells[cells.length - 1].trim()) cells.pop();
     rows[r] = cells;
-  }
+  });
   return Array.from(rows, r => r ?? []);
 }
 /** an .xlsx's first worksheet as tab-separated text (a tab or a line break inside a cell made a space) */

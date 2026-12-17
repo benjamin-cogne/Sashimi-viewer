@@ -36,8 +36,9 @@ const EXAMPLES = [
   { label: 'a gene', text: 'JAG1' },
 ];
 const KEY = 'sashimi.svBrowserText', BUILD_KEY = 'sashimi.svBuild';
-const load = (k: string): string => { try { return localStorage.getItem(k) ?? ''; } catch { return ''; } };
-const save = (k: string, v: string) => { try { localStorage.setItem(k, v); } catch { /* storage blocked */ } };
+// this tab only (sessionStorage): a search may name a patient's variant, not left in the browser for another page
+const load = (k: string): string => { try { return sessionStorage.getItem(k) ?? ''; } catch { return ''; } };
+const save = (k: string, v: string) => { try { sessionStorage.setItem(k, v); } catch { /* storage blocked */ } };
 /** A single position opens this much around it. */
 const AROUND_POS = 50_000;
 /** A small variant opens with this much on each side (then on its gene, once the gene models are in). */

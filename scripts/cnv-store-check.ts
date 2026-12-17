@@ -247,6 +247,10 @@ const spec = { cols: { chrom: 0, start: 1, stop: 2, pos: -1, type: 3, copies: -1
   cgh.togglePick(other); eq('one unpicked: the other alone, opened', [shown(), cgh.get().sample], [[kC], kC]);
   cgh.pickTech('all'); eq('a pill: picks dropped, all its patients', [cgh.get().picked, shown().length], [[], cgh.get().files.flatMap(f => f.samples).length]);
   cgh.togglePick(kC); cgh.togglePick(other); cgh.remove(other); eq('a picked patient removed: off the picks, the other opened', [cgh.get().picked, cgh.get().sample], [[kC], kC]);
+  // a patient removed takes its classes, notes and annotations with it (else written into the page's export)
+  { const x = cgh.get().files.flatMap(f => f.samples).find(y => y.cnvs.length)!, c = x.cnvs[0];
+    cgh.setClass(c, 'Pathogenic'); cgh.setNote(c, 'n'); cgh.remove(x.key);
+    eq('removed: its class and note gone', [c.id in cgh.get().classes, c.id in cgh.get().notes], [false, false]); }
   // the page's Clear: every patient off, nothing left to export, the view folded
   await loadExamples('mosaic12'); for (let i = 0; i < 200 && !cgh.get().pending; i++) await wait(10); cgh.accept(3);
   const r0 = cgh.get().viewReset; cgh.setShown('x'); cgh.clear();

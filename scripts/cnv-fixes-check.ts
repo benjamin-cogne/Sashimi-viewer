@@ -7,8 +7,8 @@ import { parseVcf } from '../src/components/sashimi/cnvVcf';
 import { wcxCbsCall } from '../src/components/sashimi/cnvWisecondor';
 import { estCopies, mosaicOf, parOf } from '../src/components/sashimi/cnvMosaic';
 import { guessLrMore, guessCols, OWN_ISCN_HEADER } from '../src/components/sashimi/cnvMapping';
-import { gunzip } from '../src/components/sashimi/cnvFormats';
-import { gzipSync } from 'fflate';
+import { gunzip, xlsxRows } from '../src/components/sashimi/cnvFormats';
+import { gzipSync, zipSync, strToU8 } from 'fflate';
 import { hiddenBySex, seriesOf, resetSeries, seriesSize, bestOverlap, trioVerdict } from '../src/components/sashimi/cnvSeries';
 import { exportProbeCalls, probeOnlyFile, probeOnlyCnvs, pageCalls, isPageCall } from '../src/components/sashimi/cnvProbeOnly';
 import { cgh, passes, analysedBy } from '../src/components/sashimi/cnvStore';
@@ -190,6 +190,17 @@ const chromOf = (n: number, ev: [number, number, number][]): CghProbeChrom => {
   eq('T15: unpacked under the cap', gunzip(gz).length, raw.length);
   let refused = false; try { gunzip(gz, 1_000_000); } catch { refused = true; }
   eq('T15: refused past the cap', refused, true);
+}
+{
+  // T16: an .xlsx read in linear time: its rows (an empty one, a shared string, an inline one), and a crafted sheet of
+  // 40,000 unclosed rows read at once (the lazy regex took seconds)
+  const xl = (sheet: string) => zipSync({ 'xl/workbook.xml': strToU8('<workbook><sheets><sheet name="a" r:id="rId1"/></sheets></workbook>'),
+    'xl/_rels/workbook.xml.rels': strToU8('<Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>'),
+    'xl/sharedStrings.xml': strToU8('<sst><si><t>chr1</t></si><si/><si><t>del</t></si></sst>'), 'xl/worksheets/sheet1.xml': strToU8(sheet) });
+  const rows = xlsxRows(xl('<worksheet><sheetData><row r="1"><c r="A1" t="s"><v>0</v></c><c r="C1"><v>12</v></c></row><row r="2"/><row r="3"><c r="B3" t="inlineStr"><is><t>x</t></is></c><c r="C3" t="s"><v>2</v></c></row></sheetData></worksheet>'));
+  eq('T16: xlsx rows', rows, [['chr1', '', '12'], [], ['', 'x', 'del']]);
+  const t0 = Date.now(); xlsxRows(xl(`<worksheet><sheetData>${'<row r="1"><c><v>1</v>'.repeat(40000)}</sheetData></worksheet>`));
+  eq('T16: 40,000 unclosed rows under a second', Date.now() - t0 < 1000, true);
 }
 console.log(bad ? `${bad} FAILED` : 'all ok');
 process.exit(bad ? 1 : 0);

@@ -57,7 +57,20 @@ async function get(key: string): Promise<any | null> {
 
 export const rememberFolder = (name: string, handle: FSDirHandle) => put([{ key: `folder:${name}`, handle }]).catch(() => {});
 export const recallFolder = async (name: string): Promise<FSDirHandle | null> => (await get(`folder:${name}`))?.handle ?? null;
-export const rememberFiles = (entries: { name: string; size: number; handle: FSHandle }[]) => put(entries.map(e => ({ key: `file:${e.name}`, handle: e.handle, size: e.size }))).catch(() => {});
+/**
+ * Files' handles are no longer kept: their names (often a patient's) were readable by any page opened from this computer
+ * (file:// pages share one origin). Only the run folder's is kept; the files' kept by earlier versions are let go here.
+ */
+async function forgetFiles() {
+  const db = await openDb();
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(STORE, 'readwrite'), st = tx.objectStore(STORE), keys = st.getAllKeys();
+    keys.onsuccess = () => { for (const k of keys.result) if (String(k).startsWith('file:')) st.delete(k); };
+    tx.oncomplete = () => resolve(); tx.onerror = () => reject(tx.error);
+  });
+  db.close();
+}
+if (hasFileSystemAccess()) forgetFiles().catch(() => { /* no IndexedDB */ });
 export const recallFile = async (name: string): Promise<FSHandle | null> => (await get(`file:${name}`))?.handle ?? null;
 
 /** Read permission on a handle; `ask` lets the browser prompt (needs a user gesture). */

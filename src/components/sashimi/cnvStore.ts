@@ -809,7 +809,7 @@ export const cgh = {
     const bytes = new TextEncoder().encode(p.text), headerRow = p.text.split('\n').findIndex(l => l && l[0] !== '#');
     const spec: ProbeSpec = { delim: '\t', headerRow, chrom: 0, start: 1, end: 2, name: 3, lr: 5, sample: p.sample, zeroBased: true, build: p.build, layout: 'read depth', signal: 'log2' };
     const old = state.files.filter(x => isProbeOnly(x) && x.name === p.name).flatMap(f => f.samples.map(x => x.key)), wasDirty = old.some(k => state.dirtyKeys[k]);
-    for (const k of old) cgh.remove(k);
+    for (const k of old) cgh.remove(k, true);
     const po = probeOnlyOf({ name: p.name, sample: p.sample, bytes, spec });
     // not a probe file: the first header line names the scan's table of bins
     po.meta = [['Bins table', p.name], ...(p.meta ?? [])];
@@ -930,7 +930,7 @@ export const cgh = {
     detached.clear();
     set({ files, pending: null, filter, sex, sample: p.files[0]?.samples[0]?.key ?? state.sample });
     // probe-only patients whose table came: taken off (their probes kept by the table)
-    for (const k of p.replaces ?? []) cgh.remove(k);
+    for (const k of p.replaces ?? []) cgh.remove(k, true);
     // the calls the page detects take the question's minimum as their patient's own (a scan keeps the one set when scanning)
     for (const f of p.files) if (pageCalls(f) && !isScan(f)) for (const x of f.samples) cgh.setOwnMin(x.key, minProbes);
   },
@@ -997,13 +997,17 @@ export const cgh = {
   setShown(id: string | null) { set({ shown: id }); },
   setSex(key: string, v: CghSex | null) { const sex = { ...state.sex }; if (v) sex[key] = v; else delete sex[key]; set({ sex }); },
   /** a sample taken off the list (its file too when it was the file's only sample) */
-  remove(sampleKey: string) {
+  remove(sampleKey: string, carried = false) {
+    // its classes, notes and annotations go with it (else written into the page's export), unless the same patient
+    // comes back under another key and takes them (a scan again, a probe file whose table came)
+    const ids = new Set(state.files.flatMap(f => f.samples).filter(x => x.key === sampleKey).flatMap(x => x.cnvs.map(c => c.id)));
+    const omit = <T,>(r: Record<string, T>) => carried ? r : Object.fromEntries(Object.entries(r).filter(([k]) => !ids.has(k) && k !== sampleKey && !k.startsWith(`grp|${sampleKey}|`))) as Record<string, T>;
     const files = state.files.map(f => ({ ...f, samples: f.samples.filter(s => s.key !== sampleKey) })).filter(f => f.samples.length);
     const left = files.flatMap(f => f.samples);
     dropProbes([sampleKey]); syncMemo.delete(sampleKey); optsOver.delete(sampleKey);
     const probeCalls = { ...state.probeCalls }; delete probeCalls[sampleKey];
     const picked = state.picked.filter(k => k !== sampleKey);
-    set({ files, probeCalls, picked, sample: picked.length === 1 ? picked[0] : state.sample !== sampleKey ? state.sample : picked.length ? null : left[0]?.key ?? null, ...exportedOf([sampleKey]) });
+    set({ classes: omit(state.classes), notes: omit(state.notes), ann: omit(state.ann), files, probeCalls, picked, sample: picked.length === 1 ? picked[0] : state.sample !== sampleKey ? state.sample : picked.length ? null : left[0]?.key ?? null, ...exportedOf([sampleKey]) });
   },
   /** the page's Clear: every patient off the list (and a file being read), the view back to its base */
   /** the series counted again from the patients loaded (those closed leave it) */

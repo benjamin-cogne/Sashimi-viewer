@@ -578,7 +578,7 @@ function build(rec: Recording, opts: ExportOptions, player: boolean): Exported |
   const clipDefs = [...clips].map(([k, id]) => { const [x, y, w, h] = k.split(','); return `<clipPath id="${id}"><rect x="${x}" y="${y}" width="${w}" height="${h}"/></clipPath>`; }).join('');
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" font-family="${esc(rec.fontFamily)}">
 <title>${esc(opts.title)}</title>
-<style>${rec.fonts?.length ? `/* Inter 5.3: Copyright 2016 The Inter Project Authors (https://github.com/rsms/inter). SIL Open Font License 1.1 (https://openfontlicense.org). */\n${rec.fonts.join('\n')}` : ''}
+<style>${rec.fonts?.length ? `/* Inter 5.3: Copyright 2016 The Inter Project Authors (https://github.com/rsms/inter). SIL Open Font License 1.1 (https://openfontlicense.org). */\n${rec.fonts.join('\n').replace(/<\/style/gi, '<\\/style')}` : ''}
 ${css.join('\n')}</style>
 <defs>${clipDefs}</defs>
 <rect width="${W}" height="${H}" fill="${rec.background}"/>
@@ -742,6 +742,8 @@ ${extra.packed ? `<script type="application/octet-stream" id="rec-packed">${extr
   /** a point of the window (client coordinates) in the view's coordinates, under the current camera */
   var toView=function(x,y){var r=view.getBoundingClientRect(),u=(x-r.left)/r.width,v=(y-r.top)/r.height;return [camNow[0]+u*camNow[2],camNow[1]+v*camNow[3]];};
   window.recPlayer={pause:function(){setPaused(true);},play:function(){if(BARE){set(0);}setPaused(false);},seek:function(ms){set(ms);},time:time,paused:function(){return paused;},duration:D,chapters:CH,stops:ST,toView:toView};
+  // the editor drives its preview by messages (the preview is sandboxed, of another origin): a call, then its result, the time and the state
+  addEventListener('message',function(e){var d=e.data,p=window.recPlayer;if(!d||typeof d.recCall!=='string'||typeof p[d.recCall]!=='function')return;var v=p[d.recCall].apply(null,d.args||[]);if(e.source)e.source.postMessage({recReply:d.id,value:v,t:p.time(),paused:p.paused()},'*');});
   if(play)play.textContent=paused?'▶':'❚❚';
   if(play)play.onclick=toggle;
   if(!BARE)document.addEventListener('keydown',function(e){

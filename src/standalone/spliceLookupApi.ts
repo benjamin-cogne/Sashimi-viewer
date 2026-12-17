@@ -3,7 +3,7 @@
  * build, `/<model>/?hg=38&variant=chr8-140300616-T-G&distance=500&mask=0`. The servers answer any page (CORS) and are
  * meant for interactive use only: blocked past 150 computed variants in 7 minutes from an address (a week's block
  * after repeated excess). So nothing is asked but what a person clicks, one variant at a time, both models one after
- * the other, and every answer is kept: for the page's life, in the browser across visits (localStorage, the last
+ * the other, and every answer is kept: for the page's life, in this tab (sessionStorage: not left in the browser for another page to read; the last
  * STORE_MAX answers), and in sessions and exports (by the viewer).
  */
 import { parseModel, type SplicePrediction } from '../components/sashimi/spliceLookup';
@@ -14,15 +14,15 @@ const cache = new Map<string, Promise<SplicePrediction>>();
 let queue: Promise<unknown> = Promise.resolve();
 
 /**
- * The answers kept in the browser across visits: {key: [time, prediction]}, the oldest dropped past STORE_MAX. The
- * predictions of a variant do not change between visits (same models, same GENCODE release on the server); only
+ * The answers kept in this tab: {key: [time, prediction]}, the oldest dropped past STORE_MAX. The
+ * predictions of a variant do not change while the tab is open (same models, same GENCODE release on the server); only
  * answers without a transient error (rate limit, server unreachable) are kept. Storage may be off (private window):
  * then nothing is kept.
  */
 const STORE_KEY = 'sashimi.splicePredictions.v1', STORE_MAX = 200;
 type Stored = Record<string, [number, SplicePrediction]>;
 function readStore(): Stored {
-  try { const v = JSON.parse(localStorage.getItem(STORE_KEY) || '{}'); return v && typeof v === 'object' ? v : {}; } catch { return {}; }
+  try { const v = JSON.parse(sessionStorage.getItem(STORE_KEY) || '{}'); return v && typeof v === 'object' ? v : {}; } catch { return {}; }
 }
 function keep(key: string, p: SplicePrediction) {
   const transient = (e?: string) => !!e && /rate limit|unreachable|HTTP 5\d\d|HTTP 429/i.test(e);
@@ -33,7 +33,7 @@ function keep(key: string, p: SplicePrediction) {
   drop(Object.keys(st).length - STORE_MAX);
   // the browser's quota (about 5 MB) reached: the oldest half dropped, once
   for (let tries = 0; tries < 2; tries++) {
-    try { localStorage.setItem(STORE_KEY, JSON.stringify(st)); return; } catch { drop(Math.ceil(Object.keys(st).length / 2)); }
+    try { sessionStorage.setItem(STORE_KEY, JSON.stringify(st)); return; } catch { drop(Math.ceil(Object.keys(st).length / 2)); }
   }
 }
 /** an answer kept by an earlier visit, or null */
