@@ -101,6 +101,8 @@ export const latestClass = (v: DbVariant): number | null => {
 
 /** Reads the file: an error when it is not SQLite, or lacks the tables of a variant database. */
 export async function openVariantDb(file: Blob & { name: string }): Promise<VariantDb> {
+  // read whole, then copied into SQLite's memory: a larger file would take the tab
+  if (file.size > 200e6) throw new Error(`${file.name}: over 200 MB, not read (a variant database is read whole into memory)`);
   const { default: initSqlJs } = await import('sql.js/dist/sql-wasm-inline.js') as unknown as { default: (o?: object) => Promise<SqlJs> };
   const SQL = await initSqlJs();
   const db = new SQL.Database(new Uint8Array(await file.arrayBuffer()));

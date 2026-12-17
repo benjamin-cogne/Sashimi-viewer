@@ -9,7 +9,8 @@
  * A Map in the state (DGV and dosage by gene, WisecondorX segments) is written as {"__map": entries} and read back.
  * Format: "SVCGH1", the JSON's length (uint32 LE), the JSON, then the columns, at the offsets the JSON gives.
  */
-import { gzipSync, gunzipSync } from 'fflate';
+import { gzipSync } from 'fflate';
+import { gunzip } from './cnvFormats';
 import type { CghProbes, CghProbeChrom } from './cnvProbes';
 
 const MAGIC = 'SVCGH1';
@@ -72,7 +73,7 @@ export function packCgh<S>(d: CghSnapshotData<S>): Uint8Array {
 
 /** The state and probes of a packed snapshot (packCgh). */
 export function unpackCgh<S>(gz: Uint8Array): CghSnapshotData<S> {
-  const all = gunzipSync(gz);
+  const all = gunzip(gz);
   if (new TextDecoder().decode(all.subarray(0, MAGIC.length)) !== MAGIC) throw new Error('not a CNVs snapshot');
   const jl = new DataView(all.buffer, all.byteOffset).getUint32(MAGIC.length, true), base = MAGIC.length + 4;
   const { state, probes } = JSON.parse(new TextDecoder().decode(all.subarray(base, base + jl)), reviver) as { state: S; probes: ProbeMeta[] };

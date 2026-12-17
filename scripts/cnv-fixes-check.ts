@@ -7,6 +7,8 @@ import { parseVcf } from '../src/components/sashimi/cnvVcf';
 import { wcxCbsCall } from '../src/components/sashimi/cnvWisecondor';
 import { estCopies, mosaicOf, parOf } from '../src/components/sashimi/cnvMosaic';
 import { guessLrMore, guessCols, OWN_ISCN_HEADER } from '../src/components/sashimi/cnvMapping';
+import { gunzip } from '../src/components/sashimi/cnvFormats';
+import { gzipSync } from 'fflate';
 import { hiddenBySex, seriesOf, resetSeries, seriesSize, bestOverlap, trioVerdict } from '../src/components/sashimi/cnvSeries';
 import { exportProbeCalls, probeOnlyFile, probeOnlyCnvs, pageCalls, isPageCall } from '../src/components/sashimi/cnvProbeOnly';
 import { cgh, passes, analysedBy } from '../src/components/sashimi/cnvStore';
@@ -181,6 +183,13 @@ const chromOf = (n: number, ev: [number, number, number][]): CghProbeChrom => {
   const m = bestOverlap(idx, [del(1_010_000, 1_100_000)]), f = bestOverlap(idx, [del(1_000_000, 1_100_000, 'gain'), del(1_000_000, 1_300_000)]);
   eq('T14: mother 90 %, father: a gain and a call 3x larger', [m != null ? Math.round(m * 100) : null, f], [90, null]);
   eq('T14: verdicts', [trioVerdict(m, f), trioVerdict(null, 0.8), trioVerdict(0.9, 0.8), trioVerdict(null, null)], ['mother', 'father', 'both', 'denovo']);
+}
+{
+  // T15: a gzip unpacks whole under the cap, and is refused past it (a crafted archive: 2 MB from a few kB)
+  const raw = new Uint8Array(2_000_000).fill(65), gz = gzipSync(raw);
+  eq('T15: unpacked under the cap', gunzip(gz).length, raw.length);
+  let refused = false; try { gunzip(gz, 1_000_000); } catch { refused = true; }
+  eq('T15: refused past the cap', refused, true);
 }
 console.log(bad ? `${bad} FAILED` : 'all ok');
 process.exit(bad ? 1 : 0);

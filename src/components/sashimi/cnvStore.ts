@@ -9,7 +9,7 @@ import { packCgh, unpackCgh } from './cnvSnapshot';
 import { parseCghFile, aberrationHeader, leafOf, toClass, type CghFile, type CghCnv, type CghSample, type CghSex } from './cnvIntervals';
 import type { GenomeBuild } from '../../standalone/ensembl';
 import { NeedsMapping, findMap, splitRecords, splitDelimited, lrSignalOf, signalWord, type MapSpec } from './cnvMapping';
-import { decodeText, gunzip, isGzip, isOle, isZip, xlsxText, OLE_MESSAGE } from './cnvFormats';
+import { decodeText, gunzip, isGzip, isOle, isZip, xlsxText, OLE_MESSAGE, UNPACK_MAX, TOO_BIG } from './cnvFormats';
 import { isVcf, parseVcf } from './cnvVcf';
 import { parseProbes, probeSampleOf, probeLayoutOf, needsSignal, type CghProbes, type CghProbeChrom, type ProbeSpec } from './cnvProbes';
 import { seriesOf, hiddenBySex, resetSeries } from './cnvSeries';
@@ -219,17 +219,18 @@ function readBytes(bytes: Uint8Array, name: string, fallback?: string): ReadOne 
   } catch (x) { if (x instanceof NeedsMapping) return { toMap: { name, text, fallback, ...(x.spec ? { spec: x.spec } : {}), ...(x.signal ? { ask: 'signal' as const } : {}) } }; throw x; }
 }
 /** the tables of a zip, and of the zips inside it (one level): macOS's resource files left out, the other files counted */
-function zipEntries(data: Uint8Array, depth = 0): { entries: { path: string; bytes: Uint8Array }[]; skipped: string[] } {
+function zipEntries(data: Uint8Array, depth = 0, budget = { left: UNPACK_MAX }): { entries: { path: string; bytes: Uint8Array }[]; skipped: string[] } {
   const skipped: string[] = [];
   const files = unzipSync(data, { filter: f => {
     if (f.name.endsWith('/') || /(^|\/)__MACOSX\/|(^|\/)\._/.test(f.name)) return false;
     const keep = (TABLE.test(f.name) || (depth === 0 && /\.zip$/i.test(f.name))) && f.originalSize < 200e6;
     if (!keep) skipped.push(f.name);
+    else if ((budget.left -= f.originalSize) < 0) throw new Error(TOO_BIG);
     return keep;
   } });
   const entries: { path: string; bytes: Uint8Array }[] = [];
   for (const [path, bytes] of Object.entries(files)) {
-    if (/\.zip$/i.test(path)) { const inner = zipEntries(bytes, depth + 1); skipped.push(...inner.skipped); entries.push(...inner.entries.map(e => ({ path: `${path} › ${e.path}`, bytes: e.bytes }))); }
+    if (/\.zip$/i.test(path)) { const inner = zipEntries(bytes, depth + 1, budget); skipped.push(...inner.skipped); entries.push(...inner.entries.map(e => ({ path: `${path} › ${e.path}`, bytes: e.bytes }))); }
     else entries.push({ path, bytes });
   }
   return { entries, skipped };
@@ -647,6 +648,7 @@ export const cgh = {
     const wcxIn: { kind: WcxKind; name: string; bytes: Uint8Array }[] = [];
     for (const f of Array.from(list)) {
       try {
+        if (f.size > UNPACK_MAX) throw new Error(TOO_BIG);
         const buf = new Uint8Array(await f.arrayBuffer());
         if (/\.zip$/i.test(f.name)) {
           // one patient per zip: its interval tables (a .txt must be one: other text files are skipped), its BED files

@@ -3,7 +3,7 @@
  * else Windows-1252; a gzip unpacked; the first worksheet of an .xlsx as tab-separated text (so that it goes through the
  * same table reading). An old binary .xls is recognised to be refused with a clear message.
  */
-import { unzipSync, gunzipSync } from 'fflate';
+import { unzipSync, Gunzip } from 'fflate';
 
 const starts = (b: Uint8Array, ...sig: number[]) => sig.every((x, i) => b[i] === x);
 export const isGzip = (b: Uint8Array) => starts(b, 0x1f, 0x8b);
@@ -11,7 +11,17 @@ export const isZip = (b: Uint8Array) => starts(b, 0x50, 0x4b, 0x03, 0x04);
 /** an OLE2 compound file: an Excel 97-2003 .xls (or another Office binary) */
 export const isOle = (b: Uint8Array) => starts(b, 0xd0, 0xcf, 0x11, 0xe0);
 export const OLE_MESSAGE = 'an Excel 97-2003 binary file (.xls) is not read: save it as .xlsx, .csv or tab-separated text';
-export const gunzip = (b: Uint8Array) => gunzipSync(b);
+/** what a file, a gzip or a zip may hold unpacked: beyond, refused (a crafted archive would take the tab, and the classes and notes not exported yet) */
+export const UNPACK_MAX = 1e9;
+export const TOO_BIG = `more than ${UNPACK_MAX / 1e9} GB unpacked: not read`;
+/** a gzip unpacked, stopped past UNPACK_MAX (its declared size is modulo 4 GB: not trusted) */
+export function gunzip(b: Uint8Array, max = UNPACK_MAX): Uint8Array {
+  const parts: Uint8Array[] = []; let n = 0;
+  new Gunzip(c => { n += c.length; if (n > max) throw new Error(TOO_BIG); parts.push(c); }).push(b, true);
+  if (parts.length === 1) return parts[0];
+  const out = new Uint8Array(n); let at = 0; for (const p of parts) { out.set(p, at); at += p.length; }
+  return out;
+}
 
 /** UTF-16 without a BOM: NUL bytes on one side of most pairs of the start */
 function utf16Guess(b: Uint8Array): 'utf-16le' | 'utf-16be' | null {

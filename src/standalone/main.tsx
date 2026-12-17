@@ -140,7 +140,7 @@ const MAX_FETCH_BP = 2_000_000;
 const readsWindowOfView = (st: ViewerState) => readsWindowOf(st.readsWindow);
 /** Choices of the export dialog: the window exported around each view (coverage, junctions, retention and reads alike) and the reads per sample. */
 interface ExportOptions { window: 'view' | 'margin' | 'max'; readsCap: 'shown' | 'dense' | 'all' }
-const READS_CAPS: Record<ExportOptions['readsCap'], number> = { shown: 20000, dense: 100000, all: Number.MAX_SAFE_INTEGER };
+const READS_CAPS: Record<ExportOptions['readsCap'], number> = { shown: 20000, dense: 100000, all: 500_000 };
 
 /** Spliced reads of a gene's own introns needed before a library's orientation is called from them. */
 const STRAND_MIN_READS = 50;
@@ -2177,7 +2177,7 @@ function App() {
               <div className="text-[11px] text-gray-500">For those views the reads of every loaded sample are embedded over the same window, with the reference bases and the mismatches (the recipient can switch reads / collapsed and change Min VAF); read names are replaced by numbers. Views wider than their reads window (100 kb unless set otherwise, next to the Reads switch) have no reads track and are skipped.</div>
               <fieldset className="space-y-1">
                 <legend className="font-medium mb-1">Reads per sample in that window</legend>
-                {([['shown', 'standard: up to 20,000 reads (sampled evenly when the window holds more) · about 150 kB per sample and view'], ['dense', 'dense: up to 100,000 reads, for deep windows · under 1 MB per sample and view'], ['all', 'every read of the window · exact at any zoom, a few MB per sample and view on a deep window']] as const).map(([v, label]) => (
+                {([['shown', 'standard: up to 20,000 reads (sampled evenly when the window holds more) · about 150 kB per sample and view'], ['dense', 'dense: up to 100,000 reads, for deep windows · under 1 MB per sample and view'], ['all', 'up to 500,000 reads (beyond, sampled evenly: the memory of the export) · exact at any zoom below that, a few MB per sample and view on a deep window']] as const).map(([v, label]) => (
                   <label key={v} className="flex items-center gap-2"><input type="radio" name="readsCap" checked={exportDialog.readsCap === v} onChange={() => setExportDialog({ ...exportDialog, readsCap: v })} disabled={!viewsWithReads} />{label}</label>
                 ))}
               </fieldset>

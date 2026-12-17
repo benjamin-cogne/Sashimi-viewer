@@ -212,7 +212,7 @@ async function parseGff3(lines: Lines, info: AnnotationFileInfo, sequences?: Map
   const endSeq = () => { if (sequences && seqName) sequences.set(seqName, seqParts.join('').toUpperCase()); seqName = ''; seqParts = []; };
   for await (const line of lines) {
     info.lines++;
-    if (info.lines % 50000 === 0) await yieldToUi();
+    if (info.lines % 5000 === 0) await yieldToUi();
     if (inFasta) {
       // the sequences the file carries after ##FASTA: a reference when no FASTA is given
       if (!sequences) break;
@@ -356,13 +356,16 @@ async function parseGff3(lines: Lines, info: AnnotationFileInfo, sequences?: Map
   return out;
 }
 
+/** an exon or CDS row kept till the end of the parse: what txFrom reads only (a GENCODE GTF has millions; their attributes and lines would fill the tab) */
+const NO_ATTRS = new Map<string, string>();
+const slim = (f: Feat): Feat => { const tt = f.attrs.get('transl_table'); return { ...f, attrs: tt ? new Map([['transl_table', tt]]) : NO_ATTRS, raw: undefined }; };
 async function parseGtf(lines: Lines, info: AnnotationFileInfo): Promise<AGene[]> {
   // transcripts and genes are told apart by their contig too: one ID placed on several (chrX / chrY PAR, alt contigs)
   const txRows = new Map<string, { id: string; raw?: string; gene: string; chrom: string; strand: 1 | -1; exon: Feat[]; part: Feat[]; attrs: Map<string, string>; span: [number, number] | null }>();
   const geneAttrs = new Map<string, { attrs: Map<string, string>; f: Feat }>();
   for await (const line of lines) {
     info.lines++;
-    if (info.lines % 50000 === 0) await yieldToUi();
+    if (info.lines % 5000 === 0) await yieldToUi();
     if (!line || line.startsWith('#')) continue;
     const c = line.split('\t');
     if (c.length < 9) { info.skipped++; continue; }
@@ -378,8 +381,8 @@ async function parseGtf(lines: Lines, info: AnnotationFileInfo): Promise<AGene[]
     let t = txRows.get(tid + at);
     if (!t) txRows.set(tid + at, t = { id: tid, raw: c[8], gene: (gid || tid) + at, chrom: c[0], strand: f.strand, exon: [], part: [], attrs, span: null });
     if (c[2] === 'transcript') { t.attrs = new Map([...t.attrs, ...attrs]); t.span = [f.start, f.end]; }
-    else if (EXON_TYPE.test(c[2])) t.exon.push(f);
-    else if (PART_TYPE.test(c[2]) || /^(UTR|five_prime_utr|three_prime_utr)$/i.test(c[2])) t.part.push(f);
+    else if (EXON_TYPE.test(c[2])) t.exon.push(slim(f));
+    else if (PART_TYPE.test(c[2]) || /^(UTR|five_prime_utr|three_prime_utr)$/i.test(c[2])) t.part.push(slim(f));
   }
   const byGene = new Map<string, ATx[]>();
   for (const t of txRows.values()) {
@@ -409,7 +412,7 @@ async function parseBed(lines: Lines, info: AnnotationFileInfo): Promise<AGene[]
   const out: AGene[] = [];
   for await (const line of lines) {
     info.lines++;
-    if (info.lines % 50000 === 0) await yieldToUi();
+    if (info.lines % 5000 === 0) await yieldToUi();
     if (!line.trim() || /^(track|browser)\b/.test(line) || line.startsWith('#')) continue;
     const c = line.split(/\t/).length >= 3 ? line.split('\t') : line.trim().split(/\s+/);
     const s = parseInt(c[1]), e = parseInt(c[2]);
