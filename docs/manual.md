@@ -1357,9 +1357,11 @@ the **index's calls** alone, its first column **Inheritance**: each call matched
 parents*, *from the mother*, *from the father*, or *de novo?* when in neither (the bar counts them). The **Whole genome**
 panel opens on the compared patients: **each one's own whole genome, as its tab shows it** (every probe / bin, its
 legend, *horizontal* or *vertical*), one under the other in a frame of its colour, its role, name, kind and noise (DLRS
-or bin noise) above it. A chromosome clicked in any of them, or a **call clicked in the table**, opens in all of them
-on **one shared window** (drag, Ctrl / ⌘ + wheel and the buttons move them all); the call window stays below, folded to
-its line. Calls-only patients (no probe file) show their calls as bars. *de novo?* is a question, not a verdict: a call
+or bin noise) above it; **grouped** sums each patient up in one strip (*vertical*: a column side by side in each
+chromosome), each pixel the mean log ratio of its probes / bins there, its calls as bars. A chromosome clicked in any of
+them, or a **call clicked in the table**, opens in all of them on **one shared window** (drag, Ctrl / ⌘ + wheel and the
+buttons move them all). The **call window** (its line under the panel) shows, under the call's own plot, the plot of
+each other patient compared, on the same window as the genes below. Calls-only patients (no probe file) show their calls as bars. *de novo?* is a question, not a verdict: a call
 the parents' files miss (too few probes there, a lower quality) can be inherited all the same; look at their plots.
 *All* or a patient's tab leaves the comparison (its choices are kept for the page's session); **reset**, on its bar, drops the patients picked and the trio's roles.
 

@@ -116,7 +116,7 @@ Privacy: patient data stay in memory; `localStorage` only holds settings (`sashi
 | `cnvMosaic.ts` | mosaic fraction (port of the AChro-Puce calculator) |
 | `cghArray.ts` | the array format: design ids from the headers, nearest standard format from the probe count, median spacing |
 | `cnvGroups.ts` | CNV groups: calls covering a whole arm / chromosome, their metrics, suggestion and ISCN |
-| `CnvCompare.tsx` | The *Compare* tab: its bar above the calls (stacked / trio, picks, roles) and its whole genome, one `CghGenomePanel` per patient (`only`, `cmp` props: frame, head, shared chromosome and window); state `cmp` and `compared`, `trioOf` in `cnvStore.ts` (`bestOverlap`, `trioVerdict` in `cnvSeries.ts`); the table's *Inheritance* column in `CnvPanel.tsx`; checks: `cnv-fixes-check.ts` T14, `cnv-store-check.ts` |
+| `CnvCompare.tsx` | The *Compare* tab: its bar above the calls (stacked / trio, picks, roles) and its whole genome, one `CghGenomePanel` per patient (`only`, `cmp` props: frame, head, shared chromosome and window), or *grouped* (`GenomeStrip`, `GenomeColumns`: each pixel a mean log ratio); the call window (`CghCallView` in `CnvPage.tsx`, `others`) adds each other compared patient's plot on the call's window; state `cmp` and `compared`, `trioOf` in `cnvStore.ts` (`bestOverlap`, `trioVerdict` in `cnvSeries.ts`); the table's *Inheritance* column in `CnvPanel.tsx`; checks: `cnv-fixes-check.ts` T14, `cnv-store-check.ts` |
 | `cnvSeries.ts` | recurrence in the series (this patient included; a closed patient kept until Clear or *recount*: `resetSeries`); check: `cnv-fixes-check.ts` T13 |
 | `cnvTopo.ts` | terminal / arm / chromosome labels, rearrangement hints |
 | `cnvLabBenign.ts` | the laboratory's benign list |

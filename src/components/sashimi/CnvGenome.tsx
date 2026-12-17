@@ -121,7 +121,9 @@ export function CghGenomePanel({ open, onToggle, onOpen, loadersFor, only, cmp }
   const [w, setW] = useState(0);
   const [hover, setHover] = useState<{ x: number; y: number; title: string; lines: string[]; dot?: [number, number] } | null>(null);
   // Esc back to the page's base view: the whole genome again, not a chromosome, when it is next opened
-  useEffect(() => { setChrom(null); setHover(null); }, [s.viewReset]);
+  // (not on mount: a Compare panel opened on the shared chromosome keeps it)
+  const reset0 = useRef(s.viewReset);
+  useEffect(() => { if (reset0.current === s.viewReset) return; reset0.current = s.viewReset; setChrom(null); setHover(null); }, [s.viewReset]); // eslint-disable-line react-hooks/exhaustive-deps
   // a scan of one chromosome (cgh.addComputed) opens on it, after the reset above
   useEffect(() => { const c = cgh.takeChrom(); if (c) setChrom(c); }, []);
   // a chromosome opened from outside as a click would (event `cgh-chrom`, detail chr…: the former tour's step, kept for scripts)

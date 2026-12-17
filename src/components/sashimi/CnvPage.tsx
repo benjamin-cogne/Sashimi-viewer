@@ -4,7 +4,7 @@
  * GRCh37), with its tracks. Esc folds what is open (back to the list, the whole genome folded); on that base view, Esc or
  * the bar's ← back asks before going back to where the page was opened from (the viewer).
  */
-import { CnvCompare } from './CnvCompare';
+import { CnvCompare, CmpHead, cmpColor } from './CnvCompare';
 import { AppMark, APP_LOOK } from '../../standalone/AppsMenu';
 import { useInertBelow, isTextField, ClearButton } from './controls';
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -14,14 +14,14 @@ import { segmentColors } from './svColors';
 import { chromLength } from '../../standalone/assembly';
 import type { GenomeBuild } from '../../standalone/ensembl';
 import { CghFrame, CghProbeDialog, CghExamplesMenu, CghTechPills, CghAddMenu, ScanLauncher, SCAN_WHAT, SCAN_NEEDS, CGH_FORMATS, type CnvScreenLaunch } from './CnvPanel';
-import { cgh, useCgh, refMismatch, displayed, compared, CGH_ACCEPT, CGH_FILES_TEXT } from './cnvStore';
+import { cgh, useCgh, refMismatch, displayed, compared, passes, type CghEntry, CGH_ACCEPT, CGH_FILES_TEXT } from './cnvStore';
 import { MISMATCH_TIP } from './cnvGroups';
 import type { CghCnv, CghFile } from './cnvIntervals';
 import { bandOfCall } from './cnvAnnotate';
 import ContactLink from '../ContactLink';
 import { useCnvRegionTracks } from './PanelAppCnvTrack';
 import { CghGuide, CghGuideButton } from './CnvGuide';
-import { callMargin, callWindow, PLOT_L, PLOT_R, type CallLink } from './CnvProbePanel';
+import { CghProbePanel, callMargin, callWindow, PLOT_L, PLOT_R, type CallLink } from './CnvProbePanel';
 import { CghCallPlots } from './CnvReadsTrack';
 import { DLRS_TIP, dlrsWord, dlrsNum } from './cnvProbes';
 import { estCopies, estTip, estWhyNot, parOf } from './cnvMosaic';
@@ -59,7 +59,9 @@ const Browser = memo(SvGenomeBrowser);
  * the browser's; the browser's own ideogram and position / zoom controls are left out (the plot's serve both). Without
  * probes there is no plot: the browser alone, with its own navigation.
  */
-function CghCallView({ c, plots, chromLen, segs, browser }: { c: CghCnv; plots: boolean; chromLen: number; segs?: Parameters<typeof CghCallPlots>[0]['segs'];
+function CghCallView({ c, plots, chromLen, segs, browser, others }: { c: CghCnv; plots: boolean; chromLen: number; segs?: Parameters<typeof CghCallPlots>[0]['segs'];
+  /** the Compare tab: the other patients compared, each its probe plot under the call's on the same window */
+  others?: { e: CghEntry; color: string; calls: CghCnv[] }[];
   browser: Omit<React.ComponentProps<typeof SvGenomeBrowser>, 'hideNavigation' | 'onView' | 'viewApi'> }) {
   const [win, setWin] = useState<[number, number]>(() => callWindow(c));
   const api = useRef<SvViewApi | null>(null);
@@ -85,6 +87,8 @@ function CghCallView({ c, plots, chromLen, segs, browser }: { c: CghCnv; plots: 
   return (
     <div ref={root} data-cgh-call-view data-win={`${win[0]}-${win[1]}`}>
       {plots && <CghCallPlots c={c} chromLen={chromLen} segs={segs} getBands={browser.loaders.getCytobands} win={win} onWin={onWin} link={link} />}
+      {plots && others?.map(o => <div key={o.e.x.key} className="mx-3 mt-2 pb-1 border-2 rounded-lg" style={{ borderColor: `${o.color}80` }} data-cgh-call-other={o.e.x.key}>
+        <CghProbePanel at={{ sampleKey: o.e.x.key, chrom: c.chrom }} chromLen={chromLen} win={win} onWin={onWin} link={link} calls={o.calls} compact={<CmpHead e={o.e} />} /></div>)}
       <div className="[&>div:first-child]:mt-2" data-cgh-svb>
         {plots ? <Browser {...browser} hideNavigation onView={onView} viewApi={api} /> : <Browser {...browser} />}
       </div>
@@ -281,7 +285,8 @@ export default function CghPage({ loadersFor, onBack, screen, viewerFiles }: { l
               <span className="font-semibold text-slate-800">{subs.length} segments merged</span>
               {subs.map(g => <span key={g.i0} className="ml-2 whitespace-nowrap"><span className="font-mono text-[11px]">{g.start.toLocaleString('en-US')}-{g.end.toLocaleString('en-US')}</span> · {g.n} {g.n === 1 ? U.one : U.many} · mean <b className="text-slate-800">{g.mean.toFixed(2)}</b>;</span>)}
             </div>}
-            <CghCallView key={`${drawn.build}|${c.id}`} c={c} plots={!!probes} chromLen={chromLength(drawn.build, c.chrom) ?? 0} segs={cgh.probeCallsOf(c.sampleKey)?.segs.get(c.chrom)} browser={browserProps!} />
+            <CghCallView key={`${drawn.build}|${c.id}`} c={c} plots={!!probes} chromLen={chromLength(drawn.build, c.chrom) ?? 0} segs={cgh.probeCallsOf(c.sampleKey)?.segs.get(c.chrom)} browser={browserProps!}
+              others={s.cmp.on ? (l => l.filter(e => e.x.key !== c.sampleKey && cgh.hasProbes(e.x.key)).map(e => ({ e, color: cmpColor(l, e.x.key), calls: e.x.cnvs.filter(x => x.chrom === c.chrom && passes(s, x)) })))(compared(s)) : undefined} />
           </div>
         )}
         <CghMethods probes={s.files.some(f => f.samples.some(x => cgh.hasProbes(x.key)))} />
