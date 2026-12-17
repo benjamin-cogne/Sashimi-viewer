@@ -21,7 +21,9 @@ import type { Cytoband } from './svNomenclature';
 
 const CHROMS = [...Array.from({ length: 22 }, (_, i) => `chr${i + 1}`), 'chrX', 'chrY'];
 /** the strips' log-ratio range: narrower than the plots' (a column's mean is flatter than its probes) */
-const MAX = 6, STRIP_H = 44, STRIP_L = 150, CLIP = 0.6;
+const MAX = 6, STRIP_H = 44, STRIP_L = 206, CLIP = 0.6;
+/** each patient's colour in the comparison (its name, its strip, its column, its plot), in the order shown */
+const COLORS = ['#2563eb', '#db2777', '#059669', '#d97706', '#7c3aed', '#0891b2'];
 type Entry = { x: CghSample; f: CghFile };
 type Role = 'index' | 'mother' | 'father';
 const ROLE_WORD: Record<Role, string> = { index: 'Index', mother: 'Mother', father: 'Father' };
@@ -45,13 +47,14 @@ export function CnvCompare({ onShow, getBands }: { onShow: (c: CghCnv, f: CghFil
   const all: Entry[] = s.files.flatMap(f => f.samples.map(x => ({ x, f }))).filter(e => cgh.hasProbes(e.x.key));
   const [open, setOpen] = useState(false), [trio, setTrio] = useState(false);
   const [picked, setPicked] = useState<string[]>([]), [roles, setRoles] = useState<Record<Role, string>>({ index: '', mother: '', father: '' });
-  const [chrom, setChrom] = useState<string | null>(null), [win, setWin] = useState<[number, number]>([0, 1]);
+  const [chrom, setChrom] = useState<string | null>(null), [win, setWin] = useState<[number, number]>([0, 1]), [vert, setVert] = useState(false);
   // patients closed meanwhile leave the comparison
   useEffect(() => { const on = new Set(all.map(e => e.x.key)); setPicked(p => p.filter(k => on.has(k))); setRoles(r => ({ index: on.has(r.index) ? r.index : '', mother: on.has(r.mother) ? r.mother : '', father: on.has(r.father) ? r.father : '' })); }, [all.map(e => e.x.key).join('\n')]); // eslint-disable-line react-hooks/exhaustive-deps
   const keys = trio ? (['index', 'mother', 'father'] as Role[]).map(r => roles[r]).filter(Boolean) : picked.length ? picked : all.slice(0, 3).map(e => e.x.key);
   const shown = keys.map(k => all.find(e => e.x.key === k)).filter((e): e is Entry => !!e);
   // one genome build: the first patient's; the others on it only
   const build = (shown[0]?.f.build ?? all[0]?.f.build ?? 'GRCh37') as GenomeBuild;
+  const colorOf = (k: string) => COLORS[Math.max(0, shown.findIndex(e => e.x.key === k)) % COLORS.length];
   const sameBuild = (e: Entry) => !shown.length || (e.f.build ?? 'GRCh37') === build;
   const len = chrom ? chromLength(build, chrom) ?? 0 : 0;
   const go = (ch: string, w?: [number, number]) => { const l = chromLength(build, ch) ?? 0; setChrom(ch); setWin(w ? clampWindow(w[0], w[1], l) : [0, l]); };
@@ -80,8 +83,9 @@ export function CnvCompare({ onShow, getBands }: { onShow: (c: CghCnv, f: CghFil
   const head = (e: Entry) => {
     const r = roleOf(e.x.key), n = noiseOf(e);
     return <>
+      <span className="w-3 h-3 rounded-sm shrink-0" style={{ background: colorOf(e.x.key) }} aria-hidden="true" />
       {r && <span className="px-1.5 rounded bg-slate-800 text-white text-[10px] font-bold uppercase tracking-wide">{ROLE_WORD[r]}</span>}
-      <span className="font-semibold text-slate-900 text-xs">{e.x.name}</span>
+      <span className="font-bold text-[14px]" style={{ color: colorOf(e.x.key) }} data-cgh-compare-name>{e.x.name}</span>
       <span className="text-slate-500">{kindOf(e.f)}{pageCalls(e.f) ? ' · calls detected by this page' : ''}</span>
       {n && <span className="tabular-nums text-slate-500" title="The noise of the patient's log ratios: compare profiles of a like noise">{n}</span>}
       {r === 'index' && trioRows.length > 0 && denovo > 0 && <span className="px-1.5 rounded border border-amber-300 bg-amber-50 text-amber-900" data-cgh-denovo-count>{denovo} de novo?</span>}
@@ -89,7 +93,7 @@ export function CnvCompare({ onShow, getBands }: { onShow: (c: CghCnv, f: CghFil
   };
   /** a genome strip's label, two short lines: the role and the name, then the kind and the noise */
   const stripHead = (e: Entry) => { const r = roleOf(e.x.key), n = noiseOf(e); return <>
-    <span className="font-semibold text-slate-900" title={e.x.name}>{r && <span className="mr-1 px-1 rounded bg-slate-800 text-white text-[9px] font-bold uppercase align-[1px]">{ROLE_WORD[r]}</span>}{e.x.name}</span>
+    <span className="font-bold text-[13px]" style={{ color: colorOf(e.x.key) }} title={e.x.name}>{r && <span className="mr-1 px-1 rounded bg-slate-800 text-white text-[9px] font-bold uppercase align-[2px]">{ROLE_WORD[r]}</span>}{e.x.name}</span>
     <span className="text-slate-500 text-[10.5px]">{kindOf(e.f)}{n ? ` · ${n}` : ''}</span></>; };
   const span = win[1] - win[0], mid = (win[0] + win[1]) / 2, move = (a: number, b: number) => setWin(clampWindow(a, b, len));
   return (
@@ -99,6 +103,11 @@ export function CnvCompare({ onShow, getBands }: { onShow: (c: CghCnv, f: CghFil
         <span className="inline-flex rounded-md border border-slate-200 overflow-hidden" role="radiogroup" aria-label="Comparison">
           {([[false, 'stacked'], [true, 'trio']] as const).map(([v, w]) => <button key={w} type="button" role="radio" aria-checked={trio === v} onClick={() => setTrio(v)} data-cgh-compare-mode={w}
             className={`h-[22px] px-2 text-[11px] ${trio === v ? 'bg-accent-50 text-accent-800 font-semibold' : 'bg-white text-slate-600 hover:bg-slate-50'}`}>{w}</button>)}
+        </span>
+        <span className="inline-flex rounded-md border border-slate-200 overflow-hidden" role="radiogroup" aria-label="Genome layout">
+          {([[false, 'horizontal'], [true, 'vertical']] as const).map(([v, w]) => <button key={w} type="button" role="radio" aria-checked={vert === v} onClick={() => setVert(v)} data-cgh-compare-layout={w}
+            title={v ? 'The chromosomes as columns, each patient a column side by side in each' : 'Each patient its genome on one line'}
+            className={`h-[22px] px-2 text-[11px] ${vert === v ? 'bg-accent-50 text-accent-800 font-semibold' : 'bg-white text-slate-600 hover:bg-slate-50'}`}>{w}</button>)}
         </span>
         {trio ? (['index', 'mother', 'father'] as Role[]).map(roleSelect)
           : <span className="inline-flex flex-wrap items-center gap-1" data-cgh-compare-picks>{all.map(e => {
@@ -111,7 +120,11 @@ export function CnvCompare({ onShow, getBands }: { onShow: (c: CghCnv, f: CghFil
           <div><b>Trio</b>: each call of the index listed (the filters applied) is matched against all the calls of each parent: same type, same chromosome, reciprocal overlap ≥ {Math.round(SERIES_OVERLAP * 100)} %. <i>de novo?</i>: in neither parent's calls; a call the parents' files miss (too few probes there, a lower quality) can be inherited all the same: look at their plots.</div></Info>
       </div>
       {!shown.length && <div className="px-5 py-3 text-[12px] text-slate-500">{trio ? 'Choose the index and at least one parent.' : 'Pick the patients to compare.'}</div>}
-      {shown.length > 0 && <div className="px-5 mt-2 space-y-1" data-cgh-compare-strips>{shown.map(e => <GenomeStrip key={e.x.key} e={e} build={build} label={stripHead(e)} chrom={chrom} onChrom={ch => go(ch)} />)}</div>}
+      {shown.length > 0 && !vert && <div className="px-5 mt-2 space-y-1" data-cgh-compare-strips>{shown.map(e => <GenomeStrip key={e.x.key} e={e} color={colorOf(e.x.key)} build={build} label={stripHead(e)} chrom={chrom} onChrom={ch => go(ch)} />)}</div>}
+      {shown.length > 0 && vert && <div className="px-5 mt-2" data-cgh-compare-columns>
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 mb-1">{shown.map(e => <span key={e.x.key} className="inline-flex items-center gap-1.5 text-[11px] text-slate-500">{head(e)}</span>)}</div>
+        <GenomeColumns list={shown.map(e => ({ e, color: colorOf(e.x.key) }))} build={build} chrom={chrom} onChrom={ch => go(ch)} />
+      </div>}
       {trio && trioRows.length > 0 && <div className="mx-5 mt-2 max-h-[220px] overflow-auto border border-slate-200 rounded-lg" data-cgh-trio-table>
         <table className="w-full text-[11.5px]"><thead className="sticky top-0 bg-slate-100 text-slate-600 text-left"><tr>
           <th className="px-2 py-0.5 font-medium">Index call</th><th className="px-2 py-0.5 font-medium text-right">Size</th><th className="px-2 py-0.5 font-medium">Type</th>
@@ -135,16 +148,17 @@ export function CnvCompare({ onShow, getBands }: { onShow: (c: CghCnv, f: CghFil
           </span>
           <DotsToggle />
         </div>
-        {shown.map((e, i) => <CghProbePanel key={`${e.x.key}|${chrom}`} at={{ sampleKey: e.x.key, chrom }} chromLen={len} win={win} onWin={setWin}
-          calls={e.x.cnvs.filter(c => c.chrom === chrom && passes(s, c))} onCall={c => onShow(c, e.f)}
-          getBands={i === shown.length - 1 ? getBands(build) : undefined} compact={head(e)} />)}
+        {shown.map((e, i) => <div key={`${e.x.key}|${chrom}`} className="ml-4 mr-1 mt-2 border-l-4 rounded-l" style={{ borderColor: colorOf(e.x.key) }} data-cgh-compare-track={e.x.key}>
+          <CghProbePanel at={{ sampleKey: e.x.key, chrom }} chromLen={len} win={win} onWin={setWin}
+            calls={e.x.cnvs.filter(c => c.chrom === chrom && passes(s, c))} onCall={c => onShow(c, e.f)}
+            getBands={i === shown.length - 1 ? getBands(build) : undefined} compact={head(e)} /></div>)}
       </>}
     </div>
   );
 }
 
 /** one patient's whole genome on one line: each pixel column the mean log ratio of its probes / bins, its calls as bars under it */
-function GenomeStrip({ e, build, label, chrom, onChrom }: { e: Entry; build: GenomeBuild; label: React.ReactNode; chrom: string | null; onChrom: (ch: string) => void }) {
+function GenomeStrip({ e, color, build, label, chrom, onChrom }: { e: Entry; color: string; build: GenomeBuild; label: React.ReactNode; chrom: string | null; onChrom: (ch: string) => void }) {
   const s = useCgh(), box = useRef<HTMLDivElement>(null), cv = useRef<HTMLCanvasElement>(null), [w, setW] = useState(0);
   useEffect(() => { const el = box.current; if (!el) return; const ro = new ResizeObserver(() => setW(el.clientWidth)); ro.observe(el); setW(el.clientWidth); return () => ro.disconnect(); }, []);
   const segs = useMemo(() => {
@@ -172,13 +186,56 @@ function GenomeStrip({ e, build, label, chrom, onChrom }: { e: Entry; build: Gen
       const k = (sg.x1 - sg.x0) / sg.len; g.fillStyle = c.kind === 'loss' ? '#dc2626' : '#2563eb';
       g.fillRect(sg.x0 + c.start * k, PT + PH + 3, Math.max(2, (c.end - c.start) * k), 5);
     }
-  }, [w, segs, gen, chrom, s]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [w, segs, gen, chrom, s.filter, s.files, s.classes, s.lab, s.sex]); // eslint-disable-line react-hooks/exhaustive-deps
   const at = (x: number) => segs.find(sg => x >= sg.x0 - 1 && x <= sg.x1 + 1);
   return (
-    <div ref={box} className="relative" data-cgh-compare-strip={e.x.key}>
-      <div className="absolute left-0 top-0 w-[146px] h-full flex flex-col justify-center gap-0.5 text-[11px] text-slate-600 leading-tight overflow-hidden [&>*]:truncate">{label}</div>
+    <div ref={box} className="relative border-l-4 rounded-l" style={{ borderColor: color }} data-cgh-compare-strip={e.x.key}>
+      <div className="absolute left-1.5 top-0 w-[196px] h-full flex flex-col justify-center gap-0.5 text-[11px] text-slate-600 leading-tight overflow-hidden [&>*]:truncate">{label}</div>
       <canvas ref={cv} style={{ width: '100%', height: STRIP_H, display: 'block', cursor: 'pointer' }} onClick={ev => { const r = ev.currentTarget.getBoundingClientRect(), sg = at(ev.clientX - r.left); if (sg) onChrom(sg.ch); }}
         onMouseMove={ev => { const r = ev.currentTarget.getBoundingClientRect(), sg = at(ev.clientX - r.left); ev.currentTarget.title = sg ? `${sg.ch}: click to open it below` : ''; }} />
+    </div>
+  );
+}
+
+/**
+ * The patients' genomes side by side, the chromosomes as columns (p-ter at the top), each patient a column in each, in
+ * its colour: a pixel row the mean log ratio of its probes / bins there (left of the column's middle a loss, right a
+ * gain), its calls as a bar at the column's right edge. A click on a chromosome opens it below.
+ */
+function GenomeColumns({ list, build, chrom, onChrom }: { list: { e: Entry; color: string }[]; build: GenomeBuild; chrom: string | null; onChrom: (ch: string) => void }) {
+  const s = useCgh(), box = useRef<HTMLDivElement>(null), cv = useRef<HTMLCanvasElement>(null), [w, setW] = useState(0);
+  useEffect(() => { const el = box.current; if (!el) return; const ro = new ResizeObserver(() => setW(el.clientWidth)); ro.observe(el); setW(el.clientWidth); return () => ro.disconnect(); }, []);
+  const H = 340, TOP = 16, BOT = 4, L = 2, lens = CHROMS.map(ch => chromLength(build, ch) ?? 1), k = (H - TOP - BOT) / Math.max(...lens);
+  const colW = (w - L) / CHROMS.length, P = Math.max(1, list.length), sub = Math.max(3, (colW - 4) / P);
+  const gens = list.map(x => cgh.probeGen(x.e.x.key)).join();
+  useEffect(() => {
+    const el = cv.current; if (!el || !w) return;
+    const dpr = window.devicePixelRatio || 1; el.width = Math.round(w * dpr); el.height = Math.round(H * dpr);
+    const g = el.getContext('2d')!; g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, w, H);
+    g.font = '600 10px Inter, ui-sans-serif, system-ui, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+    CHROMS.forEach((ch, i) => {
+      const x0 = L + i * colW, h = lens[i] * k;
+      g.fillStyle = ch === chrom ? '#0f766e' : '#475569'; g.fillText(ch.replace(/^chr/, ''), x0 + (colW - 4) / 2, 7);
+      if (ch === chrom) { g.strokeStyle = '#0f766e'; g.lineWidth = 1.5; g.strokeRect(x0 - 1, TOP - 2, colW - 2, h + 4); }
+      list.forEach(({ e, color }, j) => {
+        const sx = x0 + j * sub, cw = sub - 1, cx = sx + cw / 2, half = cw / 2 - 1;
+        g.fillStyle = `${color}1f`; g.fillRect(sx, TOP, cw, h);
+        g.strokeStyle = `${color}66`; g.lineWidth = 1; g.beginPath(); g.moveTo(cx + 0.5, TOP); g.lineTo(cx + 0.5, TOP + h); g.stroke();
+        const p = cgh.probes(e.x.key)?.byChrom.get(ch);
+        if (p) {
+          const n = Math.max(1, Math.ceil(h)), sum = new Float64Array(n), cnt = new Uint32Array(n), r = n / lens[i];
+          for (let q = 0; q < p.lr.length; q++) { const v = p.lr[q]; if (!Number.isFinite(v)) continue; const c = Math.min(n - 1, Math.floor(p.start[q] * r)); sum[c] += v; cnt[c]++; }
+          for (let c = 0; c < n; c++) if (cnt[c]) { const v = sum[c] / cnt[c]; g.fillStyle = v > 0.2 ? (e.f.wcx || e.f.seq ? '#2563eb' : '#16a34a') : v < -0.2 ? '#dc2626' : '#334155'; g.fillRect(cx + (Math.max(-CLIP, Math.min(CLIP, v)) / CLIP) * half - 0.6, TOP + c, 1.4, 1.2); }
+        }
+        for (const c of e.x.cnvs) if (c.chrom === ch && passes(s, c)) { g.fillStyle = c.kind === 'loss' ? '#dc2626' : '#2563eb'; g.fillRect(sx + cw - 2, TOP + c.start * k, 2, Math.max(1.5, (c.end - c.start) * k)); }
+      });
+    });
+  }, [w, build, chrom, gens, list.map(x => x.e.x.key + x.color).join(), s.filter, s.files, s.classes, s.lab, s.sex]); // eslint-disable-line react-hooks/exhaustive-deps
+  return (
+    <div ref={box} className="relative">
+      <canvas ref={cv} style={{ width: '100%', height: H, display: 'block', cursor: 'pointer' }} data-cgh-compare-vert
+        onClick={ev => { const r = ev.currentTarget.getBoundingClientRect(), i = Math.floor((ev.clientX - r.left - L) / colW); if (i >= 0 && i < CHROMS.length) onChrom(CHROMS[i]); }}
+        onMouseMove={ev => { const r = ev.currentTarget.getBoundingClientRect(), i = Math.floor((ev.clientX - r.left - L) / colW); ev.currentTarget.title = i >= 0 && i < CHROMS.length ? `${CHROMS[i]}: click to open it below` : ''; }} />
     </div>
   );
 }
