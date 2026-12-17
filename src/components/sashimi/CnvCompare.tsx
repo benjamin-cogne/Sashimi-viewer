@@ -75,6 +75,8 @@ export function CompareBar() {
         })}</span>}
       {t && <span className={`px-1.5 rounded border ${denovo ? 'border-amber-300 bg-amber-50 text-amber-900' : 'border-slate-200 bg-white text-slate-600'}`} data-cgh-denovo-count>{denovo} de novo? of {t.rows.size} calls</span>}
       {c.trio && !t && <span className="text-slate-500">Choose the index and at least one parent.</span>}
+      <button type="button" onClick={() => cgh.setCmp({ picked: [], roles: { index: '', mother: '', father: '' } })} disabled={!c.picked.length && !CMP_ROLES.some(r => c.roles[r])} data-cgh-compare-reset
+        className="h-6 px-2 rounded border border-slate-200 bg-white text-[11px] text-slate-700 hover:border-slate-300 disabled:opacity-40" title="Drop the patients picked and the trio's roles (stacked shows the first patients again)">reset</button>
       <Info label="Compare patients"><div>The calls below are the compared patients&apos; ({c.trio ? 'the index\'s, its inheritance in the first column' : 'the patient as the first column'}); the Whole genome panel stacks them, one track each on one window: a click on a genome strip or on a call opens that place in every track (drag, Ctrl / ⌘ + wheel, the buttons). Arrays, WisecondorX, bedGraph / .cnr, CNV-screen and calls-only patients mix, on one genome build; compare profiles of a like noise.</div>
         <div><b>Trio</b>: each call of the index is matched against all the calls of each parent (under the minimums too): same type, same chromosome, reciprocal overlap ≥ {Math.round(SERIES_OVERLAP * 100)} %. <i>de novo?</i>: in neither parent&apos;s calls; a call the parents&apos; files miss (too few probes there, a lower quality) can be inherited all the same: look at their plots.</div></Info>
     </div>

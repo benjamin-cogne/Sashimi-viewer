@@ -1361,7 +1361,7 @@ or bin noise) above it. A chromosome clicked in any of them, or a **call clicked
 on **one shared window** (drag, Ctrl / ⌘ + wheel and the buttons move them all); the call window stays below, folded to
 its line. Calls-only patients (no probe file) show their calls as bars. *de novo?* is a question, not a verdict: a call
 the parents' files miss (too few probes there, a lower quality) can be inherited all the same; look at their plots.
-*All* or a patient's tab leaves the comparison (its choices are kept for the page's session).
+*All* or a patient's tab leaves the comparison (its choices are kept for the page's session); **reset**, on its bar, drops the patients picked and the trio's roles.
 
 **Series.** With several patients in the series, the *Series* column counts, for each call, the patients having a call of the same type on the same
 chromosome with a reciprocal overlap of at least 70 %, **this one included** (every call of every patient counts, whatever the tab and the minimums):
