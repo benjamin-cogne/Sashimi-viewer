@@ -199,8 +199,9 @@ index also opens a file at once. Its chip says how it is read, its samples and i
   axis, not another picture. The axis stays the one chosen: the genome, or *Equal introns*; nothing is compressed
   unless asked. *No introns* (beside *Protein*) removes the introns (each keeps one base's width, so that every
   position still has a place and the axis can be zoomed and panned; the flanks compressed as *Equal introns*
-  compresses them). The **Protein** track, always
-  right under the DNA sequence (its grip opens its menu but does not move it), shows the protein of the transcript,
+  compresses them). The **Protein** track, under the DNA
+  sequence (right under it by default; its grip opens its menu but does not move it; another track can be dragged
+  between the two, the known variants for instance), shows the protein of the transcript,
   each residue at its codon (so it is cut at the introns), its domains (InterPro / Pfam; a domain over several exons in
   pieces; a click zooms in to it) and the first residue of each exon. Every other track (gene model, coverage,
   junctions, reads) is drawn on the same axis: a ClinVar hot spot, a domain, a sample's variant and the reads over
@@ -213,7 +214,9 @@ index also opens a file at once. Its chip says how it is read, its samples and i
   coding parts and its domains) along the track's middle, the **loss-of-function** variants standing above it
   (ClinVar's LoF and NMD-escape marks; a VCF's stop / start, frameshift and splice alleles), the **missense** (and a
   VCF's in-frame) hanging below it, the others on it (ClinVar's other variants as diamonds, a VCF's synonymous, UTR,
-  intronic alleles as small discs). Each track on the protein has its own copy of it, ClinVar first; a VCF's alleles
+  intronic alleles as small discs). The **Known variants** track (the variants of interest) goes onto the protein the
+  same way: its marks and names as in its own track, the protein drawn right under them, each mark's dashed line
+  reaching it (*Known variants off the protein* in the Protein track's menu takes it back). Each track on the protein has its own copy of it, ClinVar first; a VCF's alleles
   carry their p. names (up to 40 in view), and a dense view becomes the same split histogram, loss of function above,
   missense below. *off the protein* in the title (or in the Protein track's grip menu) gives the track back its own place.
   Sessions keep which tracks are on the protein; switching *Protein* off draws them by themselves again, and on again
