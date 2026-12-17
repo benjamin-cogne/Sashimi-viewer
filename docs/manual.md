@@ -551,8 +551,16 @@ together), the 20 kept from them: the logo, the counts and the rows are theirs.
 - **Zoomed out** the logo stays a logo: its letters are squeezed to the codon's width down to 1 pixel a codon (about
   4 kb on a wide screen; letters under 2.5 px high left out); narrower, a codon is a bar as tall as its information in
   its commonest residue's colour. The species' rows write their residues from 5 px a codon, a coloured mark under that.
-- **Species** (the **▸ every species** button at the right of the track's title line, or its grip menu): every species of the alignment, a row each in its
-  order (nearest first; letters up to 11 px), its **differences only**: its own residue (or base), a dash for a deletion, a dot for a
+- **Depth and clades** (the **▸ depth and clades** button at the right of the track's title line, or its grip menu; off by
+  default). A **Depth** row: for each codon (or base), how far down the tree the human residue is kept, i.e. the number of
+  clades, from the closest, keeping it in most of their species aligned (a clade with nothing aligned there is passed
+  over); pink when not even the primates keep it, then darker for each clade more, down to the fish. Then a row per
+  **clade** (Primates, Rodents & rabbit, Laurasiatherians, other mammals: elephant, opossum, platypus, Birds & reptiles,
+  Amphibians, Fish): teal where most of its species keep the human residue (darker, more of them), else its commonest
+  residue, amber for a conservative substitution (BLOSUM62 above 0), red for a radical one, grey for deletions (its letter
+  written where there is room). The column's tooltip gives the depth and each clade's count. A click on a clade's name
+  **unfolds it to its species** (folded by default):
+- **Species** (a clade unfolded): a row each, in the alignment's order (nearest first; letters up to 11 px), its **differences only**: its own residue (or base), a dash for a deletion, a dot for a
   synonymous change. Off by default. A species' own residue is written in its **physicochemical class's colour** (the
   logo's); a conservative substitution paler, as much as it is similar to the human residue (its BLOSUM62 score over
   the human residue's own, Henikoff & Henikoff 1992: Leu→Ile 2/4, Gln→Glu 2/5), a dissimilar one at full strength.

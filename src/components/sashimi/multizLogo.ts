@@ -198,3 +198,29 @@ export function similarity(human: string, other: string, kind: 'codon' | 'base')
   const s = blosum62(human, other), self = blosum62(human, human);
   return s == null || self == null || s <= 0 ? 0 : s / self;
 }
+
+/** one clade at one column: its species keeping the human residue, aligned, with a deletion; the commonest other residue and its similarity to the human one */
+export interface CladeCell { kept: number; aligned: number; gaps: number; other: string | null; sim: number }
+/** the clades (their species) at a column */
+export function cladeCells(c: LogoColumn, clades: { species: string[] }[]): CladeCell[] {
+  return clades.map(({ species }) => {
+    let kept = 0, aligned = 0, gaps = 0; const count = new Map<string, number>();
+    for (const sp of species) {
+      const cell = c.bySpecies[sp]; if (!cell) continue;
+      aligned++; if (cell === 'gap') { gaps++; continue; }
+      if (cell.ch === c.human) kept++; else count.set(cell.ch, (count.get(cell.ch) ?? 0) + 1);
+    }
+    const other = [...count].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
+    return { kept, aligned, gaps, other, sim: other ? similarity(c.human, other, c.kind) : 0 };
+  });
+}
+/**
+ * How far down the tree the human residue (or base) is kept: the number of clades, from the closest, keeping it in most
+ * of their species aligned; a clade with nothing aligned there is passed over (it neither keeps nor breaks). 0: not
+ * even the primates keep it.
+ */
+export function keptDepth(cells: CladeCell[]): number {
+  let depth = 0;
+  for (let i = 0; i < cells.length; i++) { const x = cells[i]; if (!x.aligned) continue; if (x.kept * 2 <= x.aligned) break; depth = i + 1; }
+  return depth;
+}

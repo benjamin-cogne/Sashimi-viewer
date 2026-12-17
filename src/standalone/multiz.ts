@@ -170,6 +170,14 @@ export const MULTIZ_SELECTED: [string, string[]][] = [
   ['Chicken', ['galGal4']], ['Anole lizard', ['anoCar2']], ['Xenopus tropicalis', ['xenTro7', 'xenTro3']], ['Zebrafish', ['danRer10', 'danRer7']],
 ];
 const SELECTED = new Set(MULTIZ_SELECTED.flatMap(([, a]) => a));
+/** the species' clades in the tree's order, for the clade rows of the track (each unfolds to its species) */
+export const MULTIZ_CLADES = ['Primates', 'Rodents & rabbit', 'Laurasiatherians', 'Other mammals', 'Birds & reptiles', 'Amphibians', 'Fish'];
+const CLADE_OF: Record<string, string> = { Primates: 'Primates', Euarchontoglires: 'Rodents & rabbit', Laurasiatheria: 'Laurasiatherians', Afrotheria: 'Other mammals', Xenarthra: 'Other mammals',
+  Marsupials: 'Other mammals', Monotremes: 'Other mammals', Birds: 'Birds & reptiles', Reptiles: 'Birds & reptiles', Amphibians: 'Amphibians', Fish: 'Fish' };
+/** the clades' names in the track's margin (the full name in the tooltip) */
+export const CLADE_SHORT: Record<string, string> = { 'Rodents & rabbit': 'Rodents', Laurasiatherians: 'Laurasiath.', 'Other mammals': 'Other mam.', 'Birds & reptiles': 'Birds/rept.' };
+/** a species' clade (its assembly name) */
+export const cladeOf = (sp: string) => CLADE_OF[MULTIZ_SPECIES[sp]?.[1] ?? ''] ?? 'Other mammals';
 const ORDER = new Map(MULTIZ_SELECTED.flatMap(([, a], i) => a.map(x => [x, i] as const)));
 
 /** The 100-way species: common names and clades, by assembly (hg38's alignment; hg19's uses the same assemblies, a few versions older). */
