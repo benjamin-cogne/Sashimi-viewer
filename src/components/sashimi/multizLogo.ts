@@ -224,3 +224,21 @@ export function keptDepth(cells: CladeCell[]): number {
   for (let i = 0; i < cells.length; i++) { const x = cells[i]; if (!x.aligned) continue; if (x.kept * 2 <= x.aligned) break; depth = i + 1; }
   return depth;
 }
+
+/**
+ * A codon's conservation with its neighbourhood's, after Capra JA & Singh M (Bioinformatics 2007;23:1875-82: a residue's
+ * score mixed with its window's, 3 residues a side, λ = 0.5): (1 − λ)·own + λ·mean of the codons within k on each side
+ * that are read and aligned. own: the share of the aligned vertebrates keeping the human residue (`keep`), not their
+ * Jensen-Shannon divergence. A residue in the middle of a stretch conserved all along scores higher than the same
+ * residue alone. Codons only, found by their number (across introns); a codon without neighbours keeps its own score.
+ */
+export function regionScores(cols: LogoColumn[], k = 3, lambda = 0.5): Map<LogoColumn, number> {
+  const byCodon = new Map<number, LogoColumn>(), out = new Map<LogoColumn, number>();
+  for (const c of cols) if (c.kind === 'codon' && c.codon != null && c.aligned) byCodon.set(c.codon, c);
+  for (const c of byCodon.values()) {
+    let sum = 0, n = 0;
+    for (let d = -k; d <= k; d++) { const o = d ? byCodon.get(c.codon! + d) : undefined; if (o) { sum += o.keep; n++; } }
+    out.set(c, n ? (1 - lambda) * c.keep + lambda * (sum / n) : c.keep);
+  }
+  return out;
+}

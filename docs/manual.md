@@ -554,13 +554,18 @@ together), the 20 kept from them: the logo, the counts and the rows are theirs.
 - **Depth and clades** (the **▸ depth and clades** button at the right of the track's title line, or its grip menu; off by
   default). A **Depth** row: for each codon (or base), how far down the tree the human residue is kept, i.e. the number of
   clades, from the closest, keeping it in most of their species aligned (a clade with nothing aligned there is passed
-  over); pink when not even the primates keep it, then darker for each clade more, down to the fish. Then a row per
+  over); pink when not even the primates keep it, then darker for each clade more, down to the fish. A **Region** row:
+  each codon's conservation mixed with its neighbours', after Capra & Singh (Bioinformatics 2007;23:1875-82): half its
+  own share of vertebrates keeping the human residue, half the mean of the codons within 3 on each side (read and
+  aligned, found by their number across introns); dark blue for a residue inside a stretch conserved all along, paler
+  for one conserved alone or in a variable stretch (the column's tooltip gives both values). Then a row per
   **clade** (Primates, Rodents & rabbit, Laurasiatherians, other mammals: elephant, opossum, platypus, Birds & reptiles,
   Amphibians, Fish): teal where most of its species keep the human residue (darker, more of them), else its commonest
   residue, amber for a conservative substitution (BLOSUM62 above 0), red for a radical one, grey for deletions (its letter
   written where there is room). The column's tooltip gives the depth and each clade's count. A click on a clade's name
   **unfolds it to its species** (folded by default):
-- **Species** (a clade unfolded): a row each, in the alignment's order (nearest first; letters up to 11 px), its **differences only**: its own residue (or base), a dash for a deletion, a dot for a
+- **Species** (a clade unfolded): a row each, in the alignment's order (nearest first; letters up to 11 px; a line between
+  species, every other codon on a light ground), its **differences only**: its own residue (or base), a dash for a deletion, a dot for a
   synonymous change. Off by default. A species' own residue is written in its **physicochemical class's colour** (the
   logo's); a conservative substitution paler, as much as it is similar to the human residue (its BLOSUM62 score over
   the human residue's own, Henikoff & Henikoff 1992: Leu→Ile 2/4, Gln→Glu 2/5), a dissimilar one at full strength.
