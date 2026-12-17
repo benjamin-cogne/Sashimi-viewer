@@ -216,7 +216,8 @@ index also opens a file at once. Its chip says how it is read, its samples and i
   VCF's in-frame) hanging below it, the others on it (ClinVar's other variants as diamonds, a VCF's synonymous, UTR,
   intronic alleles as small discs). The **Known variants** track (the variants of interest) goes onto the protein the
   same way: its marks and names as in its own track, the protein drawn right under them, each mark's dashed line
-  reaching it (*Known variants off the protein* in the Protein track's menu takes it back). Each track on the protein has its own copy of it, ClinVar first; a VCF's alleles
+  reaching it (with ClinVar or a VCF track on the protein too, its marks stand first and their dashed lines cross that
+  track's protein: one protein for all) (*Known variants off the protein* in the Protein track's menu takes it back). Each track on the protein has its own copy of it, ClinVar first; a VCF's alleles
   carry their p. names (up to 40 in view), and a dense view becomes the same split histogram, loss of function above,
   missense below. *off the protein* in the title (or in the Protein track's grip menu) gives the track back its own place.
   Sessions keep which tracks are on the protein; switching *Protein* off draws them by themselves again, and on again
