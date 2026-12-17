@@ -20,12 +20,12 @@ import { chromLength } from '../../standalone/assembly';
 import type { GenomeBuild } from '../../standalone/ensembl';
 
 /** the most patients compared */
-const MAX = 6;
+const MAX = 8;
 /** each patient's colour in the comparison (its name, its strip, its column, its plot), in the order shown */
-// neutral hues, none read as a sex (no pink, no blue): teal, orange, violet, olive, ochre, slate
-const COLORS = ['#0d9488', '#ea580c', '#7c3aed', '#65a30d', '#ca8a04', '#64748b'];
+// neutral hues, none read as a sex (no pink, no blue): teal, orange, violet, olive, ochre, slate, brown, stone (8: one 8-array slide)
+const COLORS = ['#0d9488', '#ea580c', '#7c3aed', '#65a30d', '#ca8a04', '#64748b', '#92400e', '#78716c'];
 /** the same, a shade darker: the names written in them (AA contrast on white) */
-const INKS = ['#0f766e', '#c2410c', '#6d28d9', '#4d7c0f', '#a16207', '#475569'];
+const INKS = ['#0f766e', '#c2410c', '#6d28d9', '#4d7c0f', '#a16207', '#475569', '#78350f', '#44403c'];
 /** a compared patient's colour and ink, by its place in the comparison */
 export const cmpColor = (list: Entry[], k: string) => COLORS[Math.max(0, list.findIndex(e => e.x.key === k)) % COLORS.length];
 export const cmpInk = (list: Entry[], k: string) => INKS[Math.max(0, list.findIndex(e => e.x.key === k)) % INKS.length];
@@ -75,8 +75,9 @@ export function CompareBar() {
         })}</span>}
       {t && <span className={`px-1.5 rounded border ${denovo ? 'border-amber-300 bg-amber-50 text-amber-900' : 'border-slate-200 bg-white text-slate-600'}`} data-cgh-denovo-count>{denovo} de novo? of {t.rows.size} calls</span>}
       {c.trio && !t && <span className="text-slate-500">Choose the index and at least one parent.</span>}
+      {!c.trio && !c.picked.length && <span className="text-slate-500">Pick the patients to compare.</span>}
       <button type="button" onClick={() => cgh.setCmp({ picked: [], roles: { index: '', mother: '', father: '' } })} disabled={!c.picked.length && !CMP_ROLES.some(r => c.roles[r])} data-cgh-compare-reset
-        className="h-6 px-2 rounded border border-slate-200 bg-white text-[11px] text-slate-700 hover:border-slate-300 disabled:opacity-40" title="Drop the patients picked and the trio's roles (stacked shows the first patients again)">reset</button>
+        className="h-6 px-2 rounded border border-slate-200 bg-white text-[11px] text-slate-700 hover:border-slate-300 disabled:opacity-40" title="Drop the patients picked and the trio's roles">reset</button>
       <Info label="Compare patients"><div>The calls below are the compared patients&apos; ({c.trio ? 'the index\'s, its inheritance in the first column' : 'the patient as the first column'}); the Whole genome panel stacks them, one track each on one window: a click on a genome strip or on a call opens that place in every track (drag, Ctrl / ⌘ + wheel, the buttons). Arrays, WisecondorX, bedGraph / .cnr, CNV-screen and calls-only patients mix, on one genome build; compare profiles of a like noise.</div>
         <div><b>Trio</b>: each call of the index is matched against all the calls of each parent (under the minimums too): same type, same chromosome, reciprocal overlap ≥ {Math.round(SERIES_OVERLAP * 100)} %. <i>de novo?</i>: in neither parent&apos;s calls; a call the parents&apos; files miss (too few probes there, a lower quality) can be inherited all the same: look at their plots.</div></Info>
     </div>

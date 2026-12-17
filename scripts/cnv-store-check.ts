@@ -256,7 +256,7 @@ const spec = { cols: { chrom: 0, start: 1, stop: 2, pos: -1, type: 3, copies: -1
     cgh.clear(); await cgh.add([file('kid.txt', t3('KID', 3000000)), file('mum.txt', t3('MUM', 3010000)), file('dad.txt', `Record Name\tDAD\nChromosome\tStart\tStop\tType\nchr3\t1\t200000\tDeletion\n`)]); cgh.accept(1);
     const k = (n: string) => cgh.get().files.flatMap(f => f.samples).find(x => x.name === n)!.key;
     cgh.setSample(k('KID')); cgh.setCmp({ on: true });
-    eq('compare on: no tab of one patient, the first three by default', [cgh.get().sample, compared(cgh.get()).length], [null, 3]);
+    eq('compare on: no tab of one patient, none compared until picked', [cgh.get().sample, compared(cgh.get()).length], [null, 0]);
     cgh.setCmp({ trio: true, roles: { index: k('KID'), mother: k('MUM'), father: k('DAD') } });
     eq('trio: index, mother, father; both index calls from the mother', [compared(cgh.get()).map(e => e.x.name), [...trioOf(cgh.get())!.rows.values()].map(r => r.v)], [['KID', 'MUM', 'DAD'], ['mother', 'mother']]);
     cgh.setCmp({ roles: { index: k('KID'), mother: '', father: k('DAD') } });

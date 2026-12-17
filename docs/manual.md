@@ -1350,7 +1350,7 @@ saying, when no probe file is loaded, that the probe methods do not apply.
 
 **Compare patients (stacked, trio).** With two patients or more, a tab **Compare** beside *All* compares them, as IGV
 stacks its samples, each patient in **its own colour** (neutral hues, none read as a sex). Its bar, **above the calls**,
-chooses *stacked* (the patients picked, up to 6, on one genome build) or *trio* (an **index**, a **mother**, a
+chooses *stacked* (the patients picked, up to 8, one 8-array slide, on one genome build; none until picked) or *trio* (an **index**, a **mother**, a
 **father**). The **calls table** then lists the compared patients' calls (the patient's name in its colour); in a trio,
 the **index's calls** alone, its first column **Inheritance**: each call matched against all the calls of each parent
 (same type, same chromosome, reciprocal overlap ≥ 70 %, as the series counts; the overlaps in its tooltip): *in both

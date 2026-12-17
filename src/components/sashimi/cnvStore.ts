@@ -166,10 +166,9 @@ export type CghEntry = { x: CghSample; f: CghFile };
 export type CmpRole = 'index' | 'mother' | 'father';
 export const CMP_ROLES: CmpRole[] = ['index', 'mother', 'father'];
 export interface CghCompare { on: boolean; trio: boolean; picked: string[]; roles: Record<CmpRole, string> }
-/** the patients compared (Compare tab): the trio's index, mother, father; else those picked, none picked the first three of the first patient's build */
+/** the patients compared (Compare tab): the trio's index, mother, father; else those picked (none until picked) */
 export function compared(s: CghState): CghEntry[] {
-  const all = entriesOf(s), c = s.cmp, b = (e: CghEntry) => e.f.build ?? 'GRCh37';
-  const keys = c.trio ? CMP_ROLES.map(r => c.roles[r]) : c.picked.length ? c.picked : all.filter(e => b(e) === b(all[0])).slice(0, 3).map(e => e.x.key);
+  const all = entriesOf(s), c = s.cmp, keys = c.trio ? CMP_ROLES.map(r => c.roles[r]) : c.picked;
   return [...new Set(keys)].flatMap(k => all.filter(e => e.x.key === k));
 }
 /** trio: each call of the index against all the calls of each parent (same type, reciprocal overlap, as the series), by call id; null without an index and a parent */
