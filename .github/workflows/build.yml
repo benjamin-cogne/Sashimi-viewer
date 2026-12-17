@@ -22,6 +22,7 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run build
+      - run: npm run check
       - name: Check that the tracked sashimi-viewer.html is up to date
         # Fails when someone changed src/ without re-running `npm run build` (the file at the root
         # is what users download). Compare on size + a content hash to keep the message short.

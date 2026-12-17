@@ -234,8 +234,10 @@ async function parseGff3(lines: Lines, info: AnnotationFileInfo, sequences?: Map
       const al = [attrs.get('Name'), attrs.get('chromosome'), attrs.get('Alias')?.split(',')].flat().filter((x): x is string => !!x && x !== decode(c[0]));
       if (al.length) { const k = decode(c[0]); info.aliases = { ...(info.aliases ?? {}), [k]: [...new Set([...(info.aliases?.[k] ?? []), ...al])] }; }
     }
-    feats.push({ id: attrs.get('ID') ?? null, parents: (attrs.get('Parent') ?? '').split(',').filter(Boolean), type: c[2], chrom: decode(c[0]), start: s - 1, end: e, strand: strandOf(c[6]), attrs,
-      score: scoreOf(c[5]), raw: decode(c[8]), unstranded: c[6] !== '+' && c[6] !== '-', phase: /^[012]$/.test(c[7]) ? +c[7] : undefined });
+    const f: Feat = { id: attrs.get('ID') ?? null, parents: (attrs.get('Parent') ?? '').split(',').filter(Boolean), type: c[2], chrom: decode(c[0]), start: s - 1, end: e, strand: strandOf(c[6]), attrs,
+      score: scoreOf(c[5]), raw: decode(c[8]), unstranded: c[6] !== '+' && c[6] !== '-', phase: /^[012]$/.test(c[7]) ? +c[7] : undefined };
+    // an exon or CDS of a transcript: slim as the GTF's (one without a parent keeps all: it may be drawn on its own)
+    feats.push(f.parents.length && (EXON_TYPE.test(c[2]) || PART_TYPE.test(c[2])) ? slim(f) : f);
   }
   endSeq();
   const byId = new Map<string, Feat>();

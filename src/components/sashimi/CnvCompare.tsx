@@ -50,7 +50,7 @@ export function CnvCompare({ onShow, getBands }: { onShow: (c: CghCnv, f: CghFil
   const [chrom, setChrom] = useState<string | null>(null), [win, setWin] = useState<[number, number]>([0, 1]), [vert, setVert] = useState(false);
   // patients closed meanwhile leave the comparison
   useEffect(() => { const on = new Set(all.map(e => e.x.key)); setPicked(p => p.filter(k => on.has(k))); setRoles(r => ({ index: on.has(r.index) ? r.index : '', mother: on.has(r.mother) ? r.mother : '', father: on.has(r.father) ? r.father : '' })); }, [all.map(e => e.x.key).join('\n')]); // eslint-disable-line react-hooks/exhaustive-deps
-  const keys = trio ? (['index', 'mother', 'father'] as Role[]).map(r => roles[r]).filter(Boolean) : picked.length ? picked : all.slice(0, 3).map(e => e.x.key);
+  const keys = trio ? (['index', 'mother', 'father'] as Role[]).map(r => roles[r]).filter(Boolean) : picked.length ? picked : all.filter(e => (e.f.build ?? 'GRCh37') === (all[0]?.f.build ?? 'GRCh37')).slice(0, 3).map(e => e.x.key);
   const shown = keys.map(k => all.find(e => e.x.key === k)).filter((e): e is Entry => !!e);
   // one genome build: the first patient's; the others on it only
   const build = (shown[0]?.f.build ?? all[0]?.f.build ?? 'GRCh37') as GenomeBuild;
