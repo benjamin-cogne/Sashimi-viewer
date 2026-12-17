@@ -348,7 +348,7 @@ export default function SplicingSignaturePage({ ds, makeCounter, samples, build,
                   <span className={`text-[11px] font-bold rounded px-1 ${s.rna ? 'bg-accent-100 text-accent-800' : 'bg-slate-100 text-slate-500'}`}>{s.rna ? 'RNA' : 'DNA?'}</span>
                   <span className="flex-1 min-w-0 truncate" title={s.name}>{s.name}</span>
                   <span className="inline-flex rounded-md border border-slate-200 overflow-hidden text-[11px]" role="radiogroup" aria-label={`Role of ${s.name}`}>
-                    {([['case', 'tested', 'bg-rose-500 text-white'], ['control', 'control', 'bg-slate-600 text-white'], ['skip', '—', 'bg-slate-200 text-slate-600']] as const).map(([v, label, on]) => (
+                    {([['case', 'tested', 'bg-rose-700 text-white'], ['control', 'control', 'bg-slate-600 text-white'], ['skip', '—', 'bg-slate-200 text-slate-600']] as const).map(([v, label, on]) => (
                       <button key={v} role="radio" aria-checked={roles[s.id] === v} data-sig-role={v} onClick={() => setRoles(r => ({ ...r, [s.id]: v }))}
                         title={v === 'skip' ? 'left out' : v === 'case' ? 'tested' : 'control'}
                         className={`px-1.5 py-0.5 ${roles[s.id] === v ? on : 'bg-white text-slate-500 hover:bg-slate-50'}`}>{label}</button>

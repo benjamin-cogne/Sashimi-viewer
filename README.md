@@ -171,6 +171,7 @@ Details in the [manual](docs/manual.md#privacy).
 ```
 npm ci
 npm run build      # → sashimi-viewer.html, one self-contained file
+npm run check      # the checks of scripts/*-check.ts (invented data), also run by the CI
 ```
 
 Requirements and the layout of the sources are in the [manual](docs/manual.md#build-from-source).
