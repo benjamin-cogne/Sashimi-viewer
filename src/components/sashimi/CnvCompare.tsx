@@ -22,9 +22,10 @@ import type { Cytoband } from './svNomenclature';
 /** the strips' log-ratio range: narrower than the plots' (a column's mean is flatter than its probes) */
 const MAX = 6, STRIP_H = 44, STRIP_L = 206, CLIP = 0.6;
 /** each patient's colour in the comparison (its name, its strip, its column, its plot), in the order shown */
-const COLORS = ['#2563eb', '#db2777', '#059669', '#d97706', '#7c3aed', '#0891b2'];
+// neutral hues, none read as a sex (no pink, no blue): teal, orange, violet, olive, ochre, slate
+const COLORS = ['#0d9488', '#ea580c', '#7c3aed', '#65a30d', '#ca8a04', '#64748b'];
 /** the same, a shade darker: the names written in them (AA contrast on white) */
-const INKS = ['#1d4ed8', '#be185d', '#047857', '#b45309', '#6d28d9', '#0e7490'];
+const INKS = ['#0f766e', '#c2410c', '#6d28d9', '#4d7c0f', '#a16207', '#475569'];
 type Entry = { x: CghSample; f: CghFile };
 type Role = 'index' | 'mother' | 'father';
 const ROLE_WORD: Record<Role, string> = { index: 'Index', mother: 'Mother', father: 'Father' };
@@ -227,8 +228,8 @@ function GenomeColumns({ list, build, chrom, onChrom }: { list: { e: Entry; colo
       if (ch === chrom) { g.strokeStyle = '#0f766e'; g.lineWidth = 1.5; g.strokeRect(x0 - 1, TOP - 2, colW - 2, h + 4); }
       list.forEach(({ e, color }, j) => {
         const sx = x0 + j * sub, cw = sub - 1, cx = sx + cw / 2, half = cw / 2 - 1;
-        g.fillStyle = `${color}1f`; g.fillRect(sx, TOP, cw, h);
-        g.strokeStyle = `${color}66`; g.lineWidth = 1; g.beginPath(); g.moveTo(cx + 0.5, TOP); g.lineTo(cx + 0.5, TOP + h); g.stroke();
+        g.fillStyle = `${color}0d`; g.fillRect(sx, TOP, cw, h);
+        g.strokeStyle = `${color}40`; g.lineWidth = 1; g.beginPath(); g.moveTo(cx + 0.5, TOP); g.lineTo(cx + 0.5, TOP + h); g.stroke();
         const p = cgh.probes(e.x.key)?.byChrom.get(ch);
         if (p) {
           const n = Math.max(1, Math.ceil(h)), { sum, cnt } = columnMeans(p, n, lens[i]);
