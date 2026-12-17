@@ -6,7 +6,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { labHits, parseLabBenign, LAB_COVER, type LabHit } from './cnvLabBenign';
 import { topoLabel, topoWords, rearrangementHints } from './cnvTopo';
-import { seriesOf, duplicateNames, SERIES_OVERLAP, type SeriesInfo } from './cnvSeries';
+import { seriesOf, seriesSize, seriesGone, duplicateNames, SERIES_OVERLAP, type SeriesInfo } from './cnvSeries';
 import { mosaicOf, MOSAIC_TAG_BELOW, estCopies, estTip, estWhyNot, NO_ESTIMATE } from './cnvMosaic';
 import { DLRS_TIP, dlrsWord, dlrsNum } from './cnvProbes';
 import { signalWord } from './cnvMapping';
@@ -16,7 +16,7 @@ import { decodeText } from './cnvFormats';
 import { Icon, Stepper, Segmented, Pill, Popover, CategoryBar, Category } from './controls';
 import { CGH_EXAMPLES, WGS_EXAMPLE, loadExamples } from './cnvExamples';
 import { PILL_TONES } from '../../standalone/FileGroups';
-import { cgh, useCgh, displayed, entriesOf, CGH_TECHS, type CghTech, type CghEntry, probeOptsOf, passes, classOf, noteOf, isAnalysed, analysedBy, activeGroups, groupsOf, refMismatch, largestFirst, CGH_ACCEPT, CGH_FILES_TEXT, CGH_MIN_PROBES_DEFAULT, CGH_MAX_ANNOTATED, SERIES_OPS, type SeriesOp, type CghState } from './cnvStore';
+import { cgh, useCgh, SORT_DESC_FIRST, type CnvSortKey, displayed, entriesOf, CGH_TECHS, type CghTech, type CghEntry, probeOptsOf, passes, classOf, noteOf, isAnalysed, analysedBy, activeGroups, groupsOf, refMismatch, largestFirst, CGH_ACCEPT, CGH_FILES_TEXT, CGH_MIN_PROBES_DEFAULT, CGH_MAX_ANNOTATED, SERIES_OPS, type SeriesOp, type CghState } from './cnvStore';
 import { fmtBp as fmt, sizeText, CGH_CLASSES, classColor, cnvHubUrl, copyText, exportCghFile, type CghCnv, type CghFile, type CghSample, type CghSex } from './cnvIntervals';
 import { annotate, retry, viewOf, CGH_SOURCES, type CghSource, bandOfCall, PANEL_SOURCE, PANELAPP_MAX_GENES, DGV_COVER, type DgvRelation } from './cnvAnnotate';
 import { LEVEL_RANK, LEVEL_STYLE, type CnvGene, type GeneView, type Level, type RegionHit } from './cnvScore';
@@ -439,10 +439,27 @@ export function CghFrame({ onShow, dropping, loadersFor, scan }: { onShow: (c: C
   const { list: shown, cur } = displayed(s);
   const listed = cur && shown.includes(cur) ? [cur] : shown;
   const all = listed.flatMap(({ x, f }) => x.cnvs.map(c => ({ c, f })));
-  const series = seriesOf(s.files, s.sex);
+  const series = seriesOf(s.files, s.sex), nSeries = seriesSize(), inSeries = nSeries > 1, goneN = seriesGone(s.files);
   const lab = labHits(s.files, s.lab);
   const rank = (id: string) => { const v = views.get(id)?.score; return v ? LEVEL_RANK[v.level] : -1; };
-  const byRank = (l: typeof all) => { if (s.filter.sort === 'priority') l.sort((a, b) => rank(b.c.id) - rank(a.c.id)); return l; };
+  // the column sorted by (its header's triangle); genomic order ascending keeps the file's order
+  const sortVal: Record<CnvSortKey, (c: CghCnv) => number | string> = {
+    position: c => chromRank(c.chrom) * 1e10 + c.start, size: c => c.sizeKb, type: c => c.kind, probes: c => c.probes ?? -1,
+    logr: c => c.logRatio ?? 0, series: c => series.get(c.id)?.hits.length ?? 0, priority: c => rank(c.id), class: c => CLASS_RANK.get(classOf(s, c) ?? '') ?? 0,
+  };
+  const byRank = (l: typeof all) => {
+    const k = s.filter.sort, d = s.filter.sortDesc ? -1 : 1, v = sortVal[k] ?? sortVal.position, pos = sortVal.position;
+    if (k === 'position' && d === 1) return l;
+    return l.sort((a, b) => { const x = v(a.c), y = v(b.c); return (x < y ? -1 : x > y ? 1 : 0) * d || (pos(a.c) as number) - (pos(b.c) as number); });
+  };
+  /** a sortable header: its label, then a small triangle (solid on the column sorted by, ▲ ascending / ▼ descending) */
+  const sortBtn = (k: CnvSortKey, label: React.ReactNode) => {
+    const on = s.filter.sort === k, desc = on ? !!s.filter.sortDesc : SORT_DESC_FIRST[k];
+    return <button type="button" data-cgh-sort={k} aria-label={`Sort by ${typeof label === 'string' ? label : k}`} title={on ? 'Sorted by this column: click for the other way' : 'Sort by this column'}
+      onClick={() => cgh.setFilter(on ? { sortDesc: !s.filter.sortDesc } : { sort: k, sortDesc: SORT_DESC_FIRST[k] })} className="inline-flex items-center gap-1 hover:text-white">
+      {label}<span aria-hidden="true" className={`text-[9px] leading-none ${on ? 'text-white' : 'text-[#9fb3cc] opacity-60'}`}>{desc ? '▼' : '▲'}</span></button>;
+  };
+  const ariaSort = (k: CnvSortKey): 'ascending' | 'descending' | undefined => s.filter.sort === k ? (s.filter.sortDesc ? 'descending' : 'ascending') : undefined;
   const isBelow = (c: CghCnv) => !analysedBy(c, s.filter);
   // each patient's calls under the minimums (the other filters applied), listed after its own when revealed
   const below = new Map(listed.map(({ x, f }) => [x.key, byRank(x.cnvs.filter(c => isBelow(c) && passes(s, c, true)).map(c => ({ c, f })))]));
@@ -455,7 +472,7 @@ export function CghFrame({ onShow, dropping, loadersFor, scan }: { onShow: (c: C
     return open ? [{ more: { key: x.key, name: x.name, n: b.length, open } }, ...b.map(row => ({ row })), { more: { key: x.key, name: x.name, n: -1, open } }] : [{ more: { key: x.key, name: x.name, n: b.length, open } }];
   };
   // in genomic order the rows stay grouped by patient (each patient's line ends its block); by priority they mix, the lines at the bottom
-  const grouped = s.filter.sort === 'position' || listed.length === 1;
+  const grouped = (s.filter.sort === 'position' && !s.filter.sortDesc) || listed.length === 1;
   const flatItems: Item[] = grouped
     ? listed.flatMap(({ x, f }) => [...byRank(x.cnvs.filter(c => passes(s, c)).map(c => ({ c, f }))).map(row => ({ row })), ...blockOf(x)])
     : [...byRank(all.filter(({ c }) => passes(s, c))).map(row => ({ row })), ...listed.flatMap(({ x }) => blockOf(x))];
@@ -489,7 +506,7 @@ export function CghFrame({ onShow, dropping, loadersFor, scan }: { onShow: (c: C
   const withSample = listed.length > 1;
   // WisecondorX patients listed: the calls' z-score and their source as two more columns; the ratio's own header when no other patient is listed
   const hasWcx = listed.some(e => e.f.wcx), onlyWcx = hasWcx && listed.every(e => e.f.wcx), SPAN = hasWcx ? 16 : 14;
-  const nCols = 10 + (withSample ? 1 : 0) + (hasProbeCol ? 1 : 0) + (hasLrCol ? 1 : 0) + (samples.length > 1 ? 1 : 0) + (hasWcx ? 2 : 0);
+  const nCols = 10 + (withSample ? 1 : 0) + (hasProbeCol ? 1 : 0) + (hasLrCol ? 1 : 0) + (inSeries ? 1 : 0) + (hasWcx ? 2 : 0);
   // per column, each listed patient's calls (PanelApp: genes) to ask again; the control is hidden when none failed
   const retryOf = (col: RetryCol): RetryGroup[] => listed.map(({ x }) => {
     const cs = rows.filter(r => r.c.sampleKey === x.key).map(r => r.c), src = RETRY_SRC[col];
@@ -510,7 +527,7 @@ export function CghFrame({ onShow, dropping, loadersFor, scan }: { onShow: (c: C
     f.minKb > 0 && `≥ ${sizeText(f.minKb)}`,
     f.classed !== 'all' && (f.classed === 'classified' ? 'classified' : 'not classified'),
     s.lab && f.lab !== 'any' && (f.lab === 'in' ? 'in lab list' : 'not in lab list'),
-    samples.length > 1 && f.series !== 'any' && `series ${f.series} ${f.seriesN}`,
+    inSeries && f.series !== 'any' && `series ${f.series} ${f.seriesN}`,
     anySuppressed && f.hideSuppressed && 'no suppressed',
   ].filter(Boolean).join(' · ');
   /** a call clicked: drawn below with its detail under its row; clicked again, its detail folds or unfolds */
@@ -579,7 +596,7 @@ export function CghFrame({ onShow, dropping, loadersFor, scan }: { onShow: (c: C
         {hasProbeCol && <td className="px-1.5 py-1 text-right tabular-nums whitespace-nowrap" title={`${U.Many} of the group${nested ? `, the ${nested} nested call${nested > 1 ? 's' : ''} not counted again` : ''}`}>{g.probes ?? '?'}</td>}
         {hasLrCol && <td className="px-1.5 py-1 text-right tabular-nums whitespace-nowrap" title={`Mean log ratio of the calls weighted by their ${U.many}${nested ? ' (nested calls left out)' : ''}`}><span className="block text-[9.5px] leading-[11px] font-semibold text-violet-700">weighted</span>{g.logRatio != null ? g.logRatio.toFixed(2) : '–'}</td>}
         {hasWcx && <td />}
-        {samples.length > 1 && <td />}
+        {inSeries && <td />}
         <td colSpan={hasWcx ? 5 : 4} className="px-1.5 py-1 text-[11.5px] text-slate-700 leading-[16px]" data-cgh-group-suggestion
           title={`Suggestion (a hint, never a class): ${g.suggestion}\n${g.label} · ${g.arms.map(a => `${a.arm} ${Math.round(a.cover * 100)} %`).join(', ')} covered · ${g.members.length} calls${nested ? ` (${nested} nested)` : ''}${g.manual.size ? ` (${g.manual.size} added by hand)` : ''}${folded ? ' · folded' : ''}`}><div className="max-w-[460px] min-w-[260px] whitespace-normal">
           <b className="text-violet-800">{g.suggestion}</b>
@@ -657,8 +674,6 @@ export function CghFrame({ onShow, dropping, loadersFor, scan }: { onShow: (c: C
         <CategoryBar pinned={pinnedF} onPinned={setPinnedF} end={<>
         <input value={f.query} onChange={e => cgh.setFilter({ query: e.target.value })} placeholder="gene, band (16p11), chromosome" aria-label="Filter the calls by gene, band or chromosome"
           className="h-[26px] w-[210px] px-2 rounded-lg border border-slate-200 text-xs placeholder:text-slate-400 focus:outline-none focus:border-accent-300" />
-        <Segmented size="sm" label="Order" title="The calls in genomic order, or the highest priority first" value={f.sort} onChange={v => cgh.setFilter({ sort: v })}
-          options={[{ value: 'position', label: 'position', hint: 'Genomic order, as in the file' }, { value: 'priority', label: 'priority', hint: 'HIGH first, then MODERATE, LOW, none' }]} />
         </>}>
         {listed.length === 1 && <SexSelect value={s.sex[listed[0].x.key] ?? null} onChange={v => cgh.setSex(listed[0].x.key, v)} />}
         <Category k="cnv-filters" label="Filters" tone="filters" width={360} summary={filterSummary} title="The calls listed: minimums, losses or gains, size, class, lab list, series, suppressed calls">
@@ -682,11 +697,11 @@ export function CghFrame({ onShow, dropping, loadersFor, scan }: { onShow: (c: C
           <select value={f.lab} onChange={e => cgh.setFilter({ lab: e.target.value as typeof f.lab })} className="bg-transparent font-medium text-slate-800 outline-none cursor-pointer">
             <option value="any">any</option><option value="not">not in the list</option><option value="in">in the list</option>
           </select></label>}
-        {samples.length > 1 && <label className="inline-flex items-center gap-1 h-[26px] pl-2 pr-1 rounded-lg border border-slate-200 bg-white text-slate-500" title={`Recurrence in the loaded series: the number of OTHER patients carrying the call, as the Series column counts it (same type, same chromosome, reciprocal overlap ≥ ${Math.round(SERIES_OVERLAP * 100)} %)`}>series
+        {inSeries && <label className="inline-flex items-center gap-1 h-[26px] pl-2 pr-1 rounded-lg border border-slate-200 bg-white text-slate-500" title={`Recurrence in the loaded series: the number of OTHER patients carrying the call, as the Series column counts it (same type, same chromosome, reciprocal overlap ≥ ${Math.round(SERIES_OVERLAP * 100)} %)`}>series
           <select value={f.series} onChange={e => cgh.setFilter({ series: e.target.value as SeriesOp })} aria-label="Series: comparison" className="bg-transparent font-medium text-slate-800 outline-none cursor-pointer">
             {SERIES_OPS.map(o => <option key={o} value={o}>{o}</option>)}
           </select>
-          {f.series !== 'any' && <><input type="number" min={0} max={Math.max(0, samples.length - 1)} step={1} value={f.seriesN} aria-label="Series: number of other patients" onKeyDown={e => e.stopPropagation()}
+          {f.series !== 'any' && <><input type="number" min={0} max={Math.max(0, nSeries - 1)} step={1} value={f.seriesN} aria-label="Series: number of other patients" onKeyDown={e => e.stopPropagation()}
             onChange={e => { const v = Math.max(0, Math.round(Number(e.target.value) || 0)); cgh.setFilter({ seriesN: v }); }} className="w-[40px] bg-transparent font-medium text-slate-800 outline-none tabular-nums" />
             <span>other{f.seriesN === 1 ? '' : 's'}</span></>}</label>}
         {anySuppressed && <Pill size="sm" label="hide suppressed" on={f.hideSuppressed} onChange={v => cgh.setFilter({ hideSuppressed: v })} title="Calls marked Suppress = true in CytoGenomics" />}
@@ -712,18 +727,18 @@ export function CghFrame({ onShow, dropping, loadersFor, scan }: { onShow: (c: C
           <thead data-cgh-thead className="sticky top-0 z-10 bg-[#24456f] text-[#f1f5f9] text-left whitespace-nowrap">
             <tr className="border-b border-[#13253b]">
               {withSample && <th {...cols.th('sample')} className="relative px-1.5 py-0.5 font-medium">Sample{cols.grip('sample')}</th>}
-              <th {...cols.th('band')} className="relative px-1.5 py-0.5 font-medium">Band{rc('bands')}{cols.grip('band')}</th><th {...cols.th('pos')} className="relative px-1.5 py-0.5 font-medium">Position ({filesBuilds.join(' / ') || 'GRCh37'}){cols.grip('pos')}</th>
-              <th {...cols.th('size')} className="relative px-1.5 py-0.5 font-medium text-right">Size{cols.grip('size')}</th><th {...cols.th('type')} className="relative px-1.5 py-0.5 font-medium">Type{rc('dgv')}{cols.grip('type')}</th>
-              {hasProbeCol && <th {...cols.th('probes')} className="relative px-1.5 py-0.5 font-medium text-right" title={`Number of ${U.many} of the call`} data-cgh-th-probes>{U.Many}{cols.grip('probes')}</th>}
-              {hasLrCol && <th {...cols.th('logr')} className="relative px-1.5 py-0.5 font-medium text-right" title={onlyWcx ? "The call's ratio (log2) as WisecondorX gives it; a mosaic estimate beside it (indicative)" : "Mean log ratio of the call (the file's); a mosaic estimate beside it"}>{onlyWcx ? 'Ratio (log2)' : 'Log R'}{cols.grip('logr')}</th>}
+              <th {...cols.th('band')} className="relative px-1.5 py-0.5 font-medium">Band{rc('bands')}{cols.grip('band')}</th><th aria-sort={ariaSort('position')} {...cols.th('pos')} className="relative px-1.5 py-0.5 font-medium">{sortBtn('position', `Position (${filesBuilds.join(' / ') || 'GRCh37'})`)}{cols.grip('pos')}</th>
+              <th aria-sort={ariaSort('size')} {...cols.th('size')} className="relative px-1.5 py-0.5 font-medium text-right">{sortBtn('size', 'Size')}{cols.grip('size')}</th><th aria-sort={ariaSort('type')} {...cols.th('type')} className="relative px-1.5 py-0.5 font-medium">{sortBtn('type', 'Type')}{rc('dgv')}{cols.grip('type')}</th>
+              {hasProbeCol && <th aria-sort={ariaSort('probes')} {...cols.th('probes')} className="relative px-1.5 py-0.5 font-medium text-right" title={`Number of ${U.many} of the call`} data-cgh-th-probes>{sortBtn('probes', U.Many)}{cols.grip('probes')}</th>}
+              {hasLrCol && <th aria-sort={ariaSort('logr')} {...cols.th('logr')} className="relative px-1.5 py-0.5 font-medium text-right" title={onlyWcx ? "The call's ratio (log2) as WisecondorX gives it; a mosaic estimate beside it (indicative)" : "Mean log ratio of the call (the file's); a mosaic estimate beside it"}>{sortBtn('logr', onlyWcx ? 'Ratio (log2)' : 'Log R')}{cols.grip('logr')}</th>}
               {hasWcx && <th {...cols.th('zscore')} className="relative px-1.5 py-0.5 font-medium text-right" title="The call's z-score as WisecondorX gives it (its aberrations file); not recomputed" data-cgh-th-z>z-score{cols.grip('zscore')}</th>}
-              {samples.length > 1 && <th {...cols.th('series')} className="relative px-1.5 py-0.5 font-medium text-right" title={`Recurrence in the loaded series: other patients with a call of the same type on the same chromosome (reciprocal overlap ≥ ${Math.round(SERIES_OVERLAP * 100)} %) / other patients loaded. Every call counts, those under the minimums too.`}>Series{cols.grip('series')}</th>}
+              {inSeries && <th aria-sort={ariaSort('series')} {...cols.th('series')} className="relative px-1.5 py-0.5 font-medium text-right" title={`Recurrence in the series: patients with a call of the same type on the same chromosome (reciprocal overlap ≥ ${Math.round(SERIES_OVERLAP * 100)} %), this one included / patients of the series. Every call counts, those under the minimums too. A patient closed stays in the series${goneN ? ` (${goneN} now)` : ''}: the count does not fall; Clear, or recount in a call's detail, counts again from the patients loaded.`}>{sortBtn('series', 'Series')}{cols.grip('series')}</th>}
               <th {...cols.th('genes')} className="relative px-1.5 py-0.5 font-medium" title="RefSeq NM_ genes of the interval (UCSC, the file's build); the file's Gene Name only when they cannot be read">Genes{rc('genes')}{cols.grip('genes')}</th>
               <th {...cols.th('panelapp')} className="relative px-1.5 py-0.5 font-medium" title={`${PANEL_SOURCE.label}, every panel: the genes by their best rating, green first (with their mode of inheritance), then amber, then red`}>PanelApp{rc('panelapp')}{cols.grip('panelapp')}</th>
               <th {...cols.th('dosage')} className="relative px-1.5 py-0.5 font-medium" title="ClinGen dosage scores (haploinsufficiency for a loss, triplosensitivity for a gain; 3 sufficient, 2 some evidence) and the lowest gnomAD LOEUF">Dosage{rc('dosage')}{cols.grip('dosage')}</th>
               {hasWcx && <th {...cols.th('source')} className="relative px-1.5 py-0.5 font-medium" title="Where the call comes from" data-cgh-th-source>Source{cols.grip('source')}</th>}
-              <th {...cols.th('priority')} className="relative px-1.5 py-0.5 font-medium sticky z-[1] bg-[#24456f] shadow-[-6px_0_6px_-6px_rgba(15,23,42,0.18)]" style={{ ...cols.th('priority').style, right: cols.prioRight }} title="A priority for the review from the genes' scores (the rules are listed under the table); not a classification">Priority{cols.grip('priority')}</th>
-              <th {...cols.th('class')} className="px-1.5 py-0.5 font-medium sticky right-[72px] z-[1] bg-[#24456f]">Classification</th><th {...cols.th('links')} className="px-1.5 py-0.5 font-medium sticky right-0 z-[1] bg-[#24456f] w-[72px] min-w-[72px]">Links</th>
+              <th aria-sort={ariaSort('priority')} {...cols.th('priority')} className="relative px-1.5 py-0.5 font-medium sticky z-[1] bg-[#24456f] shadow-[-6px_0_6px_-6px_rgba(15,23,42,0.18)]" style={{ ...cols.th('priority').style, right: cols.prioRight }} title="A priority for the review from the genes' scores (the rules are listed under the table); not a classification">{sortBtn('priority', 'Priority')}{cols.grip('priority')}</th>
+              <th aria-sort={ariaSort('class')} {...cols.th('class')} className="px-1.5 py-0.5 font-medium sticky right-[72px] z-[1] bg-[#24456f]">{sortBtn('class', 'Classification')}</th><th {...cols.th('links')} className="px-1.5 py-0.5 font-medium sticky right-0 z-[1] bg-[#24456f] w-[72px] min-w-[72px]">Links</th>
             </tr>
           </thead>
           <tbody>
@@ -761,7 +776,7 @@ export function CghFrame({ onShow, dropping, loadersFor, scan }: { onShow: (c: C
                   {hasProbeCol && <td className="px-1.5 py-0.5 text-right tabular-nums whitespace-nowrap"><span className={c.probes == null ? 'text-slate-400' : ''}>{c.probes ?? '?'}</span>{low && <BelowTag c={c} minProbes={f.minProbes} minKb={f.minKb} U={isScan(fl) || fl.wcx || fl.seq ? unitWords([fl]) : PROBE_WORDS} />}</td>}
                   {hasLrCol && <td className="px-1.5 py-0.5 text-right tabular-nums whitespace-nowrap">{c.logRatio != null ? <span className="text-slate-600">{c.logRatio.toFixed(2)}</span> : <span className="text-slate-400">–</span>}<MosaicTag c={c} sex={s.sex[c.sampleKey]} build={fl.build} mm={refMismatch(s, c)} /></td>}
                   {hasWcx && <td className="px-1.5 py-0.5 text-right tabular-nums whitespace-nowrap" data-cgh-z>{c.z != null ? <span className="text-slate-600">{c.z > 0 ? '+' : ''}{c.z.toFixed(1)}</span> : <span className="text-slate-400">–</span>}</td>}
-                  {samples.length > 1 && <SeriesCell info={series.get(c.id)} />}
+                  {inSeries && <SeriesCell info={series.get(c.id)} />}
                   {na ? <><NotAnnCell /><NotAnnCell /><NotAnnCell /></>
                   : <><GenesCell c={c} v={v} />
                   <PanelCell v={v} />
@@ -894,11 +909,15 @@ function MosaicLine({ c, sex, build, mm }: { c: CghCnv; sex: CghSex | undefined;
     {e ? <span title={estTip(e, c.logRatio!)}> · copies <b>{e.text}</b></span> : na && m.ok ? <span title={na}> · copies <b>N/A</b></span> : null}{' '}
     <Info label="Log ratio, cells and copies" section="copies"><div>Observed mean log ratio of the call, the one expected for a one-copy change, and the fraction of cells it gives.</div><div>Indicative (AChro-Puce calculator, July 2025): no biological variability.</div></Info></div>;
 }
-const seriesTip = (i: SeriesInfo) => i.hits.length ? i.hits.map(h => `${h.name}: ${Math.round(h.pct * 100)} % overlap`).join('\n') : 'No other patient has this call';
+/** chromosomes in karyotype order (1-22, X, Y, then the rest) */
+const chromRank = (ch: string) => { const k = ch.replace(/^chr/i, '').toUpperCase(); return k === 'X' ? 23 : k === 'Y' ? 24 : Number(k) || 25; };
+/** the classes sorted, the most pathogenic first (descending) */
+const CLASS_RANK = new Map(['NS', 'Female Reference', 'Male Reference', 'Benign', 'Likely benign', 'Uncertain significance', 'PIEV', 'Likely pathogenic', 'Pathogenic'].map((v, i) => [v, i + 1]));
+const seriesTip = (i: SeriesInfo) => `${i.hits.length + 1} of ${i.others + 1} patients of the series carry this call (this one included)${i.hits.length ? `:\n${i.hits.map(h => `${h.name}${h.gone ? ' (closed, kept in the series)' : ''}: ${Math.round(h.pct * 100)} % overlap`).join('\n')}` : ': no other patient'}`;
 /** other patients carrying the call / other patients loaded; empty when only one patient is loaded */
 function SeriesCell({ info }: { info: SeriesInfo | undefined }) {
   if (!info || !info.others) return <td />;
-  return <td className={`px-1.5 py-0.5 text-right tabular-nums whitespace-nowrap ${info.hits.length ? 'font-semibold text-slate-800' : 'text-slate-400'}`} title={seriesTip(info)}>{info.hits.length}/{info.others}</td>;
+  return <td className={`px-1.5 py-0.5 text-right tabular-nums whitespace-nowrap ${info.hits.length ? 'font-semibold text-slate-800' : 'text-slate-400'}`} title={seriesTip(info)}>{info.hits.length + 1}/{info.others + 1}</td>;
 }
 function GenesCell({ c, v }: { c: CghCnv; v: View }) {
   if (!v.ann || v.ann.state === 'loading') return <td className="px-1.5 py-0.5 text-slate-400">…</td>;
@@ -1035,7 +1054,10 @@ function CnvDetail({ c, v, build, onRetry, lab, hints, sex, series, note, focusN
     ref={el => { if (el && focusNote) { el.focus(); onNoteFocused(); } }}
     onKeyDown={e => e.stopPropagation()} aria-label="Note on this call"
     className="w-full mb-1 px-2 py-1 rounded border border-slate-300 bg-white text-[11.5px] text-slate-800 resize-y outline-none focus:border-accent-400 focus:ring-2 focus:ring-accent-100" />;
-  const seen = series && series.others > 0 ? <div className="mb-1 text-[11px]" title={`Other loaded patients with a call of the same type, reciprocal overlap ≥ ${Math.round(SERIES_OVERLAP * 100)} %`}><span className="font-semibold text-slate-900">Series</span> {series.hits.length ? <>found in {series.hits.length} of {series.others} other patient{series.others > 1 ? 's' : ''}: {series.hits.map(h => `${h.name} (${Math.round(h.pct * 100)} %)`).join(', ')}</> : <>in none of the {series.others} other patient{series.others > 1 ? 's' : ''}</>}</div> : null;
+  const goneN = seriesGone(cgh.get().files);
+  const seen = series && series.others > 0 ? <div className="mb-1 text-[11px]" data-cgh-series-line title={`Patients of the series with a call of the same type, reciprocal overlap ≥ ${Math.round(SERIES_OVERLAP * 100)} %; a patient closed stays in the series`}><span className="font-semibold text-slate-900">Series</span> {series.hits.length + 1} of {series.others + 1} patients (this one included){series.hits.length ? <>: also {series.hits.map(h => `${h.name}${h.gone ? ' (closed)' : ''} (${Math.round(h.pct * 100)} %)`).join(', ')}</> : <>: no other patient</>}
+    {goneN > 0 && <> · <button type="button" className="text-accent-700 hover:underline" data-cgh-series-recount onClick={() => cgh.recountSeries()}
+      title={`${goneN} patient${goneN > 1 ? 's' : ''} closed but kept in the series: count again from the patients loaded only`}>recount from the loaded patients</button></>}</div> : null;
   const st = useCgh(), iscn = iscnOfCall(st, c, build);
   const mosaic = <>{seen}{(iscn.text || iscn.file) && <div className="mb-1 text-[11px]"><span className="font-semibold text-slate-900">ISCN</span> <CallIscnText i={iscn} /></div>}<MosaicLine c={c} sex={sex} build={build} mm={refMismatch(st, c)} /><GroupLine c={c} /></>;
   if (!v.ann || v.ann.state === 'loading' || !v.score) return <div className="px-4 py-2 bg-slate-50 text-slate-500 text-[11px]" onClick={e => e.stopPropagation()}>{noteBox}{mosaic}Reading the genes of the call…</div>;

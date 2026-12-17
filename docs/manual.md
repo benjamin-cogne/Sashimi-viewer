@@ -922,7 +922,8 @@ Files read (also inside zips):
 The calls are listed in one table with **one tab per patient**, and an **All patients** tab with the sample as a column.
 One **Filters** chip, as in the viewer's bar (its summary says what differs from the defaults; its card, which the pin keeps open,
 holds probes, losses / gains, size, classified or not, lab list, series, suppressed calls); then a search box (a gene: the file's Gene Name or the
-RefSeq genes read for the call, a band `16p11` or a chromosome) and the order, by position or by priority. Under it, one line: the count of calls,
+RefSeq genes read for the call, a band `16p11` or a chromosome). The table sorts by a click on a column's header (position, size, type,
+probes, log R, series, priority, classification; a small triangle, solid on the column sorted by, ▲ ascending, ▼ descending; again, the other way). Under it, one line: the count of calls,
 the page-calls warning when the page detected them, then the probe calls. Each row, on one line: band (a BED's read from the cytogenetic bands), position, size,
 copy number from the ISCN (x0, x1, x3, amp), probes, mean log ratio (*Log R*, with the mosaic estimate), then what the
 call holds, read on the file's build (GRCh37) by the SV browser's own routes. On a narrow screen the table scrolls
@@ -965,7 +966,7 @@ nomenclature must be checked in the dedicated analysis software; the authors can
 misinterpretation of these data.
 
 **Log ratio (probes).** When the patient's `CGH_Log_Ratio.txt` came with the calls, the call clicked shows, above the
-browser, its probes: one dot per probe of the window (black within ±0.2, red above, green below; NaN left out), the
+browser, its probes: one dot per probe of the window (black within ±0.2, green above, red below; NaN left out), the
 log ratio over ±1 by default (small buttons stacked left of the log-ratio axis: ±0.5 / ±1 / ±2, ⊖ further out to ±8,
 ⊕ back in: one setting for this panel, the whole genome and the chromosome view, kept in the browser; a probe beyond the range is a small triangle at the edge;
 the colours stay at ±0.2) with guide lines and the ±0.2 thresholds dashed, a moving median over 3, 7 or 15
@@ -1331,9 +1332,11 @@ opened again, it folds the call's window into a strip *▸ Call — …* in turn
 describes the methods (DLRS, probe calls, copy number, mosaic, ISCN, this view; the disclaimer first) in sections,
 saying, when no probe file is loaded, that the probe methods do not apply.
 
-**Series.** With several patients loaded, the *Series* column counts, for each call, the **other** patients having a call of the same type on the same
-chromosome with a reciprocal overlap of at least 70 % (every call of every patient counts, whatever the tab and the minimums): *2/3* = 2 of the 3 other
-patients; the tooltip and the call's detail name them with their overlap. The *series* filter (in the *Filters* chip) compares that number of other patients
+**Series.** With several patients in the series, the *Series* column counts, for each call, the patients having a call of the same type on the same
+chromosome with a reciprocal overlap of at least 70 %, **this one included** (every call of every patient counts, whatever the tab and the minimums):
+*2/4* = this patient and 1 other, of 4 patients; the tooltip and the call's detail name the others with their overlap. The series is every patient seen
+since the page was emptied: a patient closed **stays in it** (marked *closed*; the count does not fall), a patient added joins it; *recount from the loaded
+patients* (in the call's detail, when one was closed) or **Clear** counts again from the patients loaded only. The *series* filter (in the *Filters* chip) compares the number of **other** patients carrying the call
 to a value: *any*, *=*, *≥*, *≤*, *>*, *<* and a number (*= 0*: in no other patient; *≥ 2*: in at least 2 others). Not written to the export.
 A sample name loaded twice (trimmed, any case) is one patient: never its own recurrence, and the import question says so (*26X0001 loaded twice (file A, file B)*).
 

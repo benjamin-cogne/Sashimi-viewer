@@ -12,7 +12,7 @@ import { NeedsMapping, findMap, splitRecords, splitDelimited, lrSignalOf, signal
 import { decodeText, gunzip, isGzip, isOle, isZip, xlsxText, OLE_MESSAGE } from './cnvFormats';
 import { isVcf, parseVcf } from './cnvVcf';
 import { parseProbes, probeSampleOf, probeLayoutOf, needsSignal, type CghProbes, type CghProbeChrom, type ProbeSpec } from './cnvProbes';
-import { seriesOf, hiddenBySex } from './cnvSeries';
+import { seriesOf, hiddenBySex, resetSeries } from './cnvSeries';
 import { detect, SEG_DEFAULTS, type ProbeCalls, type ProbeEvent, type SegOpts } from './cnvSegment';
 import ProbeWorker from './cnvProbeWorker?worker&inline';
 import { isPageCall, isProbeOnly, isScan, pageCalls, probeBuildOf, probeOnlyCnvs, probeOnlyFile } from './cnvProbeOnly';
@@ -33,14 +33,19 @@ export interface CghFilter {
   hideSuppressed: boolean;
   /** a gene, a band or a chromosome typed */
   query: string;
-  /** the calls in genomic order, or the highest priority first */
-  sort: 'position' | 'priority';
+  /** the column the calls are sorted by (a click on its header; again, the other way) */
+  sort: CnvSortKey;
+  sortDesc?: boolean;
   /** recurrence in the series: the number of OTHER patients carrying the call (the Series column) compared to seriesN */
   series: SeriesOp;
   seriesN: number;
   /** the laboratory's benign list: any call, those not in it, those in it */
   lab: 'any' | 'not' | 'in';
 }
+export type CnvSortKey = 'position' | 'size' | 'type' | 'probes' | 'logr' | 'series' | 'priority' | 'class';
+export const CNV_SORT_KEYS: CnvSortKey[] = ['position', 'size', 'type', 'probes', 'logr', 'series', 'priority', 'class'];
+/** a column's first click: the largest first for sizes, counts, priority and class; genomic order and type ascending */
+export const SORT_DESC_FIRST: Record<CnvSortKey, boolean> = { position: false, size: true, type: false, probes: true, logr: false, series: true, priority: true, class: true };
 export type SeriesOp = 'any' | '=' | '≥' | '≤' | '>' | '<';
 export const SERIES_OPS: SeriesOp[] = ['any', '=', '≥', '≤', '>', '<'];
 const seriesOk = (op: SeriesOp, n: number, k: number) =>
@@ -139,7 +144,7 @@ const PROBE_OPTS_KEY = 'sashimi.cghProbeCalls';
 const loadProbeOpts = (): SegOpts => { try { return { ...SEG_DEFAULTS, ...(JSON.parse(localStorage.getItem(PROBE_OPTS_KEY) ?? 'null') as Partial<SegOpts> | null) }; } catch { return SEG_DEFAULTS; } };
 const loadFilter = (): CghFilter => {
   const d: CghFilter = { minProbes: CGH_MIN_PROBES_DEFAULT, kind: 'all', minKb: 0, classed: 'all', hideSuppressed: true, query: '', sort: 'position', series: 'any', seriesN: 1, lab: 'any' };
-  try { const v = JSON.parse(localStorage.getItem(FILTER_KEY) ?? 'null') as Partial<CghFilter> | null; return v ? { ...d, ...v, query: '', series: 'any', lab: 'any' } : d; } catch { return d; }
+  try { const v = JSON.parse(localStorage.getItem(FILTER_KEY) ?? 'null') as Partial<CghFilter> | null; return v ? { ...d, ...v, query: '', series: 'any', lab: 'any', ...(CNV_SORT_KEYS.includes(v.sort as CnvSortKey) ? {} : { sort: 'position', sortDesc: false }) } : d; } catch { return d; }
 };
 
 let state: CghState = { files: [], classes: {}, sample: null, tech: 'all', picked: [], filter: loadFilter(), shown: null, pending: null, toMap: [], dirty: false, dirtyKeys: {}, open: false, ann: {}, modes: {}, sex: {}, notes: {}, lab: loadStoredLab(), labStored: true, revealed: {}, help: false, leaving: false, back: null, viewReset: 0, probeOpts: loadProbeOpts(), probeCalls: {}, probeErrors: {}, probeOpen: {}, view: loadView(), ungrouped: {}, manual: {}, collapsed: {}, binOff: {}, cenBands: {} };
@@ -999,8 +1004,11 @@ export const cgh = {
     set({ files, probeCalls, picked, sample: picked.length === 1 ? picked[0] : state.sample !== sampleKey ? state.sample : picked.length ? null : left[0]?.key ?? null, ...exportedOf([sampleKey]) });
   },
   /** the page's Clear: every patient off the list (and a file being read), the view back to its base */
+  /** the series counted again from the patients loaded (those closed leave it) */
+  recountSeries() { resetSeries(); set({}); },
   clear() {
     if (state.pending) cgh.cancel();
+    resetSeries();
     for (const k of state.files.flatMap(f => f.samples.map(x => x.key))) cgh.remove(k);
     set({ shown: null, viewReset: state.viewReset + 1 });
   },

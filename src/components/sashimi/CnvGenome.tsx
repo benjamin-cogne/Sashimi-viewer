@@ -77,7 +77,7 @@ export function DotsToggle({ U = PROBE_WORDS }: { /** a read-depth scan's: bins 
 }
 
 /** the legend's dots (probes by their log ratio) and call bars, shared by the three plots */
-export const DotSwatches = ({ wgs, pooled }: { /** a WisecondorX patient: blue above, red below */ wgs?: boolean; /** the points are pools of bins of this width */ pooled?: string }) => <><Swatch color="#111827" label={`${pooled ? `pooled ${pooled}: ` : ''}within ±0.2`} /><Swatch color={wgs ? '#2563eb' : '#dc2626'} label="above" /><Swatch color={wgs ? '#dc2626' : '#16a34a'} label="below" /></>;
+export const DotSwatches = ({ wgs, pooled }: { /** a WisecondorX patient: blue above, red below (an array: green above, red below) */ wgs?: boolean; /** the points are pools of bins of this width */ pooled?: string }) => <><Swatch color="#111827" label={`${pooled ? `pooled ${pooled}: ` : ''}within ±0.2`} /><Swatch color={wgs ? '#2563eb' : '#16a34a'} label="above" /><Swatch color="#dc2626" label="below" /></>;
 export const BarSwatches = ({ probeCalls, U = PROBE_WORDS }: { probeCalls?: boolean; U?: UnitWords }) => <><Swatch kind="bar" color="#dc2626" label="loss" /><Swatch kind="bar" color="#2563eb" label="gain" />{probeCalls && <Swatch kind="bar" color="#a21caf" label={`${U.one} calls`} title={`Events found in the ${U.many} by this page`} />}</>;
 /** a call's characteristics, for the hover tips (here and in the probe panel) */
 export function callLines(s: CghState, c: CghCnv): string[] {
@@ -245,13 +245,13 @@ export function CghGenomePanel({ open, onToggle, onOpen, loadersFor }: { open: b
       // pools of bins (a WisecondorX patient): larger dots, blue above and red below as its calls, and no median line (each dot is already a mean)
       const d = gw ? 3 : chrom ? 2 : 1.5;
       // each colour present in a cell drawn (a red probe is not hidden by a black one of the same cell); off: the median line only
-      if (dots) for (const [cls, col] of (wl ? [[1, '#334155'], [2, '#2563eb'], [4, '#dc2626']] : [[1, '#111827'], [2, '#dc2626'], [4, '#16a34a']]) as [number, string][]) {
+      if (dots) for (const [cls, col] of (wl ? [[1, '#334155'], [2, '#2563eb'], [4, '#dc2626']] : [[1, '#111827'], [2, '#16a34a'], [4, '#dc2626']]) as [number, string][]) {
         g.fillStyle = col; g.beginPath();
         for (let k = 0; k < grid.length; k++) if (grid[k] & cls) { const x = Math.floor(k / rws), y = k % rws; if (gw) { g.moveTo(x + 1.6, y); g.arc(x, y, 1.6, 0, 2 * Math.PI); } else g.rect(x - d / 4, y - d / 4, d, d); }
         g.fill();
       }
       if (dots) for (const up of [true, false]) {
-        g.fillStyle = wl ? (up ? '#2563eb' : '#dc2626') : up ? '#dc2626' : '#16a34a'; g.beginPath();
+        g.fillStyle = up ? (wl ? '#2563eb' : '#16a34a') : '#dc2626'; g.beginPath();
         for (const c of clip) if (c.hi === up) {
           const e = lrOf(c.sg, up ? 1e9 : -1e9, S);
           if (c.sg.vert) clipMark(g, e, c.at, up ? 'r' : 'l'); else clipMark(g, c.at, e, up ? 'u' : 'd');
@@ -373,7 +373,7 @@ export function CghGenomePanel({ open, onToggle, onOpen, loadersFor }: { open: b
               <Info label="Whole genome" section="drawing">
                 <div>Click a chromosome: its {U.many}. Click a call bar: the call.</div>
                 {wl ? <div>Dots: {gw ? `pools of bins (${binSizeText(gw)}, the mean of each block; for the drawing only), ` : ''}black within ±0.2, blue above, red below. Bars: {wx ? <>WisecondorX's calls as listed (loss / gain){events.length ? ', and the page\'s own bin calls' : ''}</> : 'the bin calls (the page\'s, loss / gain)'}.</div>
-                  : <div>Dots: black within ±0.2, red above, green below. Bars: the calls listed (loss / gain) and the {U.one} calls.</div>}
+                  : <div>Dots: black within ±0.2, green above, red below. Bars: the calls listed (loss / gain) and the {U.one} calls.</div>}
                 <div>Clipped at ±{S}: a {U.one} beyond is a triangle at the edge (▲▼). The range buttons are left of the axis.</div>
                 {vert && <div>Vertical: position down from pter, log ratio across.</div>}
                 {male && <div>Male: X and Y near −1 (one copy against a reference of two), not normalised.</div>}

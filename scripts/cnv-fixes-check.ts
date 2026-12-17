@@ -7,7 +7,7 @@ import { parseVcf } from '../src/components/sashimi/cnvVcf';
 import { wcxCbsCall } from '../src/components/sashimi/cnvWisecondor';
 import { estCopies, mosaicOf, parOf } from '../src/components/sashimi/cnvMosaic';
 import { guessLrMore, guessCols, OWN_ISCN_HEADER } from '../src/components/sashimi/cnvMapping';
-import { hiddenBySex } from '../src/components/sashimi/cnvSeries';
+import { hiddenBySex, seriesOf, resetSeries, seriesSize } from '../src/components/sashimi/cnvSeries';
 import { exportProbeCalls, probeOnlyFile, probeOnlyCnvs, pageCalls, isPageCall } from '../src/components/sashimi/cnvProbeOnly';
 import { cgh, passes, analysedBy } from '../src/components/sashimi/cnvStore';
 import { SEG_DEFAULTS } from '../src/components/sashimi/cnvSegment';
@@ -157,6 +157,22 @@ const chromOf = (n: number, ev: [number, number, number][]): CghProbeChrom => {
   // the 'under minimums' list uses the same rule: a page call is never listed twice (kept and below)
   eq('T1: below-list rule matches the filter', [analysedBy(pc, high.filter), analysedBy(fileCall, high.filter)], [true, false]);
   eq('T1: WisecondorX bins without aberrations: page-called', [pageCalls(po), pageCalls({ ...po, format: 'cytogenomics', wcx: { stem: 's', bin: 5000, calls: null, bins: 's_bins.bed' } } as never), pageCalls({ ...po, format: 'cytogenomics', wcx: { stem: 's', bin: 5000, calls: 's_aberrations.bed', bins: 's_bins.bed' } } as never)], [true, true, false]);
+}
+{
+  // T13: the series counts the patient itself, keeps a closed patient, grows with a new one, and recounts on demand
+  const call = (id: string, start: number) => ({ id, chrom: 'chr7', kind: 'loss', start, end: start + 100000, copies: 1 });
+  const pat = (name: string, start: number) => ({ name: name + '.txt', samples: [{ key: name, name, cnvs: [call(name + '-c', start)] }] }) as unknown as CghFile;
+  const A = pat('A', 1000000), B = pat('B', 1000000), C = pat('C', 5000000);
+  resetSeries();
+  const one = seriesOf([A, B]).get('A-c')!;
+  eq('T13: A among 2, B carries it: 2/2', [one.hits.length + 1, one.others + 1], [2, 2]);
+  const closed = seriesOf([A]).get('A-c')!;
+  eq('T13: B closed: still 2/2, B marked closed', [closed.hits.length + 1, closed.others + 1, !!closed.hits[0]?.gone], [2, 2, true]);
+  const more = seriesOf([A, C]).get('A-c')!;
+  eq('T13: C added (no call there): 2/3', [more.hits.length + 1, more.others + 1, seriesSize()], [2, 3, 3]);
+  resetSeries();
+  const again = seriesOf([A, C]).get('A-c')!;
+  eq('T13: recount from the loaded patients: 1/2', [again.hits.length + 1, again.others + 1], [1, 2]);
 }
 console.log(bad ? `${bad} FAILED` : 'all ok');
 process.exit(bad ? 1 : 0);

@@ -1,6 +1,6 @@
 /**
  * The probes' log ratios around the call drawn (CGH_Log_Ratio.txt of its patient), above the browser: one dot per probe
- * of the visible window (black within ±0.2, red above, green below), a moving median, the call shaded with its mean log
+ * of the visible window (black within ±0.2, green above, red below), a moving median, the call shaded with its mean log
  * ratio. Its window (zoom / pan buttons, slider, drag, Ctrl / ⌘ + wheel) is the call view's: held by the page and shared
  * with the browser below (`link`), whose tracks lie on the same x-axis under the plot (CghCallView in CnvReadsTrack.tsx);
  * this panel carries the only ideogram and the only position / zoom controls. Without a call (`at`), the same drawing is
@@ -96,7 +96,7 @@ export function CghProbePanel({ c, at, chromLen, segs, calls, onCall, getBands, 
   const ownScale = !c && scanFile?.scan?.source === 'index', wgsScale = !!wl && !c, CLIP = ownScale ? s.view.scanChromScale : wgsScale ? s.view.wgsScale : s.view.scale;
   // the plots of a patient whose points are bins take the call window's gestures; a WisecondorX patient's points are blue above, red below (as its calls)
   // so do the plots that share the browser's window (its gestures)
-  const gest = isScanPatient || !!wl || !!link, UP = wl ? '#2563eb' : '#dc2626', DOWN = wl ? '#dc2626' : '#16a34a';
+  const gest = isScanPatient || !!wl || !!link, UP = wl ? '#2563eb' : '#16a34a', DOWN = '#dc2626';
   // the z-score lane under the call window (the raw bins' z-scores, as the bins file gives them)
   const zl = !!wx && !!c && !!raw?.z, ZH = 64, ZG = 8, HC = H + (zl ? ZG + ZH : 0);
   const box = useRef<HTMLDivElement>(null), cv = useRef<HTMLCanvasElement>(null), zone = useRef<HTMLDivElement>(null);
@@ -293,7 +293,7 @@ export function CghProbePanel({ c, at, chromLen, segs, calls, onCall, getBands, 
         {segs && <Swatch kind="line" color="#a21caf" label="segments" title={`The segments of the ${U.one} calls (the page's segmentation)`} />}{wx?.wcx?.segs && <Swatch kind="line" color="#0f766e" label={`${WCX} segments`} title="The segments of WisecondorX's segments file, at their ratio" />}{zl && <Swatch kind="bar" color="#2563eb" label="z ≥ 3" title="z-score lane under the plot: one bar per bin, blue at 3 and above, red at −3 and below, grey between (dashed lines at ±3; clipped at −8 and +20)" />}{zl && <Swatch kind="bar" color="#dc2626" label="z ≤ −3" />}<Swatch kind="dash" color="#64748b" label="±0.2" />
         <Info label={c ? `Log ratio (${U.many})` : 'Chromosome view'} section="drawing">
           {wl ? <div>{pw ? `Each point is a pool of bins (fixed blocks of ${binSizeText(pw)}, the mean of the bins with a value; for the drawing only)` : 'Each bin of the window a dot'}: black within ±0.2 (dashed), blue above, red below{pw && c ? '; the raw bins in light grey' : ''}; the dark blue line is the moving median{pw ? ` of ${POOL_MEDIAN} pools` : ''}.{zl ? ' Under the plot, the z-score of each bin as WisecondorX gives it.' : ''}</div>
-            : <div>Each {U.one} of the window a dot: black within ±0.2 (dashed), red above, green below; the dark blue line is the moving median.</div>}
+            : <div>Each {U.one} of the window a dot: black within ±0.2 (dashed), green above, red below; the dark blue line is the moving median.</div>}
           {c ? <div>The call is shaded, its mean log ratio an orange segment. {link ? ' One window with the genes below: moving or zooming either moves both, and a gene lies under its ' + U.many + '.' : ''}</div> : <div>Click a call bar to open the call.</div>}
           {segs && <div>Purple: the {U.one}-call segments.</div>}
           <div>Clipped at ±{CLIP}: a {U.one} beyond is a triangle at the edge (▲▼). Drag the plot or the ideogram to move; Ctrl / ⌘ + wheel zooms{gest ? ' (a pinch too); a sideways swipe or Shift + wheel moves' : ''}.</div>
