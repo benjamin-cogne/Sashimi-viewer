@@ -551,26 +551,22 @@ together), the 20 kept from them: the logo, the counts and the rows are theirs.
 - **Zoomed out** the logo stays a logo: its letters are squeezed to the codon's width down to 1 pixel a codon (about
   4 kb on a wide screen; letters under 2.5 px high left out); narrower, a codon is a bar as tall as its information in
   its commonest residue's colour. The species' rows write their residues from 5 px a codon, a coloured mark under that.
-- **Depth and clades** (the **▸ depth and clades** button at the right of the track's title line, or its grip menu; off by
-  default). A **Depth · region** row, each codon a bar. Its **colour** is the depth: how far down the tree the human
-  residue is kept, i.e. the number of clades, from the closest, keeping it in most of their species aligned (a clade with
-  nothing aligned there is passed over); pink when not even the primates keep it, then darker for each clade more, down
-  to the fish. Its **height** is the region: the codon's conservation mixed with its neighbours', after Capra & Singh
-  (Bioinformatics 2007;23:1875-82): half its own share of vertebrates keeping the human residue (the whole alignment, not
-  clade by clade), half the mean of the codons within 3 on each side (read and aligned, found by their number across
-  introns). A tall dark bar: kept deep in the tree, inside a stretch conserved all along; a short one: conserved alone or
-  in a variable stretch (the column's tooltip gives the depth, the region score and the codon's own). Then a row per
-  **clade** (Primates, Rodents & rabbit, Laurasiatherians, other mammals: elephant, opossum, platypus, Birds & reptiles,
-  Amphibians, Fish): teal where most of its species keep the human residue (darker, more of them), else its commonest
-  residue, amber for a conservative substitution (BLOSUM62 above 0), red for a radical one, grey for deletions (its letter
-  written where there is room). The column's tooltip gives the depth and each clade's count. A click on a clade's name
-  **unfolds it to its species** (folded by default):
-- **Species** (a clade unfolded): a row each, in the alignment's order (nearest first; letters up to 11 px; a line between
-  species, every other codon on a grey ground), its **differences only**: its own residue (or base), a dash for a deletion, a dot for a
-  synonymous change. Off by default. A species' own residue is written in its **physicochemical class's colour** (the
-  logo's); a conservative substitution paler, as much as it is similar to the human residue (its BLOSUM62 score over
-  the human residue's own, Henikoff & Henikoff 1992: Leu→Ile 2/4, Gln→Glu 2/5), a dissimilar one at full strength.
-  Bases: the bases' colours.
+- **Region and clades** (the **▸ depth and clades** button at the right of the track's title line, or its grip menu; off
+  by default). Two readings, kept apart. **Region** (± 3 codons), a row of bars: each codon's conservation mixed with
+  its neighbours', after Capra & Singh (Bioinformatics 2007;23:1875-82): half its own share of vertebrates keeping the
+  human residue, half the mean of the codons within 3 on each side (read and aligned, found by their number across
+  introns); the bar rises and darkens with it (the dashed line is half). Tall and dark: a residue inside a stretch
+  conserved all along; short and pale: conserved alone, or in a variable stretch. Then the conservation **between
+  species**, a row per **clade** (Primates, Rodents & rabbit, Laurasiatherians, other mammals: elephant, opossum,
+  platypus, Birds & reptiles, Amphibians, Fish), one cell a codon: **teal** where most of its species keep the human
+  residue (darker, more of them), else its commonest residue written on **amber** (a conservative substitution,
+  BLOSUM62 above 0, Henikoff & Henikoff 1992) or **red** (a radical one), **grey** for deletions. The **depth** is drawn on
+  these rows: a **dark line** under the deepest clade keeping the human residue, from the primates down (a clade with
+  nothing aligned there is passed over; over the primates when not even they keep it), each codon's step joined to its
+  neighbour's: a pseudo-histogram, **the lower the line, the deeper the residue is kept**. The column's tooltip gives
+  the region score, the codon's own, the depth and each clade's count. A click on a clade's name **unfolds it to its
+  species** (folded by default), in the same code: a row each (nearest first), pale teal where it keeps the human residue
+  (a dot for a synonymous codon), its own residue on amber or red, grey for a deletion, empty where not aligned.
 - **Human residues most vertebrates lack** are boxed in orange in the human row (counted in the title line): most of
   the other vertebrates aligned there (10 at least) carry another residue, which the column's tooltip names with its
   count. A residue of the human lineage: a variant restoring the vertebrates' residue is not to be read as
