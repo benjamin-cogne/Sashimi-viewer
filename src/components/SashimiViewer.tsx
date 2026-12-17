@@ -2623,6 +2623,8 @@ export default function SashimiViewer({
       ask(it.rec.pos, it.rec.ref, it.rec.alts[it.a - 1] ?? '');
     }
     for (const v of primaryKnownHere) if (v.vcf) ask(v.vcf.pos, v.vcf.ref, v.vcf.alt);
+    // the variant opened in the panel (a ClinVar variant naming its allele too): its score beside the others
+    if (vcfSel && (!vcfSel.clinvar || vcfSel.clinvar.vcf)) ask(vcfSel.rec.pos, vcfSel.rec.ref, vcfSel.rec.alts[vcfSel.a - 1] ?? '');
     if (!want.length) return;
     const ctl = new AbortController();
     const timer = window.setTimeout(() => {
@@ -2631,7 +2633,7 @@ export default function SashimiViewer({
         .catch(() => { /* offline or refused: the file's scores alone */ });
     }, 600);
     return () => { window.clearTimeout(timer); ctl.abort(); };
-  }, [vcfItems, caddAllowed, viewStart, viewEnd, primaryKnownHere, vcfProtein]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [vcfItems, caddAllowed, viewStart, viewEnd, primaryKnownHere, vcfProtein, vcfSel]); // eslint-disable-line react-hooks/exhaustive-deps
   // the alleles in view (on the protein: of the transcript) whose file gives no frequency, looked up in gnomAD
   useEffect(() => {
     if (!vcfGnomadApi || !gnomadAllowed) return;
