@@ -253,7 +253,7 @@ export default function SvCartoon({ chrom, window: win, candidates, initialSelec
 
   const tt = explore ? T_END : t;
   const chapters = [{ label: 'reference', at: 0 }, { label: 'breaks', at: T_BREAK }, { label: 'joins', at: T_J0 }, { label: 'lost', at: scene.tLost }, { label: 'copy number', at: scene.tCn }];
-  const verdictCls = depth.verdict === 'explained' ? 'bg-emerald-600 text-white' : depth.verdict === 'balanced' ? 'bg-sky-600 text-white' : depth.verdict === 'unexplained' ? 'bg-red-600 text-white' : 'bg-slate-400 text-white';
+  const verdictCls = depth.verdict === 'explained' ? 'bg-emerald-700 text-white' : depth.verdict === 'balanced' ? 'bg-sky-700 text-white' : depth.verdict === 'unexplained' ? 'bg-red-600 text-white' : 'bg-slate-500 text-white';
   const verdictText = !chosen.length ? 'no junction selected' : depth.verdict === 'explained' ? '✓ depth fits the rebuilt chromosome' : depth.verdict === 'balanced' ? '≈ balanced: depth cannot confirm it' : depth.verdict === 'unexplained' ? `✗ depth does not fit ${depth.segments.filter(s => s.fits === false).map(s => s.seg.letter).join(', ')}` : 'depth not measurable';
 
   const ders = rec.ders.filter(d => d.rearranged || rec.ders.length === 1);

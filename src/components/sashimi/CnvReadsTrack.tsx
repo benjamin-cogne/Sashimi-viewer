@@ -303,7 +303,7 @@ export function CghReadsTrack({ c, src, win, onWin, chromLen, inset }: { c: CghC
         {tip && <CghTip x={tip.x} y={tip.y} w={w} title={tip.title} lines={tip.lines} />}
       </div>
       <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 text-[11.5px] text-slate-700" data-cgh-rebuild>
-        {!data ? <span className="text-slate-400">Breakpoints from the reads: {busy != null ? 'reading…' : 'reads not loaded'}</span>
+        {!data ? <span className="text-slate-500">Breakpoints from the reads: {busy != null ? 'reading…' : 'reads not loaded'}</span>
           : best ? <>
             <span>Breakpoints from the reads:</span>
             <b className="font-mono text-[11.5px] text-slate-900" data-cgh-rebuild-locus>{best.reads ? '' : '≈ '}{arcLocus(c.chrom, best)}</b>
@@ -331,7 +331,7 @@ export function CghReadsTrack({ c, src, win, onWin, chromLen, inset }: { c: CghC
       {src.readsPanel && <div className="mt-2" data-cgh-ends>
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-slate-600">
           <span className="font-semibold text-slate-900 text-xs">Reads at the two ends</span>
-          {!data && !endsOn ? <span className="text-slate-400">{src.remote ? 'not loaded' : 'once the breakpoints are read'}</span>
+          {!data && !endsOn ? <span className="text-slate-500">{src.remote ? 'not loaded' : 'once the breakpoints are read'}</span>
             : <span className="text-slate-500">{best ? 'each panel centred on the breakpoint from the reads' : "each panel centred on the call's end (no junction found: the breakpoint may lie up to a bin away)"}, ± {bpText(END_HALF)}</span>}
           {(data || src.remote) && <button className={BTN} onClick={() => showEnds(!endsOn)} data-cgh-ends-toggle
             title={endsOn ? 'Hide the reads panels' : `The alignments at each end, drawn by the reads viewer: split reads, discordant pairs, clipped bases${endsBytes ? ` (≈ ${mb(endsBytes)} to download)` : ''}`}>{endsOn ? 'hide' : `Show the reads${endsBytes ? ` (≈ ${mb(endsBytes)} to download)` : ''}`}</button>}

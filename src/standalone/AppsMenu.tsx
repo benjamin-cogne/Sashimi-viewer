@@ -78,7 +78,7 @@ export function AppsMenu({ apps }: { apps: AppEntry[] }) {
                     className={`relative flex flex-col items-center text-center rounded-[10px] border border-transparent px-2 pt-3 pb-2.5 ${main ? 'hover:bg-slate-50 hover:border-slate-200 cursor-pointer' : ''}`}
                     onClick={() => main && run(a, main)} title={`${main ? `${a.name}: ${main.title ?? main.label}` : a.name}${a.data ? `\n● ${a.data}` : ''}`}>
                     {a.data && <span className="absolute top-2 left-2 w-2.5 h-2.5 rounded-full bg-orange-500" data-app-held title={a.data} aria-label="Holds data" />}
-                    {a.badge && <span className={`absolute top-1.5 right-1.5 text-[9.5px] font-bold rounded px-1.5 py-px ${a.badge.tone === 'need' ? 'bg-amber-50 text-amber-700' : 'bg-accent-50 text-accent-700'}`}>{a.badge.text}</span>}
+                    {a.badge && <span className={`absolute top-1.5 right-1.5 text-[11px] font-bold rounded px-1.5 py-px ${a.badge.tone === 'need' ? 'bg-amber-50 text-amber-700' : 'bg-accent-50 text-accent-700'}`}>{a.badge.text}</span>}
                     <span className="w-11 h-11 rounded-xl grid place-items-center text-[21px] text-white mb-2 shadow-sm" style={{ background: `linear-gradient(135deg, ${a.colors[0]}, ${a.colors[1]})` }} aria-hidden="true"><span className={main ? 'app-ink' : undefined}>{a.glyph}</span></span>
                     <b className="text-[13px] text-slate-900">{a.name}</b>
                     <span className="text-[11px] leading-snug text-slate-500 mt-0.5">{a.description}</span>
@@ -93,7 +93,7 @@ export function AppsMenu({ apps }: { apps: AppEntry[] }) {
                         ))}
                       </span>
                     )}
-                    {a.status && <span className="mt-1 text-[10.5px] text-slate-500">{a.status}</span>}
+                    {a.status && <span className="mt-1 text-[11px] text-slate-500">{a.status}</span>}
                   </div>
                 );
               };

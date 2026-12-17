@@ -281,7 +281,7 @@ export function CghProbePanel({ c, at, chromLen, segs, calls, onCall, getBands, 
           aria-label="Move along the chromosome" title="Move the window along the chromosome (also: drag the plot; Ctrl / ⌘ + wheel zooms)" className="w-32 accent-slate-500" data-cgh-pan />
         {pw ? <span data-cgh-pool title={`For the drawing only: the bins are pooled in fixed blocks of ${binSizeText(pw)} (each point the mean of its bins with a value; a block with under a fifth of its bins valued is left out). The dark blue line is the moving median of ${POOL_MEDIAN} pools. The calls, their ratio and z-score are WisecondorX's and use every bin.`}>pooled per {binSizeText(pw)} · median of {POOL_MEDIAN} pools</span> :
         <label className="inline-flex items-center gap-1" title={`Moving median over this many ${U.many} (dark blue line); 3 by default, shared by every ${U.one} plot of the page (kept as a setting)`}>median of
-          <select value={k} onChange={e => cgh.setView({ median: Number(e.target.value) })} aria-label={`${U.Many} in the moving median`} className="h-[22px] rounded border border-slate-200 bg-white text-[11px] outline-none cursor-pointer">{[3, 7, 15].map(n => <option key={n}>{n}</option>)}</select> {U.many}</label>}
+          <select value={k} onChange={e => cgh.setView({ median: Number(e.target.value) })} aria-label={`${U.Many} in the moving median`} className="h-6 rounded border border-slate-200 bg-white text-[11px] outline-none cursor-pointer">{[3, 7, 15].map(n => <option key={n}>{n}</option>)}</select> {U.many}</label>}
         <DotsToggle U={U} />
         {c && <span className="text-slate-500 tabular-nums" title={`The call's mean log ratio as ${scan ? 'its segment' : 'the file'} gives it (orange segment), and the mean of the ${U.many} it spans (their number in brackets)`} data-cgh-means>
           mean: {fileMean != null ? <>{c.fromProbes || c.id.startsWith('pc|') ? 'segment' : wx ? WCX : 'file'} <b className="text-slate-800">{fileMean.toFixed(2)}</b></> : 'none in the file'}{probeMean.mean != null ? <> · {U.many} <b className="text-slate-800">{probeMean.mean.toFixed(2)}</b> ({probeMean.n})</> : ''}</span>}
@@ -303,9 +303,9 @@ export function CghProbePanel({ c, at, chromLen, segs, calls, onCall, getBands, 
         </Info></Legend></div>}
       <div ref={zone} style={link ? { marginLeft: link.inset.l, marginRight: link.inset.r } : undefined}>
       <div ref={box} className={`relative mt-1 select-none ${barTip ? 'cursor-pointer' : 'cursor-grab'}`} onMouseMove={onMove} onMouseDown={onDown} onClick={onClick} onMouseLeave={() => { setHover(null); setCallTip(null); setBarTip(null); drag.current = null; }} data-cgh-probe-plot>
-        <canvas ref={cv} style={{ width: '100%', height: HC, display: 'block' }} />
+        <canvas ref={cv} role="img" aria-label={`${chrom}:${Math.round(from).toLocaleString('en-US')}-${Math.round(to).toLocaleString('en-US')}, log ratios of the ${U.many}${c ? `, the call shaded (mean ${c.logRatio?.toFixed(2) ?? 'not given'})` : ''}`} style={{ width: '100%', height: HC, display: 'block' }} />
         <LrScale U={U} own={ownScale} wgs={wgsScale} top={T + Math.max(0, (H - T - B - lrScaleH(CLIP, ownScale)) / 2)} />
-        {hover && <div className="absolute z-10 pointer-events-none rounded border border-slate-300 bg-white/95 shadow px-1.5 py-0.5 text-[10.5px] text-slate-800 whitespace-nowrap"
+        {hover && <div className="absolute z-10 pointer-events-none rounded border border-slate-300 bg-white/95 shadow px-1.5 py-0.5 text-[11px] text-slate-800 whitespace-nowrap"
           style={{ left: Math.min(hover.x + 8, Math.max(0, w - 210)), top: Math.max(0, Math.min(hover.y - 30, H - 44)) }} data-cgh-probe-tip>
           <div className="font-semibold">{pw ? `pool of ${(p as PooledChrom).n[hover.i]} bins` : p.name[hover.i] || U.one}</div>
           <div className="tabular-nums">{chrom}:{p.start[hover.i].toLocaleString('en-US')}-{p.end[hover.i].toLocaleString('en-US')} · {pw ? 'mean ratio (log2)' : 'log ratio'} <b>{p.lr[hover.i].toFixed(3)}</b>{Math.abs(p.lr[hover.i]) > CLIP ? ` (beyond ±${CLIP})` : ''}</div>

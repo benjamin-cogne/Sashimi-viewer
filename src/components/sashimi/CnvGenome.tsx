@@ -27,7 +27,7 @@ const L = 60, L0 = 34, R = 8, PT = 24, PH = 170, PB = PT + PH, HH = PB + 18, THR
 const VT = 16, VB = 16, VBARS = 12, VL = LRS_W + 6;
 /** calls only (no probe file): the bars, the chromosomes as blocks under them, their names */
 const CT = 18, CB = 26, CH = 42;
-export const BTN = 'h-[22px] min-w-[24px] px-1.5 rounded border border-slate-200 bg-white text-[11px] text-slate-700 hover:border-accent-300 hover:bg-accent-50 disabled:opacity-40 disabled:pointer-events-none';
+export const BTN = 'h-6 min-w-[24px] px-1.5 rounded border border-slate-200 bg-white text-[11px] text-slate-700 hover:border-accent-300 hover:bg-accent-50 disabled:opacity-40 disabled:pointer-events-none';
 /** a chromosome's plot: its position axis p0 → p1 (x, or y going down in the vertical layout), its log-ratio axis q0 → q1
  * (y from +S down to −S; vertical: x from −S to +S) */
 type Seg = { ch: string; to: number; vert: boolean; p0: number; p1: number; q0: number; q1: number };
@@ -50,7 +50,7 @@ export function clipMark(g: CanvasRenderingContext2D, x: number, y: number, dir:
   const [a, b] = dir === 'u' ? [0, 1] : dir === 'd' ? [0, -1] : dir === 'l' ? [1, 0] : [-1, 0];
   g.moveTo(x, y); g.lineTo(x + a * 4 - b * 2.5, y + b * 4 - a * 2.5); g.lineTo(x + a * 4 + b * 2.5, y + b * 4 + a * 2.5); g.closePath();
 }
-const SB = 'w-full h-[15px] leading-[13px] rounded border text-[9.5px] tabular-nums disabled:opacity-40 disabled:pointer-events-none';
+const SB = 'w-full h-[15px] leading-[13px] rounded border text-[11px] tabular-nums disabled:opacity-40 disabled:pointer-events-none';
 /** the log-ratio range (±), shared by the whole genome, chromosome and probe panels, kept as a setting: small buttons
  * stacked beside the log-ratio axis (in the plot's left margin), ⊕ narrower on top, the presets, ⊖ wider below */
 export function LrScale({ left = 2, top, U = PROBE_WORDS, own = false, wgs = false }: { left?: number; top: number; U?: UnitWords; /** the chromosome view of a read-depth scan made from the index: its own range, with ±0.2 */ own?: boolean; /** a WisecondorX patient's whole genome and chromosome views (pools of bins): their own range, ±0.5 by default */ wgs?: boolean }) {
@@ -93,7 +93,7 @@ export function callLines(s: CghState, c: CghCnv): string[] {
 }
 /** a small tip beside the pointer, kept inside the panel's width */
 export function CghTip({ x, y, w, title, lines }: { x: number; y: number; w: number; title: string; lines: string[] }) {
-  return <div className="absolute z-10 pointer-events-none rounded border border-slate-300 bg-white/95 shadow px-1.5 py-0.5 text-[10.5px] text-slate-800 whitespace-nowrap tabular-nums"
+  return <div className="absolute z-10 pointer-events-none rounded border border-slate-300 bg-white/95 shadow px-1.5 py-0.5 text-[11px] text-slate-800 whitespace-nowrap tabular-nums"
     style={{ left: Math.max(0, Math.min(x + 10, w - 280)), top: Math.max(0, y - 34) }} data-cgh-tip>
     <div className="font-semibold">{title}</div>{lines.map((l, i) => <div key={i}>{l}</div>)}</div>;
 }
@@ -356,7 +356,7 @@ export function CghGenomePanel({ open, onToggle, onOpen, loadersFor }: { open: b
       <div className="px-5 pt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-slate-600">
         <button onClick={onToggle} className="text-xs font-semibold text-slate-900 hover:text-accent-700" title="Fold the whole genome">▾ Whole genome</button>
         {!s.sample && all.length > 1
-          ? <select value={key} onChange={e => setPick(e.target.value)} aria-label="Patient" data-cgh-genome-pick className="h-[22px] rounded border border-slate-200 bg-white text-[12px] font-semibold outline-none cursor-pointer">{all.map(a => <option key={a.x.key} value={a.x.key}>{a.x.name}</option>)}</select>
+          ? <select value={key} onChange={e => setPick(e.target.value)} aria-label="Patient" data-cgh-genome-pick className="h-6 rounded border border-slate-200 bg-white text-[12px] font-semibold outline-none cursor-pointer">{all.map(a => <option key={a.x.key} value={a.x.key}>{a.x.name}</option>)}</select>
           : <span className="text-sm font-bold text-slate-900">{name}</span>}
         {chrom && <span className="inline-flex items-center gap-1">
           <button className={BTN} onClick={() => setChrom(null)} title="Back to all chromosomes">whole genome</button>
@@ -364,7 +364,7 @@ export function CghGenomePanel({ open, onToggle, onOpen, loadersFor }: { open: b
           <span className="font-semibold text-slate-900 text-xs">{chrom}</span>
           <button className={BTN} onClick={() => step(1)} title="Next chromosome" aria-label="Next chromosome">→</button></span>}
         {!chrom && probesOk && <span className="inline-flex rounded border border-slate-200 overflow-hidden" role="group" aria-label="Layout" data-cgh-layout title="Chromosomes side by side (position across), or as columns (position down from pter, log ratio across); kept as a setting. A chromosome's own view stays horizontal.">
-          {(['horizontal', 'vertical'] as const).map(v => <button key={v} onClick={() => cgh.setView({ layout: v })} aria-pressed={lay === v} className={`h-[22px] px-1.5 text-[11px] ${lay === v ? 'bg-accent-50 text-accent-700 font-semibold' : 'bg-white text-slate-600 hover:bg-slate-50'}`}>{v}</button>)}</span>}
+          {(['horizontal', 'vertical'] as const).map(v => <button key={v} onClick={() => cgh.setView({ layout: v })} aria-pressed={lay === v} className={`h-6 px-1.5 text-[11px] ${lay === v ? 'bg-accent-50 text-accent-700 font-semibold' : 'bg-white text-slate-600 hover:bg-slate-50'}`}>{v}</button>)}</span>}
         {probesOk && !(chromPanel && pr) && <DotsToggle U={U} />}
         {!(chromPanel && pr) && (!probesOk
           ? <Legend data-cgh-calls-only><span>calls only</span><BarSwatches />
@@ -382,8 +382,8 @@ export function CghGenomePanel({ open, onToggle, onOpen, loadersFor }: { open: b
       {chromPanel && pr ? <CghProbePanel key={`${key}|${chrom}`} at={{ sampleKey: key, chrom }} chromLen={chromLength(build, chrom) ?? 0} segs={cgh.probeCallsOf(key)?.segs.get(chrom)} getBands={loadersFor(build).getCytobands}
         calls={[...calls, ...events].filter(c => c.chrom === chrom)} onCall={c => { cgh.setShown(c.id); onOpen(c, cur.f); }} />
       : <div ref={box} className="relative mt-1 mx-1 select-none cursor-pointer" onMouseMove={onMove} onMouseLeave={() => setHover(null)} onClick={onClick}>
-        <canvas ref={base} style={{ width: '100%', height: H, display: 'block' }} data-cgh-genome-probes data-layout={vert ? 'vertical' : 'horizontal'} />
-        <canvas ref={top} style={{ width: '100%', height: H, display: 'block', position: 'absolute', inset: 0 }} />
+        <canvas ref={base} role="img" aria-label={`${cur?.x.name ?? ''}: ${chrom ?? 'whole genome'} log ratios, ${calls.length} calls listed`} style={{ width: '100%', height: H, display: 'block' }} data-cgh-genome-probes data-layout={vert ? 'vertical' : 'horizontal'} />
+        <canvas ref={top} aria-hidden="true" style={{ width: '100%', height: H, display: 'block', position: 'absolute', inset: 0 }} />
         {probesOk && segs.length > 0 && <LrScale U={U} wgs={wl} top={vert ? Math.max(0, segs[0].p1 - lrScaleH(S)) : PT + Math.max(0, (PH - lrScaleH(S)) / 2)} />}
         {hover?.dot && <div className="absolute pointer-events-none rounded-full border-2 border-slate-900" style={{ left: hover.dot[0] - 4, top: hover.dot[1] - 4, width: 8, height: 8 }} />}
         {hover && <CghTip x={hover.x} y={hover.y} w={w} title={hover.title} lines={hover.lines} />}

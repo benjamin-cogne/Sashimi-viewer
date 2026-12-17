@@ -40,9 +40,9 @@ export function CghViewerFiles({ files }: { files: CnvViewerFiles }) {
     <Popover key={testId} width={400} title={title} label={`${tag} from the viewer`}
       buttonClass={`inline-flex items-center gap-1.5 h-7 pl-1 pr-2 rounded-full border text-[12.5px] whitespace-nowrap transition-colors ${PILL_TONES[tone].pill}`}
       button={<span className="inline-flex items-center gap-1.5" data-cgh-viewer-files={testId}>
-        <span className={`px-1.5 rounded-full text-[10.5px] font-bold tracking-wide leading-5 ${PILL_TONES[tone].tag}`}>{tag}</span>
+        <span className={`px-1.5 rounded-full text-[11px] font-bold tracking-wide leading-5 ${PILL_TONES[tone].tag}`}>{tag}</span>
         <span className="font-semibold">{plural(n, 'sample')}</span>
-        <span className="text-[10px] opacity-60" aria-hidden="true">▾</span>
+        <span className="text-[11px] opacity-60" aria-hidden="true">▾</span>
       </span>}>
       {body}
     </Popover>
@@ -81,7 +81,7 @@ export function CghViewerFiles({ files }: { files: CnvViewerFiles }) {
               <div key={b.file} className="flex items-center gap-2 px-2 py-1 rounded-lg hover:bg-slate-50">
                 <span className="flex-1 min-w-0">
                   <span className="block truncate text-[12.5px] font-medium text-slate-900">{b.name}</span>
-                  <span className="block truncate text-[10.5px] text-slate-500">{b.file}</span>
+                  <span className="block truncate text-[11px] text-slate-500">{b.file}</span>
                 </span>
                 {key
                   ? <button type="button" className={btn} data-cgh-viewer-show={b.file} title="Show this patient" onClick={() => { close(); cgh.setSample(key); }}>Show</button>

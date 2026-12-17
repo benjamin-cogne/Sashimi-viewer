@@ -13,7 +13,7 @@ export const BIN_NOISE_TIP = 'Bin noise: 1.4826 × the median of the absolute di
 export function WcxChip({ f }: { f: CghFile }) {
   const b = f.wcx?.bin;
   return <span data-cgh-wcx-chip title={`Shallow whole-genome sequencing read from ${WCX} files${b ? `: bins of ${b.toLocaleString('en-US')} bp` : ' (no bins file: the bin size is not known)'} (not an array)`}
-    className="ml-1 px-1 rounded border text-[9.5px] font-bold align-[1px] whitespace-nowrap border-indigo-300 bg-indigo-50 text-indigo-700">{wcxChip(b)}</span>;
+    className="ml-1 px-1 rounded border text-[11px] font-bold align-[1px] whitespace-nowrap border-indigo-300 bg-indigo-50 text-indigo-700">{wcxChip(b)}</span>;
 }
 /** the bins in words: 120,000 bins of 25 kb (4,100 without value) · bin noise 0.120 */
 export function binsLine(f: CghFile, st: WcxStats | null, mask?: MaskState | null): string {
@@ -37,7 +37,7 @@ export const MASK_TIP = `Bins overlapping a centromere or heterochromatin band (
 function MaskSwitch({ mask, build, first }: { mask: MaskState | null; build: CghFile['build']; first: boolean }) {
   const on = cgh.get().view.cenMask;
   const B = (v: boolean, word: string) => <button type="button" aria-pressed={on === v} data-cgh-cen-set={word} onClick={() => cgh.setCenMask(v)}
-    className={`px-1.5 h-[18px] text-[10.5px] font-semibold leading-none ${on === v ? 'bg-accent-600 text-white' : 'bg-white text-slate-600 hover:bg-slate-50'}`}>{word}</button>;
+    className={`px-1.5 h-[18px] text-[11px] font-semibold leading-none ${on === v ? 'bg-accent-600 text-white' : 'bg-white text-slate-600 hover:bg-slate-50'}`}>{word}</button>;
   return <>
     {first && <span className="inline-flex items-center gap-1 whitespace-nowrap" data-cgh-cen-switch={on ? 'masked' : 'shown'} title={MASK_TIP}>
       <span>· Centromeres / heterochromatin:</span>
@@ -50,7 +50,7 @@ function MaskSwitch({ mask, build, first }: { mask: MaskState | null; build: Cgh
     </span>}
     {mask && !mask.on && mask.why === 'failed' && <Warn data-cgh-cen-failed title={`The cytobands of ${build ?? 'the build'} could not be read (UCSC, offline?): no bin is masked for this patient and no call is marked. Every bin is shown as the file gives it.`}>cytobands not read: no mask applied</Warn>}
     {mask && !mask.on && mask.why === 'failed' && build && <button type="button" className="text-[11px] text-accent-700 hover:underline" data-cgh-cen-retry onClick={() => cgh.retryMaskBands(build)}>retry</button>}
-    {mask && !mask.on && mask.why === 'reading' && <span className="text-slate-400" data-cgh-cen-reading>mask: reading the cytobands…</span>}
+    {mask && !mask.on && mask.why === 'reading' && <span className="text-slate-500" data-cgh-cen-reading>mask: reading the cytobands…</span>}
   </>;
 }
 /** one line per WisecondorX patient: the import question (`question`), and under the filters of its tab */
@@ -72,7 +72,7 @@ export function WcxLines({ listed, question }: { listed: { x: CghSample; f: CghF
         {i === 0 && !question && <span className="inline-flex items-center gap-1 whitespace-nowrap" data-cgh-wgs-raw={raw ? 'raw' : 'pooled'} title={`Pooled: the mean of fixed blocks (${binSizeText(POOL_GENOME)} whole genome, ${binSizeText(POOL_CHROM)} chromosome, ${binSizeText(POOL_CALL)} call window, raw bins in grey there). Raw: every bin of the file drawn as it is, in every view, as an array's probes (denser, noisier; the median line follows the page's setting).`}>
           <span>· Bins drawn:</span>
           <span className="inline-flex rounded border border-slate-300 overflow-hidden divide-x divide-slate-300">{([[false, 'pooled'], [true, 'raw']] as const).map(([v, word]) => <button key={word} type="button" aria-pressed={raw === v} data-cgh-wgs-raw-set={word} onClick={() => cgh.setView({ wgsRaw: v })}
-            className={`px-1.5 h-[18px] text-[10.5px] font-semibold leading-none ${raw === v ? 'bg-accent-600 text-white' : 'bg-white text-slate-600 hover:bg-slate-50'}`}>{word}</button>)}</span>
+            className={`px-1.5 h-[18px] text-[11px] font-semibold leading-none ${raw === v ? 'bg-accent-600 text-white' : 'bg-white text-slate-600 hover:bg-slate-50'}`}>{word}</button>)}</span>
         </span>}
         {i === 0 && <Info label={w ? `${WCX} files` : 'Log-ratio bins'} section="wgs">
           {w ? <div>{WCX_WARNING}</div> : <div>A bedGraph / CNVkit .cnr of log2 ratios: its bins as the file gives them (normalised upstream), the calls detected by this page.</div>}

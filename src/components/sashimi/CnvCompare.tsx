@@ -24,6 +24,8 @@ const CHROMS = [...Array.from({ length: 22 }, (_, i) => `chr${i + 1}`), 'chrX', 
 const MAX = 6, STRIP_H = 44, STRIP_L = 206, CLIP = 0.6;
 /** each patient's colour in the comparison (its name, its strip, its column, its plot), in the order shown */
 const COLORS = ['#2563eb', '#db2777', '#059669', '#d97706', '#7c3aed', '#0891b2'];
+/** the same, a shade darker: the names written in them (AA contrast on white) */
+const INKS = ['#1d4ed8', '#be185d', '#047857', '#b45309', '#6d28d9', '#0e7490'];
 type Entry = { x: CghSample; f: CghFile };
 type Role = 'index' | 'mother' | 'father';
 const ROLE_WORD: Record<Role, string> = { index: 'Index', mother: 'Mother', father: 'Father' };
@@ -55,6 +57,7 @@ export function CnvCompare({ onShow, getBands }: { onShow: (c: CghCnv, f: CghFil
   // one genome build: the first patient's; the others on it only
   const build = (shown[0]?.f.build ?? all[0]?.f.build ?? 'GRCh37') as GenomeBuild;
   const colorOf = (k: string) => COLORS[Math.max(0, shown.findIndex(e => e.x.key === k)) % COLORS.length];
+  const inkOf = (k: string) => INKS[Math.max(0, shown.findIndex(e => e.x.key === k)) % INKS.length];
   const sameBuild = (e: Entry) => !shown.length || (e.f.build ?? 'GRCh37') === build;
   const len = chrom ? chromLength(build, chrom) ?? 0 : 0;
   const go = (ch: string, w?: [number, number]) => { const l = chromLength(build, ch) ?? 0; setChrom(ch); setWin(w ? clampWindow(w[0], w[1], l) : [0, l]); };
@@ -76,7 +79,7 @@ export function CnvCompare({ onShow, getBands }: { onShow: (c: CghCnv, f: CghFil
   const roleSelect = (r: Role) => (
     <label className="inline-flex items-center gap-1" key={r}><span className="text-slate-500">{ROLE_WORD[r]}</span>
       <select value={roles[r]} onChange={e => setRoles(x => ({ ...x, [r]: e.target.value }))} aria-label={ROLE_WORD[r]} data-cgh-trio-role={r}
-        className="h-[22px] max-w-[180px] rounded border border-slate-200 bg-white text-[11px] font-medium outline-none cursor-pointer">
+        className="h-6 max-w-[180px] rounded border border-slate-200 bg-white text-[11px] font-medium outline-none cursor-pointer">
         <option value="">—</option>{all.map(e => <option key={e.x.key} value={e.x.key} disabled={!sameBuild(e) && !!roles.index && e.x.key !== roles.index}>{e.x.name}</option>)}
       </select></label>
   );
@@ -84,8 +87,8 @@ export function CnvCompare({ onShow, getBands }: { onShow: (c: CghCnv, f: CghFil
     const r = roleOf(e.x.key), n = noiseOf(e);
     return <>
       <span className="w-3 h-3 rounded-sm shrink-0" style={{ background: colorOf(e.x.key) }} aria-hidden="true" />
-      {r && <span className="px-1.5 rounded bg-slate-800 text-white text-[10px] font-bold uppercase tracking-wide">{ROLE_WORD[r]}</span>}
-      <span className="font-bold text-[14px]" style={{ color: colorOf(e.x.key) }} data-cgh-compare-name>{e.x.name}</span>
+      {r && <span className="px-1.5 rounded bg-slate-800 text-white text-[11px] font-bold uppercase tracking-wide">{ROLE_WORD[r]}</span>}
+      <span className="font-bold text-[14px]" style={{ color: inkOf(e.x.key) }} data-cgh-compare-name>{e.x.name}</span>
       <span className="text-slate-500">{kindOf(e.f)}{pageCalls(e.f) ? ' · calls detected by this page' : ''}</span>
       {n && <span className="tabular-nums text-slate-500" title="The noise of the patient's log ratios: compare profiles of a like noise">{n}</span>}
       {r === 'index' && trioRows.length > 0 && denovo > 0 && <span className="px-1.5 rounded border border-amber-300 bg-amber-50 text-amber-900" data-cgh-denovo-count>{denovo} de novo?</span>}
@@ -93,8 +96,8 @@ export function CnvCompare({ onShow, getBands }: { onShow: (c: CghCnv, f: CghFil
   };
   /** a genome strip's label, two short lines: the role and the name, then the kind and the noise */
   const stripHead = (e: Entry) => { const r = roleOf(e.x.key), n = noiseOf(e); return <>
-    <span className="font-bold text-[13px]" style={{ color: colorOf(e.x.key) }} title={e.x.name}>{r && <span className="mr-1 px-1 rounded bg-slate-800 text-white text-[9px] font-bold uppercase align-[2px]">{ROLE_WORD[r]}</span>}{e.x.name}</span>
-    <span className="text-slate-500 text-[10.5px]">{kindOf(e.f)}{n ? ` · ${n}` : ''}</span></>; };
+    <span className="font-bold text-[13px]" style={{ color: inkOf(e.x.key) }} title={e.x.name}>{r && <span className="mr-1 px-1 rounded bg-slate-800 text-white text-[11px] font-bold uppercase align-[2px]">{ROLE_WORD[r]}</span>}{e.x.name}</span>
+    <span className="text-slate-500 text-[11px]">{kindOf(e.f)}{n ? ` · ${n}` : ''}</span></>; };
   const span = win[1] - win[0], mid = (win[0] + win[1]) / 2, move = (a: number, b: number) => setWin(clampWindow(a, b, len));
   return (
     <div className="mx-4 mt-3 bg-white border border-slate-200 rounded-xl shadow-sm pb-2" data-cgh-compare>
@@ -102,19 +105,19 @@ export function CnvCompare({ onShow, getBands }: { onShow: (c: CghCnv, f: CghFil
         <button onClick={() => setOpen(false)} className="text-xs font-semibold text-slate-900 hover:text-accent-700" title="Fold the comparison">▾ Compare patients</button>
         <span className="inline-flex rounded-md border border-slate-200 overflow-hidden" role="radiogroup" aria-label="Comparison">
           {([[false, 'stacked'], [true, 'trio']] as const).map(([v, w]) => <button key={w} type="button" role="radio" aria-checked={trio === v} onClick={() => setTrio(v)} data-cgh-compare-mode={w}
-            className={`h-[22px] px-2 text-[11px] ${trio === v ? 'bg-accent-50 text-accent-800 font-semibold' : 'bg-white text-slate-600 hover:bg-slate-50'}`}>{w}</button>)}
+            className={`h-6 px-2 text-[11px] ${trio === v ? 'bg-accent-50 text-accent-800 font-semibold' : 'bg-white text-slate-600 hover:bg-slate-50'}`}>{w}</button>)}
         </span>
         <span className="inline-flex rounded-md border border-slate-200 overflow-hidden" role="radiogroup" aria-label="Genome layout">
           {([[false, 'horizontal'], [true, 'vertical']] as const).map(([v, w]) => <button key={w} type="button" role="radio" aria-checked={vert === v} onClick={() => setVert(v)} data-cgh-compare-layout={w}
             title={v ? 'The chromosomes as columns, each patient a column side by side in each' : 'Each patient its genome on one line'}
-            className={`h-[22px] px-2 text-[11px] ${vert === v ? 'bg-accent-50 text-accent-800 font-semibold' : 'bg-white text-slate-600 hover:bg-slate-50'}`}>{w}</button>)}
+            className={`h-6 px-2 text-[11px] ${vert === v ? 'bg-accent-50 text-accent-800 font-semibold' : 'bg-white text-slate-600 hover:bg-slate-50'}`}>{w}</button>)}
         </span>
         {trio ? (['index', 'mother', 'father'] as Role[]).map(roleSelect)
           : <span className="inline-flex flex-wrap items-center gap-1" data-cgh-compare-picks>{all.map(e => {
             const on = keys.includes(e.x.key), ok = sameBuild(e) || on;
             return <button key={e.x.key} type="button" aria-pressed={on} disabled={!ok} onClick={() => pick(e.x.key)}
               title={ok ? (on ? 'Take off the comparison' : `Add to the comparison (up to ${MAX})`) : `Another genome build (${e.f.build ?? '?'}): not on the same coordinates`}
-              className={`h-[22px] px-1.5 rounded border text-[11px] ${on ? 'border-accent-300 bg-accent-50 text-accent-800 font-semibold' : 'border-slate-200 bg-white text-slate-600 hover:border-slate-300'} disabled:opacity-40`}>{e.x.name}</button>;
+              className={`h-6 px-1.5 rounded border text-[11px] ${on ? 'border-accent-300 bg-accent-50 text-accent-800 font-semibold' : 'border-slate-200 bg-white text-slate-600 hover:border-slate-300'} disabled:opacity-40`}>{e.x.name}</button>;
           })}</span>}
         <Info label="Compare patients"><div>One track per patient on one window: a click on a genome strip opens that chromosome under it, every track on the same window (drag, Ctrl / ⌘ + wheel, the buttons). Arrays, WisecondorX, bedGraph / .cnr and CNV-screen patients mix, on one genome build; compare profiles of a like noise.</div>
           <div><b>Trio</b>: each call of the index listed (the filters applied) is matched against all the calls of each parent: same type, same chromosome, reciprocal overlap ≥ {Math.round(SERIES_OVERLAP * 100)} %. <i>de novo?</i>: in neither parent's calls; a call the parents' files miss (too few probes there, a lower quality) can be inherited all the same: look at their plots.</div></Info>
@@ -136,7 +139,7 @@ export function CnvCompare({ onShow, getBands }: { onShow: (c: CghCnv, f: CghFil
       </div>}
       {chrom && shown.length > 0 && <>
         <div className="px-5 mt-3 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-slate-600" data-cgh-compare-bar>
-          <select value={chrom} onChange={e => go(e.target.value)} aria-label="Chromosome" className="h-[22px] rounded border border-slate-200 bg-white text-[11px] font-semibold outline-none cursor-pointer">{CHROMS.map(ch => <option key={ch}>{ch}</option>)}</select>
+          <select value={chrom} onChange={e => go(e.target.value)} aria-label="Chromosome" className="h-6 rounded border border-slate-200 bg-white text-[11px] font-semibold outline-none cursor-pointer">{CHROMS.map(ch => <option key={ch}>{ch}</option>)}</select>
           <span className="tabular-nums">{Math.round(win[0]).toLocaleString('en-US')}-{Math.round(win[1]).toLocaleString('en-US')}</span>
           <span className="inline-flex gap-1">
             <button className={BTN} title="Zoom out" aria-label="Zoom out" onClick={() => move(mid - span, mid + span)}>⊖</button>
@@ -191,7 +194,7 @@ function GenomeStrip({ e, color, build, label, chrom, onChrom }: { e: Entry; col
   return (
     <div ref={box} className="relative border-2 rounded-lg" style={{ borderColor: `${color}80` }} data-cgh-compare-strip={e.x.key}>
       <div className="absolute left-1.5 top-0 w-[196px] h-full flex flex-col justify-center gap-0.5 text-[11px] text-slate-600 leading-tight overflow-hidden [&>*]:truncate">{label}</div>
-      <canvas ref={cv} style={{ width: '100%', height: STRIP_H, display: 'block', cursor: 'pointer' }} onClick={ev => { const r = ev.currentTarget.getBoundingClientRect(), sg = at(ev.clientX - r.left); if (sg) onChrom(sg.ch); }}
+      <canvas ref={cv} role="img" aria-label={`${e.x.name}: whole genome log ratios, ${e.x.cnvs.filter(c => passes(s, c)).length} calls listed`} style={{ width: '100%', height: STRIP_H, display: 'block', cursor: 'pointer' }} onClick={ev => { const r = ev.currentTarget.getBoundingClientRect(), sg = at(ev.clientX - r.left); if (sg) onChrom(sg.ch); }}
         onMouseMove={ev => { const r = ev.currentTarget.getBoundingClientRect(), sg = at(ev.clientX - r.left); ev.currentTarget.title = sg ? `${sg.ch}: click to open it below` : ''; }} />
     </div>
   );
@@ -233,7 +236,7 @@ function GenomeColumns({ list, build, chrom, onChrom }: { list: { e: Entry; colo
   }, [w, build, chrom, gens, list.map(x => x.e.x.key + x.color).join(), s.filter, s.files, s.classes, s.lab, s.sex]); // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <div ref={box} className="relative">
-      <canvas ref={cv} style={{ width: '100%', height: H, display: 'block', cursor: 'pointer' }} data-cgh-compare-vert
+      <canvas ref={cv} role="img" aria-label={`Whole genome, the chromosomes as columns: ${list.map(x => x.e.x.name).join(', ')} side by side`} style={{ width: '100%', height: H, display: 'block', cursor: 'pointer' }} data-cgh-compare-vert
         onClick={ev => { const r = ev.currentTarget.getBoundingClientRect(), i = Math.floor((ev.clientX - r.left - L) / colW); if (i >= 0 && i < CHROMS.length) onChrom(CHROMS[i]); }}
         onMouseMove={ev => { const r = ev.currentTarget.getBoundingClientRect(), i = Math.floor((ev.clientX - r.left - L) / colW); ev.currentTarget.title = i >= 0 && i < CHROMS.length ? `${CHROMS[i]}: click to open it below` : ''; }} />
     </div>

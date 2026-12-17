@@ -268,7 +268,7 @@ export default function SplicingSignaturePage({ ds, makeCounter, samples, build,
         <button onClick={() => { abort.current?.abort(); onClose(); }} className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg text-xs font-medium border bg-bar-ctrl border-bar-line text-bar-text hover:border-accent-300" data-sig-back title="Back to the Sashimi viewer (Esc; the scorings stay: the Signature tab and the Apps menu reopen them)">← {back}</button>
         <span className="w-8 h-8 rounded-lg grid place-items-center" style={{ background: 'linear-gradient(135deg,#7c3aed,#db2777)' }} aria-hidden="true"><ClassifierIcon size={20} /></span>
         <div className="min-w-0">
-          <div className="flex items-center gap-2"><b className="text-[15px]">Splicing signature</b><span className="text-[10px] font-bold rounded px-1.5 py-px bg-violet-500/20 text-violet-200">beta</span></div>
+          <div className="flex items-center gap-2"><b className="text-[15px]">Splicing signature</b><span className="text-[11px] font-bold rounded px-1.5 py-px bg-violet-500/20 text-violet-200">beta</span></div>
           <div className="text-[11px] text-bar-muted truncate">Validated splicing signatures scored in RNA-seq: events counted as rMATS-turbo counts them, centred on controls of the same run, scored by their LASSO models. Research use.</div>
         </div>
         <span className="ml-auto text-[11px] text-bar-muted whitespace-nowrap">Esc: back to the viewer</span>
@@ -301,7 +301,7 @@ export default function SplicingSignaturePage({ ds, makeCounter, samples, build,
                 <div key={sig.key} className="mt-1.5 space-y-1">
                   <b className="text-slate-800">{sig.name}</b> · intercept {sig.intercept}
                   <div>{sig.source.citation}{sig.source.doi && <> · <a className="underline text-accent-700" href={`https://doi.org/${sig.source.doi}`} target="_blank" rel="noreferrer">doi:{sig.source.doi}</a></>}{sig.source.url && <> · <a className="underline text-accent-700" href={sig.source.url} target="_blank" rel="noreferrer">{sig.source.file}</a></>}</div>
-                  <table className="w-full font-mono text-[10.5px]"><tbody>
+                  <table className="w-full font-mono text-[11px]"><tbody>
                     {sig.events.map(e => <tr key={e.id}><td className="pr-1 font-sans font-semibold">{e.gene}</td><td>{e.strand}</td><td title="In cases: ↑ more long-form use, ↓ less">{e.direction > 0 ? '↑' : '↓'}</td><td className="text-right">weight {e.weight.toFixed(3)}</td></tr>)}
                   </tbody></table>
                 </div>
@@ -325,7 +325,7 @@ export default function SplicingSignaturePage({ ds, makeCounter, samples, build,
                   </select>
                   <button className="ml-auto text-[11px] text-accent-700 hover:underline disabled:text-slate-400" disabled={libFrom === 'reading'} onClick={() => void detectLibrary()} title="Read it again from the first RNA sample's spliced reads">detect</button>
                 </div>
-                <div className="text-[10.5px] text-slate-500 mt-0.5" data-sig-library-note>
+                <div className="text-[11px] text-slate-500 mt-0.5" data-sig-library-note>
                   {libFrom === 'reading' ? 'reading the spliced reads of one sample over the signatures\' genes…'
                     : libFrom ? (libFrom.call
                       ? `from ${libFrom.sample}: ${(libFrom.fraction * 100).toFixed(1)} % of ${libFrom.reads.toLocaleString('en-US')} spliced reads on the gene's strand under the dUTP rule → ${libFrom.call}`
@@ -345,7 +345,7 @@ export default function SplicingSignaturePage({ ds, makeCounter, samples, build,
             <div className="space-y-1">
               {samples.map(s => (
                 <div key={s.id} className="flex items-center gap-1.5" data-sig-sample={s.name}>
-                  <span className={`text-[9.5px] font-bold rounded px-1 ${s.rna ? 'bg-accent-100 text-accent-800' : 'bg-slate-100 text-slate-500'}`}>{s.rna ? 'RNA' : 'DNA?'}</span>
+                  <span className={`text-[11px] font-bold rounded px-1 ${s.rna ? 'bg-accent-100 text-accent-800' : 'bg-slate-100 text-slate-500'}`}>{s.rna ? 'RNA' : 'DNA?'}</span>
                   <span className="flex-1 min-w-0 truncate" title={s.name}>{s.name}</span>
                   <span className="inline-flex rounded-md border border-slate-200 overflow-hidden text-[11px]" role="radiogroup" aria-label={`Role of ${s.name}`}>
                     {([['case', 'tested', 'bg-rose-500 text-white'], ['control', 'control', 'bg-slate-600 text-white'], ['skip', '—', 'bg-slate-200 text-slate-600']] as const).map(([v, label, on]) => (
@@ -424,7 +424,7 @@ export default function SplicingSignaturePage({ ds, makeCounter, samples, build,
                     </div>
                   </div>
                   <table className="flex-1 min-w-[320px] text-[12px] self-start" data-sig-scores>
-                    <thead><tr className="text-left text-[10.5px] uppercase tracking-wide text-slate-500 border-b">
+                    <thead><tr className="text-left text-[11px] uppercase tracking-wide text-slate-500 border-b">
                       <th className="py-1">Sample</th>
                       {scored.map(r => <th key={r.sig.key} className="text-center px-1" title={`${r.sig.name}: P(case), events used`}>{r.sig.name.replace(/^RNU4-2 /, '')}</th>)}
                     </tr></thead>
@@ -433,7 +433,7 @@ export default function SplicingSignaturePage({ ds, makeCounter, samples, build,
                         <tr key={s.name} className="border-b border-slate-100">
                           <td className="py-1 pr-2">
                             <span className="inline-block w-2.5 h-2.5 rounded-full mr-1.5 align-middle" style={{ background: colorOf(s.name) }} />
-                            <span className={`mr-1.5 text-[10px] rounded px-1 ${s.role === 'case' ? 'bg-rose-50 text-rose-800' : 'bg-slate-100 text-slate-600'}`}>{s.role === 'case' ? 'tested' : 'control'}</span>
+                            <span className={`mr-1.5 text-[11px] rounded px-1 ${s.role === 'case' ? 'bg-rose-50 text-rose-800' : 'bg-slate-100 text-slate-600'}`}>{s.role === 'case' ? 'tested' : 'control'}</span>
                             <span className="font-medium">{s.name}</span>
                           </td>
                           {scored.map(r => {
@@ -443,7 +443,7 @@ export default function SplicingSignaturePage({ ds, makeCounter, samples, build,
                                 <button onClick={() => setSel({ sample: s.name, sig: r.sig.key })} title={`${r.sig.name} · ${s.name}\nP(case) ${p ?? '—'} · linear predictor ${fmt(x.linpred)} · uniform sum ${fmt(x.uniformSum)} · ${x.used}/${x.expected} events (${x.status})`}
                                   className={`inline-flex flex-col items-center min-w-[78px] rounded-lg px-2 py-0.5 border ${on ? 'ring-2 ring-accent-400' : ''} ${p == null ? 'border-slate-200 text-slate-400' : p >= 0.5 ? 'border-rose-300 bg-rose-50 text-rose-800' : 'border-slate-200 bg-slate-50 text-slate-700'}`}>
                                   <b className="font-mono text-[12.5px]">{fmtP(p)}</b>
-                                  <span className={`text-[9.5px] ${x.status === 'complete' ? 'text-slate-400' : 'text-amber-700'}`}>{x.used}/{x.expected}{x.status !== 'complete' ? ` ${x.status}` : ''}</span>
+                                  <span className={`text-[11px] ${x.status === 'complete' ? 'text-slate-400' : 'text-amber-700'}`}>{x.used}/{x.expected}{x.status !== 'complete' ? ` ${x.status}` : ''}</span>
                                 </button>
                               </td>
                             );
@@ -471,7 +471,7 @@ export default function SplicingSignaturePage({ ds, makeCounter, samples, build,
                   <span className="ml-auto text-[11px] text-slate-500">a click on a gene opens it in the viewer, with this sample and a control</span>
                 </div>
                 <table className="w-full text-[11.5px]">
-                  <thead><tr className="text-left text-[10px] uppercase tracking-wide text-slate-500 border-b">
+                  <thead><tr className="text-left text-[11px] uppercase tracking-wide text-slate-500 border-b">
                     <th className="py-1">Gene</th><th title="In cases: ↑ more long-form use, ↓ less">Dir.</th><th className="text-right" title="LASSO weight">Weight</th><th className="text-right" title="Inclusion junction counts: the long form">IJC</th><th className="text-right" title="Skipping junction counts: the short form">SJC</th><th className="text-right" title="IJC / (IJC + SJC)">Long form</th><th className="text-right" title="log(2·IJC+1) − log(2·SJC+1)">Log ratio</th><th className="text-right" title="Mean log ratio of the controls">Ctrl mean</th><th className="text-right" title="Direction × (log ratio − control mean)">Contrib.</th><th className="text-right pr-2" title="Weight × contribution: what the event adds to the linear predictor">Weight × contrib.</th><th>Status</th>
                   </tr></thead>
                   <tbody>

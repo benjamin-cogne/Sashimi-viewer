@@ -54,7 +54,7 @@ export function Info({ label, children, section, className = '', width = POP_W }
   };
   return <>
     <button ref={btn} type="button" data-cgh-info={section ?? ''} aria-label={`About: ${label}`} title={`About: ${label}`} aria-haspopup="true" aria-expanded={!!at} onClick={toggle} onMouseDown={e => e.stopPropagation()}
-      className={`inline-flex items-center justify-center w-[16px] h-[16px] shrink-0 rounded-full border text-[10px] leading-none font-serif italic font-bold align-middle select-none focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-400 ${at ? 'border-accent-500 bg-accent-600 text-white' : 'border-slate-300 bg-white text-slate-500 hover:border-accent-400 hover:text-accent-700'} ${className}`}>i</button>
+      className={`inline-flex items-center justify-center w-[16px] h-[16px] shrink-0 rounded-full border text-[11px] leading-none font-serif italic font-bold align-middle select-none focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-400 ${at ? 'border-accent-500 bg-accent-600 text-white' : 'border-slate-300 bg-white text-slate-500 hover:border-accent-400 hover:text-accent-700'} ${className}`}>i</button>
     {at && <div ref={pop} role="dialog" aria-label={label} data-cgh-info-pop onClick={e => e.stopPropagation()} onMouseDown={e => e.stopPropagation()}
       className="fixed z-[85] bg-white border border-slate-200 rounded-lg shadow-[0_18px_40px_-12px_rgba(15,23,42,.35),0_2px_6px_rgba(15,23,42,.08)] px-3 py-2 text-left text-[11.5px] leading-[17px] font-sans font-normal not-italic text-slate-700 whitespace-normal cursor-default"
       style={{ left: at.x, width, maxHeight: 'min(60vh, 420px)', overflowY: 'auto', ...(at.up ? { bottom: at.y } : { top: at.y }) }}>
@@ -73,7 +73,7 @@ const WARN = { caution: 'border-amber-300 bg-amber-50 text-amber-900', block: 'b
  */
 export function Warn({ level = 'caution', title, children, wide, wrap, className = '', ...rest }: { level?: keyof typeof WARN; title?: string; children: ReactNode; wide?: boolean; wrap?: boolean; className?: string } & Record<`data-${string}`, string | boolean | undefined>) {
   return <span role="note" title={title} {...rest}
-    className={`${wide ? 'flex w-full' : 'inline-flex max-w-full'} items-center gap-1 min-h-[20px] px-1.5 rounded border text-[11px] font-medium font-sans not-italic leading-[18px] align-middle ${WARN[level]} ${className}`}>
+    className={`${wide ? 'flex w-full' : 'inline-flex max-w-full'} items-center gap-1 min-h-6 px-1.5 rounded border text-[11px] font-medium font-sans not-italic leading-[18px] align-middle ${WARN[level]} ${className}`}>
     <WarnIcon /><span className={`min-w-0 ${wrap ? 'whitespace-normal' : 'truncate'}`}>{children}</span></span>;
 }
 

@@ -1720,7 +1720,7 @@ function App() {
       className="inline-flex items-center gap-1.5 h-7 pl-2.5 pr-1.5 rounded-lg text-xs font-medium border cursor-pointer whitespace-nowrap bg-bar-ctrl border-violet-400/60 text-bar-text hover:border-violet-300"
       title="The Splicing signature page: its scorings (a click reopens it)">
       <ClassifierIcon size={14} color="#c4b5fd" />Signature
-      {(() => { const r = runScores(sigRuns[sigRuns.length - 1]); const top = Math.max(-1, ...r.flatMap(x => x.samples.filter(y => y.role === 'case').map(y => y.probability ?? -1))); return top >= 0 ? <span className={`rounded px-1 text-[10px] font-bold ${top >= 0.5 ? 'bg-rose-500 text-white' : 'bg-bar-line text-bar-muted'}`}>{top >= 0.5 ? 'case-like' : 'control-like'}</span> : null; })()}
+      {(() => { const r = runScores(sigRuns[sigRuns.length - 1]); const top = Math.max(-1, ...r.flatMap(x => x.samples.filter(y => y.role === 'case').map(y => y.probability ?? -1))); return top >= 0 ? <span className={`rounded px-1 text-[11px] font-bold ${top >= 0.5 ? 'bg-rose-500 text-white' : 'bg-bar-line text-bar-muted'}`}>{top >= 0.5 ? 'case-like' : 'control-like'}</span> : null; })()}
       <button onClick={e => { e.stopPropagation(); if (window.confirm('Forget the splicing signature scorings?')) setSigRuns([]); }} className="w-4 h-4 grid place-items-center rounded text-bar-muted hover:text-red-400" title="Forget the scorings" aria-label="Forget the scorings"><Icon name="x" size={12} /></button>
     </span>
   ) : null;
@@ -1762,7 +1762,7 @@ function App() {
   // the report warning in full once per tab session, then a small 'i' holding it
   const [warnFull] = useState(() => { try { const seen = sessionStorage.getItem('sashimi.reportWarnSeen'); sessionStorage.setItem('sashimi.reportWarnSeen', '1'); return !seen; } catch { return true; } });
   const versionPill = (
-    <span className="px-1.5 py-0.5 rounded-full text-[10.5px] font-semibold leading-none bg-bar-ctrl text-accent-300" title={`Sashimi viewer ${VERSION}${DEV ? ' · development build' : ''}`}>{VERSION_TAG}{DEV ? ' · dev' : ''}</span>
+    <span className="px-1.5 py-0.5 rounded-full text-[11px] font-semibold leading-none bg-bar-ctrl text-accent-300" title={`Sashimi viewer ${VERSION}${DEV ? ' · development build' : ''}`}>{VERSION_TAG}{DEV ? ' · dev' : ''}</span>
   );
   const brandNote = 'Files are read in your browser and never uploaded. Gene models (RefSeq, UCSC API) and reference bases come from the network unless you add a FASTA.';
 
@@ -1907,7 +1907,7 @@ function App() {
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-5 pb-2.5">
             {(views.length > 1 || !!cnvTab || !!sigTab) && (
               <div className="flex flex-wrap items-center gap-1.5" title="Registered views: each gene or locus opened from the search box is kept as a tab with its own options. Click one to reopen it, × to forget it. Views are saved with the session and in the HTML export.">
-                <span className="text-[10px] font-bold tracking-[.08em] uppercase text-bar-muted mr-0.5">Views</span>
+                <span className="text-[11px] font-bold tracking-[.08em] uppercase text-bar-muted mr-0.5">Views</span>
                 {viewTabs}
               </div>
             )}
@@ -1951,7 +1951,7 @@ function App() {
                                       {v.cdna ?? v.hgvsg ?? (v.vcf ? v.text : locus)}
                                       {customLabel(v) && <span className="ml-1.5 font-sans text-[11px] font-normal text-slate-500">{v.label}</span>}
                                     </div>
-                                    <div className="truncate font-mono text-[10.5px] text-slate-500" data-known-g>{v.cdna ? (v.hgvsg ?? locus) : v.hgvsg || v.vcf ? locus : 'a position, no allele given'}</div>
+                                    <div className="truncate font-mono text-[11px] text-slate-500" data-known-g>{v.cdna ? (v.hgvsg ?? locus) : v.hgvsg || v.vcf ? locus : 'a position, no allele given'}</div>
                                   </button>
                                   {v.gene && <span className="shrink-0 max-w-[140px] truncate text-[11.5px] font-semibold italic text-slate-700" title={`Gene${v.gene.includes(',') ? 's' : ''} at the variant: ${v.gene}`} data-known-gene>{v.gene}</span>}
                                   <button onClick={() => removeKnown(v.id)} className="shrink-0 text-slate-300 hover:text-red-600" title="Remove" aria-label={`Remove ${v.label}`}><Icon name="x" size={12} /></button>
@@ -2137,14 +2137,14 @@ function App() {
               <div className="px-4 py-3 space-y-2.5">
                 <button onClick={() => { setLiftTo(lifted ? null : b); setBuildAsk(null); }} autoFocus
                   className={`w-full text-left rounded-lg px-3 py-2 ${filesOnB ? 'border border-gray-300 hover:bg-gray-50' : 'border-2 border-teal-500 bg-teal-50/60 hover:bg-teal-50'}`}>
-                  <div className="font-semibold text-[12.5px] text-teal-900">{lifted ? `Remove the ${b} coordinates` : `Keep the views on ${build}, add the ${b} coordinates`}{!lifted && !filesOnB && <span className="ml-2 text-[10.5px] font-medium text-teal-700">recommended</span>}</div>
+                  <div className="font-semibold text-[12.5px] text-teal-900">{lifted ? `Remove the ${b} coordinates` : `Keep the views on ${build}, add the ${b} coordinates`}{!lifted && !filesOnB && <span className="ml-2 text-[11px] font-medium text-teal-700">recommended</span>}</div>
                   <div className="text-[11px] text-gray-600 mt-0.5">{lifted
                     ? `The line of ${b} positions over the ruler goes away; nothing else changes.`
                     : `Genes, reads and positions do not move. A second line over the ruler gives the ${b} position of each tick, the pointer gives both builds for any base, and the view's header shows its ${b} window (click to copy it). Lifted by Ensembl's assembly map (rest.ensembl.org): only the chromosome and the window's coordinates are sent.`}</div>
                 </button>
                 <button onClick={() => void switchAnnotation(b)}
                   className={`w-full text-left rounded-lg px-3 py-2 ${filesOnB ? 'border-2 border-accent-500 bg-accent-50/60 hover:bg-accent-50' : 'border border-gray-300 hover:bg-gray-50'}`}>
-                  <div className="font-semibold text-[12.5px]">Move everything to {b}{filesOnB && <span className="ml-2 text-[10.5px] font-medium text-accent-700">recommended: the files are on {b}</span>}</div>
+                  <div className="font-semibold text-[12.5px]">Move everything to {b}{filesOnB && <span className="ml-2 text-[11px] font-medium text-accent-700">recommended: the files are on {b}</span>}</div>
                   <div className="text-[11px] text-gray-600 mt-0.5">For files aligned on {b}. Gene models, known SNPs, GTEx and the searches use {b}; each open view is lifted to its {b} window and reopened with its options.</div>
                   {filesBuild && filesBuild !== b && <div className="text-[11px] text-red-700 mt-1">Your files are on {filesBuild}: on {b} the genes would no longer match the reads.</div>}
                 </button>

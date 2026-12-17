@@ -24,7 +24,7 @@ export const iscnTip = (i: CallIscn) => [i.text ?? i.file ?? '', i.differs ? `fi
 
 export function CopyButton({ text, what, label = 'copy' }: { text: string; what: string; label?: string }) {
   const [done, setDone] = useState(false);
-  return <button className="ml-1 px-1 rounded border border-slate-200 bg-white text-[10px] font-sans font-medium text-slate-600 hover:border-accent-300 hover:bg-accent-50 align-middle" data-cgh-copy
+  return <button className="ml-1 px-1 rounded border border-slate-200 bg-white text-[11px] font-sans font-medium text-slate-600 hover:border-accent-300 hover:bg-accent-50 align-middle" data-cgh-copy
     title={`Copy ${what}`} onClick={e => { e.stopPropagation(); void navigator.clipboard?.writeText(text).then(() => { setDone(true); setTimeout(() => setDone(false), 1200); }, () => {}); }}>{done ? 'copied' : label}</button>;
 }
 
@@ -33,7 +33,7 @@ export function CallIscnText({ i }: { i: CallIscn }) {
   if (!i.text && !i.file) return null;
   return <span className="font-mono text-[12px] text-slate-800" data-cgh-iscn>
     {i.text ?? i.file}<CopyButton text={(i.text ?? i.file)!} what="the ISCN" />
-    {i.differs && <span className="ml-1.5 font-sans text-[10.5px] text-amber-700" title="The file's own ISCN differs from the one written here (positions, bands, copies or mosaic fraction)" data-cgh-iscn-differs>
+    {i.differs && <span className="ml-1.5 font-sans text-[11px] text-amber-700" title="The file's own ISCN differs from the one written here (positions, bands, copies or mosaic fraction)" data-cgh-iscn-differs>
       file: <span className="font-mono">{i.file}</span> (differs)</span>}
   </span>;
 }
@@ -59,7 +59,7 @@ export function PatientIscn({ x, build }: { x: CghSample; build: string }) {
   const picked = ISCN_OFFERED.filter(v => want.includes(v)).map(v => SHORT[v]).join(' / ') || 'none';
   const chips = <span className="inline-flex items-center gap-0.5 align-middle">
     {ISCN_OFFERED.map(v => <button key={v} onClick={() => flip(v)} aria-pressed={want.includes(v)} title={FULL[v]}
-      className={`h-[20px] px-1 rounded border text-[10px] ${want.includes(v) ? 'border-accent-300 bg-accent-50 text-accent-700 font-semibold' : 'border-slate-200 bg-white text-slate-500'}`}>{SHORT[v]}</button>)}</span>;
+      className={`h-6 px-1 rounded border text-[11px] ${want.includes(v) ? 'border-accent-300 bg-accent-50 text-accent-700 font-semibold' : 'border-slate-200 bg-white text-slate-500'}`}>{SHORT[v]}</button>)}</span>;
   // the sentence that was on the card, now in its ⓘ
   const why = abn ? 'Built from the calls (and CNV groups, in place of their calls) of the classes ticked.'
     : rep.selected ? `The ${rep.selected} event${rep.selected > 1 ? 's' : ''} of the classes ticked cannot be written (hover the warning): no result line, not a normal result.`

@@ -66,7 +66,7 @@ export function CghRebuild({ c, src, data, arcs, whole }: { c: CghCnv; src: CghR
           <div>Shown only: the call keeps its coordinates, copies, ISCN, class and priority.</div>
         </Info>
         {flankCopies >= 2 && <label className="inline-flex items-center gap-1" title="Whether the event is on one copy of the chromosome (the other intact) or on each copy: it changes the copies expected, nothing else">on
-          <select value={zyg} onChange={e => setZyg(e.target.value as 'het' | 'hom')} aria-label="Copies of the chromosome carrying the event" className="h-[22px] rounded border border-slate-200 bg-white text-[11px] outline-none cursor-pointer" data-cgh-recon-zyg>
+          <select value={zyg} onChange={e => setZyg(e.target.value as 'het' | 'hom')} aria-label="Copies of the chromosome carrying the event" className="h-6 rounded border border-slate-200 bg-white text-[11px] outline-none cursor-pointer" data-cgh-recon-zyg>
             <option value="het">one copy of the chromosome</option><option value="hom">each copy</option></select></label>}
         {!rb ? <span className="text-slate-500">no junction ticked</span> : <>
           <b className="font-mono text-[12px] text-slate-900" title="Rebuilt chromosome: the segments in its order" data-cgh-recon-path>{rb.path || 'unchanged'}</b>
@@ -83,7 +83,7 @@ export function CghRebuild({ c, src, data, arcs, whole }: { c: CghCnv; src: CghR
       {open && <>
       <div className="mt-1 flex flex-col gap-0.5 text-[11.5px] text-slate-700" data-cgh-recon-junctions>
         {cands.map(j => (
-          <label key={j.key} className={`inline-flex flex-wrap items-center gap-x-1.5 ${j.usable ? 'cursor-pointer' : 'text-slate-400'}`} data-cgh-recon-junction={j.key}
+          <label key={j.key} className={`inline-flex flex-wrap items-center gap-x-1.5 ${j.usable ? 'cursor-pointer' : 'text-slate-500'}`} data-cgh-recon-junction={j.key}
             title={j.usable ? `${CLS_TEXT[j.arc.cls]} junction; ${j.both ? "both ends within" : 'one end within'} ${REBUILD_BINS} bins of the call's ends` : 'One end lies outside the reads loaded: Load all reads to use it'}>
             <input type="checkbox" className="accent-slate-600" checked={picked.has(j.key) && j.usable} disabled={!j.usable} onChange={() => toggle(j.key)} />
             <span className="inline-block w-[14px] h-[3px] rounded" style={{ background: KIND_COLOR[j.arc.cls] }} />
@@ -105,13 +105,13 @@ export function CghRebuild({ c, src, data, arcs, whole }: { c: CghCnv; src: CghR
               {rb.depth.segments.map((d, i) => {
                 const s = d.seg, len = s.end - s.start, flank = s.first || s.last;
                 return <tr key={s.id} className="border-b border-slate-100 last:border-b-0" data-cgh-recon-seg={s.letter} data-expected={d.expected} data-observed={d.observed?.toFixed(3) ?? ''} data-fits={d.fits == null ? '' : String(d.fits)}>
-                  <td className={td}><span className="inline-flex items-center justify-center min-w-[18px] h-[16px] px-1 rounded text-[10.5px] font-bold text-white" style={{ background: colors.get(s.id) }}>{s.letter}</span>{flank && <span className="ml-1 text-slate-400">flank</span>}</td>
-                  <td className={`${td} font-mono text-[10.5px]`}>{c.chrom}:{fmt(s.start + 1)}-{fmt(s.end)}</td>
+                  <td className={td}><span className="inline-flex items-center justify-center min-w-[18px] h-[16px] px-1 rounded text-[11px] font-bold text-white" style={{ background: colors.get(s.id) }}>{s.letter}</span>{flank && <span className="ml-1 text-slate-500">flank</span>}</td>
+                  <td className={`${td} font-mono text-[11px]`}>{c.chrom}:{fmt(s.start + 1)}-{fmt(s.end)}</td>
                   <td className={`${td} text-right`}>{bpText(len)}</td>
                   <td className={td}>{placeOf(d)}</td>
                   <td className={`${td} text-right font-semibold text-slate-900`}>{d.expected}</td>
-                  <td className={`${td} text-right`}>{d.observed == null ? <span className="text-slate-400">–</span> : <><b className="text-slate-900">{num(d.observed)}</b> ± {num(d.se ?? 0)}</>}</td>
-                  <td className={td}>{rb.read[i] >= len ? <span className="text-slate-500">all of it</span> : <span title="The middle of the call was not loaded: Load all reads measures the whole segment">{bpText(rb.read[i])} of {bpText(len)}</span>} <span className="text-slate-400">· {d.bins} bins</span></td>
+                  <td className={`${td} text-right`}>{d.observed == null ? <span className="text-slate-500">–</span> : <><b className="text-slate-900">{num(d.observed)}</b> ± {num(d.se ?? 0)}</>}</td>
+                  <td className={td}>{rb.read[i] >= len ? <span className="text-slate-500">all of it</span> : <span title="The middle of the call was not loaded: Load all reads measures the whole segment">{bpText(rb.read[i])} of {bpText(len)}</span>} <span className="text-slate-500">· {d.bins} bins</span></td>
                   <td className={td}>{d.fits == null ? <span className="text-slate-500">too short to assess</span> : d.fits ? <span className="text-emerald-700 font-medium">fits</span>
                     : <span className="text-red-700 font-medium">does not fit{d.mosaic ? <span className="font-normal text-slate-600"> (would fit {Math.round(d.mosaic.fraction * 100)} % of cells, {Math.round(d.mosaic.lo * 100)}–{Math.round(d.mosaic.hi * 100)} %)</span> : ''}</span>}</td>
                 </tr>;
@@ -119,7 +119,7 @@ export function CghRebuild({ c, src, data, arcs, whole }: { c: CghCnv; src: CghR
             </tbody>
           </table>
         </div>
-        <div className="mt-0.5 text-[10.5px] text-slate-500" data-cgh-recon-ref>Reference level: {rb.depth.reference.note}{Number.isFinite(rb.depth.reference.depth) ? ` (${num(rb.depth.reference.depth)}×)` : ''}; bins of {fmt(rb.depth.binBp)} bp.{rb.whole ? '' : ' The middle of the call was not loaded: each segment is measured on its part that was.'}</div>
+        <div className="mt-0.5 text-[11px] text-slate-500" data-cgh-recon-ref>Reference level: {rb.depth.reference.note}{Number.isFinite(rb.depth.reference.depth) ? ` (${num(rb.depth.reference.depth)}×)` : ''}; bins of {fmt(rb.depth.binBp)} bp.{rb.whole ? '' : ' The middle of the call was not loaded: each segment is measured on its part that was.'}</div>
         {rb.rec.warnings.map((t, i) => <div key={i} className="text-[11px] text-amber-800" data-cgh-recon-warning>{t}</div>)}
       </>}
       </>}

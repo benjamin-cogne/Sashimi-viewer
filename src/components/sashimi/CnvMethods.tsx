@@ -43,7 +43,7 @@ function PriorityRules() {
     <div className="grid grid-cols-1 min-[900px]:grid-cols-2 gap-x-4 gap-y-1" data-cgh-rules>
       {(['loss', 'gain'] as const).map(k => <div key={k}>
         <div className="font-semibold text-slate-700">{k === 'loss' ? 'Losses' : 'Gains'}</div>
-        {SCORE_RULES.filter(r => r.kind === k).map(r => <div key={r.id}><span className="font-bold" style={{ color: LEVEL_STYLE[r.level].color }}>{LEVEL_STYLE[r.level].label}</span> <span className="text-slate-400">{r.id}</span> {r.label}</div>)}
+        {SCORE_RULES.filter(r => r.kind === k).map(r => <div key={r.id}><span className="font-bold" style={{ color: LEVEL_STYLE[r.level].color }}>{LEVEL_STYLE[r.level].label}</span> <span className="text-slate-500">{r.id}</span> {r.label}</div>)}
         <div><span className="font-bold" style={{ color: LEVEL_STYLE.low.color }}>LOW</span> anything else, a call without a protein-coding gene included</div>
       </div>)}
     </div>

@@ -53,9 +53,9 @@ const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
 export const PILL_TONES = {
   accent: { pill: 'bg-accent-50 border-accent-200 text-slate-900 hover:border-accent-400', tag: 'bg-accent-600 text-white' },
   violet: { pill: 'bg-violet-50 border-violet-200 text-violet-950 hover:border-violet-400', tag: 'bg-violet-600 text-white' },
-  sky: { pill: 'bg-sky-50 border-sky-200 text-sky-950 hover:border-sky-400', tag: 'bg-sky-600 text-white' },
-  emerald: { pill: 'bg-emerald-50 border-emerald-200 text-emerald-950 hover:border-emerald-400', tag: 'bg-emerald-600 text-white' },
-  amber: { pill: 'bg-amber-50 border-amber-200 text-amber-950 hover:border-amber-400', tag: 'bg-amber-600 text-white' },
+  sky: { pill: 'bg-sky-50 border-sky-200 text-sky-950 hover:border-sky-400', tag: 'bg-sky-700 text-white' },
+  emerald: { pill: 'bg-emerald-50 border-emerald-200 text-emerald-950 hover:border-emerald-400', tag: 'bg-emerald-700 text-white' },
+  amber: { pill: 'bg-amber-50 border-amber-200 text-amber-950 hover:border-amber-400', tag: 'bg-amber-700 text-white' },
 };
 /** a kind's pill: its tag, its summary, a caret; the list it opens */
 function Group({ tag, tone, summary, title, width = 470, children, busy, warn, testId }: {

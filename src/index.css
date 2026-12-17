@@ -79,4 +79,6 @@ details[open] > summary:not(.list-none)::before { transform: rotate(90deg); }
 @media (prefers-reduced-motion: reduce) {
   .pop-in, .app-ink, [data-app] .app-ink { animation: none !important; }
   details > summary::before { transition: none !important; }
+  /* the loading pulses (a spinner keeps turning: it says that work goes on) */
+  .animate-pulse { animation: none !important; }
 }
