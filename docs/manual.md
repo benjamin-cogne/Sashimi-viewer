@@ -1349,7 +1349,7 @@ saying, when no probe file is loaded, that the probe methods do not apply.
 
 **Compare patients (stacked, trio).** With two patients or more that have probes or bins, a card *Compare patients* under
 the whole genome stacks them, as IGV stacks its samples, each patient in **its own colour** (its name, larger, a
-coloured edge on its strip and on its plot, its columns): one **genome strip** per patient (*horizontal*), or
+coloured frame around its strip and its plot, its columns): one **genome strip** per patient (*horizontal*), or
 *vertical*: the chromosomes as columns, p-ter at the top, **each patient a column side by side in each chromosome** (a
 pixel row the mean log ratio there, left of the column's middle a loss, right a gain; its calls as a bar at the column's
 right edge), to read a trio chromosome by chromosome; in *horizontal*, one **genome strip** per patient (each pixel column the mean log

@@ -148,7 +148,7 @@ export function CnvCompare({ onShow, getBands }: { onShow: (c: CghCnv, f: CghFil
           </span>
           <DotsToggle />
         </div>
-        {shown.map((e, i) => <div key={`${e.x.key}|${chrom}`} className="ml-4 mr-1 mt-2 border-l-4 rounded-l" style={{ borderColor: colorOf(e.x.key) }} data-cgh-compare-track={e.x.key}>
+        {shown.map((e, i) => <div key={`${e.x.key}|${chrom}`} className="mx-3 mt-2 pb-1 border-2 rounded-lg" style={{ borderColor: `${colorOf(e.x.key)}80` }} data-cgh-compare-track={e.x.key}>
           <CghProbePanel at={{ sampleKey: e.x.key, chrom }} chromLen={len} win={win} onWin={setWin}
             calls={e.x.cnvs.filter(c => c.chrom === chrom && passes(s, c))} onCall={c => onShow(c, e.f)}
             getBands={i === shown.length - 1 ? getBands(build) : undefined} compact={head(e)} /></div>)}
@@ -189,7 +189,7 @@ function GenomeStrip({ e, color, build, label, chrom, onChrom }: { e: Entry; col
   }, [w, segs, gen, chrom, s.filter, s.files, s.classes, s.lab, s.sex]); // eslint-disable-line react-hooks/exhaustive-deps
   const at = (x: number) => segs.find(sg => x >= sg.x0 - 1 && x <= sg.x1 + 1);
   return (
-    <div ref={box} className="relative border-l-4 rounded-l" style={{ borderColor: color }} data-cgh-compare-strip={e.x.key}>
+    <div ref={box} className="relative border-2 rounded-lg" style={{ borderColor: `${color}80` }} data-cgh-compare-strip={e.x.key}>
       <div className="absolute left-1.5 top-0 w-[196px] h-full flex flex-col justify-center gap-0.5 text-[11px] text-slate-600 leading-tight overflow-hidden [&>*]:truncate">{label}</div>
       <canvas ref={cv} style={{ width: '100%', height: STRIP_H, display: 'block', cursor: 'pointer' }} onClick={ev => { const r = ev.currentTarget.getBoundingClientRect(), sg = at(ev.clientX - r.left); if (sg) onChrom(sg.ch); }}
         onMouseMove={ev => { const r = ev.currentTarget.getBoundingClientRect(), sg = at(ev.clientX - r.left); ev.currentTarget.title = sg ? `${sg.ch}: click to open it below` : ''; }} />
