@@ -22,7 +22,7 @@ import { isScan, unitOfKey } from './cnvProbeOnly';
 import { POOL_CALL, POOL_CHROM, POOL_MEDIAN, poolWidth, wcxWindow, binSizeText, WCX, type PooledChrom } from './cnvWisecondor';
 
 /** L: the left margin, holding the log-ratio range buttons and the axis labels (as the whole genome's) */
-const H0 = 190, L = 60, R = 8, T0 = 8, B = 20, THR = 0.2, MIN_SPAN = 20_000;
+const H0 = 190, H_COMPACT = 118, L = 60, R = 8, T0 = 8, B = 20, THR = 0.2, MIN_SPAN = 20_000;
 /** a tick's label; under 1 kb per tick (reached from the browser's zoom) the kb keep the decimals that tell the ticks apart */
 export const fmtPos = (bp: number, step: number) => (step >= 1e6 ? `${(bp / 1e6).toFixed(0)} Mb` : step >= 1e5 ? `${(bp / 1e6).toFixed(1)} Mb` : step >= 1e4 ? `${(bp / 1e6).toFixed(2)} Mb` : `${(bp / 1e3).toFixed(step >= 1e3 ? 0 : step >= 100 ? 1 : step >= 10 ? 2 : 3)} kb`);
 
@@ -69,10 +69,12 @@ export function clampWindow(a: number, b: number, len: number): [number, number]
 export type CallLink = { home: () => [number, number]; inset: { l: number; r: number } };
 /** `win`, `onWin`: the window held by the parent (a track under the plot follows it); without them the panel keeps its own.
  * `link`: the window is also the browser's below */
-export function CghProbePanel({ c, at, chromLen, segs, calls, onCall, getBands, win: winProp, onWin, link }: { c?: CghCnv; at?: { sampleKey: string; chrom: string }; chromLen: number; segs?: ProbeSeg[]; calls?: CghCnv[]; onCall?: (c: CghCnv) => void; getBands?: (chrom: string) => Promise<Cytoband[]>; win?: [number, number]; onWin?: (w: [number, number]) => void; link?: CallLink }) {
+export function CghProbePanel({ c, at, chromLen, segs, calls, onCall, getBands, win: winProp, onWin, link, compact }: { c?: CghCnv; at?: { sampleKey: string; chrom: string }; chromLen: number; segs?: ProbeSeg[]; calls?: CghCnv[]; onCall?: (c: CghCnv) => void; getBands?: (chrom: string) => Promise<Cytoband[]>; win?: [number, number]; onWin?: (w: [number, number]) => void; link?: CallLink;
+  /** one track of the stacked comparison (CnvCompare.tsx): this line instead of the controls and the legend, a lower plot */
+  compact?: React.ReactNode }) {
   const sk = c?.sampleKey ?? at?.sampleKey ?? '', chrom = c?.chrom ?? at?.chrom ?? '';
   // call bars above the plot: file calls (loss red, gain blue), then probe calls (purple)
-  const T = calls ? T0 + 22 : T0, H = H0 + T - T0;
+  const T = calls ? T0 + 22 : T0, H = (compact ? H_COMPACT : H0) + T - T0;
   // a WisecondorX patient (its file as the store holds it: a segments file can be added meanwhile): its bins pooled in fixed blocks for the
   // drawing (50 kb around a call, 100 kb on a chromosome), the raw bins kept for the grey dots, the z-score lane and the means
   const s0 = useCgh(), wx = s0.files.find(f => f.wcx && f.samples.some(x => x.key === sk)), wl = wx ?? s0.files.find(f => f.seq && f.samples.some(x => x.key === sk)), pw = wl && !s0.view.wgsRaw ? poolWidth(c ? POOL_CALL : POOL_CHROM, wx ? wx.wcx!.bin : cgh.binSize(sk)) : 0;
@@ -262,7 +264,8 @@ export function CghProbePanel({ c, at, chromLen, segs, calls, onCall, getBands, 
   };
   return (
     <div className="mx-5 mt-2" {...(c ? { 'data-cgh-probes': '' } : { 'data-cgh-chrom-probes': '' })}>
-      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-slate-600">
+      {compact ? <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-slate-600" data-cgh-compact-head>{compact}</div>
+      : <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-slate-600">
         {c && <span className="font-semibold text-slate-900 text-xs">Log ratio ({U.many})</span>}
         <span className="tabular-nums">{chrom}:{Math.round(from).toLocaleString('en-US')}-{Math.round(to).toLocaleString('en-US')}</span>
         <span className="inline-flex gap-1">
@@ -282,12 +285,12 @@ export function CghProbePanel({ c, at, chromLen, segs, calls, onCall, getBands, 
         <DotsToggle U={U} />
         {c && <span className="text-slate-500 tabular-nums" title={`The call's mean log ratio as ${scan ? 'its segment' : 'the file'} gives it (orange segment), and the mean of the ${U.many} it spans (their number in brackets)`} data-cgh-means>
           mean: {fileMean != null ? <>{c.fromProbes || c.id.startsWith('pc|') ? 'segment' : wx ? WCX : 'file'} <b className="text-slate-800">{fileMean.toFixed(2)}</b></> : 'none in the file'}{probeMean.mean != null ? <> · {U.many} <b className="text-slate-800">{probeMean.mean.toFixed(2)}</b> ({probeMean.n})</> : ''}</span>}
-      </div>
+      </div>}
       {maskedN > 0 && <div className="mt-1 flex flex-wrap items-center gap-x-1.5 text-[11px] text-amber-900" data-cgh-cen-note>
         <span className="px-1.5 rounded border border-amber-300 bg-amber-50">{c && c.maskShare != null && !probeMean.n ? `The bins of this call are masked (centromere / heterochromatin bands): none is drawn nor counted here.` : `${maskedN.toLocaleString('en-US')} bin${maskedN > 1 ? 's' : ''} of this window ${maskedN > 1 ? 'are' : 'is'} masked (centromere / heterochromatin bands): not drawn.`}</span>
         <button type="button" className="text-accent-700 font-semibold hover:underline" data-cgh-cen-note-show title="Sets “Centromeres / heterochromatin” to shown, for every WisecondorX patient: every bin as the file gives it" onClick={() => cgh.setCenMask(false)}>show them</button>
       </div>}
-      <div className="mt-1"><Legend data-cgh-probe-legend>
+      {!compact && <div className="mt-1"><Legend data-cgh-probe-legend>
         {pw && c ? <Swatch color="#cbd5e1" label={`${wx?.wcx?.bin ? binSizeText(wx.wcx.bin) : 'raw'} bins`} title="Every bin of the window, as the bins file gives it" /> : null}<DotSwatches wgs={!!wl} pooled={pw ? binSizeText(pw) : undefined} />{calls && <BarSwatches probeCalls={!wx || !!segs} U={U} />}<Swatch kind="line" color="#1e3a8a" label="median" title={pw ? `Moving median of ${k} pools` : `Moving median of ${k} ${U.many}`} />
         {c && <Swatch kind="area" color="rgba(250, 204, 21, 0.3)" label="call" title="The call, shaded" />}{c && <Swatch kind="line" color="#ea580c" label="call mean" title={`The call's mean log ratio (${scan ? "its segment's" : "the file's, else the probes'"})`} />}
         {segs && <Swatch kind="line" color="#a21caf" label="segments" title={`The segments of the ${U.one} calls (the page's segmentation)`} />}{wx?.wcx?.segs && <Swatch kind="line" color="#0f766e" label={`${WCX} segments`} title="The segments of WisecondorX's segments file, at their ratio" />}{zl && <Swatch kind="bar" color="#2563eb" label="z ≥ 3" title="z-score lane under the plot: one bar per bin, blue at 3 and above, red at −3 and below, grey between (dashed lines at ±3; clipped at −8 and +20)" />}{zl && <Swatch kind="bar" color="#dc2626" label="z ≤ −3" />}<Swatch kind="dash" color="#64748b" label="±0.2" />
@@ -297,7 +300,7 @@ export function CghProbePanel({ c, at, chromLen, segs, calls, onCall, getBands, 
           {c ? <div>The call is shaded, its mean log ratio an orange segment. {link ? ' One window with the genes below: moving or zooming either moves both, and a gene lies under its ' + U.many + '.' : ''}</div> : <div>Click a call bar to open the call.</div>}
           {segs && <div>Purple: the {U.one}-call segments.</div>}
           <div>Clipped at ±{CLIP}: a {U.one} beyond is a triangle at the edge (▲▼). Drag the plot or the ideogram to move; Ctrl / ⌘ + wheel zooms{gest ? ' (a pinch too); a sideways swipe or Shift + wheel moves' : ''}.</div>
-        </Info></Legend></div>
+        </Info></Legend></div>}
       <div ref={zone} style={link ? { marginLeft: link.inset.l, marginRight: link.inset.r } : undefined}>
       <div ref={box} className={`relative mt-1 select-none ${barTip ? 'cursor-pointer' : 'cursor-grab'}`} onMouseMove={onMove} onMouseDown={onDown} onClick={onClick} onMouseLeave={() => { setHover(null); setCallTip(null); setBarTip(null); drag.current = null; }} data-cgh-probe-plot>
         <canvas ref={cv} style={{ width: '100%', height: HC, display: 'block' }} />

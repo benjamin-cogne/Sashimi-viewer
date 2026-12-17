@@ -7,7 +7,7 @@ import { parseVcf } from '../src/components/sashimi/cnvVcf';
 import { wcxCbsCall } from '../src/components/sashimi/cnvWisecondor';
 import { estCopies, mosaicOf, parOf } from '../src/components/sashimi/cnvMosaic';
 import { guessLrMore, guessCols, OWN_ISCN_HEADER } from '../src/components/sashimi/cnvMapping';
-import { hiddenBySex, seriesOf, resetSeries, seriesSize } from '../src/components/sashimi/cnvSeries';
+import { hiddenBySex, seriesOf, resetSeries, seriesSize, bestOverlap, trioVerdict } from '../src/components/sashimi/cnvSeries';
 import { exportProbeCalls, probeOnlyFile, probeOnlyCnvs, pageCalls, isPageCall } from '../src/components/sashimi/cnvProbeOnly';
 import { cgh, passes, analysedBy } from '../src/components/sashimi/cnvStore';
 import { SEG_DEFAULTS } from '../src/components/sashimi/cnvSegment';
@@ -173,6 +173,14 @@ const chromOf = (n: number, ev: [number, number, number][]): CghProbeChrom => {
   resetSeries();
   const again = seriesOf([A, C]).get('A-c')!;
   eq('T13: recount from the loaded patients: 1/2', [again.hits.length + 1, again.others + 1], [1, 2]);
+}
+{
+  // T14: trio, an index call against its parents' calls (same type, reciprocal overlap >= 70 %)
+  const del = (start: number, end: number, kind = 'loss') => ({ chrom: 'chr7', kind, start, end });
+  const idx = del(1_000_000, 1_100_000);
+  const m = bestOverlap(idx, [del(1_010_000, 1_100_000)]), f = bestOverlap(idx, [del(1_000_000, 1_100_000, 'gain'), del(1_000_000, 1_300_000)]);
+  eq('T14: mother 90 %, father: a gain and a call 3x larger', [m != null ? Math.round(m * 100) : null, f], [90, null]);
+  eq('T14: verdicts', [trioVerdict(m, f), trioVerdict(null, 0.8), trioVerdict(0.9, 0.8), trioVerdict(null, null)], ['mother', 'father', 'both', 'denovo']);
 }
 console.log(bad ? `${bad} FAILED` : 'all ok');
 process.exit(bad ? 1 : 0);

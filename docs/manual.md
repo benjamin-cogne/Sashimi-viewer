@@ -1335,6 +1335,18 @@ opened again, it folds the call's window into a strip *▸ Call — …* in turn
 describes the methods (DLRS, probe calls, copy number, mosaic, ISCN, this view; the disclaimer first) in sections,
 saying, when no probe file is loaded, that the probe methods do not apply.
 
+**Compare patients (stacked, trio).** With two patients or more that have probes or bins, a card *Compare patients* under
+the whole genome stacks them, as IGV stacks its samples: one **genome strip** per patient (each pixel column the mean log
+ratio of its probes / bins, coloured as the dots; its calls as bars under it; its kind and its noise, DLRS or bin noise,
+beside its name), then, a click on a chromosome, one **probe plot per patient on one shared window** (drag, Ctrl / ⌘ +
+wheel and the buttons move them all; each with its calls above it; the ideogram once, under the last). *stacked*: the
+patients picked (up to 6, on one genome build). *trio*: an **index**, a **mother**, a **father**; each call of the
+index listed (the filters applied) is matched against all the calls of each parent (same type, same chromosome,
+reciprocal overlap ≥ 70 %, as the series counts): *in both parents*, *from the mother*, *from the father*, or
+*de novo?* when in neither (the index's track counts them). A row opens the call on the tracks; *open* opens it in the
+page. *de novo?* is a question, not a verdict: a call the parents' files miss (too few probes there, a lower quality)
+can be inherited all the same; look at their plots.
+
 **Series.** With several patients in the series, the *Series* column counts, for each call, the patients having a call of the same type on the same
 chromosome with a reciprocal overlap of at least 70 %, **this one included** (every call of every patient counts, whatever the tab and the minimums):
 *2/4* = this patient and 1 other, of 4 patients; the tooltip and the call's detail name the others with their overlap. The series is every patient seen

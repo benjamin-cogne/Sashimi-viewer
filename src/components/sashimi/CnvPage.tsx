@@ -4,6 +4,7 @@
  * GRCh37), with its tracks. Esc folds what is open (back to the list, the whole genome folded); on that base view, Esc or
  * the bar's ← back asks before going back to where the page was opened from (the viewer).
  */
+import { CnvCompare } from './CnvCompare';
 import { AppMark, APP_LOOK } from '../../standalone/AppsMenu';
 import { useInertBelow, isTextField, ClearButton } from './controls';
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -239,6 +240,7 @@ export default function CghPage({ loadersFor, onBack, screen, viewerFiles }: { l
         <CghFrame onShow={show} dropping={over} loadersFor={loadersFor} scan={screen} />
         {error && <div className="mx-4 mt-2 text-[12px] text-red-700">{error}</div>}
         {s.files.length > 0 && <CghGenomePanel open={genome} onToggle={() => setGenome(g => !g)} onOpen={show} loadersFor={loadersFor} />}
+        {s.files.length > 0 && <CnvCompare onShow={show} getBands={b => loadersFor(b).getCytobands} />}
         {genome && !wx && drawn && rec && full && c && <button onClick={() => setGenome(false)} data-cgh-call-strip className="mx-4 mt-3 block w-[calc(100%-2rem)] text-left px-5 py-1.5 bg-white border border-slate-200 rounded-xl shadow-sm text-xs font-semibold text-slate-800 hover:border-accent-300"
           title="Show the call window again (folds the whole genome)">▸ Call — {c.sample} · {c.chrom}:{c.start.toLocaleString('en-US')}-{c.end.toLocaleString('en-US')} ({c.kind})</button>}
         {(!genome || wx) && drawn && rec && full && c && (

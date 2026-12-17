@@ -73,3 +73,22 @@ export function seriesOf(files: CghFile[], sex: Record<string, CghSex> = {}): Ma
   memoFiles = files; memoSex = sex; memoGen = poolGen; memo = out;
   return out;
 }
+
+/**
+ * Trio: the best reciprocal overlap of a call with a parent's calls of the same type on the same chromosome, when it
+ * reaches SERIES_OVERLAP (as the series counts); null when the parent has no such call. Every call of the parent counts,
+ * those under the minimums too.
+ */
+export function bestOverlap(c: { chrom: string; kind: string; start: number; end: number }, calls: { chrom: string; kind: string; start: number; end: number }[]): number | null {
+  let best: number | null = null;
+  for (const o of calls) {
+    if (o.chrom !== c.chrom || o.kind !== c.kind) continue;
+    const ov = Math.min(c.end, o.end) - Math.max(c.start, o.start) + 1; if (ov <= 0) continue;
+    const pct = ov / Math.max(c.end - c.start + 1, o.end - o.start + 1);
+    if (pct >= SERIES_OVERLAP && (best == null || pct > best)) best = pct;
+  }
+  return best;
+}
+/** an index call against its parents' calls: in both, from one, or in neither (de novo? to confirm on the parents' plots) */
+export type TrioVerdict = 'both' | 'mother' | 'father' | 'denovo';
+export const trioVerdict = (m: number | null, f: number | null): TrioVerdict => (m != null && f != null ? 'both' : m != null ? 'mother' : f != null ? 'father' : 'denovo');
