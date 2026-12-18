@@ -63,7 +63,7 @@ export function CompareBar() {
         <label className="inline-flex items-center gap-1" key={r}><span className="text-slate-500">{ROLE_WORD[r]}</span>
           <select value={c.roles[r]} onChange={e => cgh.setCmp({ roles: { ...c.roles, [r]: e.target.value } })} aria-label={ROLE_WORD[r]} data-cgh-trio-role={r}
             className="h-6 max-w-[180px] rounded border border-slate-200 bg-white text-[11px] font-medium outline-none cursor-pointer">
-            <option value="">—</option>{all.map(e => <option key={e.x.key} value={e.x.key} disabled={!sameBuild(e) && e.x.key !== c.roles[r]}>{e.x.name}</option>)}
+            <option value="">—</option>{all.map(e => <option key={e.x.key} value={e.x.key} disabled={(!sameBuild(e) && e.x.key !== c.roles[r]) || CMP_ROLES.some(o => o !== r && c.roles[o] === e.x.key)}>{e.x.name}</option>)}
           </select></label>))
         : <span className="inline-flex flex-wrap items-center gap-1" data-cgh-compare-picks>{all.map(e => {
           const on = keys.includes(e.x.key), ok = sameBuild(e) || on;
@@ -77,7 +77,7 @@ export function CompareBar() {
       {!c.trio && !c.picked.length && <span className="text-slate-500">Pick the patients to compare.</span>}
       <button type="button" onClick={() => cgh.setCmp({ picked: [], roles: { index: '', mother: '', father: '' } })} disabled={!c.picked.length && !CMP_ROLES.some(r => c.roles[r])} data-cgh-compare-reset
         className="h-6 px-2 rounded border border-slate-200 bg-white text-[11px] text-slate-700 hover:border-slate-300 disabled:opacity-40" title="Drop the patients picked and the trio's roles">reset</button>
-      <Info label="Compare patients"><div>The calls below are the compared patients&apos; ({c.trio ? 'the index\'s, its inheritance in the first column' : 'the patient as the first column'}); the Whole genome panel stacks them, one track each on one window: a click on a genome strip or on a call opens that place in every track (drag, Ctrl / ⌘ + wheel, the buttons). Arrays, WisecondorX, bedGraph / .cnr, CNV-screen and calls-only patients mix, on one genome build; compare profiles of a like noise.</div>
+      <Info label="Compare patients"><div>The calls below are the compared patients&apos; ({c.trio ? 'the index\'s, its inheritance in the first column' : 'the patient as the first column'}); the Whole genome panel stacks them: a chromosome clicked opens in every track on one window (drag, Ctrl / ⌘ + wheel, the buttons); a call clicked opens the call window, every compared patient in it. Arrays, WisecondorX, bedGraph / .cnr, CNV-screen and calls-only patients mix, on one genome build; compare profiles of a like noise.</div>
         <div><b>Trio</b>: each call of the index is matched against all the calls of each parent (under the minimums too): same type, same chromosome, reciprocal overlap ≥ {Math.round(SERIES_OVERLAP * 100)} %. <i>de novo?</i>: in neither parent&apos;s calls; a call the parents&apos; files miss (too few probes there, a lower quality) can be inherited all the same: look at their plots.</div></Info>
     </div>
   );

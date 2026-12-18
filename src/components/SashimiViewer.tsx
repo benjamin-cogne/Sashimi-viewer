@@ -8337,7 +8337,7 @@ export default function SashimiViewer({
         `${c.major ? `\nmost vertebrates carry ${c.kind === 'codon' ? (c.major.ch === '*' ? 'a stop' : aa3(c.major.ch)) : c.major.ch} (${c.major.n} of the ${c.major.of} others aligned; ${c.human} in ${c.major.human}): human differs` : ''}` +
         `${others ? `\nothers: ${others}` : ''}${c.gaps ? `\n${c.gaps} with a deletion` : ''}${c.missing ? `\n${c.missing} not aligned here` : ''}\ninformation ${c.info.toFixed(2)} of ${c.maxInfo.toFixed(2)} bits${(() => {
         if (!mzClades.length) return '';
-        const cc = cladeCells(c, mzClades), d = keptDepth(cc);
+        const cc = mzCells?.get(c) ?? cladeCells(c, mzClades), d = keptDepth(cc);
         const rg = mzRegion?.get(c);
         return `${rg != null ? `\nregion (± 3 codons): ${rg.toFixed(2)} (own ${c.keep.toFixed(2)})` : ''}\nkept down to: ${d ? mzClades[d - 1].name.toLowerCase() : 'not even the primates'}\n${mzClades.map((cl, i) => `${cl.name}: ${cc[i].aligned ? `${cc[i].kept} of ${cc[i].aligned}${cc[i].other ? ` (else ${cc[i].other})` : ''}${cc[i].gaps ? `, ${cc[i].gaps} deleted` : ''}` : 'not aligned'}`).join('\n')}`;
       })()}`;
@@ -8348,7 +8348,8 @@ export default function SashimiViewer({
     // nodes for thousands of codons; a column keeps its own elements only for what is read at its width (letters, tips)
     const paths = new Map<string, string>();
     const rect = (fill: string, op: number, x: number, y: number, w: number, h: number) => { const k = `${fill}|${op}`; paths.set(k, (paths.get(k) ?? '') + `M${x.toFixed(1)} ${y.toFixed(1)}h${w.toFixed(2)}v${h.toFixed(1)}h${(-w).toFixed(2)}z`); };
-    let depth = '';
+    // the boxes of the human residues most vertebrates lack: their ground under every mark, their outline over it
+    let depth = '', derivedBg = '', derivedLine = '';
     const cols: JSX.Element[] = [], tips: JSX.Element[] = [];
     let lastCodon: LogoColumn | null = null;
     mzCols.forEach((c, k) => {
@@ -8372,7 +8373,7 @@ export default function SashimiViewer({
         }
       }
       // most vertebrates carry another residue: the human one boxed in orange, the vertebrates' one above it
-      if (c.major && w >= 2) els.push(<rect key="mj" x={x + 0.5} y={humanY - 10} width={Math.max(1, w - 1)} height={13} rx={2} fill={MZ_DERIVED_BG} stroke={MZ_DERIVED} strokeWidth={1} data-mz-derived />);
+      if (c.major && w >= 2) { const box = `M${(x + 0.5).toFixed(1)} ${humanY - 10}h${Math.max(1, w - 1).toFixed(2)}v13h${(-Math.max(1, w - 1)).toFixed(2)}z`; derivedBg += box; derivedLine += box; }
       if (w >= 6) els.push(<text key="h" x={x + w / 2} y={humanY} textAnchor="middle" fontSize={Math.min(11, w * 0.9)} fontWeight={600} fontFamily={MONO_F} fill={c.major ? MZ_DERIVED : INK.text}>{c.human}</text>);
       else if (w >= 2) rect(colorOf(c.human), 0.7, x, humanY - 6, w, 5);
       if (c.codon! % 10 === 0 && w * 10 >= 34) els.push(<text key="n" x={x + w / 2} y={logoTop + 7} textAnchor="middle" fontSize={8} fill={INK.faint}>{c.codon}</text>);
@@ -8423,7 +8424,9 @@ export default function SashimiViewer({
       if (w >= 2) tips.push(<rect key={`t${k}`} x={x} y={logoTop} width={w} height={MZ_LOGO + MZ_HUMAN} fill="transparent" data-export="skip"><title>{tip(c)}</title></rect>);
     });
     return <>
+      {derivedBg && <path d={derivedBg} fill={MZ_DERIVED_BG} />}
       {[...paths].map(([key, d]) => { const [fill, op] = key.split('|'); return <path key={key} d={d} fill={fill} opacity={+op} />; })}
+      {derivedLine && <path d={derivedLine} fill="none" stroke={MZ_DERIVED} strokeWidth={1} data-mz-derived />}
       {cols}
       {depth && <path d={depth} fill="none" stroke={INK.text} strokeWidth={2.2} strokeLinecap="square" data-mz-depth />}
       {tips}

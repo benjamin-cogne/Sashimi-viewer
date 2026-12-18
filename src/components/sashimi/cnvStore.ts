@@ -1027,7 +1027,8 @@ export const cgh = {
     dropProbes([sampleKey]); syncMemo.delete(sampleKey); optsOver.delete(sampleKey);
     const probeCalls = { ...state.probeCalls }; delete probeCalls[sampleKey];
     const picked = state.picked.filter(k => k !== sampleKey);
-    set({ classes: omit(state.classes), notes: omit(state.notes), ann: omit(state.ann), files, probeCalls, picked, sample: picked.length === 1 ? picked[0] : state.sample !== sampleKey ? state.sample : picked.length ? null : left[0]?.key ?? null, ...exportedOf([sampleKey]) });
+    // under two patients nothing is left to compare: the Compare tab goes, and its view with it
+    set({ ...(left.length < 2 && state.cmp.on ? { cmp: { ...state.cmp, on: false } } : {}), classes: omit(state.classes), notes: omit(state.notes), ann: omit(state.ann), files, probeCalls, picked, sample: picked.length === 1 ? picked[0] : state.sample !== sampleKey ? state.sample : picked.length ? null : left[0]?.key ?? null, ...exportedOf([sampleKey]) });
   },
   /** the page's Clear: every patient off the list (and a file being read), the view back to its base */
   /** the series counted again from the patients loaded (those closed leave it) */

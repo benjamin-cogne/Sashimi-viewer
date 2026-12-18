@@ -87,10 +87,11 @@ function CghCallView({ c, plots, chromLen, segs, browser, others }: { c: CghCnv;
   return (
     <div ref={root} data-cgh-call-view data-win={`${win[0]}-${win[1]}`}>
       {plots && <CghCallPlots c={c} chromLen={chromLen} segs={segs} getBands={browser.loaders.getCytobands} win={win} onWin={onWin} link={link} />}
-      {plots && others?.map(o => <div key={o.e.x.key} className="mx-3 mt-2 pb-1 border-2 rounded-lg" style={{ borderColor: `${o.color}80` }} data-cgh-call-other={o.e.x.key}>
+      {others?.map(o => <div key={o.e.x.key} className="mx-3 mt-2 pb-1 border-2 rounded-lg" style={{ borderColor: `${o.color}80` }} data-cgh-call-other={o.e.x.key}>
         <CghProbePanel at={{ sampleKey: o.e.x.key, chrom: c.chrom }} chromLen={chromLen} win={win} onWin={onWin} link={link} calls={o.calls} compact={<CmpHead e={o.e} />} /></div>)}
       <div className="[&>div:first-child]:mt-2" data-cgh-svb>
-        {plots ? <Browser {...browser} hideNavigation onView={onView} viewApi={api} /> : <Browser {...browser} />}
+        {/* without the call's plot, the browser keeps its navigation; the other compared patients' plots follow its view */}
+        {plots ? <Browser {...browser} hideNavigation onView={onView} viewApi={api} /> : <Browser {...browser} onView={others?.length ? onView : undefined} viewApi={api} />}
       </div>
     </div>
   );
