@@ -176,7 +176,7 @@ export function trioOf(s: CghState) {
   if (!s.cmp.trio) return null;
   const of = (r: CmpRole) => entriesOf(s).find(e => e.x.key === s.cmp.roles[r]), idx = of('index'), mo = of('mother'), fa = of('father');
   if (!idx || (!mo && !fa)) return null;
-  return { mo: !!mo, fa: !!fa, rows: new Map(idx.x.cnvs.map(c => { const m = mo ? bestOverlap(c, mo.x.cnvs) : null, f = fa ? bestOverlap(c, fa.x.cnvs) : null; return [c.id, { m, f, v: trioVerdict(m, f) }]; })) };
+  return { mo: !!mo, fa: !!fa, rows: new Map(idx.x.cnvs.map(c => { const m = mo ? bestOverlap(c, mo.x.cnvs) : null, f = fa ? bestOverlap(c, fa.x.cnvs) : null; const v = trioVerdict(m, f); return [c.id, { m, f, v: v !== 'denovo' || (mo && fa) ? v : mo ? 'notMother' as const : 'notFather' as const }]; })) };
 }
 export const entriesOf = (s: CghState, t: CghTech = 'all'): CghEntry[] => s.files.flatMap(f => f.samples.map(x => ({ x, f }))).filter(e => t === 'all' || techOf(e.f) === t);
 /**

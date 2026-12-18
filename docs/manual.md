@@ -1359,7 +1359,8 @@ or *trio* (an **index**, a **mother**, a **father**). The **calls table** then l
 patient's name in its colour); in a trio, the **index's calls** alone, its first column **Inheritance**: each call
 matched against all the calls of each parent (same type, same chromosome, reciprocal overlap ≥ 70 %, as the series
 counts; the overlaps in its tooltip): *in both parents*, *from the mother*, *from the father*, or *de novo?* when in
-neither (the bar counts them). The **Whole genome** panel opens on the compared patients: **each one's own whole
+neither (the bar counts them). A **duo** (one parent chosen, the other left on —): a call not in that parent reads
+*not in the mother (father not tested)*, or the other way round, never *de novo?*. The **Whole genome** panel opens on the compared patients: **each one's own whole
 genome, as its tab shows it** (every probe / bin, its legend, *horizontal* or *vertical*), one under the other in a
 frame of its colour, its role, name, kind and noise (DLRS or bin noise) above it; **grouped** sums each patient up in
 one strip (*vertical*: a column side by side in each chromosome), each pixel the mean log ratio of its probes / bins

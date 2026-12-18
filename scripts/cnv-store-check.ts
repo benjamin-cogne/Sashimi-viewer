@@ -260,7 +260,7 @@ const spec = { cols: { chrom: 0, start: 1, stop: 2, pos: -1, type: 3, copies: -1
     cgh.setCmp({ trio: true, roles: { index: k('KID'), mother: k('MUM'), father: k('DAD') } });
     eq('trio: index, mother, father; both index calls from the mother', [compared(cgh.get()).map(e => e.x.name), [...trioOf(cgh.get())!.rows.values()].map(r => r.v)], [['KID', 'MUM', 'DAD'], ['mother', 'mother']]);
     cgh.setCmp({ roles: { index: k('KID'), mother: '', father: k('DAD') } });
-    eq('trio without the mother: de novo?', [...trioOf(cgh.get())!.rows.values()].map(r => r.v), ['denovo', 'denovo']);
+    eq('duo (no mother): not in the father, never de novo', [...trioOf(cgh.get())!.rows.values()].map(r => r.v), ['notFather', 'notFather']);
     cgh.setSample(k('MUM')); eq('a patient tab: compare off', cgh.get().cmp.on, false);
     cgh.setCmp({ on: true }); cgh.remove(k('DAD')); eq('two left: compare on', cgh.get().cmp.on, true); cgh.remove(k('MUM')); eq('one patient left: compare off', cgh.get().cmp.on, false); }
   // the page's Clear: every patient off, nothing left to export, the view folded

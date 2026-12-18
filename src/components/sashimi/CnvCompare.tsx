@@ -4,7 +4,8 @@
  * inheritance), and the Whole genome panel shows each patient's own whole genome (CghGenomePanel, every probe / bin, as
  * its tab shows it) one under the other in its colour: a chromosome clicked opens in all
  * of them on one shared window. Trio: each call of the index is matched against the parents' calls (same type, reciprocal
- * overlap ≥ 70 %, as the series counts): in both, from one, or in neither (de novo?, to confirm on the parents' plots).
+ * overlap ≥ 70 %, as the series counts): in both, from one, or in neither (de novo?, to confirm on the parents' plots); a duo (one parent):
+ * from that parent, or not in it (never de novo: the other parent is not tested).
  * Arrays, WisecondorX, bedGraph / .cnr, CNV-screen and calls-only patients mix, on one genome build.
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -34,7 +35,12 @@ export const VERDICT: Record<TrioVerdict, { word: string; cls: string }> = {
   mother: { word: 'from the mother', cls: 'text-slate-700' },
   father: { word: 'from the father', cls: 'text-slate-700' },
   denovo: { word: 'de novo?', cls: 'text-amber-800 font-semibold' },
+  notMother: { word: 'not in the mother (father not tested)', cls: 'text-slate-700 font-semibold' },
+  notFather: { word: 'not in the father (mother not tested)', cls: 'text-slate-700 font-semibold' },
 };
+/** the index's calls found in no parent chosen: de novo? in a trio, not in the one parent of a duo */
+const unmatched = (t: NonNullable<ReturnType<typeof trioOf>>) => { const v: TrioVerdict = t.mo && t.fa ? 'denovo' : t.mo ? 'notMother' : 'notFather';
+  return { n: [...t.rows.values()].filter(r => r.v === v).length, word: v === 'denovo' ? 'de novo?' : v === 'notMother' ? 'not in the mother' : 'not in the father', trio: v === 'denovo' }; };
 /** what a patient's track is made of, said beside its name */
 const kindOf = (f: CghFile) => (f.wcx ? 'WisecondorX' : f.seq ? 'sequencing log ratios' : isScan(f) ? 'CNV screen' : 'array');
 /** its noise: the DLRS of an array, else the bin noise */
@@ -51,7 +57,7 @@ export function CompareBar() {
   const s = useCgh(), c = s.cmp, all = entriesOf(s), shown = compared(s), keys = shown.map(e => e.x.key);
   const t = useMemo(() => trioOf(s), [s.files, s.cmp]); // eslint-disable-line react-hooks/exhaustive-deps
   const build = shown[0] ? buildOf(shown[0]) : null, sameBuild = (e: Entry) => !build || buildOf(e) === build;
-  const denovo = t ? [...t.rows.values()].filter(r => r.v === 'denovo').length : 0;
+  const un = t ? unmatched(t) : null;
   const pick = (k: string) => cgh.setCmp({ picked: keys.includes(k) ? keys.filter(x => x !== k) : keys.length >= MAX ? keys : [...keys, k] });
   return (
     <div className="mx-5 mb-2 px-3 py-1.5 flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-lg border border-slate-200 bg-slate-50 text-[11px] text-slate-600" data-cgh-compare-choice>
@@ -72,13 +78,13 @@ export function CompareBar() {
             className={`inline-flex items-center gap-1 h-6 px-1.5 rounded border text-[11px] ${on ? 'border-accent-300 bg-white text-slate-900 font-semibold' : 'border-slate-200 bg-white text-slate-600 hover:border-slate-300'} disabled:opacity-40`}>
             {on && <span className="w-2.5 h-2.5 rounded-sm" style={{ background: cmpColor(shown, e.x.key) }} aria-hidden="true" />}{e.x.name}</button>;
         })}</span>}
-      {t && <span className={`px-1.5 rounded border ${denovo ? 'border-amber-300 bg-amber-50 text-amber-900' : 'border-slate-200 bg-white text-slate-600'}`} data-cgh-denovo-count>{denovo} de novo? of {t.rows.size} calls</span>}
+      {t && <span className={`px-1.5 rounded border ${un!.n && un!.trio ? 'border-amber-300 bg-amber-50 text-amber-900' : 'border-slate-200 bg-white text-slate-600'}`} data-cgh-denovo-count>{un!.n} {un!.word} of {t.rows.size} calls</span>}
       {c.trio && !t && <span className="text-slate-500">Choose the index and at least one parent.</span>}
       {!c.trio && !c.picked.length && <span className="text-slate-500">Pick the patients to compare.</span>}
       <button type="button" onClick={() => cgh.setCmp({ picked: [], roles: { index: '', mother: '', father: '' } })} disabled={!c.picked.length && !CMP_ROLES.some(r => c.roles[r])} data-cgh-compare-reset
         className="h-6 px-2 rounded border border-slate-200 bg-white text-[11px] text-slate-700 hover:border-slate-300 disabled:opacity-40" title="Drop the patients picked and the trio's roles">reset</button>
       <Info label="Compare patients"><div>The calls below are the compared patients&apos; ({c.trio ? 'the index\'s, its inheritance in the first column' : 'the patient as the first column'}); the Whole genome panel stacks them: a chromosome clicked opens in every track on one window (drag, Ctrl / ⌘ + wheel, the buttons); a call clicked opens the call window, every compared patient in it. Arrays, WisecondorX, bedGraph / .cnr, CNV-screen and calls-only patients mix, on one genome build; compare profiles of a like noise.</div>
-        <div><b>Trio</b>: each call of the index is matched against all the calls of each parent (under the minimums too): same type, same chromosome, reciprocal overlap ≥ {Math.round(SERIES_OVERLAP * 100)} %. <i>de novo?</i>: in neither parent&apos;s calls; a call the parents&apos; files miss (too few probes there, a lower quality) can be inherited all the same: look at their plots.</div></Info>
+        <div><b>Trio</b>: each call of the index is matched against all the calls of each parent (under the minimums too): same type, same chromosome, reciprocal overlap ≥ {Math.round(SERIES_OVERLAP * 100)} %. <b>Duo</b> (one parent chosen): a call not in that parent says so, never <i>de novo?</i> (the other parent is not tested). <i>de novo?</i>: in neither parent&apos;s calls; a call the parents&apos; files miss (too few probes there, a lower quality) can be inherited all the same: look at their plots.</div></Info>
     </div>
   );
 }
@@ -87,14 +93,14 @@ export function CompareBar() {
 export function CmpHead({ e }: { e: Entry }) {
   const s = useCgh(), shown = compared(s), t = useMemo(() => trioOf(s), [s.files, s.cmp]); // eslint-disable-line react-hooks/exhaustive-deps
   const r = s.cmp.trio ? CMP_ROLES.find(x => s.cmp.roles[x] === e.x.key) : undefined, n = noiseOf(e);
-  const denovo = r === 'index' && t ? [...t.rows.values()].filter(x => x.v === 'denovo').length : 0;
+  const un = r === 'index' && t ? unmatched(t) : null;
   return <span className="inline-flex flex-wrap items-center gap-x-2 gap-y-0.5">
     <span className="w-3 h-3 rounded-sm shrink-0" style={{ background: cmpColor(shown, e.x.key) }} aria-hidden="true" />
     {r && <span className="px-1.5 rounded bg-slate-800 text-white text-[11px] font-bold uppercase tracking-wide">{ROLE_WORD[r]}</span>}
     <span className="font-bold text-[14px]" style={{ color: cmpInk(shown, e.x.key) }} data-cgh-compare-name>{e.x.name}</span>
     <span className="text-slate-500">{kindOf(e.f)}{pageCalls(e.f) ? ' · calls detected by this page' : ''}</span>
     {n && <span className="tabular-nums text-slate-500" title="The noise of the patient's log ratios: compare profiles of a like noise">{n}</span>}
-    {denovo > 0 && <span className="px-1.5 rounded border border-amber-300 bg-amber-50 text-amber-900">{denovo} de novo?</span>}
+    {!!un?.n && <span className={`px-1.5 rounded border ${un.trio ? 'border-amber-300 bg-amber-50 text-amber-900' : 'border-slate-200 bg-white text-slate-700'}`}>{un.n} {un.word}</span>}
   </span>;
 }
 

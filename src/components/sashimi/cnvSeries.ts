@@ -90,5 +90,6 @@ export function bestOverlap(c: { chrom: string; kind: string; start: number; end
   return best;
 }
 /** an index call against its parents' calls: in both, from one, or in neither (de novo? to confirm on the parents' plots) */
-export type TrioVerdict = 'both' | 'mother' | 'father' | 'denovo';
+/** a duo (one parent chosen): a call not in that parent is `notMother` / `notFather`, never de novo (the other parent is not tested) */
+export type TrioVerdict = 'both' | 'mother' | 'father' | 'denovo' | 'notMother' | 'notFather';
 export const trioVerdict = (m: number | null, f: number | null): TrioVerdict => (m != null && f != null ? 'both' : m != null ? 'mother' : f != null ? 'father' : 'denovo');
