@@ -5576,12 +5576,12 @@ export default function SashimiViewer({
     });
     // an analysis's conditions stay together, the reference first, where its first sample stands
     if (links.length) out.splice(0, out.length, ...groupLinkedKeys(out, links));
-    // all transcripts right under the gene model (not moved by the grips); the protein under the sequence: right under it
-    // by default, at its stored place when that is below the sequence (a track dragged between them stays there)
+    // all transcripts right under the gene model (not moved by the grips); the protein right under the sequence until
+    // it is moved, then wherever it was dropped (with the variant tracks drawn on it, or not)
     const rest = out.filter(k => k !== 'alt');
     rest.splice(rest.indexOf('tx') + 1, 0, 'alt');
     const pi = rest.indexOf('prot');
-    if (pi >= 0 && (!panelOrder.includes('prot') || pi < rest.indexOf('seq'))) { rest.splice(pi, 1); rest.splice(rest.indexOf('seq') + 1, 0, 'prot'); }
+    if (pi >= 0 && !panelOrder.includes('prot')) { rest.splice(pi, 1); rest.splice(rest.indexOf('seq') + 1, 0, 'prot'); }
     return rest;
   }, [panelOrder, displayTracks, annFiles, signalFiles, vcfKeys, links]);
   /**
@@ -6180,11 +6180,12 @@ export default function SashimiViewer({
     for (const sp of panelSpansRef.current) if (sp.key !== key && (sp.top + sp.bottom) / 2 < y) after = sp.key;
     return after;
   };
-  /** a variant track (ClinVar, a VCF track) dragged to y over the protein track */
+  /** a variant track (ClinVar, a VCF track) dragged to y over the middle of the protein track (its upper and lower
+   * fifths: above or below it, as any track) */
   const dropsOnProtein = (key: string, y: number) => {
     if (key !== 'clinvar' && key !== 'known' && !key.startsWith('vcf:')) return false;
-    const p = panelSpansRef.current.find(sp => sp.key === 'prot');
-    return !!p && y >= p.top && y <= p.bottom;
+    const p = panelSpansRef.current.find(sp => sp.key === 'prot'), m = p ? (p.bottom - p.top) * 0.2 : 0;
+    return !!p && y >= p.top + m && y <= p.bottom - m;
   };
   const startPanelMove = (key: string, e: React.MouseEvent) => {
     e.stopPropagation(); e.preventDefault();
@@ -6202,8 +6203,8 @@ export default function SashimiViewer({
       if (!moved) { setTrackMenu(m => (m?.key === key ? null : { key, x: ev.clientX, y: ev.clientY })); return; }
       // a variant track dropped on the protein track: drawn onto the protein
       if (dropsOnProtein(key, svgPoint(ev).y)) { setOnProtein(key, true); return; }
-      // the protein stays under the sequence, all transcripts under the gene model
-      if (key === 'prot' || key === 'alt') return;
+      // all transcripts stay under the gene model
+      if (key === 'alt') return;
       const after = dropAfter(key, svgPoint(ev).y);
       const order = orderKeysRef.current.filter(k => k !== key);
       const first = panelSpansRef.current.find(sp => sp.key !== key)?.key;
@@ -6231,7 +6232,7 @@ export default function SashimiViewer({
       {panelSpans.map(sp => {
         const dragged = panelDrag?.key === sp.key;
         return (
-          <g key={`grip-${sp.key}`} style={{ cursor: panelDrag ? 'grabbing' : 'pointer' }} onMouseDown={e => startPanelMove(sp.key, e)} data-grip={sp.key}
+          <g key={`grip-${sp.key}`} style={{ cursor: panelDrag ? 'grabbing' : 'pointer' }} onMouseDown={e => startPanelMove(sp.key, e)} data-grip={sp.key} data-top={Math.round(sp.top)} data-bottom={Math.round(sp.bottom)}
             onMouseEnter={() => setGripHover(sp.key)} onMouseLeave={() => setGripHover(h => (h === sp.key ? null : h))}
             onDoubleClick={e => { e.stopPropagation(); setPanelOrder([]); }}>
             <title>{`${sp.name[0].toUpperCase()}${sp.name.slice(1)}: click for its menu (settings, move, hide); drag to move it up or down`}</title>
@@ -6255,7 +6256,7 @@ export default function SashimiViewer({
             <text x={PLOT_LEFT + 12} y={prot.bottom - 9} fill="#fff" fontSize={10} fontWeight={600}>{`draw ${sp.name} on the protein`}</text>
           </g>
         );
-        if (panelDrag.key === 'prot' || panelDrag.key === 'alt') return null;
+        if (panelDrag.key === 'alt') return null;
         const after = dropAfter(panelDrag.key, panelDrag.y);
         const others = panelSpans.filter(x => x.key !== panelDrag.key);
         const at = after != null ? others.find(x => x.key === after)!.bottom + TRACK_GAP / 2 : (others[0]?.top ?? sp.top) - TRACK_GAP / 2;

@@ -208,8 +208,11 @@ index also opens a file at once. Its chip says how it is read, its samples and i
   junctions, reads) is drawn on the same axis: a ClinVar hot spot, a domain, a sample's variant and the reads over
   that exon line up, and zoom, pan and clicks work as on the genome. A variant in an intron or a UTR stays at its own
   place (with *No introns*, intronic ones gather at the exon joins).
+- **The Protein track moves as any track** (its grip): right under the sequence until moved, then wherever it was
+  dropped, with the variant tracks drawn on it or not; any track can stand above or below it.
 - **Variants on the protein.** The ClinVar and VCF tracks stay tracks of their own, on the view's axis, until one is
-  put on the protein: **drag its grip onto the Protein track** (a dashed frame says *draw … on the protein*), or click
+  put on the protein: **drag its grip onto the middle of the Protein track** (a dashed frame says *draw … on the protein*; dropped on
+  its upper or lower edge, the track is placed above or below it instead), or click
   *onto the protein* in its title, or *Draw on the protein* in its grip menu (these two switch the protein view on if
   it is off). The track is then drawn **across the protein**, under the Protein title line: the protein (its exons'
   coding parts and its domains) along the track's middle, the **loss-of-function** variants standing above it
