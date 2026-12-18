@@ -1849,7 +1849,10 @@ the view and one view on each side, never the whole gene.
 
 **Panning and zooming with many tracks.** The tracks drawn base by base or pixel by pixel (conservation, CADD,
 Multiz, regulatory elements, common SNPs) are drawn once over three views (the view and one each side) and only
-shifted while the view pans; they are redrawn when the pan passes half a view, on a zoom, or when data arrive. The
+shifted while the view pans; they are redrawn when the pan passes half a view, when data arrive, or once a zoom rests
+(0.15 s): during a zoom gesture their drawing is only stretched to the view, never rebuilt a step. Zoomed out, a base
+narrower than a pixel is read for its pixel's value alone (CADD's highest substitution, phyloP's highest and lowest),
+without the parts drawn for a base up close. The
 Multiz columns are built once per alignment window read, not per frame, and drawn as one path a colour (its letters
 and tooltips only where a codon is wide enough to read them): zooming out from 1 to 7 kb with every clade unfolded,
 main-thread long tasks went from 747 ms (40,000 SVG nodes) to 262 ms (350 nodes); ClinVar's NMD call is made once per variant

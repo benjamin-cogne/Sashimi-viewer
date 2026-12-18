@@ -13,7 +13,7 @@ import { Q_COLORS, binomialHalf, readEvidence, siteChecks, worstLevel, type QChe
 import { PHASE_HI, PHASE_LO, PHASE_MIN_DEPTH, sitePhase } from './sashimi/sitePhase';
 import { METHYL_BLOCK_BP, callClass, thresholdAt, type MethylWindow } from '../standalone/methylation';
 import {
-  LINEAR_AXIS, equalIntronAxis, defaultIntronV, makeScale, panAnchor, makePanScale, panShift, toTxModel, intronsOf, canonicalContig,
+  LINEAR_AXIS, equalIntronAxis, defaultIntronV, makeScale, panAnchor, makePanScale, toTxModel, intronsOf, canonicalContig,
   buildCoveragePaths, depthAt, maxDepthIn, type CoveragePaths,
   parseCdna, cdnaGenomicRange, parseExonQuery, exonGenomicRange,
   classifyJunction, layerJunctions, junctionKey, arcGeom, arcYAtX, arcPathIn,
@@ -678,6 +678,7 @@ const SIG_PANEL_H = 72, SIG_HEAT_H = 34;
 const ISOFORM_COLOR = { long: '#e11d48', short: '#2563eb' } as const;
 /** the CADD track: its height; the widest view it reads (a 10-kb tile is ~3 MB: four tracks a base) */
 const CADD_PANEL_H = 84, CADD_MAX_BP = 50_000;
+const BASES = ['A', 'C', 'G', 'T'] as const;
 const CLINVAR_PANEL_H = 84, CLINVAR_MAX_WINDOW = 4_000_000, CLINVAR_SUM_SPAN = 1_000_000, CLINVAR_TILE = 100_000;
 const CLIN_VUS = '#94a3b8';
 /** a failed lookup in words: the browser's own network errors ("Failed to fetch"…) say only that the source could not be reached */
@@ -697,6 +698,8 @@ const REG_TILE = 500_000;
  * cache and its version (for memos).
  */
 const TILE_REST = 200, TILE_DRAW_MS = 80;
+/** a zoom resting this long rebuilds the tracks drawn on the anchored scale (before, their drawings are stretched) */
+const ZOOM_REST = 150;
 function useViewTiles<T>(on: boolean, chrom: string, start: number, end: number, max: number, size: number, ahead: number, fetch: (a: number, b: number) => Promise<T[]>): [TileCache<T> | null, number] {
   const [ver, bump] = useReducer((x: number) => x + 1, 0);
   // the tiles that land together redraw the viewer once (each redraw of every track costs tens of ms)
@@ -1940,12 +1943,26 @@ export default function SashimiViewer({
   );
   /**
    * The anchored scale of the tracks drawn per base or per pixel (conservation, CADD, Multiz, cCREs, common SNPs): their
-   * shapes are built on it over three views and kept while the view pans less than half its width, only shifted by
-   * panDx; rebuilt on a zoom or past that. A pan then redraws none of them.
+   * shapes are built on it over three views and kept while the view pans less than half its width, only shifted; past
+   * that, rebuilt at once. A zoom keeps the shapes built until it rests (ZOOM_REST ms): meanwhile they are stretched to
+   * the view (panXf), so a zoom gesture rebuilds none of them a step. A pan or a zoom then redraws them only once.
    */
   const { anchor: panA, span: panSpan } = panAnchor(scale);
-  const panScale = useMemo(() => makePanScale(axis, panA, panSpan, PLOT_LEFT, plotWidth, reverse), [axis, panA, panSpan, plotWidth, reverse]);
-  const panDx = panShift(scale, panScale);
+  const livePan = useMemo(() => makePanScale(axis, panA, panSpan, PLOT_LEFT, plotWidth, reverse), [axis, panA, panSpan, plotWidth, reverse]);
+  const [restPan, setRestPan] = useState(livePan);
+  const restOk = restPan.axis === livePan.axis && restPan.plotLeft === livePan.plotLeft && restPan.plotRight === livePan.plotRight && restPan.reverse === livePan.reverse;
+  // a pan (the same span), another axis or width: at once; a zoom: once it rests
+  const sameSpan = Math.abs((restPan.vEnd - restPan.vStart) - (livePan.vEnd - livePan.vStart)) <= 1e-9 * (livePan.vEnd - livePan.vStart);
+  useEffect(() => {
+    if (restPan === livePan) return;
+    if (!restOk || sameSpan) { setRestPan(livePan); return; }
+    const id = window.setTimeout(() => setRestPan(livePan), ZOOM_REST);
+    return () => window.clearTimeout(id);
+  }, [livePan]); // eslint-disable-line react-hooks/exhaustive-deps
+  const panScale = restOk ? restPan : livePan;
+  // the anchored drawing onto the view: x_view = panK * x_anchored + panB (a shift alone after a pan)
+  const panB = scale.vToPx(panScale.pxToV(0)), panK = scale.vToPx(panScale.pxToV(1)) - panB;
+  const panXf = (y: number) => (Math.abs(panK - 1) < 1e-6 ? `translate(${panB},${y})` : `translate(${panB},${y}) scale(${panK},1)`);
   /** the genomic stretch the anchored scale covers */
   const panRange = useMemo(() => {
     const a = axis.fromV(panScale.vStart), b = axis.fromV(panScale.vEnd);
@@ -7942,7 +7959,7 @@ export default function SashimiViewer({
   };
 
   /** Common-SNP track: one lollipop per variant, stem height ∝ log allele frequency, SNVs blue, indels amber. */
-  /** the common SNPs' marks on the anchored scale (the baseline at 0): kept through a pan, shifted by panDx; ticks, when dense, as a path a colour */
+  /** the common SNPs' marks on the anchored scale (the baseline at 0): kept through a pan, shifted (panXf); ticks, when dense, as a path a colour */
   const snpDense = visibleSnps.length > SNP_MAX_MARKS;
   const snpMarks = useMemo(() => {
     if (!showSnps || !snps) return null;
@@ -7986,7 +8003,7 @@ export default function SashimiViewer({
           <tspan fill={snpStatus.error ? UNIQUE_COLOR : INK.muted}>{'  '}{snpSourceLabel()} · {status}</tspan>
         </text>
         <line x1={PLOT_LEFT} y1={base} x2={plotRight} y2={base} stroke={INK.grid} strokeWidth={1} />
-        <g clipPath={`url(#${idPrefix}sashimi-clip-snp)`}>{loadingBands(snps?.gaps, yOff + 17, SNP_PANEL_H - 19)}<g transform={`translate(${panDx},${base})`}>{snpMarks}</g></g>
+        <g clipPath={`url(#${idPrefix}sashimi-clip-snp)`}>{loadingBands(snps?.gaps, yOff + 17, SNP_PANEL_H - 19)}<g transform={panXf(base)}>{snpMarks}</g></g>
       </g>
     );
   };
@@ -8295,7 +8312,8 @@ export default function SashimiViewer({
       if (!Number.isFinite(v)) continue;
       const a = sc.x(pos), b = sc.x(pos + 1), left = Math.min(a, b), w = Math.abs(b - a);
       if (left + w < sc.plotLeft || left > sc.plotRight) continue;
-      const refBase = seqRef && seqRef.chrom === currentChrom ? seqRef.seq[pos - seqRef.start]?.toUpperCase() : undefined;
+      // the reference base read only where its letter is drawn (zoomed out, a base is a bar or a pixel's part)
+      const refBase = w >= 7 && seqRef && seqRef.chrom === currentChrom ? seqRef.seq[pos - seqRef.start]?.toUpperCase() : undefined;
       if (w >= 7 && refBase && /[ACGT]/.test(refBase)) {
         // the base's letter, scaled to its width and to its score (a 20-px glyph: cap height ~14.4, advance ~13)
         const letter = flip ? COMPLEMENT[refBase] : refBase, h = v >= 0 ? up(v) : dn(v), sx = (w * 0.86) / 13, sy = h / 14.4;
@@ -8475,7 +8493,7 @@ export default function SashimiViewer({
         <g clipPath={`url(#${idPrefix}sashimi-clip-mz)`}>
           {/* the region's frame: its full height (a score of 1) in a light ground, half of it dashed */}
           {mzCols && mzRowList[0]?.kind === 'region' && <><rect x={PLOT_LEFT} y={rowsTop + 1} width={plotWidth} height={2 * MZ_ROW - 3} fill="#f8fafc" /><line x1={PLOT_LEFT} x2={PLOT_LEFT + plotWidth} y1={rowsTop + MZ_ROW - 0.5} y2={rowsTop + MZ_ROW - 0.5} stroke={INK.grid} strokeDasharray="3 3" /></>}
-          <g transform={`translate(${panDx},${yOff})`}>{mzBody}</g>
+          <g transform={panXf(yOff)}>{mzBody}</g>
           {mzCols && <line x1={PLOT_LEFT} y1={base + 0.5} x2={plotRight} y2={base + 0.5} stroke={INK.grid} />}
           {/* the clades' and species' code, on the empty row above them */}
           {mzCols && (r => r >= 0 && (() => { const y = rowsTop + r * MZ_ROW, items: [string, number, string, boolean?][] = [[MZ_KEPT, 0.5, 'human residue kept'], [MZ_CONSERVATIVE, 0.85, 'conservative substitution'], [MZ_RADICAL, 0.85, 'radical substitution'], [INK.faint, 0.7, 'deletion'], [MZ_KEPT, 0.3, 'same residue, another codon (synonymous)', true]];
@@ -8538,7 +8556,7 @@ export default function SashimiViewer({
         </text>
         <line x1={PLOT_LEFT} y1={base} x2={plotRight} y2={base} stroke={INK.grid} />
         {(consScore === 'phastcons' ? [[CONS_MAX, '1'], [CONS_MAX / 2, '0.5'], [0, '0']] : [[CONS_MAX, `+${CONS_MAX}`], [0, '0'], [CONS_MIN, `${CONS_MIN}`]]).map(([v, t]) => <text key={t as string} x={plotRight - 4} y={base - ((v as number) >= 0 ? ((v as number) / CONS_MAX) * CONS_UP : -((v as number) / CONS_MIN) * CONS_DOWN) + 3} fontSize={8.5} textAnchor="end" fill={INK.faint}>{t}</text>)}
-        <g clipPath={`url(#${idPrefix}sashimi-clip-cons)`}>{!tooWide && loadingBands(consData?.gaps, yOff + 17, H - 19)}<g transform={`translate(${panDx},${base})`}>{consShapes}</g></g>
+        <g clipPath={`url(#${idPrefix}sashimi-clip-cons)`}>{!tooWide && loadingBands(consData?.gaps, yOff + 17, H - 19)}<g transform={panXf(base)}>{consShapes}</g></g>
       </g>
     );
   };
@@ -8646,7 +8664,7 @@ export default function SashimiViewer({
     for (const c of inView) counts.set(c.cls, (counts.get(c.cls) ?? 0) + 1);
     return { inView, counts };
   }, [showReg, regData, currentChrom, viewStart, viewEnd]);
-  /** the elements' boxes, on the anchored scale (top of the boxes at 0): kept through a pan, shifted by panDx */
+  /** the elements' boxes, on the anchored scale (top of the boxes at 0): kept through a pan, shifted (panXf) */
   const regBoxes = useMemo(() => {
     const d = regData;
     if (!showReg || !d || viewEnd - viewStart > REG_MAX_BP) return null;
@@ -8693,7 +8711,7 @@ export default function SashimiViewer({
         </text>
         <g clipPath={`url(#${idPrefix}sashimi-clip-reg)`}>
           {!tooWide && loadingBands(regData?.gaps, boxY - 2, boxH + 4)}
-          {L && <g transform={`translate(${panDx},${boxY})`}>{regBoxes}</g>}
+          {L && <g transform={panXf(boxY)}>{regBoxes}</g>}
         </g>
       </g>
     );
@@ -8724,6 +8742,14 @@ export default function SashimiViewer({
       const a = sc.x(pos), b = sc.x(pos + 1), left = Math.min(a, b), w = Math.abs(b - a);
       if (left + w < sc.plotLeft || left > sc.plotRight) continue;
       const refBase = seqRef && seqRef.chrom === currentChrom ? seqRef.seq[pos - seqRef.start]?.toUpperCase() : undefined;
+      if (w < 1) {
+        // narrower than a pixel a base: only the pixel's highest substitution counts, read without building the base's parts
+        let mx = -1;
+        for (const b of BASES) { if (b === refBase) continue; const v = d.values[b][pos - d.start]; if (Number.isFinite(v) && !(refBase == null && v === 0) && v > mx) mx = v; }
+        const k = Math.floor(left);
+        if (mx >= 0 && mx > (px.get(k) ?? -1)) px.set(k, mx);
+        continue;
+      }
       const alts = (['A', 'C', 'G', 'T'] as const).filter(x => x !== refBase).map(x => ({ b: x, v: d.values[x][pos - d.start] })).filter(x => Number.isFinite(x.v) && !(refBase == null && x.v === 0));
       if (!alts.length) continue;
       const top = alts.reduce((m, x) => (x.v > m.v ? x : m));
@@ -8751,12 +8777,9 @@ export default function SashimiViewer({
             <text x={left + w / 2} y={10} textAnchor="middle" fontSize={Math.min(10, w * 0.8)} fontWeight={700} fill={col}>{shown(top.b)}</text>
           </g>,
         );
-      } else if (w >= 1) {
+      } else {
         const bw = Math.max(0.6, w - (w > 3 ? 0.6 : 0));
         segs.forEach(g => bar(BASE_COLORS[g.b] || '#475569', left, g.y, bw, g.hh));
-      } else {
-        const k = Math.floor(left);
-        if (top.v > (px.get(k) ?? -1)) px.set(k, top.v);
       }
     }
     for (const [k, v] of px) bar('#475569', k, -h(v), 1, h(v));
@@ -8784,7 +8807,7 @@ export default function SashimiViewer({
           <text x={plotRight - 4} y={base - ((v as number) / CADD_CAP) * CADD_UP - 2} fontSize={8.5} textAnchor="end" fill={INK.faint}>{t}</text>
         </g>)}
         <line x1={PLOT_LEFT} y1={base} x2={plotRight} y2={base} stroke={INK.grid} />
-        <g clipPath={`url(#${idPrefix}sashimi-clip-cadd)`}>{!tooWide && loadingBands(caddBaseData?.gaps, yOff + 17, H - 19)}<g transform={`translate(${panDx},${base})`}>{caddShapes}</g></g>
+        <g clipPath={`url(#${idPrefix}sashimi-clip-cadd)`}>{!tooWide && loadingBands(caddBaseData?.gaps, yOff + 17, H - 19)}<g transform={panXf(base)}>{caddShapes}</g></g>
       </g>
     );
   };
