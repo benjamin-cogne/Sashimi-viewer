@@ -5362,11 +5362,13 @@ export default function SashimiViewer({
    * pathogenic over likely pathogenic over uncertain, the selected one always named), the track as tall as its bands.
    */
   const clinvarSides = useMemo(() => new WeakMap<ClinvarVariant, 'lof' | 'lofesc'>(), [clinvarNmdTx]); // eslint-disable-line react-hooks/exhaustive-deps
-  const clinvarLayout = (() => {
+  // laid out on the anchored scale (two views, as the base-wise tracks), kept while the view pans a quarter of its
+  // width and through a zoom gesture: the marks, bins and names are only moved (panXf), not laid out again a frame
+  const clinvarLayout = useMemo(() => {
     type Side = 'lof' | 'lofesc' | 'missense' | 'mid';
     const all = clinvarView.list.filter(v => clinvarVus || v.code !== 'VUS');
-    const list = all.filter(v => v.end > viewStart && v.start < viewEnd);
-    const plotRight = PLOT_LEFT + plotWidth;
+    const list = all.filter(v => v.end > panRange[0] && v.start < panRange[1]);
+    const PLOT_LEFT = panScale.plotLeft, plotRight = panScale.plotRight;
     const sideOf = (v: ClinvarVariant): Side => {
       if (v.effect === 'missense') return 'missense';
       if (v.effect !== 'lof') return 'mid';
@@ -5378,9 +5380,9 @@ export default function SashimiViewer({
       clinvarSides.set(v, side);
       return side;
     };
-    const placed = list.map(v => ({ v, x: scale.x((v.start + v.end) / 2), side: sideOf(v) })).filter(p => p.x >= PLOT_LEFT && p.x <= plotRight);
-    // too many variants for a mark each (as the VCF tracks decide it), or a window past 1 Mb: the histogram alone
-    const sum = placed.length > Math.max(80, plotWidth / 6) || viewEnd - viewStart > CLINVAR_SUM_SPAN;
+    const placed = list.map(v => ({ v, x: panScale.x((v.start + v.end) / 2), side: sideOf(v) })).filter(p => p.x >= PLOT_LEFT && p.x <= plotRight);
+    // too many variants for a mark each (as the VCF tracks decide it; two views laid out), or a window past 1 Mb: the histogram alone
+    const sum = placed.length > 2 * Math.max(80, plotWidth / 6) || (panRange[1] - panRange[0]) / 2 > CLINVAR_SUM_SPAN;
     const bins = new Map<string, { x: number; side: Side; vus: boolean; vs: ClinvarVariant[] }>();
     if (!sum) for (const p of placed) {
       const vus = p.v.code === 'VUS', i = Math.round((p.x - PLOT_LEFT) / 3), k = `${p.side}:${vus ? 'u' : 'p'}:${i}`;
@@ -5398,8 +5400,10 @@ export default function SashimiViewer({
     };
     const up = pack(false), down = pack(true);
     const base = Math.round(CLINVAR_PANEL_H + 40 * (clinvarZf - 1) / 0.9), half = (base - 18) / 2 - 9;
-    return { list, placed, sum, marks, sideOf, half, bandUp: up.band, bandDown: down.band, names: new Map([...up.byMark, ...down.byMark]), h: base + up.band + down.band + (protClinvar ? CLINVAR_BAR : 0) };
-  })();
+    return { list, placed, sum, marks, sideOf, half, left: PLOT_LEFT, bandUp: up.band, bandDown: down.band, names: new Map([...up.byMark, ...down.byMark]), h: base + up.band + down.band + (protClinvar ? CLINVAR_BAR : 0) };
+  }, [clinvarView, clinvarVus, panScale, panRange, clinvarNmdTx, vcfSel?.clinvar?.id, clinvarZf, protClinvar, currentChrom, plotWidth, tx]); // eslint-disable-line react-hooks/exhaustive-deps
+  /** the ClinVar marks built for a layout and a place (see renderClinvar) */
+  const clinvarMarks = useRef<{ CL: typeof clinvarLayout; yOff: number; els: JSX.Element[] } | null>(null);
   const clinvarH = clinvarLayout.h;
   const clinvarPanelH = showClinvar ? clinvarH : 0;
   /** the annotation panels' heights, by their key in the panel order (0: not shown, no room taken) */
@@ -8565,12 +8569,12 @@ export default function SashimiViewer({
           if (row.kind === 'pad') return null;
           // under the region: every clade unfolded to its species, or all folded, at once
           if (row.kind === 'all') { const all = mzClades.every(cl => mzOpen.includes(cl.name)); return (
-            <g key="nall" style={{ cursor: 'pointer' }} data-export="skip" data-mz-all role="button" onClick={() => setMzOpen(all ? [] : mzClades.map(cl => cl.name))}>
+            <g key="nall" style={{ cursor: 'pointer' }} data-export="skip" data-mz-all role="button" onMouseDown={e => e.stopPropagation()} onClick={e => { e.stopPropagation(); setMzOpen(all ? [] : mzClades.map(cl => cl.name)); }}>
               <text x={PLOT_LEFT - 4} y={y} textAnchor="end" fontSize={9} fontWeight={600} fill={INK.select}>{all ? '▾ fold all' : '▸ all species'}</text>
               <title>{all ? 'Fold every clade back to its row' : 'Unfold every clade to its species, at once'}</title>
             </g>); }
           if (row.kind === 'clade') { const cl = mzClades[row.i], open = mzOpen.includes(cl.name); return (
-            <g key={`n${cl.name}`} style={{ cursor: 'pointer' }} data-export="skip" data-mz-clade={cl.name} onClick={() => setMzOpen(o => (open ? o.filter(x => x !== cl.name) : [...o, cl.name]))}>
+            <g key={`n${cl.name}`} style={{ cursor: 'pointer' }} data-export="skip" data-mz-clade={cl.name} onMouseDown={e => e.stopPropagation()} onClick={e => { e.stopPropagation(); setMzOpen(o => (open ? o.filter(x => x !== cl.name) : [...o, cl.name])); }}>
               <text x={PLOT_LEFT - 4} y={y} textAnchor="end" fontSize={9} fontWeight={600} fill={INK.select}>{`${open ? '▾' : '▸'} ${CLADE_SHORT[cl.name] ?? cl.name}`}</text>
               <title>{`${cl.name}: ${cl.species.map(sp => MULTIZ_SPECIES[sp]?.[0] ?? sp).join(', ')}\nteal: most keep the human residue (darker, more of them); amber: a conservative substitution (BLOSUM62 above 0); red: a radical one; grey: deletions\nthe dark line under a clade: the human residue is kept from the primates down to it (depth); red over the primates: not even they keep it\nclick: ${open ? 'fold its species' : 'a row per species'}`}</title>
             </g>); }
@@ -8580,7 +8584,7 @@ export default function SashimiViewer({
           </text>;
         })}
         {/* the species' rows, switched from the track itself: drawn last, over the logo's tall letters */}
-        {mzWin && <g data-export="skip" style={{ cursor: 'pointer' }} onClick={() => setMultizRows(v => !v)} data-mz-species-toggle role="button">
+        {mzWin && <g data-export="skip" style={{ cursor: 'pointer' }} onMouseDown={e => e.stopPropagation()} onClick={e => { e.stopPropagation(); setMultizRows(v => !v); }} data-mz-species-toggle role="button">
           <rect x={plotRight - 150} y={yOff + 1} width={146} height={14} rx={7} fill={multizRows ? INK.select : INK.bg} stroke={INK.select} strokeWidth={0.8} />
           <text x={plotRight - 77} y={yOff + 11} textAnchor="middle" fontSize={9} fontWeight={600} fill={multizRows ? '#fff' : INK.select}>{multizRows ? '▾ hide the clades' : `▸ depth and clades (${mzWin.species.length} species)`}</text>
           <title>{multizRows ? 'Hide the depth and clade rows' : 'Under the logo: how far down the tree the human residue is kept, then a row per clade (each unfolds to its species)'}</title>
@@ -8904,14 +8908,16 @@ export default function SashimiViewer({
       if (one) openClinvar(one);
       else { void goToLocus({ chrom: currentChrom, start: Math.min(...vs.map(v => v.start)) + 1, end: Math.max(...vs.map(v => v.end)) }, 30); }
     };
-    const marks: JSX.Element[] = [];
+    // built once a layout and place: a pan or a zoom gesture only moves them
+    const cached = clinvarMarks.current?.CL === CL && clinvarMarks.current.yOff === yOff ? clinvarMarks.current.els : null;
+    const marks: JSX.Element[] = cached ?? [];
     const { placed, sum } = CL;
     // too many variants for a mark each, or a window past 1 Mb (clinvarLayout): the histogram alone, no mark and no count
-    if (sum) {
+    if (cached) { /* kept */ } else if (sum) {
       // a mirrored histogram of 4-px bins: loss of function stacked above the line (NMD escape on top), missense below
       const BIN = 4, bins = new Map<number, { vs: ClinvarVariant[]; lof: number; esc: number; mis: number; other: number; vusLof: number; vusMis: number }>();
       for (const p of placed) {
-        const k = Math.floor((p.x - PLOT_LEFT) / BIN);
+        const k = Math.floor((p.x - CL.left) / BIN);
         let b = bins.get(k); if (!b) bins.set(k, b = { vs: [], lof: 0, esc: 0, mis: 0, other: 0, vusLof: 0, vusMis: 0 });
         b.vs.push(p.v);
         if (p.v.code === 'VUS') { if (p.side === 'lof' || p.side === 'lofesc') b.vusLof++; else if (p.side === 'missense') b.vusMis++; else b.other++; }
@@ -8921,7 +8927,7 @@ export default function SashimiViewer({
       let max = 1; for (const b of bins.values()) max = Math.max(max, b.lof + b.esc + b.vusLof, b.mis + b.vusMis);
       const hOf = (n: number) => (n > 0 ? Math.max(2, ((half + 4) * Math.log1p(n)) / Math.log1p(max)) : 0);
       for (const [k, b] of bins) {
-        const x = PLOT_LEFT + k * BIN, w = BIN - 0.8;
+        const x = CL.left + k * BIN, w = BIN - 0.8;
         const up = b.lof + b.esc + b.vusLof, dn = b.mis + b.vusMis, hu = hOf(up), hd = hOf(dn);
         const seg = (n: number, of: number, h: number) => (of ? (h * n) / of : 0);
         const hLof = seg(b.lof, up, hu), hEsc = seg(b.esc, up, hu), hVusL = seg(b.vusLof, up, hu), hMis = seg(b.mis, dn, hd), hVusM = seg(b.vusMis, dn, hd);
@@ -8992,7 +8998,9 @@ export default function SashimiViewer({
         );
       }
     }
-    const pl = placed.filter(p => p.v.code !== 'VUS'), nVus = placed.length - pl.length;
+    if (!cached) clinvarMarks.current = { CL, yOff, els: marks };
+    // counted in view (two views are laid out)
+    const inView = placed.filter(p => p.v.end > viewStart && p.v.start < viewEnd), pl = inView.filter(p => p.v.code !== 'VUS'), nVus = inView.length - pl.length;
     const n = (side: Side) => pl.filter(p => p.side === side).length;
     const tooWide = viewEnd - viewStart > CLINVAR_MAX_WINDOW, { loading, total, error } = clinvarView;
     const status = tooWide ? `zoom in below ${formatBp(CLINVAR_MAX_WINDOW)} to load ClinVar`
@@ -9014,7 +9022,7 @@ export default function SashimiViewer({
           </>}
         </text>
         {!onBar && <line x1={PLOT_LEFT} y1={mid} x2={plotRight} y2={mid} stroke={INK.grid} strokeWidth={1} />}
-        <g clipPath={`url(#${idPrefix}sashimi-clip-clinvar)`}>{!tooWide && loadingBands(clinvarView.gaps, yOff + 17, H - 19)}{onBar && <g data-prot-bar>{proteinBar(midOn - 8.5, false)?.els}</g>}{marks}</g>
+        <g clipPath={`url(#${idPrefix}sashimi-clip-clinvar)`}>{!tooWide && loadingBands(clinvarView.gaps, yOff + 17, H - 19)}{onBar && <g data-prot-bar>{proteinBar(midOn - 8.5, false)?.els}</g>}<g transform={panXf(0)}>{marks}</g></g>
       </g>
     );
   };

@@ -1853,7 +1853,7 @@ of 1,024 px at a zoom level (a power of 2), each built once and only moved after
 the level none, a tile coming in only the chunks over it.
 
 **Panning and zooming with many tracks.** The tracks drawn base by base or pixel by pixel (conservation, CADD,
-Multiz, regulatory elements, common SNPs) are drawn once over two views (the view and half a view each side) and only
+Multiz, regulatory elements, common SNPs, ClinVar: its marks, names and histogram laid out once) are drawn once over two views (the view and half a view each side) and only
 shifted while the view pans; they are redrawn when the pan passes a quarter of a view, when data arrive, or once a zoom rests
 (0.15 s): during a zoom gesture their drawing is only stretched to the view, never rebuilt a step. Zoomed out, a base
 narrower than a pixel is read for its pixel's value alone (CADD's highest substitution, phyloP's highest and lowest),
