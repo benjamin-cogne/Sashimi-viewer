@@ -1353,21 +1353,23 @@ describes the methods (DLRS, probe calls, copy number, mosaic, ISCN, this view; 
 saying, when no probe file is loaded, that the probe methods do not apply.
 
 **Compare patients (stacked, trio).** With two patients or more, a tab **Compare** beside *All* compares them, as IGV
-stacks its samples, each patient in **its own colour** (neutral hues, none read as a sex). Its bar, **above the calls**,
-chooses *stacked* (the patients picked, up to 8, one 8-array slide, on one genome build; none until picked) or *trio* (an **index**, a **mother**, a
-**father**). The **calls table** then lists the compared patients' calls (the patient's name in its colour); in a trio,
-the **index's calls** alone, its first column **Inheritance**: each call matched against all the calls of each parent
-(same type, same chromosome, reciprocal overlap ≥ 70 %, as the series counts; the overlaps in its tooltip): *in both
-parents*, *from the mother*, *from the father*, or *de novo?* when in neither (the bar counts them). The **Whole genome**
-panel opens on the compared patients: **each one's own whole genome, as its tab shows it** (every probe / bin, its
-legend, *horizontal* or *vertical*), one under the other in a frame of its colour, its role, name, kind and noise (DLRS
-or bin noise) above it; **grouped** sums each patient up in one strip (*vertical*: a column side by side in each
-chromosome), each pixel the mean log ratio of its probes / bins there, its calls as bars. A chromosome clicked in any of
-them opens in all of them on **one shared window** (drag, Ctrl / ⌘ + wheel and the buttons move them all). A **call
-clicked in the table** opens the **call window** (the genome folds, as for one patient): under the call's own plot, the
-plot of each other patient compared, on the same window as the genes below. Calls-only patients (no probe file) show their calls as bars. *de novo?* is a question, not a verdict: a call
-the parents' files miss (too few probes there, a lower quality) can be inherited all the same; look at their plots.
-*All* or a patient's tab leaves the comparison (its choices are kept for the page's session); **reset**, on its bar, drops the patients picked and the trio's roles.
+stacks its samples, each patient in **its own colour** (neutral hues, none read as a sex). Its bar, **above the
+calls**, chooses *stacked* (the patients picked, up to 8, one 8-array slide, on one genome build; none until picked)
+or *trio* (an **index**, a **mother**, a **father**). The **calls table** then lists the compared patients' calls (the
+patient's name in its colour); in a trio, the **index's calls** alone, its first column **Inheritance**: each call
+matched against all the calls of each parent (same type, same chromosome, reciprocal overlap ≥ 70 %, as the series
+counts; the overlaps in its tooltip): *in both parents*, *from the mother*, *from the father*, or *de novo?* when in
+neither (the bar counts them). The **Whole genome** panel opens on the compared patients: **each one's own whole
+genome, as its tab shows it** (every probe / bin, its legend, *horizontal* or *vertical*), one under the other in a
+frame of its colour, its role, name, kind and noise (DLRS or bin noise) above it; **grouped** sums each patient up in
+one strip (*vertical*: a column side by side in each chromosome), each pixel the mean log ratio of its probes / bins
+there, its calls as bars. A chromosome clicked in any of them opens in all of them on **one shared window** (drag,
+Ctrl / ⌘ + wheel and the buttons move them all). A **call clicked in the table** opens the **call window** (the genome
+folds, as for one patient): under the call's own plot, the plot of each other patient compared, on the same window as
+the genes below. Calls-only patients (no probe file) show their calls as bars. *de novo?* is a question, not a
+verdict: a call the parents' files miss (too few probes there, a lower quality) can be inherited all the same; look at
+their plots. *All* or a patient's tab leaves the comparison (its choices are kept for the page's session); **reset**,
+on its bar, drops the patients picked and the trio's roles.
 
 **Series.** With several patients in the series, the *Series* column counts, for each call, the patients having a call of the same type on the same
 chromosome with a reciprocal overlap of at least 70 %, **this one included** (every call of every patient counts, whatever the tab and the minimums):

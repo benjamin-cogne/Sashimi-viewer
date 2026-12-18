@@ -113,7 +113,9 @@ a bookmark to the run folder.
   `_aberrations.bed`) gets its calls from the page's own segmentation (CBS; at least 3 probes or bins, |mean log2|
   ≥ 0.25, its own minimum of bins in its tab; the CNV screen keeps its own minimums). Centromeres and
   heterochromatin are masked for sequencing bins (switch on the page); bins are drawn pooled or raw.
-  One tab per patient or all in one table. Each call with its RefSeq genes, PanelApp green genes and modes of
+  One tab per patient or all in one table, a *Series* column counting each call's recurrence in the patients loaded,
+  and a *Compare* tab: several patients (up to 8) stacked, or a trio whose index calls say *de novo?* or from which
+  parent, their genomes and the call window drawn for all of them. Each call with its RefSeq genes, PanelApp green genes and modes of
   inheritance, ClinGen HI / TS and LOEUF, a review priority (HIGH / MODERATE / LOW, from listed rules: a
   prioritisation, not a classification), a classification entered by the reader, an ISCN 2024 line (`arr` for
   arrays, `seq` for sequencing bins, `sseq` for WisecondorX), its CNV-Hub page, and its probes or bins drawn over
