@@ -551,14 +551,18 @@ together), the 20 kept from them: the logo, the counts and the rows are theirs.
   scheme (Crooks et al. 2004): **hydrophobic** A V L I P W F M black, **polar** G S T Y C green, **amide** Q N purple,
   **basic** K R H blue, **acidic** D E red (the key is in the track's title line); bases in the bases' colours.
 - **Human row** under the logo, its residues numbered every 10 codons.
-- **Zoomed out** the logo stays a logo: its letters are squeezed to the codon's width down to 1 pixel a codon (about
-  4 kb on a wide screen; letters under 2.5 px high left out); narrower, a codon is a bar as tall as its information in
-  its commonest residue's colour. The species' rows write their residues from 5 px a codon, a coloured mark under that.
+- **Zoomed out** the logo stays a logo: its letters are squeezed to the codon's width down to 3 pixels a codon
+  (letters under 2.5 px high left out); narrower, a codon is a bar as tall as its information in its commonest
+  residue's colour. The species' rows write their residues from 7 px a codon, a coloured cell under that; the depth line
+  is left out under 2 px a codon (unreadable there). The alignment is read over the view and one view's width on each
+  side (10 kb in all at most), so that a pan or a zoom out stays on what was read; zoomed out past 10 kb, the stretch
+  read **stays drawn** (nothing more is read until the view is under 10 kb again).
 - **Region and clades** (the **▸ depth and clades** button at the right of the track's title line, or its grip menu; off
   by default). Two readings, kept apart. **Region** (± 3 codons), a row of bars: each codon's conservation mixed with
   its neighbours', after Capra & Singh (Bioinformatics 2007;23:1875-82): half its own share of vertebrates keeping the
   human residue, half the mean of the codons within 3 on each side (read and aligned, found by their number across
-  introns); the bar rises and darkens with it (the dashed line is half). Tall and dark: a residue inside a stretch
+  introns); the bar rises and darkens with it (the dashed line is half; its colour follows the cube of the score, most
+  scores lying above 0.6). Tall and dark: a residue inside a stretch
   conserved all along; short and pale: conserved alone, or in a variable stretch. Then the conservation **between
   species**, a row per **clade** (Primates, Rodents & rabbit, Laurasiatherians, other mammals: elephant, opossum,
   platypus, Birds & reptiles, Amphibians, Fish), one cell a codon: **teal** where most of its species keep the human
@@ -568,7 +572,7 @@ together), the 20 kept from them: the logo, the counts and the rows are theirs.
   nothing aligned there is passed over; over the primates when not even they keep it), each codon's step joined to its
   neighbour's: a pseudo-histogram, **the lower the line, the deeper the residue is kept**. The column's tooltip gives
   the region score, the codon's own, the depth and each clade's count. A click on a clade's name **unfolds it to its
-  species** (folded by default), in the same code: a row each (nearest first), pale teal where it keeps the human residue
+  species** (folded by default; **▸ all species**, under the region, unfolds or folds them all at once), in the same code: a row each (nearest first), pale teal where it keeps the human residue
   (a dot for a synonymous codon), its own residue on amber or red, grey for a deletion, empty where not aligned.
 - **Human residues most vertebrates lack** are boxed in orange in the human row (counted in the title line): most of
   the other vertebrates aligned there (10 at least) carry another residue, which the column's tooltip names with its
@@ -1359,9 +1363,9 @@ panel opens on the compared patients: **each one's own whole genome, as its tab 
 legend, *horizontal* or *vertical*), one under the other in a frame of its colour, its role, name, kind and noise (DLRS
 or bin noise) above it; **grouped** sums each patient up in one strip (*vertical*: a column side by side in each
 chromosome), each pixel the mean log ratio of its probes / bins there, its calls as bars. A chromosome clicked in any of
-them, or a **call clicked in the table**, opens in all of them on **one shared window** (drag, Ctrl / ⌘ + wheel and the
-buttons move them all). The **call window** (its line under the panel) shows, under the call's own plot, the plot of
-each other patient compared, on the same window as the genes below. Calls-only patients (no probe file) show their calls as bars. *de novo?* is a question, not a verdict: a call
+them opens in all of them on **one shared window** (drag, Ctrl / ⌘ + wheel and the buttons move them all). A **call
+clicked in the table** opens the **call window** (the genome folds, as for one patient): under the call's own plot, the
+plot of each other patient compared, on the same window as the genes below. Calls-only patients (no probe file) show their calls as bars. *de novo?* is a question, not a verdict: a call
 the parents' files miss (too few probes there, a lower quality) can be inherited all the same; look at their plots.
 *All* or a patient's tab leaves the comparison (its choices are kept for the page's session); **reset**, on its bar, drops the patients picked and the trio's roles.
 
@@ -1823,7 +1827,9 @@ confirm findings with your validated pipeline before reporting.
 **Panning and zooming with many tracks.** The tracks drawn base by base or pixel by pixel (conservation, CADD,
 Multiz, regulatory elements, common SNPs) are drawn once over three views (the view and one each side) and only
 shifted while the view pans; they are redrawn when the pan passes half a view, on a zoom, or when data arrive. The
-Multiz columns are built once per alignment window read, not per frame; ClinVar's NMD call is made once per variant
+Multiz columns are built once per alignment window read, not per frame, and drawn as one path a colour (its letters
+and tooltips only where a codon is wide enough to read them): zooming out from 1 to 7 kb with every clade unfolded,
+main-thread long tasks went from 747 ms (40,000 SVG nodes) to 262 ms (350 nodes); ClinVar's NMD call is made once per variant
 and transcript. Measured in headless Chromium over BRCA1 (a 30× BAM, every track of *Tracks* on), main-thread work
 per pan frame went from 70–90 ms to 24–37 ms (one BAM alone: about 10 ms); a signal track (bigWig, bedGraph) adds
 about 2.5 ms, ClinVar 5–15 ms (its marks and names follow the view).

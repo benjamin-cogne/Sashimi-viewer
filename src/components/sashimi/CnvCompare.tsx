@@ -2,14 +2,13 @@
  * The Compare tab of the CNVs page: several patients on one page, as IGV stacks its samples. Its bar (above the calls)
  * chooses stacked or trio and the patients; the calls table then lists theirs (a trio: the index's, each with its
  * inheritance), and the Whole genome panel shows each patient's own whole genome (CghGenomePanel, every probe / bin, as
- * its tab shows it) one under the other in its colour: a chromosome clicked, or a call clicked in the table, opens in all
+ * its tab shows it) one under the other in its colour: a chromosome clicked opens in all
  * of them on one shared window. Trio: each call of the index is matched against the parents' calls (same type, reciprocal
  * overlap ≥ 70 %, as the series counts): in both, from one, or in neither (de novo?, to confirm on the parents' plots).
  * Arrays, WisecondorX, bedGraph / .cnr, CNV-screen and calls-only patients mix, on one genome build.
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { cgh, useCgh, passes, compared, trioOf, entriesOf, CMP_ROLES, type CghEntry as Entry, type CmpRole as Role } from './cnvStore';
-import { callWindow, clampWindow } from './CnvProbePanel';
 import { CghGenomePanel, CHROMS } from './CnvGenome';
 import type { SvGeneLoaders } from './SvGenomeBrowser';
 import { Info } from './CnvInfo';
@@ -99,15 +98,13 @@ export function CmpHead({ e }: { e: Entry }) {
   </span>;
 }
 
-/** the Whole genome panel of the Compare tab: each compared patient's own whole genome (as its tab shows it, every probe / bin), one under the other in its colour; a chromosome opened, or a call clicked in the table, opens in all of them on one window */
+/** the Whole genome panel of the Compare tab: each compared patient's own whole genome (as its tab shows it, every probe / bin), one under the other in its colour; a chromosome opened opens in all of them on one window; a call clicked opens the call window, every compared patient's plot in it */
 export function CnvCompare({ open, onToggle, onShow, loadersFor }: { open: boolean; onToggle: () => void; onShow: (c: CghCnv, f: CghFile) => void; loadersFor: (b: GenomeBuild) => Pick<SvGeneLoaders, 'getCytobands'> }) {
   const s = useCgh(), shown = compared(s), [grouped, setGrouped] = useState(false);
   const [chrom, setChromRaw] = useState<string | null>(null), [win, setWin] = useState<[number, number] | null>(null);
   const build = (shown[0] ? buildOf(shown[0]) : 'GRCh37') as GenomeBuild, len = chrom ? chromLength(build, chrom) ?? 0 : 0, vert = s.view.layout === 'vertical';
   // another chromosome (a click, the arrows): the whole of it
   const setChrom: React.Dispatch<React.SetStateAction<string | null>> = u => { setChromRaw(u); setWin(null); };
-  // a call clicked in the table: its place in every patient
-  useEffect(() => { const c = s.shown ? shown.flatMap(e => e.x.cnvs).find(x => x.id === s.shown) : undefined; if (c) { setChromRaw(c.chrom); setWin(clampWindow(...callWindow(c), chromLength(build, c.chrom) ?? 0)); } }, [s.shown]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!open) return (
     <button onClick={onToggle} data-cgh-genome-strip className="mx-4 mt-3 block w-[calc(100%-2rem)] text-left px-5 py-1.5 bg-white border border-slate-200 rounded-xl shadow-sm text-xs font-semibold text-slate-800 hover:border-accent-300"
       title="Show the compared patients' whole genomes, one under the other">▸ Whole genome — compared: {shown.map(e => e.x.name).join(' · ') || 'none'}</button>
@@ -126,7 +123,7 @@ export function CnvCompare({ open, onToggle, onShow, loadersFor }: { open: boole
           {(['horizontal', 'vertical'] as const).map(v => <button key={v} type="button" onClick={() => cgh.setView({ layout: v })} aria-pressed={s.view.layout === v} className={RADIO(s.view.layout === v)}>{v}</button>)}</span>
         <label className="inline-flex items-center gap-1 cursor-pointer" title="Every patient summed up in one strip (or, vertical, a column side by side in each chromosome): each pixel the mean log ratio of its probes / bins there; a chromosome clicked opens in each patient's own view" data-cgh-compare-grouped>
           <input type="checkbox" checked={grouped} onChange={e => setGrouped(e.target.checked)} className="accent-accent-600" />grouped</label>
-        <span className="text-slate-500">A chromosome clicked, or a call clicked in the table, opens in every patient on one window.</span>
+        <span className="text-slate-500">A chromosome clicked opens in every patient on one window; a call clicked opens the call window, every patient in it.</span>
       </div>
       {!shown.length && <div className="px-5 py-3 text-[12px] text-slate-500">{s.cmp.trio ? 'Choose the index and at least one parent above the calls.' : 'Pick the patients to compare above the calls.'}</div>}
       {sum && !vert && <div className="px-5 mt-2 space-y-1" data-cgh-compare-strips>{shown.map(e => <GenomeStrip key={e.x.key} e={e} color={cmpColor(shown, e.x.key)} build={build} label={stripHead(e)} chrom={chrom} onChrom={setChrom} />)}</div>}

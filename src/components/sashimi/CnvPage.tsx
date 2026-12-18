@@ -146,7 +146,7 @@ export default function CghPage({ loadersFor, onBack, screen, viewerFiles }: { l
   /** a call clicked: DEL / DUP over its positions, on the file's build (GRCh37 when it states none) */
   const show = (c: CghCnv, f: CghFile) => {
     // a sequencing patient (WisecondorX, a bedGraph / .cnr) keeps its whole genome above the call window (both are read together); any other folds it
-    if (!f.wcx && !f.seq && !cgh.get().cmp.on) setGenome(false);
+    if (!f.wcx && !f.seq) setGenome(false);
     try { setDrawn(drawOf(c, f)); setError(null); } catch (e) { setError(`${c.chrom}:${c.start}-${c.end}: ${(e as Error).message}`); }
   };
   const loaders = useMemo(() => (drawn ? loadersFor(drawn.build) : null), [drawn?.build, loadersFor]); // eslint-disable-line react-hooks/exhaustive-deps
