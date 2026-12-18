@@ -13,6 +13,9 @@ export const tileSizeFor = (span: number): number => TILE_SIZES.find(s => s >= s
 
 interface Entry<T> { size: number; i: number; items: T[] | null; error: string | null }
 
+/** the caches of each group (see `group`) */
+const GROUPS = new Map<string, Set<TileCache<any>>>();
+
 export class TileCache<T> {
   private entries = new Map<string, Entry<T>>();
   private queue: { size: number; i: number }[] = [];
@@ -31,7 +34,19 @@ export class TileCache<T> {
     private cap: number,
     private onChange: () => void,
     private parallel = 3,
-  ) {}
+    /** caches of one group (the viewer's tracks) ask their rings only once every one of them has its view in */
+    private group: string | null = null,
+  ) { if (group) { let g = GROUPS.get(group); if (!g) GROUPS.set(group, g = new Set()); g.add(this); } }
+
+  /** taken out of its group (the track switched off, the chromosome changed): it holds no other ring back */
+  dispose(): void { this.stop(); if (this.group) { GROUPS.get(this.group)?.delete(this); this.kick(); } }
+  /** its view's tiles all in (or nothing asked now): it holds no ring back */
+  private viewIn(): boolean {
+    const v = this.view;
+    return !v || !this.ringDue || this.tiles(v.start, v.end, v.size).every(i => { const e = this.entries.get(this.key(v.size, i)); return !!e && !!(e.items || e.error); });
+  }
+  /** the group's other caches given a chance to ask their rings */
+  private kick(): void { if (this.group) for (const c of GROUPS.get(this.group) ?? []) if (c !== this) c.pump(); }
 
   private key = (size: number, i: number) => `${size}:${i}`;
   /** the indices of the tiles of `size` over [start, end), the view's centre first */
@@ -70,7 +85,8 @@ export class TileCache<T> {
 
   private pump(): void {
     const v = this.view;
-    if (!this.queue.length && this.ringDue && v && this.tiles(v.start, v.end, v.size).every(i => { const e = this.entries.get(this.key(v.size, i)); return e && (e.items || e.error); })) {
+    // the ring once this view is in, and every view of the group (the centre of every track before any track's edges)
+    if (!this.queue.length && this.ringDue && v && this.viewIn() && (!this.group || [...(GROUPS.get(this.group) ?? [])].every(c => c.viewIn()))) {
       this.ringDue = false;
       // the ring as a wave the way the view moves: that side first and whole, the side left behind half as long
       const back = this.dir ? v.ahead / 2 : v.ahead;
@@ -88,6 +104,7 @@ export class TileCache<T> {
           this.busy--;
           if (this.entries.get(k) === entry) { this.version++; this.evict(); this.onChange(); }
           this.pump();
+          this.kick();
         });
     }
   }

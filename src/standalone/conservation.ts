@@ -8,9 +8,26 @@
  * windows are read in tiles of 10 kb, three requests at a time; the viewer keeps them (its tile cache follows the view).
  */
 import type { GenomeBuild } from './ensembl';
-
+import BaseValuesWorker from './baseValuesWorker?worker&inline';
+import { parseBaseValues } from './baseValuesParse';
 const API = 'https://api.genome.ucsc.edu/getData/track';
 const TILE = 10_000, PARALLEL = 3;
+/** one worker for every tile's answer, started on first use; none (it failed to start): read on the page */
+let worker: Worker | null | undefined, seq = 0;
+const replies = new Map<number, (r: { values: Float32Array[] | null; error: string | null }) => void>();
+function parsed(buf: ArrayBuffer, tracks: string[], start: number, n: number): Promise<{ values: Float32Array[] | null; error: string | null }> {
+  if (worker === undefined) {
+    try {
+      worker = new BaseValuesWorker();
+      worker.onmessage = (e: MessageEvent<{ id: number; values: Float32Array[] | null; error: string | null }>) => { replies.get(e.data.id)?.(e.data); replies.delete(e.data.id); };
+      // the worker lost: the tiles waiting on it fail (asked again by the track's retry), the next ones read on the page
+      worker.onerror = () => { for (const r of replies.values()) r({ values: null, error: 'the reading worker failed' }); replies.clear(); worker?.terminate(); worker = null; };
+    } catch { worker = null; }
+  }
+  if (!worker) return Promise.resolve(parseBaseValues(buf, tracks, start, n));
+  const id = ++seq;
+  return new Promise(res => { replies.set(id, res); worker!.postMessage({ id, buf, tracks, start, n }, [buf]); });
+}
 export const CONSERVATION_TRACK: Record<GenomeBuild, string> = { GRCh38: 'phyloP100way', GRCh37: 'phyloP100wayAll' };
 /**
  * phastCons over the same 100 vertebrates (Siepel A et al., Genome Res 2005): the probability (0–1) that a base lies in
@@ -33,15 +50,12 @@ function tile(build: GenomeBuild, tracks: string[], chrom: string, t: number, si
   const ucscChrom = /^chr/i.test(chrom) ? chrom : `chr${chrom}`, start = t * TILE, end = start + TILE;
   return turn(tracks.join(), async () => {
     const r = await fetch(`${API}?genome=${build === 'GRCh38' ? 'hg38' : 'hg19'};track=${tracks.join(',')};chrom=${ucscChrom};start=${start};end=${end}`, { signal });
-    const body = await r.json().catch(() => null);
-    if (!r.ok || !body) throw new Error(`UCSC ${tracks[0]}: ${body?.error ?? `HTTP ${r.status}`}`);
-    return tracks.map(track => {
-      const out = new Float32Array(TILE).fill(NaN);
-      for (const x of (body[track] ?? []) as { start: number; end: number; value: number }[]) {
-        for (let i = Math.max(start, x.start); i < Math.min(end, x.end); i++) out[i - start] = x.value;
-      }
-      return out;
-    });
+    if (!r.ok) { const body = await r.json().catch(() => null); throw new Error(`UCSC ${tracks[0]}: ${body?.error ?? `HTTP ${r.status}`}`); }
+    // the answer's bytes handed to the worker (not copied), its arrays handed back: a CADD tile's MB of JSON never
+    // read on the page's thread
+    const got = await parsed(await r.arrayBuffer(), tracks, start, end - start);
+    if (!got.values) throw new Error(`UCSC ${tracks[0]}: ${got.error}`);
+    return got.values;
   });
 }
 

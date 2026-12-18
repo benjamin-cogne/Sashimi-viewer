@@ -719,7 +719,8 @@ function useViewTiles<T>(on: boolean, chrom: string, start: number, end: number,
   const due = useRef(0), soon = useCallback(() => { if (!due.current) due.current = window.setTimeout(() => { due.current = 0; bump(); }, TILE_DRAW_MS); }, []);
   useEffect(() => () => window.clearTimeout(due.current), []);
   // shortcut: the chromosome's length is not known here (a ring past its end is asked for and fails unseen), pass it once the viewer has it
-  const tiles = useMemo(() => (on ? new TileCache<T>(fetch, Infinity, cap, soon) : null), [on, chrom]); // eslint-disable-line react-hooks/exhaustive-deps
+  const tiles = useMemo(() => (on ? new TileCache<T>(fetch, Infinity, cap, soon, 3, 'viewer') : null), [on, chrom]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => () => tiles?.dispose(), [tiles]);
   useEffect(() => {
     if (!tiles) return;
     tiles.stop();
@@ -8444,13 +8445,16 @@ export default function SashimiViewer({
       const els: JSX.Element[] = [];
       const colorOf = (ch: string) => AA_COLORS[ch] ?? INK.faint;
       if (w < 3) {
-        // too narrow for a letter: a bar as tall as the information, in its commonest residue's colour
-        rect(colorOf(c.letters[c.letters.length - 1]?.ch ?? c.human), 1, x + w * 0.1, base - H, Math.max(0.6, w * 0.8), H);
+        // too narrow for a letter: a bar half as tall as the information (an overview, lighter than the rows under it), in
+        // its commonest residue's colour
+        rect(colorOf(c.letters[c.letters.length - 1]?.ch ?? c.human), 1, x + w * 0.1, base - H / 2, Math.max(0.6, w * 0.8), H / 2);
       } else {
         let y = base;
         for (const l of c.letters) {
           const h = (l.n / c.aligned) * H;
-          if (h >= (w < 4 ? 2.5 : 1.5)) logo.push(<text key={`${k}${l.ch}`} transform={`translate(${x + w * 0.06} ${y}) scale(${(w * 0.88) / 12} ${h / 14.6})`} fontSize={20} fontWeight={700} fontFamily={MONO_F}
+          // a Q's tail goes below the baseline: the Q drawn a little lower in height and raised, its tail inside its own share
+          const tail = l.ch === 'Q' ? 0.22 : 0;
+          if (h >= (w < 4 ? 2.5 : 1.5)) logo.push(<text key={`${k}${l.ch}`} transform={`translate(${x + w * 0.06} ${y - h * tail}) scale(${(w * 0.88) / 12} ${(h * (1 - tail)) / 14.6})`} fontSize={20} fontWeight={700} fontFamily={MONO_F}
             fill={colorOf(l.ch)}>{l.ch}</text>);
           y -= h;
         }

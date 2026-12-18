@@ -553,8 +553,8 @@ together), the 20 kept from them: the logo, the counts and the rows are theirs.
   **basic** K R H blue, **acidic** D E red (the key is in the track's title line); bases in the bases' colours.
 - **Human row** under the logo, its residues numbered every 10 codons.
 - **Zoomed out** the logo stays a logo: its letters are squeezed to the codon's width down to 3 pixels a codon
-  (letters under 2.5 px high left out); narrower, a codon is a bar as tall as its information in its commonest
-  residue's colour; under a pixel a codon, one codon a pixel is drawn, the least conserved there (as CADD and phyloP keep
+  (letters under 2.5 px high left out); narrower, a codon is a bar half as tall as its information (an overview, lighter
+  than the rows under it) in its commonest residue's colour; under a pixel a codon, one codon a pixel is drawn, the least conserved there (as CADD and phyloP keep
   a pixel's highest). The species' rows write their residues from 7 px a codon, a coloured cell under that; the depth line
   is left out under 2 px a codon (unreadable there). The alignment is read in 1-kb tiles, the view's from its centre out,
   then 5 kb (or half a view, if more) around it, the way the view moves first (see *Loading the tracks*); each tile's
@@ -1844,7 +1844,9 @@ common SNPs) follows one rhythm: once the view rests (0.2 s), its tiles from its
 track, then a stretch around the view, **the way the view moved first** and longer on that side (half as long on the
 side it left; after a zoom, evenly around the centre), so that the next stretch is read before it is reached. Nothing is asked while the view moves: a request
 sent cannot be taken back, and the place landed on would wait behind the stretches passed over. The tiles that land
-together redraw the view once (at most every 80 ms). phyloP and CADD keep 10-kb tiles, the size their
+together redraw the view once (at most every 80 ms). No track asks for its stretch around the view before every
+track shown has its view in (the centre of all of them first). phyloP's and CADD's answers (some MB of JSON a CADD tile)
+are read off the page's thread, in a worker. phyloP and CADD keep 10-kb tiles, the size their
 sources are read in (smaller tiles would only mean more requests for the same data); what they compute and draw is
 the view and half a view on each side, never the whole gene. phyloP and CADD are drawn as map tiles are: by chunks
 of 1,024 px at a zoom level (a power of 2), each built once and only moved after: a pan builds none, a zoom within
