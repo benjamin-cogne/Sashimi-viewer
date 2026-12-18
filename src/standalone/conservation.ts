@@ -19,18 +19,19 @@ export const CONSERVATION_TRACK: Record<GenomeBuild, string> = { GRCh38: 'phyloP
 export const PHASTCONS_TRACK: Record<GenomeBuild, string> = { GRCh38: 'phastCons100way', GRCh37: 'phastCons100way' };
 export type ConservationScore = 'phylop' | 'phastcons';
 
-let inFlight = 0;
-const waiting: (() => void)[] = [];
-async function turn<T>(f: () => Promise<T>): Promise<T> {
-  if (inFlight >= PARALLEL) await new Promise<void>(res => waiting.push(res));
-  inFlight++;
-  try { return await f(); } finally { inFlight--; waiting.shift()?.(); }
+/** a queue a set of tracks (phyloP, phastCons, CADD's four): a heavy CADD tile never holds a light phyloP tile back */
+const queues = new Map<string, { inFlight: number; waiting: (() => void)[] }>();
+async function turn<T>(key: string, f: () => Promise<T>): Promise<T> {
+  let q = queues.get(key); if (!q) queues.set(key, q = { inFlight: 0, waiting: [] });
+  if (q.inFlight >= PARALLEL) await new Promise<void>(res => q!.waiting.push(res));
+  q.inFlight++;
+  try { return await f(); } finally { q.inFlight--; q.waiting.shift()?.(); }
 }
 
 /** one tile's values of each track (asked in one request), a base each (NaN where the track has none) */
 function tile(build: GenomeBuild, tracks: string[], chrom: string, t: number, signal?: AbortSignal): Promise<Float32Array[]> {
   const ucscChrom = /^chr/i.test(chrom) ? chrom : `chr${chrom}`, start = t * TILE, end = start + TILE;
-  return turn(async () => {
+  return turn(tracks.join(), async () => {
     const r = await fetch(`${API}?genome=${build === 'GRCh38' ? 'hg38' : 'hg19'};track=${tracks.join(',')};chrom=${ucscChrom};start=${start};end=${end}`, { signal });
     const body = await r.json().catch(() => null);
     if (!r.ok || !body) throw new Error(`UCSC ${tracks[0]}: ${body?.error ?? `HTTP ${r.status}`}`);

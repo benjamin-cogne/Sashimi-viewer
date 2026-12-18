@@ -587,7 +587,7 @@ together), the 20 kept from them: the logo, the counts and the rows are theirs.
   is 255 blocks and 1.9 MB in 2 requests, a 10 kb one 658 blocks and 4.5 MB in 9, the 100 species' rows being in the
   file (the 20 are kept from them).
 
-**CADD** (*Tracks › CADD*, off by default, human builds; views up to 50 kb): the **CADD 1.7 PHRED** (Schubach et al.,
+**CADD** (*Tracks › CADD*, off by default, human builds; views up to 20 kb, the view alone past 10 kb): the **CADD 1.7 PHRED** (Schubach et al.,
 *Nucleic Acids Res* 2024) of **every possible substitution** of each base, from UCSC's `cadd1_7_A/C/G/T` tracks through
 its API, the same scores as the variant panel's CADD column. PHRED 10 is the top 10 % of all possible substitutions of
 the genome, 20 the top 1 %, 30 the top 0.1 %; the track is drawn up to **30**, higher scores cut there with a dark
@@ -1848,8 +1848,8 @@ sources are read in (smaller tiles would only mean more requests for the same da
 the view and one view on each side, never the whole gene.
 
 **Panning and zooming with many tracks.** The tracks drawn base by base or pixel by pixel (conservation, CADD,
-Multiz, regulatory elements, common SNPs) are drawn once over three views (the view and one each side) and only
-shifted while the view pans; they are redrawn when the pan passes half a view, when data arrive, or once a zoom rests
+Multiz, regulatory elements, common SNPs) are drawn once over two views (the view and half a view each side) and only
+shifted while the view pans; they are redrawn when the pan passes a quarter of a view, when data arrive, or once a zoom rests
 (0.15 s): during a zoom gesture their drawing is only stretched to the view, never rebuilt a step. Zoomed out, a base
 narrower than a pixel is read for its pixel's value alone (CADD's highest substitution, phyloP's highest and lowest),
 without the parts drawn for a base up close. The

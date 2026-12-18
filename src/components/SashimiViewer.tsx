@@ -677,7 +677,8 @@ const SIG_PANEL_H = 72, SIG_HEAT_H = 34;
 /** an A5SS event's two forms (isoformFocus): the long form (inclusion, IJC) and the short form (skipping, SJC) */
 const ISOFORM_COLOR = { long: '#e11d48', short: '#2563eb' } as const;
 /** the CADD track: its height; the widest view it reads (a 10-kb tile is ~3 MB: four tracks a base) */
-const CADD_PANEL_H = 84, CADD_MAX_BP = 50_000;
+// views up to 20 kb: zoomed out, the overview of conservation is phyloP's and Multiz's (a CADD tile is ~3 MB of JSON)
+const CADD_PANEL_H = 84, CADD_MAX_BP = 20_000;
 const BASES = ['A', 'C', 'G', 'T'] as const;
 const CLINVAR_PANEL_H = 84, CLINVAR_MAX_WINDOW = 4_000_000, CLINVAR_SUM_SPAN = 1_000_000, CLINVAR_TILE = 100_000;
 const CLIN_VUS = '#94a3b8';
@@ -686,7 +687,8 @@ const errText = (e: unknown) => { const m = String((e as Error)?.message || e); 
 /** the base-wise tiles of the Conservation and CADD tracks: conservation.ts reads UCSC in tiles of this size */
 const BASE_TILE = 10_000;
 /** the Multiz track's tiles: a few MAF blocks each (multiz.ts keeps the blocks read: a block across two tiles is read once) */
-const MZ_TILE = 1_000, MZ_AHEAD = 5_000;
+// MZ_KEEP: tiles kept at least (60 kb of alignment, a few MB): going back and forth over a gene reads nothing again
+const MZ_TILE = 1_000, MZ_AHEAD = 5_000, MZ_KEEP = 60;
 /** the Regulatory track's tiles: ucsc.ts reads the cCRE registry in tiles of this size */
 const REG_TILE = 500_000;
 /**
@@ -700,13 +702,13 @@ const REG_TILE = 500_000;
 const TILE_REST = 200, TILE_DRAW_MS = 80;
 /** a zoom resting this long rebuilds the tracks drawn on the anchored scale (before, their drawings are stretched) */
 const ZOOM_REST = 150;
-function useViewTiles<T>(on: boolean, chrom: string, start: number, end: number, max: number, size: number, ahead: number, fetch: (a: number, b: number) => Promise<T[]>): [TileCache<T> | null, number] {
+function useViewTiles<T>(on: boolean, chrom: string, start: number, end: number, max: number, size: number, ahead: number, fetch: (a: number, b: number) => Promise<T[]>, cap = 0): [TileCache<T> | null, number] {
   const [ver, bump] = useReducer((x: number) => x + 1, 0);
   // the tiles that land together redraw the viewer once (each redraw of every track costs tens of ms)
   const due = useRef(0), soon = useCallback(() => { if (!due.current) due.current = window.setTimeout(() => { due.current = 0; bump(); }, TILE_DRAW_MS); }, []);
   useEffect(() => () => window.clearTimeout(due.current), []);
   // shortcut: the chromosome's length is not known here (a ring past its end is asked for and fails unseen), pass it once the viewer has it
-  const tiles = useMemo(() => (on ? new TileCache<T>(fetch, Infinity, 0, soon) : null), [on, chrom]); // eslint-disable-line react-hooks/exhaustive-deps
+  const tiles = useMemo(() => (on ? new TileCache<T>(fetch, Infinity, cap, soon) : null), [on, chrom]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!tiles) return;
     tiles.stop();
@@ -1724,8 +1726,8 @@ export default function SashimiViewer({
   // ---- CADD track: PHRED of the three substitutions of each base (CADD 1.7, UCSC), for windows up to CADD_MAX_BP ----
   const [showCaddAsked, setShowCadd] = useState(init.caddTrack ?? false);
   const showCadd = showCaddAsked && human && !!ds.getCaddBases;
-  // the view and a quarter of it on each side (the tiles are heavy)
-  const [caddTiles, caddVer] = useViewTiles(showCadd, currentChrom, viewStart, viewEnd, CADD_MAX_BP, BASE_TILE, (viewEnd - viewStart) / 4,
+  // the view and a quarter of it on each side (the tiles are heavy); past 10 kb the view alone
+  const [caddTiles, caddVer] = useViewTiles(showCadd, currentChrom, viewStart, viewEnd, CADD_MAX_BP, BASE_TILE, viewEnd - viewStart > 10_000 ? 0 : (viewEnd - viewStart) / 4,
     (a, b) => ds.getCaddBases!(currentChrom, a, b).then(r => [r]));
   const caddBaseData = useMemo(() => {
     if (!caddTiles) return null;
@@ -1886,7 +1888,7 @@ export default function SashimiViewer({
     const win = await ds.getMultiz!(currentChrom, a, b), t0 = txRef.current;
     const more = await Promise.all((t0 ? splitCodonNeeds(t0, a, b) : []).map(([x, y]) => ds.getMultiz!(currentChrom, x, y).catch(() => null)));
     return [win, ...more.filter((w): w is MultizLike => !!w)];
-  });
+  }, MZ_KEEP);
   const txRef = useRef(tx);
   txRef.current = tx;
 
@@ -1943,7 +1945,7 @@ export default function SashimiViewer({
   );
   /**
    * The anchored scale of the tracks drawn per base or per pixel (conservation, CADD, Multiz, cCREs, common SNPs): their
-   * shapes are built on it over three views and kept while the view pans less than half its width, only shifted; past
+   * shapes are built on it over two views and kept while the view pans less than a quarter of its width, only shifted; past
    * that, rebuilt at once. A zoom keeps the shapes built until it rests (ZOOM_REST ms): meanwhile they are stretched to
    * the view (panXf), so a zoom gesture rebuilds none of them a step. A pan or a zoom then redraws them only once.
    */
@@ -5466,7 +5468,7 @@ export default function SashimiViewer({
     });
     return { rows, h: spliceStudies.length ? SPLICE_HEAD_H + at + 4 : 0 };
   })();
-  // the tiles in, over the anchored scale's stretch (three views): zoomed out past MULTIZ_MAX_BP those read stay drawn
+  // the tiles in, over the anchored scale's stretch (two views): zoomed out past MULTIZ_MAX_BP those read stay drawn
   const mzGot = useMemo(() => (mzTiles ? mzTiles.collect(panRange[0], panRange[1], MZ_TILE) : null), [mzTiles, mzVer, panRange]); // eslint-disable-line react-hooks/exhaustive-deps
   const mzWins = mzGot?.items.length ? mzGot.items : null;
   /** the species of the windows read, in the alignment's order */
