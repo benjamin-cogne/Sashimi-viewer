@@ -95,9 +95,14 @@ export function splitCodonNeeds(tx: TxModel | null, start: number, end: number):
  * a base in [from, to), its three bases read from the windows: a codon split by an intron takes its other bases from
  * the window read across it), bases elsewhere; in genomic order.
  */
-export function logoColumns(wins: MultizLike | MultizLike[], tx: TxModel | null, from: number, to: number): LogoColumn[] {
-  const list = Array.isArray(wins) ? wins : [wins], win = list[0];
-  const lo = Math.max(from, win.start), hi = Math.min(to, win.end);
+/**
+ * `own`: a codon only where its first base (the lowest position) lies in [from, to), so that tiles side by side share
+ * none; `codonsOnly`: no column outside the coding sequence (the track draws none there).
+ */
+export function logoColumns(wins: MultizLike | MultizLike[], tx: TxModel | null, from: number, to: number, opts: { own?: boolean; codonsOnly?: boolean } = {}): LogoColumn[] {
+  const list = Array.isArray(wins) ? wins : [wins];
+  // the stretch asked for, within the windows given (tiles side by side, and the pieces across introns of split codons)
+  const lo = Math.max(from, Math.min(...list.map(w => w.start))), hi = Math.min(to, Math.max(...list.map(w => w.end)));
   // every species of the windows, the first window's order first
   const species = [...new Set(list.flatMap(w => w.species))];
   const inWin = (p: number) => list.find(w => p >= w.start && p < w.end);
@@ -109,7 +114,7 @@ export function logoColumns(wins: MultizLike | MultizLike[], tx: TxModel | null,
     const table = tx!.translTable ?? 1;
     for (let i = 0; i + 2 < cds.length; i += 3) {
       const ps = [cds[i], cds[i + 1], cds[i + 2]];
-      if (!ps.some(p => p >= lo && p < hi) || ps.some(p => !inWin(p))) continue;
+      if ((opts.own ? !(Math.min(...ps) >= lo && Math.min(...ps) < hi) : !ps.some(p => p >= lo && p < hi)) || ps.some(p => !inWin(p))) continue;
       ps.forEach(p => inCodon.add(p));
       const read = (sp: string): string | null | 'gap' => {
         const b = ps.map(p => at(sp, p));
@@ -137,7 +142,7 @@ export function logoColumns(wins: MultizLike | MultizLike[], tx: TxModel | null,
         aligned, gaps, missing, info: infoOf([...count.values()], 20), maxInfo: Math.log2(20), keep: (count.get(human) ?? 0) / aligned, share: (count.get(human) ?? 0) / (aligned + gaps + missing), weight: aligned / (aligned + gaps + missing), major: majorOf(count, human), bySpecies });
     }
   }
-  for (let p = lo; p < hi; p++) {
+  for (let p = opts.codonsOnly ? hi : lo; p < hi; p++) {
     if (inCodon.has(p)) continue;
     const human = at('human', p) ?? 'N', bySpecies: Record<string, SpeciesCell> = {}, count = new Map<string, number>();
     let gaps = 0, missing = 0;

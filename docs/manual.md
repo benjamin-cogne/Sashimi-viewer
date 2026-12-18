@@ -526,7 +526,7 @@ below it, faded, down to −4; a splice site's GT…AG or a codon's 1st and 2nd 
 draw a bar a base, or a pixel's highest above and lowest below. phyloP rather than phastCons, which gives the
 probability of lying in a conserved element smoothed over neighbouring bases (they would come out at much the same
 height). Read in 10-kb tiles (the API answers a value a base: about 1 s for 100 kb), three at a time, the centre of the view first, each drawn as it arrives (a light band where one is still on its way); half a
-view more on each side once the view rests; the tiles kept follow the view.
+view more around it (see *Loading the tracks*); the tiles kept follow the view.
 The score is chosen beside the switch: **phyloP** (above) or **phastCons** (Siepel et al. 2005; `phastCons100way`), the
 probability (0 to 1) that a base lies in a conserved element, smoothed over its neighbours: drawn above the line only,
 from 0 to 1.
@@ -553,9 +553,11 @@ together), the 20 kept from them: the logo, the counts and the rows are theirs.
 - **Human row** under the logo, its residues numbered every 10 codons.
 - **Zoomed out** the logo stays a logo: its letters are squeezed to the codon's width down to 3 pixels a codon
   (letters under 2.5 px high left out); narrower, a codon is a bar as tall as its information in its commonest
-  residue's colour. The species' rows write their residues from 7 px a codon, a coloured cell under that; the depth line
-  is left out under 2 px a codon (unreadable there). The alignment is read over the view and one view's width on each
-  side (10 kb in all at most), so that a pan or a zoom out stays on what was read; zoomed out past 10 kb, the stretch
+  residue's colour; under a pixel a codon, one codon a pixel is drawn, the least conserved there (as CADD and phyloP keep
+  a pixel's highest). The species' rows write their residues from 7 px a codon, a coloured cell under that; the depth line
+  is left out under 2 px a codon (unreadable there). The alignment is read in 1-kb tiles, the view's from its centre out,
+  then 5 kb (or half a view, if more) around it, the way the view moves first (see *Loading the tracks*); each tile's
+  codons are computed once and kept while the tile is; zoomed out past 10 kb, the stretch
   read **stays drawn** (nothing more is read until the view is under 10 kb again).
 - **Region and clades** (the **▸ depth and clades** button at the right of the track's title line, or its grip menu; off
   by default). Two readings, kept apart. **Region** (± 3 codons), a row of bars: each codon's conservation mixed with
@@ -599,7 +601,7 @@ parts, two above 20 and one under 10 two large parts and a thin one. Zoomed in t
 highest one's letter is under the line and each part carries its letter when it has room (on the transcript's
 strand, as the Conservation letters); hover a base for its three scores. Wider views draw the same shared bar a
 base, or a pixel's highest (grey) past a base a pixel. Read in 10-kb tiles, the four tracks in one request (about 1 s and 3 MB a tile),
-three at a time, the centre of the view first, each drawn as it arrives (a light band where one is still on its way), a quarter of a view more on each side once the view rests; saved with sessions.
+three at a time, the centre of the view first, each drawn as it arrives (a light band where one is still on its way), a quarter of a view more around it (see *Loading the tracks*); saved with sessions.
 
 **Regulatory** (*Tracks › Regulatory*, off by default, GRCh38 only; views up to 3 Mb): ENCODE's **candidate
 cis-regulatory elements** (cCRE registry v4; ENCODE Project Consortium, *Nature* 2020;583:699-710), read from the UCSC
@@ -770,7 +772,7 @@ other) or below them (missense), laid out as the VCF tracks' names: horizontal i
 with its bands, no name cut. A mark gathering several variants keeps its count. With too many variants for a mark each (the VCF tracks' threshold), or past 1 Mb, the track is a histogram
 alone, without marks or counts: loss of function above the line, missense below, log heights; a bin's tooltip counts
 it, a click zooms in. It loads up to 4 Mb, in 100-kb tiles, three at a time, the centre of the view first (a light band
-where a tile is still on its way), one tile more on each side once the view rests; the tiles kept follow the view.
+where a tile is still on its way), one tile more around it (see *Loading the tracks*); the tiles kept follow the view.
 *VUS* (beside the switch, off by default) adds the variants of uncertain significance: grey, smaller, on a shorter
 stem, at the place of their kind (conflicting, benign and likely benign classifications are never shown).
 Dragged by its grip onto the Protein track (*Show › Protein*), the ClinVar track is drawn above the protein (see
@@ -1835,6 +1837,14 @@ confirm findings with your validated pipeline before reporting.
 | "≈ 1 read in k" on counts | A page exported by an older version that sampled deep windows → re-export from the files |
 | No structural arcs | Fewer reads than the *Structure* minimum (3, or 20 on tracks deeper than 200×), or the sample taken as **RNA** → lower *min*, or click its badge |
 | "This file is the development entry" | `index.html` opened from disk → open `sashimi-viewer.html` |
+
+**Loading the tracks.** Every track read by tiles (phyloP / phastCons, CADD, Multiz, regulatory elements, ClinVar,
+common SNPs) follows one rhythm: the view's tiles from its centre out, three at a time per track, then a stretch around
+the view, **the way the view moves first** and longer on that side (half as long on the side it leaves): a wave
+following the view. While the view moves, its tiles are asked again every 250 ms (not only once it rests), and the
+tiles that land together redraw the view once (at most every 80 ms). phyloP and CADD keep 10-kb tiles, the size their
+sources are read in (smaller tiles would only mean more requests for the same data); what they compute and draw is
+the view and one view on each side, never the whole gene.
 
 **Panning and zooming with many tracks.** The tracks drawn base by base or pixel by pixel (conservation, CADD,
 Multiz, regulatory elements, common SNPs) are drawn once over three views (the view and one each side) and only

@@ -18,6 +18,8 @@ export class TileCache<T> {
   private queue: { size: number; i: number }[] = [];
   private busy = 0;
   private view: { start: number; end: number; size: number; ahead: number } | null = null;
+  /** the way the view last moved (-1 left, 1 right, 0 not yet): the ring is asked that way first, longer on that side */
+  private dir = 0;
   /** the ring is still to be asked for (the view rests and was not left) */
   private ringDue = false;
   /** bumped whenever a tile arrives or fails: what a React memo can depend on */
@@ -33,18 +35,20 @@ export class TileCache<T> {
 
   private key = (size: number, i: number) => `${size}:${i}`;
   /** the indices of the tiles of `size` over [start, end), the view's centre first */
-  private tiles(start: number, end: number, size: number): number[] {
+  private tiles(start: number, end: number, size: number, lead = 0): number[] {
     const out: number[] = [];
     for (let i = Math.max(0, Math.floor(start / size)); i * size < end && i <= Math.floor((this.length - 1) / size); i++) out.push(i);
-    const c = this.view ? (this.view.start + this.view.end) / 2 : (start + end) / 2;
+    const c = (this.view ? (this.view.start + this.view.end) / 2 : (start + end) / 2) + lead;
     return out.sort((a, b) => Math.abs((a + 0.5) * size - c) - Math.abs((b + 0.5) * size - c));
   }
-  private ask(start: number, end: number, size: number): void {
-    for (const i of this.tiles(start, end, size)) if (!this.entries.has(this.key(size, i))) this.queue.push({ size, i });
+  private ask(start: number, end: number, size: number, lead = 0): void {
+    for (const i of this.tiles(start, end, size, lead)) if (!this.entries.has(this.key(size, i))) this.queue.push({ size, i });
   }
 
   /** The view rests on [start, end) at `size`: its tiles asked for, centre first, then `ahead` bp more on each side. */
   want(start: number, end: number, size: number, ahead = size): void {
+    const c = (start + end) / 2, was = this.view ? (this.view.start + this.view.end) / 2 : c;
+    if (c !== was) this.dir = Math.sign(c - was);
     this.view = { start, end, size, ahead };
     this.queue = [];
     this.ringDue = true;
@@ -66,7 +70,9 @@ export class TileCache<T> {
     const v = this.view;
     if (!this.queue.length && this.ringDue && v && this.tiles(v.start, v.end, v.size).every(i => { const e = this.entries.get(this.key(v.size, i)); return e && (e.items || e.error); })) {
       this.ringDue = false;
-      this.ask(v.start - v.ahead, v.end + v.ahead, v.size);
+      // the ring as a wave the way the view moves: that side first and whole, the side left behind half as long
+      const back = this.dir ? v.ahead / 2 : v.ahead;
+      this.ask(v.start - (this.dir > 0 ? back : v.ahead), v.end + (this.dir < 0 ? back : v.ahead), v.size, this.dir * (v.end - v.start) / 2);
     }
     while (this.busy < this.parallel && this.queue.length) {
       const { size, i } = this.queue.shift()!, k = this.key(size, i);

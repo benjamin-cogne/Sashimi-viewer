@@ -684,22 +684,30 @@ const CLIN_VUS = '#94a3b8';
 const errText = (e: unknown) => { const m = String((e as Error)?.message || e); return /failed to fetch|networkerror|load failed/i.test(m) ? 'unreachable (network down or blocked)' : m; };
 /** the base-wise tiles of the Conservation and CADD tracks: conservation.ts reads UCSC in tiles of this size */
 const BASE_TILE = 10_000;
+/** the Multiz track's tiles: a few MAF blocks each (multiz.ts keeps the blocks read: a block across two tiles is read once) */
+const MZ_TILE = 1_000, MZ_AHEAD = 5_000;
 /** the Regulatory track's tiles: ucsc.ts reads the cCRE registry in tiles of this size */
 const REG_TILE = 500_000;
 /**
- * A track read by tiles (browserTiles' TileCache, as the SV browser reads its own): once the view rests, its tiles
- * asked for, the centre first, three at a time, then `ahead` bp more on each side; nothing asked while it moves; the
- * tiles kept follow the view, and all are let go with the track or the chromosome. The cache and its version (for memos).
+ * A track read by tiles (browserTiles' TileCache, as the SV browser reads its own): the view's tiles asked for, the
+ * centre first, three at a time, then `ahead` bp more around it, the way the view moves first; while it moves, asked
+ * again every TILE_EVERY ms (a wave following it), and once more when it rests; the tiles kept follow the view, and all
+ * are let go with the track or the chromosome. Every track by tiles shares this rhythm. The cache and its version (for memos).
  */
+const TILE_EVERY = 250, TILE_DRAW_MS = 80;
 function useViewTiles<T>(on: boolean, chrom: string, start: number, end: number, max: number, size: number, ahead: number, fetch: (a: number, b: number) => Promise<T[]>): [TileCache<T> | null, number] {
   const [ver, bump] = useReducer((x: number) => x + 1, 0);
+  // the tiles that land together redraw the viewer once (each redraw of every track costs tens of ms)
+  const due = useRef(0), soon = useCallback(() => { if (!due.current) due.current = window.setTimeout(() => { due.current = 0; bump(); }, TILE_DRAW_MS); }, []);
+  useEffect(() => () => window.clearTimeout(due.current), []);
   // shortcut: the chromosome's length is not known here (a ring past its end is asked for and fails unseen), pass it once the viewer has it
-  const tiles = useMemo(() => (on ? new TileCache<T>(fetch, Infinity, 0, bump) : null), [on, chrom]); // eslint-disable-line react-hooks/exhaustive-deps
+  const tiles = useMemo(() => (on ? new TileCache<T>(fetch, Infinity, 0, soon) : null), [on, chrom]); // eslint-disable-line react-hooks/exhaustive-deps
+  const last = useRef(0);
   useEffect(() => {
     if (!tiles) return;
-    tiles.stop();
-    if (end - start > max) return;
-    const id = window.setTimeout(() => tiles.want(Math.max(0, Math.floor(start)), Math.ceil(end), size, Math.round(ahead)), 200);
+    if (end - start > max) { tiles.stop(); return; }
+    // throttled, not debounced: a view that keeps moving still asks every TILE_EVERY ms
+    const id = window.setTimeout(() => { last.current = performance.now(); tiles.want(Math.max(0, Math.floor(start)), Math.ceil(end), size, Math.round(ahead)); }, Math.max(0, TILE_EVERY - (performance.now() - last.current)));
     return () => window.clearTimeout(id);
   }, [tiles, start, end, max, size, ahead]);
   return [tiles, ver];
@@ -1698,8 +1706,6 @@ export default function SashimiViewer({
   const [showMultizAsked, setShowMultiz] = useState(init.multiz ?? false);
   const showMultiz = showMultizAsked && human && !!ds.getMultiz;
   const [multizRows, setMultizRows] = useState(init.multizRows ?? false);
-  // the windows read: the view's (with a margin), then across introns the bases of the codons split at its exons' ends
-  const [mz, setMz] = useState<{ chrom: string; start: number; end: number; wins?: MultizLike[]; error?: string; loading?: boolean } | null>(null);
   // ---- Regulatory track: ENCODE's candidate cis-regulatory elements (registry v4, UCSC), GRCh38, windows up to REG_MAX_BP ----
   const [showRegAsked, setShowReg] = useState(init.regulatory ?? false);
   const showReg = showRegAsked && build === 'GRCh38' && !!ds.getCcres;
@@ -1869,28 +1875,14 @@ export default function SashimiViewer({
 
   // ---- Transcript model, axis and scale ----
   const tx: TxModel | null = useMemo(() => (transcript ? toTxModel(transcript) : null), [transcript]);
-  // the Multiz windows read (see mz above): after the transcript, whose split codons need their pieces across introns
-  useEffect(() => {
-    if (!showMultiz || viewEnd - viewStart > MULTIZ_MAX_BP) return;
-    // read past the view by its width on each side (a codon's worth at least, up to MULTIZ_MAX_BP in all), so that a
-    // codon cut by the view's edge is read whole and a pan or a zoom out stays on what was read
-    if (mz?.wins && mz.chrom === currentChrom && mz.start <= viewStart && mz.end >= viewEnd) return;
-    const margin = Math.min(Math.max(120, viewEnd - viewStart), Math.floor((MULTIZ_MAX_BP - (viewEnd - viewStart)) / 2));
-    const start = Math.max(0, viewStart - margin), end = viewEnd + margin;
-    const ctl = new AbortController();
-    const timer = setTimeout(() => {
-      setMz(p => (p && p.chrom === currentChrom ? { ...p, loading: true, error: undefined } : { chrom: currentChrom, start, end, loading: true }));
-      ds.getMultiz!(currentChrom, start, end, { signal: ctl.signal })
-        .then(async win => {
-          // a codon split by an intron at an exon's end: its other bases, across the intron (a few bases each)
-          const extra = tx ? splitCodonNeeds(tx, start, end) : [];
-          const more = await Promise.all(extra.map(([a, b]) => ds.getMultiz!(currentChrom, a, b, { signal: ctl.signal }).catch(() => null)));
-          setMz({ chrom: currentChrom, start, end, wins: [win, ...more.filter((w): w is MultizLike => !!w)] });
-        })
-        .catch((e: any) => { if (e?.name !== 'AbortError') setMz({ chrom: currentChrom, start, end, error: String(e?.message ?? e) }); });
-    }, 250);
-    return () => { clearTimeout(timer); ctl.abort(); };
-  }, [showMultiz, currentChrom, viewStart, viewEnd, tx?.transcriptId]); // eslint-disable-line react-hooks/exhaustive-deps
+  // the Multiz alignment read by tiles as the other base-wise tracks (the same rhythm: centre first, a wave the way the
+  // view moves), each tile with the bases across introns of the codons split at its exons' ends; the transcript is part
+  // of the key (another one splits other codons)
+  const [mzTiles, mzVer] = useViewTiles(showMultiz, `${currentChrom}\t${tx?.transcriptId ?? ''}`, viewStart, viewEnd, MULTIZ_MAX_BP, MZ_TILE, Math.max(MZ_AHEAD, (viewEnd - viewStart) / 2), async (a, b) => {
+    const win = await ds.getMultiz!(currentChrom, a, b), t0 = txRef.current;
+    const more = await Promise.all((t0 ? splitCodonNeeds(t0, a, b) : []).map(([x, y]) => ds.getMultiz!(currentChrom, x, y).catch(() => null)));
+    return [win, ...more.filter((w): w is MultizLike => !!w)];
+  });
   const txRef = useRef(tx);
   txRef.current = tx;
 
@@ -5456,22 +5448,42 @@ export default function SashimiViewer({
     });
     return { rows, h: spliceStudies.length ? SPLICE_HEAD_H + at + 4 : 0 };
   })();
-  const mzWins = mz?.wins && mz.chrom === currentChrom ? mz.wins : null;
+  // the tiles in, over the anchored scale's stretch (three views): zoomed out past MULTIZ_MAX_BP those read stay drawn
+  const mzGot = useMemo(() => (mzTiles ? mzTiles.collect(panRange[0], panRange[1], MZ_TILE) : null), [mzTiles, mzVer, panRange]); // eslint-disable-line react-hooks/exhaustive-deps
+  const mzWins = mzGot?.items.length ? mzGot.items : null;
   /** the species of the windows read, in the alignment's order */
   const mzWin = useMemo(() => (mzWins ? { species: [...new Set(mzWins.flatMap(w => w.species))] } : null), [mzWins]);
   // the columns of the whole window read (built once a window, not at each frame of a pan: the drawing keeps to the view)
   // zoomed out past MULTIZ_MAX_BP the stretch read stays drawn (nothing more is read): no sudden gap, no jump of the tracks below
-  const mzCols = useMemo(() => (showMultiz && mzWins ? logoColumns(mzWins, tx, mzWins[0].start, mzWins[0].end) : null), [showMultiz, mzWins, tx]);
+  // the codons of each tile computed once and kept while the tile is (a codon across two tiles: the one of its first base,
+  // computed again only when its neighbour comes); let go with the track, the chromosome or the transcript
+  const mzTileCols = useMemo(() => new Map<string, LogoColumn[]>(), [mzTiles]);
+  const mzCols = useMemo(() => {
+    if (!showMultiz || !mzWins) return null;
+    const mains = mzWins.filter(w => w.end - w.start === MZ_TILE && w.start % MZ_TILE === 0).sort((a, b) => a.start - b.start), at = new Set(mains.map(w => w.start));
+    const seen = new Set<string>(), out: LogoColumn[] = [];
+    for (const m of mains) {
+      const k = `${m.start}|${at.has(m.start - MZ_TILE)}|${at.has(m.start + MZ_TILE)}`;
+      seen.add(k);
+      let cols = mzTileCols.get(k);
+      if (!cols) { cols = logoColumns(mzWins, tx, m.start, m.end, { own: true, codonsOnly: true }); mzTileCols.set(k, cols); }
+      out.push(...cols);
+    }
+    for (const k of mzTileCols.keys()) if (!seen.has(k)) mzTileCols.delete(k);
+    return out;
+  }, [showMultiz, mzWins, tx, mzTileCols]);
   // under the logo (multizRows): how far down the tree the human residue is kept, then a row per clade, each unfolded
   // to its species when asked (folded by default)
-  const mzClades = useMemo(() => (mzWin ? MULTIZ_CLADES.map(name => ({ name, species: mzWin.species.filter(sp => cladeOf(sp) === name) })).filter(c => c.species.length) : []), [mzWin]);
+  // kept while the species are the same (a tile coming in does not count every codon's clades again)
+  const mzClades = useMemo(() => (mzWin ? MULTIZ_CLADES.map(name => ({ name, species: mzWin.species.filter(sp => cladeOf(sp) === name) })).filter(c => c.species.length) : []), [mzWin?.species.join()]); // eslint-disable-line react-hooks/exhaustive-deps
   const [mzOpen, setMzOpen] = useState<string[]>([]);
   type MzRow = { kind: 'region' } | { kind: 'pad' } | { kind: 'all' } | { kind: 'clade'; i: number } | { kind: 'species'; sp: string };
   // each codon's conservation mixed with its neighbours' (regionScores): a residue inside a conserved stretch darker
   const mzRegion = useMemo(() => (mzCols ? regionScores(mzCols) : null), [mzCols]);
+  // each codon's clade cells, counted once (kept with its codon) and read by the drawing, the depth and the tooltips
+  const mzCellCache = useMemo(() => new WeakMap<LogoColumn, ReturnType<typeof cladeCells>>(), [mzClades]);
+  const mzCells = useMemo(() => (mzCols && mzClades.length ? new Map(mzCols.filter(c => c.kind === 'codon').map(c => { let cc = mzCellCache.get(c); if (!cc) { cc = cladeCells(c, mzClades); mzCellCache.set(c, cc); } return [c, cc]; })) : null), [mzCols, mzClades, mzCellCache]);
   // the depth of each column: the number of clades, from the closest, keeping the human residue (the depth line)
-  // each codon's clade cells, counted once a window (the drawing, the depth and the tooltips read them)
-  const mzCells = useMemo(() => (mzCols && mzClades.length ? new Map(mzCols.filter(c => c.kind === 'codon').map(c => [c, cladeCells(c, mzClades)])) : null), [mzCols, mzClades]);
   const mzDepth = useMemo(() => (mzCells ? new Map([...mzCells].map(([c, cc]) => [c, keptDepth(cc)])) : null), [mzCells]);
   const mzRowList = useMemo<MzRow[]>(() => (multizRows && mzWin ? [{ kind: 'region' }, { kind: 'pad' }, { kind: 'all' }, ...mzClades.flatMap((cl, i): MzRow[] => [{ kind: 'clade', i }, ...(mzOpen.includes(cl.name) ? cl.species.map(sp => ({ kind: 'species' as const, sp })) : [])])] : []), [multizRows, mzWin, mzClades, mzOpen]);
   /** each clade's last row (its species' when unfolded), and the first clade row: where the depth line is drawn */
@@ -8346,17 +8358,23 @@ export default function SashimiViewer({
     // phastCons) and CADD's; the depth line joins each codon to the codon before it
     // every plain rectangle (bars, cells, the region) in one path a colour and opacity, the depth line one path: a few
     // nodes for thousands of codons; a column keeps its own elements only for what is read at its width (letters, tips)
-    const paths = new Map<string, string>();
-    const rect = (fill: string, op: number, x: number, y: number, w: number, h: number) => { const k = `${fill}|${op}`; paths.set(k, (paths.get(k) ?? '') + `M${x.toFixed(1)} ${y.toFixed(1)}h${w.toFixed(2)}v${h.toFixed(1)}h${(-w).toFixed(2)}z`); };
+    // parts pushed to arrays and joined once (no string rebuilt a rectangle), numbers rounded without toFixed
+    const paths = new Map<string, string[]>(), r1 = (v: number) => Math.round(v * 10) / 10, r2 = (v: number) => Math.round(v * 100) / 100;
+    const rect = (fill: string, op: number, x: number, y: number, w: number, h: number) => { const k = `${fill}|${op}`; let a = paths.get(k); if (!a) paths.set(k, a = []); a.push(`M${r1(x)} ${r1(y)}h${r2(w)}v${r1(h)}h${-r2(w)}z`); };
     // the boxes of the human residues most vertebrates lack: their ground under every mark, their outline over it
     let depth = '', derivedBg = '', derivedLine = '';
     const cols: JSX.Element[] = [], tips: JSX.Element[] = [];
     let lastCodon: LogoColumn | null = null;
+    // narrower than a pixel a codon (as CADD and phyloP do with their bases): one codon a pixel, the least conserved
+    // there (the one a substitution shows in), so the drawing never holds more columns than the plot has pixels
+    const onePx = new Map<number, LogoColumn>();
+    for (const c of mzCols) { if (c.kind !== 'codon') continue; const { x, w } = span(c); if (w >= 1 || x + w < PLOT_LEFT || x > plotRight) continue; const p = Math.floor(x), o = onePx.get(p); if (!o || c.keep < o.keep) onePx.set(p, c); }
+    const kept = new Set(onePx.values());
     mzCols.forEach((c, k) => {
       if (c.kind !== 'codon') return;
       const prevCodon = lastCodon; lastCodon = c;
-      const { x, w } = span(c);
-      if (x + w < PLOT_LEFT || x > plotRight) return;
+      const sp0 = span(c), x = sp0.w < 1 ? Math.floor(sp0.x) : sp0.x, w = sp0.w < 1 ? 1 : sp0.w;
+      if (x + w < PLOT_LEFT || x > plotRight || (sp0.w < 1 && !kept.has(c))) return;
       const H = (c.info / c.maxInfo) * c.weight * MZ_LOGO;
       const els: JSX.Element[] = [];
       const colorOf = (ch: string) => AA_COLORS[ch] ?? INK.faint;
@@ -8425,7 +8443,7 @@ export default function SashimiViewer({
     });
     return <>
       {derivedBg && <path d={derivedBg} fill={MZ_DERIVED_BG} />}
-      {[...paths].map(([key, d]) => { const [fill, op] = key.split('|'); return <path key={key} d={d} fill={fill} opacity={+op} />; })}
+      {[...paths].map(([key, d]) => { const [fill, op] = key.split('|'); return <path key={key} d={d.join('')} fill={fill} opacity={+op} />; })}
       {derivedLine && <path d={derivedLine} fill="none" stroke={MZ_DERIVED} strokeWidth={1} data-mz-derived />}
       {cols}
       {depth && <path d={depth} fill="none" stroke={INK.text} strokeWidth={2.2} strokeLinecap="square" data-mz-depth />}
@@ -8437,9 +8455,9 @@ export default function SashimiViewer({
     const humanY = base + MZ_HUMAN - 3, rowsTop = base + MZ_HUMAN + 6;
     const inView = mzCols?.filter(c => c.cells.some(([a, b]) => b > viewStart && a < viewEnd));
     const nMajor = inView?.filter(c => c.major && c.kind === 'codon').length ?? 0;
-    const status = tooWide ? (mzCols ? `zoom in below ${formatBp(MULTIZ_MAX_BP)} to read more: the stretch read stays drawn` : `zoom in below ${formatBp(MULTIZ_MAX_BP)} to read it`) : mz?.error && !mzCols ? `not read: ${mz.error.slice(0, 90)}` : !mzCols ? 'reading the alignment…'
-      : !inView!.some(c => c.kind === 'codon') ? `${(mzWin?.species.length ?? 0) + 1} vertebrates · no coding sequence in view: the bases' conservation is the conservation track's (phyloP / phastCons)${mz?.loading ? ' · updating…' : ''}`
-      : `${(mzWin?.species.length ?? 0) + 1} vertebrates · residues as tall as the codon's information${multizRows ? ' · region (± 3 codons) · clades: kept down to the dark line' : ''}${mz?.loading ? ' · updating…' : ''}`;
+    const status = tooWide ? (mzCols ? `zoom in below ${formatBp(MULTIZ_MAX_BP)} to read more: the stretch read stays drawn` : `zoom in below ${formatBp(MULTIZ_MAX_BP)} to read it`) : mzGot?.error && !mzCols ? `not read: ${mzGot.error.slice(0, 90)}` : !mzCols ? 'reading the alignment…'
+      : !inView!.some(c => c.kind === 'codon') ? `${(mzWin?.species.length ?? 0) + 1} vertebrates · no coding sequence in view: the bases' conservation is the conservation track's (phyloP / phastCons)${mzGot?.loading ? ' · updating…' : ''}`
+      : `${(mzWin?.species.length ?? 0) + 1} vertebrates · residues as tall as the codon's information${multizRows ? ' · region (± 3 codons) · clades: kept down to the dark line' : ''}${mzGot?.loading ? ' · updating…' : ''}`;
     const name = (sp: string) => { const n = MULTIZ_SPECIES[sp]?.[0] ?? sp; return n.length > 11 ? `${n.slice(0, 10)}…` : n; };
     return (
       <g fontFamily={FONT} data-multiz-track>
@@ -8458,6 +8476,11 @@ export default function SashimiViewer({
           {mzCols && mzRowList[0]?.kind === 'region' && <><rect x={PLOT_LEFT} y={rowsTop + 1} width={plotWidth} height={2 * MZ_ROW - 3} fill="#f8fafc" /><line x1={PLOT_LEFT} x2={PLOT_LEFT + plotWidth} y1={rowsTop + MZ_ROW - 0.5} y2={rowsTop + MZ_ROW - 0.5} stroke={INK.grid} strokeDasharray="3 3" /></>}
           <g transform={`translate(${panDx},${yOff})`}>{mzBody}</g>
           {mzCols && <line x1={PLOT_LEFT} y1={base + 0.5} x2={plotRight} y2={base + 0.5} stroke={INK.grid} />}
+          {/* the clades' and species' code, on the empty row above them */}
+          {mzCols && (r => r >= 0 && (() => { const y = rowsTop + r * MZ_ROW, items: [string, number, string, boolean?][] = [[MZ_KEPT, 0.5, 'human residue kept'], [MZ_CONSERVATIVE, 0.85, 'conservative substitution'], [MZ_RADICAL, 0.85, 'radical substitution'], [INK.faint, 0.7, 'deletion'], [MZ_KEPT, 0.3, 'same residue, another codon (synonymous)', true]];
+            let x = PLOT_LEFT + 6; return <g data-mz-legend fontSize={9} fill={INK.muted}>{items.map(([c, op, w, dot]) => { const x0 = x; x += 16 + w.length * 4.7 + 12; return <g key={w}>
+              <rect x={x0} y={y + 2} width={12} height={MZ_ROW - 4} fill={c} opacity={op} />{dot && <circle cx={x0 + 6} cy={y + MZ_ROW / 2} r={1.2} fill={MZ_KEPT} />}
+              <text x={x0 + 16} y={y + MZ_ROW - 3}>{w}</text></g>; })}</g>; })())(mzRowList.findIndex(row => row.kind === 'all'))}
           {mzCols && mzRowList.map((row, r) => row.kind === 'species' && (
             <line key={`band${r}`} x1={PLOT_LEFT} y1={rowsTop + (r + 1) * MZ_ROW - 0.5} x2={PLOT_LEFT + plotWidth} y2={rowsTop + (r + 1) * MZ_ROW - 0.5} stroke="#94a3b8" strokeWidth={0.8} pointerEvents="none" />
           ))}
