@@ -60,8 +60,9 @@ const Browser = memo(SvGenomeBrowser);
  * probes there is no plot: the browser alone, with its own navigation.
  */
 function CghCallView({ c, plots, chromLen, segs, browser, others }: { c: CghCnv; plots: boolean; chromLen: number; segs?: Parameters<typeof CghCallPlots>[0]['segs'];
-  /** the Compare tab: the other patients compared, each its probe plot under the call's on the same window */
-  others?: { e: CghEntry; color: string; calls: CghCnv[] }[];
+  /** the Compare tab: the other patients compared, each its probe plot under the call's on the same window (a patient
+   * without probes, the call's own included: its calls as bars) */
+  others?: { e: CghEntry; color: string; calls: CghCnv[]; probes: boolean }[];
   browser: Omit<React.ComponentProps<typeof SvGenomeBrowser>, 'hideNavigation' | 'onView' | 'viewApi'> }) {
   const [win, setWin] = useState<[number, number]>(() => callWindow(c));
   const api = useRef<SvViewApi | null>(null);
@@ -87,14 +88,30 @@ function CghCallView({ c, plots, chromLen, segs, browser, others }: { c: CghCnv;
   return (
     <div ref={root} data-cgh-call-view data-win={`${win[0]}-${win[1]}`}>
       {plots && <CghCallPlots c={c} chromLen={chromLen} segs={segs} getBands={browser.loaders.getCytobands} win={win} onWin={onWin} link={link} />}
-      {others?.map(o => <div key={o.e.x.key} className="mx-3 mt-2 pb-1 border-2 rounded-lg" style={{ borderColor: `${o.color}80` }} data-cgh-call-other={o.e.x.key}>
-        <CghProbePanel at={{ sampleKey: o.e.x.key, chrom: c.chrom }} chromLen={chromLen} win={win} onWin={onWin} link={link} calls={o.calls} compact={<CmpHead e={o.e} />} /></div>)}
+      {/* each frame drawn inside its box (no margin, no border): the plots keep the browser's x-axis */}
+      {others?.map(o => <div key={o.e.x.key} className="mt-2 pb-1 rounded-lg" style={{ boxShadow: `inset 0 0 0 2px ${o.color}80` }} data-cgh-call-other={o.e.x.key}>
+        {o.probes ? <CghProbePanel at={{ sampleKey: o.e.x.key, chrom: c.chrom }} chromLen={chromLen} win={win} onWin={onWin} link={link} calls={o.calls} compact={<CmpHead e={o.e} />} />
+          : <CallBars head={<CmpHead e={o.e} />} calls={o.calls} win={win} inset={inset} shown={c.id} />}</div>)}
       <div className="[&>div:first-child]:mt-2" data-cgh-svb>
         {/* without the call's plot, the browser keeps its navigation; the other compared patients' plots follow its view */}
         {plots ? <Browser {...browser} hideNavigation onView={onView} viewApi={api} /> : <Browser {...browser} onView={others?.length ? onView : undefined} viewApi={api} />}
       </div>
     </div>
   );
+}
+
+/** a patient without probes in the call window (Compare): its head line, then its calls on the chromosome as bars on the window (the call opened outlined) */
+function CallBars({ head, calls, win, inset, shown }: { head: React.ReactNode; calls: CghCnv[]; win: [number, number]; inset: { l: number; r: number }; shown: string }) {
+  const span = Math.max(1, win[1] - win[0]), inWin = calls.filter(x => x.end > win[0] && x.start < win[1]);
+  return <div data-cgh-call-bars>
+    <div className="px-4 pt-1.5 text-[11px] text-slate-600">{head}{!inWin.length && <span className="ml-2 text-slate-500">no call in this window</span>}</div>
+    <div className="relative h-3 mt-1.5 mb-1" style={{ marginLeft: inset.l + PLOT_L + 20, marginRight: inset.r + PLOT_R + 20 }}>
+      <div className="absolute inset-x-0 top-1/2 h-px bg-slate-300" />
+      {inWin.map(x => { const a = Math.max(x.start, win[0]), b = Math.min(x.end, win[1]);
+        return <div key={x.id} className="absolute top-0 h-3 rounded-sm" title={`${x.chrom}:${x.start.toLocaleString('en-US')}-${x.end.toLocaleString('en-US')} ${x.kind}`}
+          style={{ left: `${((a - win[0]) / span) * 100}%`, width: `max(2px, ${((b - a) / span) * 100}%)`, background: x.kind === 'loss' ? '#dc2626' : '#2563eb', outline: x.id === shown ? '2px solid #0f172a' : undefined }} />; })}
+    </div>
+  </div>;
 }
 
 export type { CnvScreenLaunch };
@@ -287,7 +304,8 @@ export default function CghPage({ loadersFor, onBack, screen, viewerFiles }: { l
               {subs.map(g => <span key={g.i0} className="ml-2 whitespace-nowrap"><span className="font-mono text-[11px]">{g.start.toLocaleString('en-US')}-{g.end.toLocaleString('en-US')}</span> · {g.n} {g.n === 1 ? U.one : U.many} · mean <b className="text-slate-800">{g.mean.toFixed(2)}</b>;</span>)}
             </div>}
             <CghCallView key={`${drawn.build}|${c.id}`} c={c} plots={!!probes} chromLen={chromLength(drawn.build, c.chrom) ?? 0} segs={cgh.probeCallsOf(c.sampleKey)?.segs.get(c.chrom)} browser={browserProps!}
-              others={s.cmp.on ? (l => l.filter(e => e.x.key !== c.sampleKey && cgh.hasProbes(e.x.key)).map(e => ({ e, color: cmpColor(l, e.x.key), calls: e.x.cnvs.filter(x => x.chrom === c.chrom && passes(s, x)) })))(compared(s)) : undefined} />
+              others={s.cmp.on ? (l => [...l.filter(e => e.x.key === c.sampleKey && !probes), ...l.filter(e => e.x.key !== c.sampleKey)]
+                .map(e => ({ e, color: cmpColor(l, e.x.key), calls: e.x.cnvs.filter(x => x.chrom === c.chrom && passes(s, x)), probes: cgh.hasProbes(e.x.key) })))(compared(s)) : undefined} />
           </div>
         )}
         <CghMethods probes={s.files.some(f => f.samples.some(x => cgh.hasProbes(x.key)))} />
