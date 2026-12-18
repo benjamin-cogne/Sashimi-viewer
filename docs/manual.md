@@ -540,7 +540,8 @@ together), the 20 kept from them: the logo, the counts and the rows are theirs.
 - **Columns.** In the coding sequence of the transcript shown, a column is a **codon**: the residues the vertebrates
   have there, translated on the transcript's strand. A codon split by an intron at an exon's end is read whole: its
   other bases are read across the intron, in the next exon, and it is drawn over its longer piece. Outside the coding
-  sequence (UTRs, introns, intergenic) the track draws **nothing**: a base's conservation is the conservation track's
+  sequence (UTRs, introns, intergenic) the track draws **nothing** and reads nothing (a tile touching no coding exon of
+  the transcript asks the network for nothing): a base's conservation is the conservation track's
   (phyloP or phastCons, computed from the same alignment with its tree), and its CADD score the CADD track's. The
   region score and the depth line take codons only (the region's neighbours are codons, found by their number in the
   protein, across the introns; the depth line joins each codon to the one before it).
@@ -1845,7 +1846,9 @@ side it left), so that the next stretch is read before it is reached. Nothing is
 sent cannot be taken back, and the place landed on would wait behind the stretches passed over. The tiles that land
 together redraw the view once (at most every 80 ms). phyloP and CADD keep 10-kb tiles, the size their
 sources are read in (smaller tiles would only mean more requests for the same data); what they compute and draw is
-the view and one view on each side, never the whole gene.
+the view and half a view on each side, never the whole gene. phyloP and CADD are drawn as map tiles are: by chunks
+of 1,024 px at a zoom level (a power of 2), each built once and only moved after: a pan builds none, a zoom within
+the level none, a tile coming in only the chunks over it.
 
 **Panning and zooming with many tracks.** The tracks drawn base by base or pixel by pixel (conservation, CADD,
 Multiz, regulatory elements, common SNPs) are drawn once over two views (the view and half a view each side) and only

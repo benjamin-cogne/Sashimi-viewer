@@ -702,6 +702,12 @@ const REG_TILE = 500_000;
 const TILE_REST = 200, TILE_DRAW_MS = 80;
 /** a zoom resting this long rebuilds the tracks drawn on the anchored scale (before, their drawings are stretched) */
 const ZOOM_REST = 150;
+/** the base-wise tracks' chunks: their width in px at their zoom level */
+const CHUNK_PX = 1024;
+/** a Multiz codon's longer piece (a codon split by an intron is drawn over it) */
+const LONGER_PIECE = new WeakMap<LogoColumn, [number, number]>();
+/** a chunk's own scale: positions to its px (from its left edge), nothing culled */
+type ChunkScale = { x: (pos: number) => number; plotLeft: number; plotRight: number };
 function useViewTiles<T>(on: boolean, chrom: string, start: number, end: number, max: number, size: number, ahead: number, fetch: (a: number, b: number) => Promise<T[]>, cap = 0): [TileCache<T> | null, number] {
   const [ver, bump] = useReducer((x: number) => x + 1, 0);
   // the tiles that land together redraw the viewer once (each redraw of every track costs tens of ms)
@@ -1885,7 +1891,10 @@ export default function SashimiViewer({
   // view moves), each tile with the bases across introns of the codons split at its exons' ends; the transcript is part
   // of the key (another one splits other codons)
   const [mzTiles, mzVer] = useViewTiles(showMultiz, `${currentChrom}\t${tx?.transcriptId ?? ''}`, viewStart, viewEnd, MULTIZ_MAX_BP, MZ_TILE, Math.max(MZ_AHEAD, (viewEnd - viewStart) / 2), async (a, b) => {
-    const win = await ds.getMultiz!(currentChrom, a, b), t0 = txRef.current;
+    // the track draws the coding sequence only: a tile touching none of it reads nothing (introns, UTRs, between genes)
+    const t0 = txRef.current;
+    if (!t0 || t0.cdsStart == null || t0.cdsEnd == null || b <= t0.cdsStart || a >= t0.cdsEnd || !t0.exons.some(e => e.end > Math.max(a, t0.cdsStart!) && e.start < Math.min(b, t0.cdsEnd!))) return [];
+    const win = await ds.getMultiz!(currentChrom, a, b);
     const more = await Promise.all((t0 ? splitCodonNeeds(t0, a, b) : []).map(([x, y]) => ds.getMultiz!(currentChrom, x, y).catch(() => null)));
     return [win, ...more.filter((w): w is MultizLike => !!w)];
   }, MZ_KEEP);
@@ -1964,6 +1973,32 @@ export default function SashimiViewer({
   const panScale = restOk ? restPan : livePan;
   // the anchored drawing onto the view: x_view = panK * x_anchored + panB (a shift alone after a pan)
   const panB = scale.vToPx(panScale.pxToV(0)), panK = scale.vToPx(panScale.pxToV(1)) - panB;
+  /**
+   * The base-wise tracks (phyloP / phastCons, CADD) drawn as map tiles are: by chunks CHUNK_PX px wide at a zoom level
+   * (the rested scale's px per virtual unit, to the nearest power of 2), each built once in its own coordinates and
+   * placed on the view by a transform. A pan, a zoom within the level, or a tile coming in (only the chunks over it are
+   * built again: their key holds the tiles in) rebuild none of the others; chunks of another level are let go.
+   */
+  const lodK = 2 ** Math.round(Math.log2(Math.abs(panScale.vToPx(1) - panScale.vToPx(0)) || 1));
+  const kView = Math.abs(scale.vToPx(1) - scale.vToPx(0));
+  const chunked = (cache: Map<string, JSX.Element | null>, sig: (g0: number, g1: number) => string, draw: (sc: ChunkScale, g0: number, g1: number) => JSX.Element | null) => {
+    const chunkV = CHUNK_PX / lodK, span = scale.vEnd - scale.vStart, sgn = reverse ? -1 : 1;
+    const c0 = Math.floor((scale.vStart - span / 2) / chunkV), c1 = Math.floor((scale.vEnd + span / 2) / chunkV);
+    const out: JSX.Element[] = [], seen = new Set<string>();
+    for (let c = c0; c <= c1; c++) {
+      // 2 px more each side: neighbouring chunks overlap, no seam where they meet
+      const v0 = c * chunkV, g0 = Math.max(0, Math.floor(axis.fromV(v0 - 2 / lodK))), g1 = Math.ceil(axis.fromV(v0 + chunkV + 2 / lodK));
+      if (g1 <= g0) continue;
+      const key = `${lodK}|${c}|${sig(g0, g1)}`;
+      seen.add(key);
+      let el = cache.get(key);
+      if (el === undefined) { el = draw({ x: p => sgn * (axis.toV(p) - v0) * lodK, plotLeft: -Infinity, plotRight: Infinity }, g0, g1); cache.set(key, el); }
+      if (el) out.push(<g key={key} transform={`translate(${scale.vToPx(v0)},0) scale(${kView / lodK},1)`}>{el}</g>);
+    }
+    // the chunks of this level kept (a pan back finds them), others let go; a bound against a long walk at one level
+    for (const k of cache.keys()) if (!seen.has(k) && (!k.startsWith(`${lodK}|`) || cache.size > 400)) cache.delete(k);
+    return out;
+  };
   const panXf = (y: number) => (Math.abs(panK - 1) < 1e-6 ? `translate(${panB},${y})` : `translate(${panB},${y}) scale(${panK},1)`);
   /** the genomic stretch the anchored scale covers */
   const panRange = useMemo(() => {
@@ -8296,12 +8331,10 @@ export default function SashimiViewer({
    */
   const CONS_UP = 46, CONS_DOWN = 16, CONS_MAX = 7.5, CONS_MIN = -4;
   const consTooWide = viewEnd - viewStart > CONS_MAX_BP;
-  const consShapes = useMemo(() => {
-    const d = consData?.values ? { ...consData, values: consData.values } : null;
-    if (!showCons || !d || consTooWide) return null;
+  /** phyloP / phastCons over [s, e) drawn on a chunk's own scale (see `chunked`) */
+  const drawCons = (sc: ChunkScale, s: number, e: number, d: { start: number; values: Float32Array }) => {
     const els: JSX.Element[] = [];
-    const flip = (tx?.strand ?? 1) < 0, sc = panScale;
-    const s = Math.max(panRange[0], d.start), e = Math.min(panRange[1], d.end);
+    const flip = (tx?.strand ?? 1) < 0;
     // bars as two paths (conserved, accelerated): a few thousand rectangles would be as many nodes
     let pUp = '', pDn = '';
     const bar = (x: number, y: number, w: number, h: number) => `M${x.toFixed(1)} ${y.toFixed(1)}h${w.toFixed(2)}v${h.toFixed(1)}h${(-w).toFixed(2)}z`;
@@ -8341,8 +8374,13 @@ export default function SashimiViewer({
     }
     if (pUp) els.push(<path key="up" d={pUp} fill="#334155" data-cons-bars="up" />);
     if (pDn) els.push(<path key="dn" d={pDn} fill="#94a3b8" data-cons-bars="down" />);
-    return els;
-  }, [showCons, consData, consScore, currentChrom, consTooWide, panScale, panRange, seqRef, tx?.strand]); // eslint-disable-line react-hooks/exhaustive-deps
+    return els.length ? <>{els}</> : null;
+  };
+  const consCache = useMemo(() => new Map<string, JSX.Element | null>(), [consTiles, consScore, currentChrom, seqRef, tx?.strand, axis, reverse]);
+  const consShapes = showCons && consTiles && !consTooWide ? chunked(consCache, (a, b) => consTiles.collect(a, b, BASE_TILE).items.map(r => r.start).join(), (sc, a, b) => {
+    const run = baseRun(consTiles.collect(a, b, BASE_TILE).items.map(r => ({ start: r.start, values: [r.values] })));
+    return run.values ? drawCons(sc, Math.max(a, run.start), Math.min(b, run.end), { start: run.start, values: run.values[0] }) : null;
+  }) : null;
   /**
    * The Multiz track: a logo of the 100-vertebrate alignment. In the coding sequence of the transcript shown a column is a
    * codon, its residues stacked (the commonest on top), the stack as tall as the column's information (log2 20 bits at
@@ -8357,8 +8395,9 @@ export default function SashimiViewer({
     const logoTop = MZ_HEAD, base = logoTop + MZ_LOGO, humanY = base + MZ_HUMAN - 3, rowsTop = base + MZ_HUMAN + 6;
     const MONO_F = 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
     const span = (c: LogoColumn) => {
-      // a codon split by an intron is drawn over its longer piece
-      const piece = [...c.cells].sort((a, b) => (b[1] - b[0]) - (a[1] - a[0]))[0];
+      // a codon split by an intron is drawn over its longer piece (found once a codon: kept with it)
+      let piece = LONGER_PIECE.get(c);
+      if (!piece) { piece = [...c.cells].sort((a, b) => (b[1] - b[0]) - (a[1] - a[0]))[0]; LONGER_PIECE.set(c, piece); }
       const x0 = scale.x(piece[0]), x1 = scale.x(piece[1]);
       return { x: Math.min(x0, x1), w: Math.abs(x1 - x0) };
     };
@@ -8384,7 +8423,7 @@ export default function SashimiViewer({
     const rect = (fill: string, op: number, x: number, y: number, w: number, h: number) => { const k = `${fill}|${op}`; let a = paths.get(k); if (!a) paths.set(k, a = []); a.push(`M${r1(x)} ${r1(y)}h${r2(w)}v${r1(h)}h${-r2(w)}z`); };
     // the boxes of the human residues most vertebrates lack: their ground under every mark, their outline over it
     let depth = '', derivedBg = '', derivedLine = '';
-    const cols: JSX.Element[] = [], tips: JSX.Element[] = [];
+    const cols: JSX.Element[] = [], tips: JSX.Element[] = [], logo: JSX.Element[] = [];
     let lastCodon: LogoColumn | null = null;
     // narrower than a pixel a codon (as CADD and phyloP do with their bases): one codon a pixel, the least conserved
     // there (the one a substitution shows in), so the drawing never holds more columns than the plot has pixels
@@ -8406,7 +8445,7 @@ export default function SashimiViewer({
         let y = base;
         for (const l of c.letters) {
           const h = (l.n / c.aligned) * H;
-          if (h >= (w < 4 ? 2.5 : 1.5)) els.push(<text key={l.ch} transform={`translate(${x + w * 0.06} ${y}) scale(${(w * 0.88) / 12} ${h / 14.6})`} fontSize={20} fontWeight={700} fontFamily={MONO_F}
+          if (h >= (w < 4 ? 2.5 : 1.5)) logo.push(<text key={`${k}${l.ch}`} transform={`translate(${x + w * 0.06} ${y}) scale(${(w * 0.88) / 12} ${h / 14.6})`} fontSize={20} fontWeight={700} fontFamily={MONO_F}
             fill={colorOf(l.ch)}>{l.ch}</text>);
           y -= h;
         }
@@ -8464,6 +8503,9 @@ export default function SashimiViewer({
     });
     return <>
       {derivedBg && <path d={derivedBg} fill={MZ_DERIVED_BG} />}
+      {/* the letters cut at the logo's baseline: a Q's tail stays out of the human row */}
+      <defs><clipPath id={`${idPrefix}mz-logo`}><rect x={-1e6} y={logoTop - 2} width={2e6} height={base - logoTop + 2} /></clipPath></defs>
+      <g clipPath={`url(#${idPrefix}mz-logo)`}>{logo}</g>
       {[...paths].map(([key, d]) => { const [fill, op] = key.split('|'); return <path key={key} d={d.join('')} fill={fill} opacity={+op} />; })}
       {derivedLine && <path d={derivedLine} fill="none" stroke={MZ_DERIVED} strokeWidth={1} data-mz-derived />}
       {cols}
@@ -8476,7 +8518,7 @@ export default function SashimiViewer({
     const humanY = base + MZ_HUMAN - 3, rowsTop = base + MZ_HUMAN + 6;
     const inView = mzCols?.filter(c => c.cells.some(([a, b]) => b > viewStart && a < viewEnd));
     const nMajor = inView?.filter(c => c.major && c.kind === 'codon').length ?? 0;
-    const status = tooWide ? (mzCols ? `zoom in below ${formatBp(MULTIZ_MAX_BP)} to read more: the stretch read stays drawn` : `zoom in below ${formatBp(MULTIZ_MAX_BP)} to read it`) : mzGot?.error && !mzCols ? `not read: ${mzGot.error.slice(0, 90)}` : !mzCols ? 'reading the alignment…'
+    const status = tooWide ? (mzCols ? `zoom in below ${formatBp(MULTIZ_MAX_BP)} to read more: the stretch read stays drawn` : `zoom in below ${formatBp(MULTIZ_MAX_BP)} to read it`) : mzGot?.error && !mzCols ? `not read: ${mzGot.error.slice(0, 90)}` : !mzCols ? (mzGot?.loading ? 'reading the alignment…' : 'no coding sequence in view: nothing read (the bases\' conservation is the conservation track\'s, phyloP / phastCons)')
       : !inView!.some(c => c.kind === 'codon') ? `${(mzWin?.species.length ?? 0) + 1} vertebrates · no coding sequence in view: the bases' conservation is the conservation track's (phyloP / phastCons)${mzGot?.loading ? ' · updating…' : ''}`
       : `${(mzWin?.species.length ?? 0) + 1} vertebrates · residues as tall as the codon's information${multizRows ? ' · region (± 3 codons) · clades: kept down to the dark line' : ''}${mzGot?.loading ? ' · updating…' : ''}`;
     const name = (sp: string) => { const n = MULTIZ_SPECIES[sp]?.[0] ?? sp; return n.length > 11 ? `${n.slice(0, 10)}…` : n; };
@@ -8542,7 +8584,7 @@ export default function SashimiViewer({
     const H = CONS_PANEL_H, base = yOff + 18 + CONS_UP + 2, plotRight = PLOT_LEFT + plotWidth;
     const tooWide = viewEnd - viewStart > CONS_MAX_BP;
     const err = consData?.error;
-    const status = tooWide ? `zoom in below ${formatBp(CONS_MAX_BP)} to read it` : err ? `not read: ${err.slice(0, 80)}` : !consShapes || consData?.gaps.length ? 'reading…'
+    const status = tooWide ? `zoom in below ${formatBp(CONS_MAX_BP)} to read it` : err ? `not read: ${err.slice(0, 80)}` : !consShapes?.length || consData?.gaps.length ? 'reading…'
       : (viewEnd - viewStart) * 7 > plotWidth ? 'zoom in to the bases to see each one as its letter' : 'each base as tall as its conservation';
     return (
       <g fontFamily={FONT} data-cons-track>
@@ -8558,7 +8600,7 @@ export default function SashimiViewer({
         </text>
         <line x1={PLOT_LEFT} y1={base} x2={plotRight} y2={base} stroke={INK.grid} />
         {(consScore === 'phastcons' ? [[CONS_MAX, '1'], [CONS_MAX / 2, '0.5'], [0, '0']] : [[CONS_MAX, `+${CONS_MAX}`], [0, '0'], [CONS_MIN, `${CONS_MIN}`]]).map(([v, t]) => <text key={t as string} x={plotRight - 4} y={base - ((v as number) >= 0 ? ((v as number) / CONS_MAX) * CONS_UP : -((v as number) / CONS_MIN) * CONS_DOWN) + 3} fontSize={8.5} textAnchor="end" fill={INK.faint}>{t}</text>)}
-        <g clipPath={`url(#${idPrefix}sashimi-clip-cons)`}>{!tooWide && loadingBands(consData?.gaps, yOff + 17, H - 19)}<g transform={panXf(base)}>{consShapes}</g></g>
+        <g clipPath={`url(#${idPrefix}sashimi-clip-cons)`}>{!tooWide && loadingBands(consData?.gaps, yOff + 17, H - 19)}<g transform={`translate(0,${base})`}>{consShapes}</g></g>
       </g>
     );
   };
@@ -8728,12 +8770,10 @@ export default function SashimiViewer({
    */
   const CADD_UP = 48, CADD_CAP = 30;
   const caddTooWide = viewEnd - viewStart > CADD_MAX_BP;
-  const caddShapes = useMemo(() => {
-    const d = caddBaseData?.values ? { ...caddBaseData, values: caddBaseData.values } : null;
-    if (!showCadd || !d || caddTooWide) return null;
+  /** CADD over [s, e) drawn on a chunk's own scale (see `chunked`) */
+  const drawCadd = (sc: ChunkScale, s: number, e: number, d: { start: number; values: Record<'A' | 'C' | 'G' | 'T', Float32Array> }) => {
     const els: JSX.Element[] = [];
-    const flip = (tx?.strand ?? 1) < 0, sc = panScale;
-    const s = Math.max(panRange[0], d.start), e = Math.min(panRange[1], d.end);
+    const flip = (tx?.strand ?? 1) < 0;
     // narrower than 7 px a base: a path a colour, not a rectangle a part
     const paths = new Map<string, string>();
     const bar = (fill: string, x: number, y: number, w: number, h: number) => paths.set(fill, (paths.get(fill) ?? '') + `M${x.toFixed(1)} ${y.toFixed(1)}h${w.toFixed(2)}v${h.toFixed(1)}h${(-w).toFixed(2)}z`);
@@ -8786,13 +8826,18 @@ export default function SashimiViewer({
     }
     for (const [k, v] of px) bar('#475569', k, -h(v), 1, h(v));
     for (const [fill, d] of paths) els.push(<path key={`p${fill}`} d={d} fill={fill} opacity={fill === '#475569' ? 1 : 0.88} />);
-    return els;
-  }, [showCadd, caddBaseData, currentChrom, caddTooWide, panScale, panRange, seqRef, tx?.strand]); // eslint-disable-line react-hooks/exhaustive-deps
+    return els.length ? <>{els}</> : null;
+  };
+  const caddCache = useMemo(() => new Map<string, JSX.Element | null>(), [caddTiles, currentChrom, seqRef, tx?.strand, axis, reverse]);
+  const caddShapes = showCadd && caddTiles && !caddTooWide ? chunked(caddCache, (a, b) => caddTiles.collect(a, b, BASE_TILE).items.map(r => r.start).join(), (sc, a, b) => {
+    const run = baseRun(caddTiles.collect(a, b, BASE_TILE).items.map(r => ({ start: r.start, values: [r.values.A, r.values.C, r.values.G, r.values.T] })));
+    return run.values ? drawCadd(sc, Math.max(a, run.start), Math.min(b, run.end), { start: run.start, values: { A: run.values[0], C: run.values[1], G: run.values[2], T: run.values[3] } }) : null;
+  }) : null;
   const renderCadd = (yOff: number) => {
     const H = CADD_PANEL_H, base = yOff + 18 + CADD_UP + 2, plotRight = PLOT_LEFT + plotWidth;
     const tooWide = viewEnd - viewStart > CADD_MAX_BP;
     const err = caddBaseData?.error;
-    const status = tooWide ? `zoom in below ${formatBp(CADD_MAX_BP)} to read it` : err ? `not read: ${err.slice(0, 80)}` : !caddShapes || caddBaseData?.gaps.length ? 'reading…'
+    const status = tooWide ? `zoom in below ${formatBp(CADD_MAX_BP)} to read it` : err ? `not read: ${err.slice(0, 80)}` : !caddShapes?.length || caddBaseData?.gaps.length ? 'reading…'
       : (viewEnd - viewStart) * 7 > plotWidth ? 'zoom in to the bases to see which substitution' : 'each bar as tall as the highest substitution, shared between the three in proportion to their scores; hover for them';
     return (
       <g fontFamily={FONT} data-cadd-track>
@@ -8809,7 +8854,7 @@ export default function SashimiViewer({
           <text x={plotRight - 4} y={base - ((v as number) / CADD_CAP) * CADD_UP - 2} fontSize={8.5} textAnchor="end" fill={INK.faint}>{t}</text>
         </g>)}
         <line x1={PLOT_LEFT} y1={base} x2={plotRight} y2={base} stroke={INK.grid} />
-        <g clipPath={`url(#${idPrefix}sashimi-clip-cadd)`}>{!tooWide && loadingBands(caddBaseData?.gaps, yOff + 17, H - 19)}<g transform={panXf(base)}>{caddShapes}</g></g>
+        <g clipPath={`url(#${idPrefix}sashimi-clip-cadd)`}>{!tooWide && loadingBands(caddBaseData?.gaps, yOff + 17, H - 19)}<g transform={`translate(0,${base})`}>{caddShapes}</g></g>
       </g>
     );
   };
