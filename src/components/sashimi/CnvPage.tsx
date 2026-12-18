@@ -304,7 +304,7 @@ export default function CghPage({ loadersFor, onBack, screen, viewerFiles }: { l
               {subs.map(g => <span key={g.i0} className="ml-2 whitespace-nowrap"><span className="font-mono text-[11px]">{g.start.toLocaleString('en-US')}-{g.end.toLocaleString('en-US')}</span> · {g.n} {g.n === 1 ? U.one : U.many} · mean <b className="text-slate-800">{g.mean.toFixed(2)}</b>;</span>)}
             </div>}
             <CghCallView key={`${drawn.build}|${c.id}`} c={c} plots={!!probes} chromLen={chromLength(drawn.build, c.chrom) ?? 0} segs={cgh.probeCallsOf(c.sampleKey)?.segs.get(c.chrom)} browser={browserProps!}
-              others={s.cmp.on ? (l => [...l.filter(e => e.x.key === c.sampleKey && !probes), ...l.filter(e => e.x.key !== c.sampleKey)]
+              others={s.cmp.on ? (l => [...l.filter(e => e.x.key === c.sampleKey && !cgh.hasProbes(c.sampleKey)), ...l.filter(e => e.x.key !== c.sampleKey)]
                 .map(e => ({ e, color: cmpColor(l, e.x.key), calls: e.x.cnvs.filter(x => x.chrom === c.chrom && passes(s, x)), probes: cgh.hasProbes(e.x.key) })))(compared(s)) : undefined} />
           </div>
         )}

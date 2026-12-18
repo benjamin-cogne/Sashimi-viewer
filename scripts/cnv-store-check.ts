@@ -261,8 +261,22 @@ const spec = { cols: { chrom: 0, start: 1, stop: 2, pos: -1, type: 3, copies: -1
     eq('trio: index, mother, father; both index calls from the mother', [compared(cgh.get()).map(e => e.x.name), [...trioOf(cgh.get())!.rows.values()].map(r => r.v)], [['KID', 'MUM', 'DAD'], ['mother', 'mother']]);
     cgh.setCmp({ roles: { index: k('KID'), mother: '', father: k('DAD') } });
     eq('duo (no mother): not in the father, never de novo', [...trioOf(cgh.get())!.rows.values()].map(r => r.v), ['notFather', 'notFather']);
+    cgh.setCmp({ roles: { index: k('KID'), mother: k('MUM'), father: '' } });
+    eq('duo (no father): from the mother where she has it', [...trioOf(cgh.get())!.rows.values()].map(r => r.v), ['mother', 'mother']);
+    cgh.setCmp({ roles: { index: k('MUM'), mother: k('DAD'), father: '' } });
+    eq('duo (no father): not in the mother, never de novo', [...trioOf(cgh.get())!.rows.values()].map(r => r.v), ['notMother', 'notMother']);
     cgh.setSample(k('MUM')); eq('a patient tab: compare off', cgh.get().cmp.on, false);
     cgh.setCmp({ on: true }); cgh.remove(k('DAD')); eq('two left: compare on', cgh.get().cmp.on, true); cgh.remove(k('MUM')); eq('one patient left: compare off', cgh.get().cmp.on, false); }
+  // a probe file and its table: one patient when the names match, case and spaces aside; else two, until the reader attaches the probes
+  { const tb = (n: string) => `Genome\thg19\nRecord Name\t${n}\nChromosome\tStart\tStop\tType\nchr1\t3000000\t3100000\tDeletion\n`, names = () => cgh.get().files.flatMap(f => f.samples).map(x => x.name).sort();
+    cgh.clear(); await cgh.add([file('a.txt', tb('NAMEA')), file('CGH_Log_Ratio_a.txt', probeText(' namea ', 600))]); cgh.accept(3);
+    const ka = cgh.get().files.flatMap(f => f.samples)[0].key;
+    eq('names alike but for case and spaces: one patient, with the probes', [names(), cgh.hasProbes(ka)], [['NAMEA'], true]);
+    cgh.clear(); await cgh.add([file('b.txt', tb('NAMEB')), file('CGH_Log_Ratio_b.txt', probeText('NAMEB_S01', 600))]); cgh.accept(3);
+    const kb = (n: string) => cgh.get().files.flatMap(f => f.samples).find(x => x.name === n)!.key;
+    eq('another name: two patients', names(), ['NAMEB', 'NAMEB_S01']);
+    const tbl = kb('NAMEB'); cgh.attachProbes(kb('NAMEB_S01'), tbl);
+    eq('attached by the reader: one patient, the table\'s, with the probes', [names(), cgh.hasProbes(tbl), cgh.get().sample], [['NAMEB'], true, tbl]); }
   // the page's Clear: every patient off, nothing left to export, the view folded
   await loadExamples('mosaic12'); for (let i = 0; i < 200 && !cgh.get().pending; i++) await wait(10); cgh.accept(3);
   const r0 = cgh.get().viewReset; cgh.setShown('x'); cgh.clear();
