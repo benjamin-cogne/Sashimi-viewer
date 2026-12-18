@@ -1839,10 +1839,11 @@ confirm findings with your validated pipeline before reporting.
 | "This file is the development entry" | `index.html` opened from disk → open `sashimi-viewer.html` |
 
 **Loading the tracks.** Every track read by tiles (phyloP / phastCons, CADD, Multiz, regulatory elements, ClinVar,
-common SNPs) follows one rhythm: the view's tiles from its centre out, three at a time per track, then a stretch around
-the view, **the way the view moves first** and longer on that side (half as long on the side it leaves): a wave
-following the view. While the view moves, its tiles are asked again every 250 ms (not only once it rests), and the
-tiles that land together redraw the view once (at most every 80 ms). phyloP and CADD keep 10-kb tiles, the size their
+common SNPs) follows one rhythm: once the view rests (0.2 s), its tiles from its centre out, three at a time per
+track, then a stretch around the view, **the way the view moved first** and longer on that side (half as long on the
+side it left), so that the next stretch is read before it is reached. Nothing is asked while the view moves: a request
+sent cannot be taken back, and the place landed on would wait behind the stretches passed over. The tiles that land
+together redraw the view once (at most every 80 ms). phyloP and CADD keep 10-kb tiles, the size their
 sources are read in (smaller tiles would only mean more requests for the same data); what they compute and draw is
 the view and one view on each side, never the whole gene.
 

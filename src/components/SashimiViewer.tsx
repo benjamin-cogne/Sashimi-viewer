@@ -689,12 +689,14 @@ const MZ_TILE = 1_000, MZ_AHEAD = 5_000;
 /** the Regulatory track's tiles: ucsc.ts reads the cCRE registry in tiles of this size */
 const REG_TILE = 500_000;
 /**
- * A track read by tiles (browserTiles' TileCache, as the SV browser reads its own): the view's tiles asked for, the
- * centre first, three at a time, then `ahead` bp more around it, the way the view moves first; while it moves, asked
- * again every TILE_EVERY ms (a wave following it), and once more when it rests; the tiles kept follow the view, and all
- * are let go with the track or the chromosome. Every track by tiles shares this rhythm. The cache and its version (for memos).
+ * A track read by tiles (browserTiles' TileCache, as the SV browser reads its own): once the view rests (TILE_REST ms),
+ * its tiles asked for, the centre first, three at a time, then `ahead` bp more around it, the way the view moved first
+ * (that side longer: the next stretch is read before it is reached); nothing asked while it moves, so that the place
+ * landed on is never queued behind the stretches passed over (a request sent cannot be taken back); the tiles kept
+ * follow the view, and all are let go with the track or the chromosome. Every track by tiles shares this rhythm. The
+ * cache and its version (for memos).
  */
-const TILE_EVERY = 250, TILE_DRAW_MS = 80;
+const TILE_REST = 200, TILE_DRAW_MS = 80;
 function useViewTiles<T>(on: boolean, chrom: string, start: number, end: number, max: number, size: number, ahead: number, fetch: (a: number, b: number) => Promise<T[]>): [TileCache<T> | null, number] {
   const [ver, bump] = useReducer((x: number) => x + 1, 0);
   // the tiles that land together redraw the viewer once (each redraw of every track costs tens of ms)
@@ -702,12 +704,11 @@ function useViewTiles<T>(on: boolean, chrom: string, start: number, end: number,
   useEffect(() => () => window.clearTimeout(due.current), []);
   // shortcut: the chromosome's length is not known here (a ring past its end is asked for and fails unseen), pass it once the viewer has it
   const tiles = useMemo(() => (on ? new TileCache<T>(fetch, Infinity, 0, soon) : null), [on, chrom]); // eslint-disable-line react-hooks/exhaustive-deps
-  const last = useRef(0);
   useEffect(() => {
     if (!tiles) return;
-    if (end - start > max) { tiles.stop(); return; }
-    // throttled, not debounced: a view that keeps moving still asks every TILE_EVERY ms
-    const id = window.setTimeout(() => { last.current = performance.now(); tiles.want(Math.max(0, Math.floor(start)), Math.ceil(end), size, Math.round(ahead)); }, Math.max(0, TILE_EVERY - (performance.now() - last.current)));
+    tiles.stop();
+    if (end - start > max) return;
+    const id = window.setTimeout(() => tiles.want(Math.max(0, Math.floor(start)), Math.ceil(end), size, Math.round(ahead)), TILE_REST);
     return () => window.clearTimeout(id);
   }, [tiles, start, end, max, size, ahead]);
   return [tiles, ver];
