@@ -726,15 +726,6 @@ export function CghFrame({ onShow, dropping, loadersFor, scan }: { onShow: (c: C
             title={`Annotate the listed calls not annotated yet (up to ${CGH_MAX_ANNOTATED} a click, the largest first)`}>annotate</button></span>}</span>
         {(() => { const po = listed.filter(e => pageCalls(e.f) && !isScan(e.f)), fs = po.map(e => e.f), U = unitWords(fs); return po.length > 0 && <span data-cgh-probeonly-banner>
           <Warn title={`${listed.length > 1 ? `${po.map(e => e.x.name).join(', ')}\n` : ''}${[...new Set(fs.map(onlyWarning))].join('\n')}\nA ${U.one === 'bin' ? 'log-ratio' : 'probe'} file added without its table: its calls are the page's ${U.one} calls, with the current settings and sex. Exported as a new .probe-calls.txt.`}>{U.Many}{listed.length > 1 ? ` (${po.length} patient${po.length > 1 ? 's' : ''})` : ''}: calls detected by this page only{po.some(e => !cgh.probeCallsOf(e.x.key)) ? ' · detecting…' : ''}</Warn></span>; })()}
-        {(() => { // a probes-only patient whose table is loaded under another name: its probes given to that table's patient by the reader
-          const po = listed.length === 1 && isProbeOnly(listed[0].f) && !isScan(listed[0].f) && !listed[0].f.wcx && !listed[0].f.seq ? listed[0] : null; if (!po) return null;
-          const b = po.f.build ?? 'GRCh37', to = samples.filter(e => !isProbeOnly(e.f) && !e.f.wcx && !e.f.seq && !isScan(e.f) && !cgh.hasProbes(e.x.key) && (e.f.build ?? 'GRCh37') === b);
-          return to.length > 0 && <select value="" aria-label="Attach these probes to a patient's table" data-cgh-attach-probes title={`The probes of ${po.x.name} given to a patient loaded from a table (same build, no probes yet): its plots and copy numbers come from them, and ${po.x.name} closes (its probe calls with it). For a table whose sample name differs from the probe file's.`}
-            onChange={e => { const k = e.target.value; if (!k) return; const lost = s.dirtyKeys[po.x.key] ? `\nThe classes and notes given to ${po.x.name}'s probe calls are not exported and will be lost.` : '';
-              if (confirm(`Attach the probes of ${po.x.name} to ${to.find(x => x.x.key === k)!.x.name}?${lost}`)) cgh.attachProbes(po.x.key, k); }}
-            className="h-6 rounded border border-slate-200 bg-white text-[11px] text-slate-700 outline-none cursor-pointer">
-            <option value="">attach its probes to…</option>{to.map(e => <option key={e.x.key} value={e.x.key}>{e.x.name}</option>)}</select>;
-        })()}
       </>} />
       <WcxLines listed={listed} />
       {(() => { const one = s.sample ? s.files.flatMap(fl => fl.samples.map(x => ({ x, fl }))).find(y => y.x.key === s.sample) : null; return one ? <PatientIscn x={one.x} build={one.fl.build ?? 'GRCh37'} /> : null; })()}

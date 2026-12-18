@@ -12,7 +12,7 @@ import { NeedsMapping, findMap, splitRecords, splitDelimited, lrSignalOf, signal
 import { decodeText, gunzip, isGzip, isOle, isZip, xlsxText, OLE_MESSAGE, UNPACK_MAX, TOO_BIG } from './cnvFormats';
 import { isVcf, parseVcf } from './cnvVcf';
 import { parseProbes, probeSampleOf, probeLayoutOf, needsSignal, type CghProbes, type CghProbeChrom, type ProbeSpec } from './cnvProbes';
-import { seriesOf, hiddenBySex, resetSeries, bestOverlap, trioVerdict } from './cnvSeries';
+import { seriesOf, hiddenBySex, resetSeries, bestOverlap, trioVerdict, nameKey } from './cnvSeries';
 import { detect, SEG_DEFAULTS, type ProbeCalls, type ProbeEvent, type SegOpts } from './cnvSegment';
 import ProbeWorker from './cnvProbeWorker?worker&inline';
 import { isPageCall, isProbeOnly, isScan, pageCalls, probeBuildOf, probeOnlyCnvs, probeOnlyFile } from './cnvProbeOnly';
@@ -442,8 +442,6 @@ function copyProbes(from: string, to: string) {
   const b = probeBytes.get(from), r = probeRead.get(from), name = probeName.get(from);
   if (b) putProbes(to, { bytes: b, spec: probeSpec.get(from), name }); else if (r) { probeRead.set(to, r); probeBuild.set(to, probeBuild.get(from) ?? r.build); if (name) probeName.set(to, name); }
 }
-/** a probe file's sample and a table's: the same patient when the names match, case and spaces around aside (never a looser match: probes on the wrong patient) */
-export const sameName = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
 /** a patient's probes moved to another key (a table read again with other columns: new file id, same sample name) */
 function moveProbes(from: string, to: string) {
   if (from === to || !cgh.hasProbes(from)) return;
@@ -708,7 +706,7 @@ export const cgh = {
           // no table read by itself, one waiting for its columns: its probes wait with it (`mapped` gives them to its samples)
           if (!n && asks.length && probesIn.length) { asks[0].probes = probesIn.splice(0); notes.push(`${f.name}: probe log ratios kept for the table whose columns are asked`); }
           for (const p of probesIn) {
-            const named = ss.length === 1 ? ss : ss.filter(x => sameName(x.name, p.sample)), to = named.filter(x => fits(x, p, read));
+            const named = ss.length === 1 ? ss : ss.filter(x => nameKey(x.name) === nameKey(p.sample)), to = named.filter(x => fits(x, p, read));
             // builds stated and different: never attached (kept apart, said in the question)
             if (named.length && !to.length) { loose.push({ ...p, clash: clashText(p, named[0].name, fileOf(named[0], read), adopted) }); continue; }
             if (to.length) { keep(to, p, read); notes.push(`${f.name}: probe log ratios (${leafOf(p.name)}) kept for ${to[0].name}`); }
@@ -735,7 +733,7 @@ export const cgh = {
     let waiting = state.pending?.files ?? [];
     for (const x of files.flatMap(f => f.samples.map(y => ({ y, f })))) {
       for (const po of [...state.files, ...waiting].filter(isProbeOnly)) for (const o of po.samples) {
-        if (!sameName(o.name, x.y.name)) continue;
+        if (nameKey(o.name) !== nameKey(x.y.name)) continue;
         // a probes-only patient on another build is not this table's: both kept, apart
         if (buildClash(tableBuildFor(x.f, adopted), po.build)) { if (!x.f.warnings.some(w => /^build mismatch/.test(w))) x.f.warnings.push(`build mismatch: this table is on ${tableBuildFor(x.f, adopted)}, the probes-only patient "${o.name}" on ${po.build}: its probes are not attached (kept separate; no liftover, nothing computed across builds)`); continue; }
         // a table stating no build takes the one the probe file states
@@ -747,11 +745,36 @@ export const cgh = {
         }
       }
     }
+    // the same patient's table twice (a table and its classified export: one name, one build, the same calls): one
+    // patient, the table with classes or notes giving the calls (else the first), the other its probes; tables whose
+    // calls differ stay apart (said in the question), nothing of either dropped
+    const plain = (f: CghFile) => !isProbeOnly(f) && !f.wcx && !f.seq && !isScan(f);
+    const callSet = (x: CghSample) => x.cnvs.map(c => `${c.chrom}:${c.start}-${c.end}:${c.kind}`).sort().join();
+    const classed = (x: CghSample) => x.cnvs.some(c => c.classification.trim() || c.note.trim());
+    for (const f of files.filter(plain)) for (const x of [...f.samples]) {
+      const prior = [...state.files.filter(g => plain(g) && !g.samples.some(y => replaces.includes(y.key))), ...waiting.filter(plain), ...files.slice(0, files.indexOf(f)).filter(plain)]
+        .flatMap(g => g.samples.map(y => ({ y, g })))
+        .find(({ y, g }) => nameKey(y.name) === nameKey(x.name) && (tableBuildFor(g, adopted) ?? 'GRCh37') === (tableBuildFor(f, adopted) ?? 'GRCh37') && callSet(y) === callSet(x));
+      if (!prior) continue;
+      const { y, g } = prior, keepNew = classed(x), [keep, drop, keepF, dropF] = keepNew ? [x, y, f, g] : [y, x, g, f];
+      if (!cgh.hasProbes(keep.key) && cgh.hasProbes(drop.key)) { copyProbes(drop.key, keep.key); stale.push(keep.key); }
+      if (keepNew && !x.sex) x.sex = state.sex[y.key] ?? y.sex ?? null;
+      if (state.files.includes(dropF)) {
+        replaces.push(drop.key);
+        if (state.dirtyKeys[drop.key]) f.warnings.push(`${y.name}: the classes and notes given here to the patient loaded before are not exported and will be lost: Cancel to export them first`);
+      } else {
+        dropProbes([drop.key]);
+        const less = { ...dropF, samples: dropF.samples.filter(z => z !== drop) };
+        if (waiting.includes(dropF)) waiting = waiting.map(w => (w === dropF ? less : w)).filter(w => w.samples.length);
+        else { const i = files.indexOf(dropF); if (less.samples.length) files[i] = less; else files.splice(i, 1); }
+      }
+      notes.push(`${x.name}: ${leafOf(g.name)} and ${leafOf(f.name)} hold the same calls: one patient, the calls${classed(keep) ? ' and classes' : ''} of ${leafOf(keepF.name)}${cgh.hasProbes(keep.key) ? ' with the probes' : ''}`);
+    }
     // a probe log-ratio file alone: the sample(s) of that name, loaded, waiting or read now; none: a probe-only patient
     const pool = [...state.files, ...waiting, ...files], all = pool.filter(x => !x.wcx).flatMap(x => x.samples); // never a WisecondorX patient: its bins are its own
     for (const p0 of loose) {
       let p = p0;
-      const named = p.clash ? [] : all.filter(x => sameName(x.name, p.sample)), to = named.filter(x => fits(x, p, pool));
+      const named = p.clash ? [] : all.filter(x => nameKey(x.name) === nameKey(p.sample)), to = named.filter(x => fits(x, p, pool));
       if (to.length) { keep(to, p, pool); notes.push(`${leafOf(p.name)}: probe log ratios kept for ${p.sample}`); continue; }
       if (named.length) p = { ...p, clash: clashText(p, named[0].name, fileOf(named[0], pool), adopted) };
       const po = probeOnlyOf(p);

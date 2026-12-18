@@ -4,13 +4,13 @@
  * (fewest probes, |mean log ratio|, sensitivity) in one popover.
  */
 import { useState } from 'react';
-import { cgh, useCgh, probeCnv, probeOptsOf } from './cnvStore';
+import { cgh, useCgh, probeCnv, probeOptsOf, entriesOf } from './cnvStore';
 import { agrees, coverageText, SENSITIVITY, SEG_DEFAULTS, INCLUDE_Y_LABEL, type ProbeCalls, type Sensitivity, type SegOpts } from './cnvSegment';
 import { estCopies, estTip, estWhyNot } from './cnvMosaic';
 import { Stepper, Popover } from './controls';
 import { fmtBp as fmt, sizeText, type CghCnv, type CghFile, type CghSample } from './cnvIntervals';
 import type { GenomeBuild } from '../../standalone/ensembl';
-import { isScan, pageCalls, unitWords } from './cnvProbeOnly';
+import { isProbeOnly, isScan, pageCalls, unitWords } from './cnvProbeOnly';
 import { BIN_NOISE_TIP } from './CnvWcxLines';
 import { DLRS_TIP, dlrsNum, dlrsWord } from './cnvProbes';
 import { Info, Warn } from './CnvInfo';
@@ -52,6 +52,9 @@ export function ProbeSettings({ how = HOW, files }: { /** the method in the list
   // the page's minimums reach no one when every patient is a scan: not shown
   // its minimum count reaches only the patients with a call table (the others keep their own, set in Filters): else not shown
   const mins = fs.some(f => !isScan(f)), tableMin = fs.some(f => !isScan(f) && !pageCalls(f)), U = unitWords(fs.filter(f => !isScan(f))), bins = U.one === 'bin';
+  // one probes-only patient's tab: its probes can be given to a patient loaded from a table under another name
+  const po = files?.length === 1 && isProbeOnly(files[0]) && !isScan(files[0]) && !files[0].wcx && !files[0].seq ? files[0].samples[0] : null, poBuild = files?.[0]?.build ?? 'GRCh37';
+  const to = po ? entriesOf(st).filter(e => !isProbeOnly(e.f) && !e.f.wcx && !e.f.seq && !isScan(e.f) && !cgh.hasProbes(e.x.key) && (e.f.build ?? 'GRCh37') === poBuild) : [];
   const isDef = (x: SegOpts) => x.minProbes === SEG_DEFAULTS.minProbes && x.minLr === SEG_DEFAULTS.minLr && x.t === SEG_DEFAULTS.t && !x.includeY, def = isDef(saved);
   return (
     <Popover width={300} title={how} label="Probe calls settings" onOpenChange={v => { if (!v) run(); }}
@@ -71,6 +74,11 @@ export function ProbeSettings({ how = HOW, files }: { /** the method in the list
           {changed && <span className="text-[11px] text-amber-700">not applied</span>}</span>
         {scans.length > 0 && <span className="text-[11px] text-amber-800 leading-4" data-cgh-scan-settings-note>Read-depth scans keep their own minimums, set when scanning ({scans.map(y => `${y.x.name}: bins ≥ ${y.o.minProbes}, |log2| ≥ ${y.o.minLr}`).join('; ')}): <i>probes ≥</i> and <i>|log ratio| ≥</i> here do not change them; the sensitivity and the chrY option do.</span>}
         {tableMin && owns.length > 0 && <span className="text-[11px] text-amber-800 leading-4" data-cgh-own-min-note>Patients whose calls this page detects keep their own minimum of {unitWords(owns.map(y => st.files.find(f => f.samples.includes(y.x)))).many}, set in Filters ({owns.map(y => `${y.x.name}: ≥ ${y.o.minProbes}`).join('; ')}): <i>probes ≥</i> here does not change it.</span>}
+        {po && to.length > 0 && <label className="inline-flex items-center gap-1 text-slate-600" title={`The probes of ${po.name} given to a patient loaded from a table (same build, no probes yet): its plots and copy numbers come from them, and ${po.name} closes (its probe calls with it). For a table whose sample name differs from the probe file's.`}>
+          attach its probes to <select value="" aria-label="Attach these probes to a patient's table" data-cgh-attach-probes className="h-6 rounded border border-slate-200 bg-white text-[11px] outline-none cursor-pointer"
+            onChange={e => { const k = e.target.value; if (!k) return; const lost = st.dirtyKeys[po.key] ? `\nThe classes and notes given to ${po.name}'s probe calls are not exported and will be lost.` : '';
+              if (confirm(`Attach the probes of ${po.name} to ${to.find(x => x.x.key === k)!.x.name}?${lost}`)) { close(); cgh.attachProbes(po.key, k); } }}>
+            <option value="">…</option>{to.map(e => <option key={e.x.key} value={e.x.key}>{e.x.name}</option>)}</select></label>}
         <span className="text-[11px] text-slate-500 leading-4" data-cgh-tuned>{TUNED}</span>
       </div>}
     </Popover>

@@ -1068,9 +1068,12 @@ stating GRCh38.
 
 **Names.** A probe file goes to the table whose sample name is its own (the name in its header, *Normalized log
 ratio(name)*), case and spaces around aside; never by a looser guess, so that no probes land on the wrong patient. Under
-another name it stays a probes-only patient: its tab then offers **attach its probes to…**, the patients of the same build
+another name it stays a probes-only patient: its *settings ▾* then offer **attach its probes to…**, the patients of the same build
 loaded from a table without probes; the one chosen takes the probes (its plots, copy numbers, DLRS) and the probes-only
-patient closes, its probe calls with it (asked first).
+patient closes, its probe calls with it (asked first). The same patient's table added twice (an interval table and its classified export, from
+this page or a zip: one name, one build, the same calls) is **one patient**: the calls, classes and notes of the table
+that has some, the probes of whichever came with them (said in the import question); tables whose calls differ stay two
+patients. A classified interval-based report read again keeps its *Classification* and *Comment* columns.
 
 **Probes only.** A `CGH_Log_Ratio.txt` (or another probe file, above) added with no loaded patient of its name (alone, or in a zip without a call table)
 makes a patient of its own, named from its `Normalized log ratio(<name>)` header (else the file name), on the build of

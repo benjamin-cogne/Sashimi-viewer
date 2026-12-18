@@ -128,7 +128,7 @@ const chromOf = (n: number, ev: [number, number, number][]): CghProbeChrom => {
   const out = exportProbeCalls(fx, SEG_DEFAULTS, new Date(), { band: x => x.cytoband, copies: () => '', iscn: () => '', cls: () => '', note: () => '' }).split('\n');
   eq('no-band rows counted', out.filter(l => l.startsWith('# Rows without a cytoband')), ['# Rows without a cytoband (UCSC cytobands not read): 1']);
 }
-// an array's probe event added to its calls (from CBS); a BED and an interval-based report read no class back (their own calls neither)
+// an array's probe event added to its calls (from CBS); a BED reads no class back (its own calls neither), an interval-based report does (its Classification and Comment columns)
 {
   const add = (f: CghFile) => { const x = f.samples[0], c = wcxCbsCall(x.key, x.name, -1, { chrom: 'chr7', start: 5000001, end: 6000000, kind: 'loss', mean: -0.81234, n: 42 }); return { ...f, samples: [{ ...x, cnvs: [...x.cnvs, c] }, ...f.samples.slice(1)] }; };
   const back = (name: string, f: CghFile, read: (t: string) => CghFile, cls = true) => {
@@ -145,7 +145,7 @@ const chromOf = (n: number, ev: [number, number, number][]): CghProbeChrom => {
   eq('mapped table: its probes and log ratio', [tg.samples[0].cnvs.at(-1)!.probes, tg.samples[0].cnvs.at(-1)!.logRatio], [42, -0.8123]);
   back('BED', parseCghFile('chr1\t1000\t5000\tdel\n', 'b.bed', 'P2'), t => parseCghFile(t, 'b.classified.bed', 'P2'), false);
   const rep = ['Genome: hg19', 'AberrationNo\tChr\tCytoband\tStart\tStop\t#Probes\tAmplification\tGain\tLoss\tDeletion', 'S1', '1\tchr2\tp1\t100000\t200000\t5\t0\t0\t-0.7\t0', 'S2', '1\tchr3\tq1\t100000\t200000\t6\t0\t0.5\t0\t0', ''].join('\n');
-  const { t: rt } = back('interval-based report', parseCghFile(rep, 'R.xls'), t => parseCghFile(t, 'R.classified.xls'), false);
+  const { t: rt } = back('interval-based report', parseCghFile(rep, 'R.xls'), t => parseCghFile(t, 'R.classified.xls'));
   eq('report: under its sample', rt.split('\n').filter(l => /from CBS|^S1$/.test(l)).map(l => l.split('\t').slice(0, 2)), [['S1'], ['S1'], ['from CBS', 'chr7']]);
   const vcf = ['##fileformat=VCFv4.2', '##reference=GRCh37', '#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS3', '1\t1000\t.\tN\t<DEL>\t.\t.\tSVTYPE=DEL;END=50000\tGT\t0/1', ''].join('\n');
   const { t: vt } = back('VCF', parseVcf(vcf, 'v.vcf'), t => parseVcf(t, 'v.classified.vcf'));
@@ -201,6 +201,15 @@ const chromOf = (n: number, ev: [number, number, number][]): CghProbeChrom => {
   eq('T16: xlsx rows', rows, [['chr1', '', '12'], [], ['', 'x', 'del']]);
   const t0 = Date.now(); xlsxRows(xl(`<worksheet><sheetData>${'<row r="1"><c><v>1</v>'.repeat(40000)}</sheetData></worksheet>`));
   eq('T16: 40,000 unclosed rows under a second', Date.now() - t0 < 1000, true);
+}
+{
+  // T17: an interval-based report exported classified by this page, read again: its classes and notes kept, written back in the same columns
+  const rep = ['Genome: hg19', 'AberrationNo\tChr\tCytoband\tStart\tStop\t#Probes\tAmplification\tGain\tLoss\tDeletion\tpval\tGene Names\tClassification\tComment',
+    'DEMO17', '1\tchr1\tp36.33\t1000000\t1200000\t9\t0\t0\t-0.9\t0\t1e-9\tA\tBenign\tseen before', '2\tchr2\tq11\t5000000\t5100000\t5\t0\t0.6\t0\t0\t1e-6\tB\t\t', ''].join('\n');
+  const f = parseCghFile(rep, 'DEMO17.IntervalBasedReport.classified.xls');
+  eq('T17: classes and notes read', f.samples[0].cnvs.map(c => [c.classification, c.note]), [['Benign', 'seen before'], ['', '']]);
+  const out = exportCghFile(f, c => c.classification, c => c.note);
+  eq('T17: written back, one Classification column', out.split(/\r?\n/).find(l => l.startsWith('AberrationNo'))!.split('\t').filter(h => h === 'Classification').length, 1);
 }
 console.log(bad ? `${bad} FAILED` : 'all ok');
 process.exit(bad ? 1 : 0);

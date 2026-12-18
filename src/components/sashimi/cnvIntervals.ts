@@ -343,6 +343,8 @@ function parseAberrations(lines: string[], id: string, fileName: string, base: s
   // Array Design Info: 26X0001[012345_20200101]: the sample before its design
   const design = metaOf(/^array design info$/i)?.match(/^\s*([^[\],;]+?)\s*\[/)?.[1] ?? null;
   const head = lines[hi].split('\t').map(norm), col = (k: string) => head.indexOf(k);
+  // Classification and Comment: added by this page's export (a classified table read again keeps its classes and notes)
+  const cCls = col('classification'), cNote = col('comment');
   const cChr = col('chr'), cBand = col('cytoband'), cStart = col('start'), cStop = col('stop'), cProbes = col('probes'), cP = col('pval'), cGenes = head.findIndex(h => h === 'genenames' || h === 'genename' || h === 'genes');
   const lrCols = ABERR_COLS.map(([k, kind]) => ({ i: col(k), kind, name: k[0].toUpperCase() + k.slice(1) })).filter(x => x.i >= 0);
   const warnings: string[] = [], samples = new Map<string, CghSample>(), declared = new Map<string, number>();
@@ -375,7 +377,7 @@ function parseAberrations(lines: string[], id: string, fileName: string, base: s
       genes: cGenes >= 0 ? (f[cGenes] ?? '').split(/[,;]/).map(g => g.trim()).filter(Boolean) : [],
       sizeKb: (end - start) / 1000, kind, typeText: `${best?.name ?? (kind === 'loss' ? 'Loss' : 'Gain')}${cbs ? ` (${CBS_WORDS})` : ''}`, ...(cbs ? { fromCbs: true } : {}),
       probes: cProbes >= 0 ? parseNum(f[cProbes]) : null, logRatio: lr, iscn: null, copies: null, copiesHi: null, amp: false,
-      suppressed: false, classification: '', classRest: '', note: '', line: i, pval: cP >= 0 ? parseNum(f[cP]) : null,
+      suppressed: false, ...(cCls >= 0 ? splitClass(f[cCls] ?? '') : { classification: '', classRest: '' }), note: cNote >= 0 ? (f[cNote] ?? '').trim() : '', line: i, pval: cP >= 0 ? parseNum(f[cP]) : null,
     });
   }
   for (const s of samples.values()) {
@@ -386,7 +388,7 @@ function parseAberrations(lines: string[], id: string, fileName: string, base: s
   if (badPos) warnings.push(`${count(badPos, 'row')} ${BAD_COORDS}`);
   if (!cghBuild(buildText)) warnings.push('the report states no genome build (no Genome: line): GRCh37 assumed');
   if (!samples.size) throw new Error(`${fileName}: an interval-based report with no call that could be read.`);
-  return { id, name: fileName, format: 'interval', build: cghBuild(buildText), buildText, meta, lines, eol, classCol: null, classSuffix: '', headerLine: hi, commentCol: null, samples: [...samples.values()], warnings, delim: '\t', spec: null, skipped, firstSkip };
+  return { id, name: fileName, format: 'interval', build: cghBuild(buildText), buildText, meta, lines, eol, classCol: cCls >= 0 ? cCls : null, classSuffix: '', headerLine: hi, commentCol: cNote >= 0 ? cNote : null, samples: [...samples.values()], warnings, delim: '\t', spec: null, skipped, firstSkip };
 }
 
 /** A BED: chrom, start (0-based), end, then an optional name telling the type (del, dup, loss, gain, x1, x3…). */

@@ -276,7 +276,13 @@ const spec = { cols: { chrom: 0, start: 1, stop: 2, pos: -1, type: 3, copies: -1
     const kb = (n: string) => cgh.get().files.flatMap(f => f.samples).find(x => x.name === n)!.key;
     eq('another name: two patients', names(), ['NAMEB', 'NAMEB_S01']);
     const tbl = kb('NAMEB'); cgh.attachProbes(kb('NAMEB_S01'), tbl);
-    eq('attached by the reader: one patient, the table\'s, with the probes', [names(), cgh.hasProbes(tbl), cgh.get().sample], [['NAMEB'], true, tbl]); }
+    eq('attached by the reader: one patient, the table\'s, with the probes', [names(), cgh.hasProbes(tbl), cgh.get().sample], [['NAMEB'], true, tbl]);
+    // the same table twice (a table and its classified export, the same calls): one patient, the classed calls with the probes
+    const plainT = tb('NAMEC'), classedT = plainT.replace('Chromosome\tStart\tStop\tType', 'Chromosome\tStart\tStop\tType\tClassification').replace('\tDeletion\n', '\tDeletion\tBenign\n');
+    cgh.clear(); await cgh.add([file('c.txt', plainT), file('CGH_Log_Ratio_c.txt', probeText('NAMEC', 600))]); cgh.accept(3);
+    await cgh.add([file('c.classified.txt', classedT)]); cgh.accept(3);
+    const xc = cgh.get().files.flatMap(f => f.samples);
+    eq('a table and its classified export: one patient, classed, with the probes', [names(), xc[0].cnvs.map(c => c.classification), cgh.hasProbes(xc[0].key)], [['NAMEC'], ['Benign'], true]); }
   // the page's Clear: every patient off, nothing left to export, the view folded
   await loadExamples('mosaic12'); for (let i = 0; i < 200 && !cgh.get().pending; i++) await wait(10); cgh.accept(3);
   const r0 = cgh.get().viewReset; cgh.setShown('x'); cgh.clear();
