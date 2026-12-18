@@ -47,8 +47,10 @@ export class TileCache<T> {
 
   /** The view rests on [start, end) at `size`: its tiles asked for, centre first, then `ahead` bp more on each side. */
   want(start: number, end: number, size: number, ahead = size): void {
-    const c = (start + end) / 2, was = this.view ? (this.view.start + this.view.end) / 2 : c;
-    if (c !== was) this.dir = Math.sign(c - was);
+    // the way the view moved: a pan sets it; a zoom (another span) clears it, the ring then grows evenly around the centre
+    const c = (start + end) / 2, v = this.view, was = v ? (v.start + v.end) / 2 : c;
+    if (v && Math.abs((v.end - v.start) - (end - start)) > (end - start) * 0.01) this.dir = 0;
+    else if (c !== was) this.dir = Math.sign(c - was);
     this.view = { start, end, size, ahead };
     this.queue = [];
     this.ringDue = true;

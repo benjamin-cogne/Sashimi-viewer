@@ -652,7 +652,12 @@ const SPLICE_ACC = '#0d9488', SPLICE_DON = '#2563eb', SPLICE_PAN = '#c2410c';
 /** a site's REF probability (the grey bar behind), and the colours of a gain and a loss of probability */
 const SPLICE_REF_GREY = '#b8c4d3', SPLICE_GAIN = '#16a34a', SPLICE_LOSS = '#dc2626';
 /** the Conservation track: its height, the widest window it reads (the API answers a value a base) */
-const CONS_PANEL_H = 86, CONS_MAX_BP = 100_000;
+/**
+ * One widest view for the base-wise conservation tracks (phyloP / phastCons, CADD, Multiz): they appear and leave
+ * together, and past a pixel a base turn to their histograms together; 50 kb holds most genes' coding exons and domains
+ */
+const BASE_TRACKS_MAX_BP = 50_000;
+const CONS_PANEL_H = 86, CONS_MAX_BP = BASE_TRACKS_MAX_BP;
 /** the Multiz track: its title line, the logo's height, the human residues under it, a species row */
 const MZ_HEAD = 17, MZ_LOGO = 52, MZ_HUMAN = 15, MZ_ROW = 13;
 /** the region row: pale to dark blue as the codon and its neighbours are conserved */
@@ -677,8 +682,8 @@ const SIG_PANEL_H = 72, SIG_HEAT_H = 34;
 /** an A5SS event's two forms (isoformFocus): the long form (inclusion, IJC) and the short form (skipping, SJC) */
 const ISOFORM_COLOR = { long: '#e11d48', short: '#2563eb' } as const;
 /** the CADD track: its height; the widest view it reads (a 10-kb tile is ~3 MB: four tracks a base) */
-// views up to 20 kb: zoomed out, the overview of conservation is phyloP's and Multiz's (a CADD tile is ~3 MB of JSON)
-const CADD_PANEL_H = 84, CADD_MAX_BP = 20_000;
+// past 10 kb the view alone is read (a CADD tile is ~3 MB of JSON)
+const CADD_PANEL_H = 84, CADD_MAX_BP = BASE_TRACKS_MAX_BP;
 const BASES = ['A', 'C', 'G', 'T'] as const;
 const CLINVAR_PANEL_H = 84, CLINVAR_MAX_WINDOW = 4_000_000, CLINVAR_SUM_SPAN = 1_000_000, CLINVAR_TILE = 100_000;
 const CLIN_VUS = '#94a3b8';
@@ -1714,7 +1719,7 @@ export default function SashimiViewer({
     const run = baseRun(got.items.map(r => ({ start: r.start, values: [r.values] })));
     return { ...run, values: run.values?.[0] ?? null, error: got.error, gaps: got.gaps };
   }, [consTiles, consVer, Math.floor(viewStart / BASE_TILE), Math.floor(viewEnd / BASE_TILE)]); // eslint-disable-line react-hooks/exhaustive-deps
-  // ---- Multiz: the UCSC 100-vertebrate alignment as a logo (a codon a column in the CDS), windows up to MULTIZ_MAX_BP ----
+  // ---- Multiz: the UCSC 100-vertebrate alignment as a logo (a codon a column in the CDS), windows up to BASE_TRACKS_MAX_BP ----
   const [showMultizAsked, setShowMultiz] = useState(init.multiz ?? false);
   const showMultiz = showMultizAsked && human && !!ds.getMultiz;
   const [multizRows, setMultizRows] = useState(init.multizRows ?? false);
@@ -1890,7 +1895,7 @@ export default function SashimiViewer({
   // the Multiz alignment read by tiles as the other base-wise tracks (the same rhythm: centre first, a wave the way the
   // view moves), each tile with the bases across introns of the codons split at its exons' ends; the transcript is part
   // of the key (another one splits other codons)
-  const [mzTiles, mzVer] = useViewTiles(showMultiz, `${currentChrom}\t${tx?.transcriptId ?? ''}`, viewStart, viewEnd, MULTIZ_MAX_BP, MZ_TILE, Math.max(MZ_AHEAD, (viewEnd - viewStart) / 2), async (a, b) => {
+  const [mzTiles, mzVer] = useViewTiles(showMultiz, `${currentChrom}\t${tx?.transcriptId ?? ''}`, viewStart, viewEnd, BASE_TRACKS_MAX_BP, MZ_TILE, Math.max(MZ_AHEAD, (viewEnd - viewStart) / 2), async (a, b) => {
     // the track draws the coding sequence only: a tile touching none of it reads nothing (introns, UTRs, between genes)
     const t0 = txRef.current;
     if (!t0 || t0.cdsStart == null || t0.cdsEnd == null || b <= t0.cdsStart || a >= t0.cdsEnd || !t0.exons.some(e => e.end > Math.max(a, t0.cdsStart!) && e.start < Math.min(b, t0.cdsEnd!))) return [];
@@ -5503,13 +5508,13 @@ export default function SashimiViewer({
     });
     return { rows, h: spliceStudies.length ? SPLICE_HEAD_H + at + 4 : 0 };
   })();
-  // the tiles in, over the anchored scale's stretch (two views): zoomed out past MULTIZ_MAX_BP those read stay drawn
+  // the tiles in, over the anchored scale's stretch (two views): zoomed out past BASE_TRACKS_MAX_BP those read stay drawn
   const mzGot = useMemo(() => (mzTiles ? mzTiles.collect(panRange[0], panRange[1], MZ_TILE) : null), [mzTiles, mzVer, panRange]); // eslint-disable-line react-hooks/exhaustive-deps
   const mzWins = mzGot?.items.length ? mzGot.items : null;
   /** the species of the windows read, in the alignment's order */
   const mzWin = useMemo(() => (mzWins ? { species: [...new Set(mzWins.flatMap(w => w.species))] } : null), [mzWins]);
   // the columns of the whole window read (built once a window, not at each frame of a pan: the drawing keeps to the view)
-  // zoomed out past MULTIZ_MAX_BP the stretch read stays drawn (nothing more is read): no sudden gap, no jump of the tracks below
+  // zoomed out past BASE_TRACKS_MAX_BP the stretch read stays drawn (nothing more is read): no sudden gap, no jump of the tracks below
   // the codons of each tile computed once and kept while the tile is (a codon across two tiles: the one of its first base,
   // computed again only when its neighbour comes); let go with the track, the chromosome or the transcript
   const mzTileCols = useMemo(() => new Map<string, LogoColumn[]>(), [mzTiles]);
@@ -8514,11 +8519,11 @@ export default function SashimiViewer({
     </>;
   }, [mzCols, mzWin, mzRowList, mzClades, mzCells, mzRegion, mzCladeEnd, mzDepth, panScale, currentChrom]); // eslint-disable-line react-hooks/exhaustive-deps
   const renderMultiz = (yOff: number) => {
-    const plotRight = PLOT_LEFT + plotWidth, tooWide = viewEnd - viewStart > MULTIZ_MAX_BP, logoTop = yOff + MZ_HEAD, base = logoTop + MZ_LOGO;
+    const plotRight = PLOT_LEFT + plotWidth, tooWide = viewEnd - viewStart > BASE_TRACKS_MAX_BP, logoTop = yOff + MZ_HEAD, base = logoTop + MZ_LOGO;
     const humanY = base + MZ_HUMAN - 3, rowsTop = base + MZ_HUMAN + 6;
     const inView = mzCols?.filter(c => c.cells.some(([a, b]) => b > viewStart && a < viewEnd));
     const nMajor = inView?.filter(c => c.major && c.kind === 'codon').length ?? 0;
-    const status = tooWide ? (mzCols ? `zoom in below ${formatBp(MULTIZ_MAX_BP)} to read more: the stretch read stays drawn` : `zoom in below ${formatBp(MULTIZ_MAX_BP)} to read it`) : mzGot?.error && !mzCols ? `not read: ${mzGot.error.slice(0, 90)}` : !mzCols ? (mzGot?.loading ? 'reading the alignment…' : 'no coding sequence in view: nothing read (the bases\' conservation is the conservation track\'s, phyloP / phastCons)')
+    const status = tooWide ? (mzCols ? `zoom in below ${formatBp(BASE_TRACKS_MAX_BP)} to read more: the stretch read stays drawn` : `zoom in below ${formatBp(BASE_TRACKS_MAX_BP)} to read it`) : mzGot?.error && !mzCols ? `not read: ${mzGot.error.slice(0, 90)}` : !mzCols ? (mzGot?.loading ? 'reading the alignment…' : 'no coding sequence in view: nothing read (the bases\' conservation is the conservation track\'s, phyloP / phastCons)')
       : !inView!.some(c => c.kind === 'codon') ? `${(mzWin?.species.length ?? 0) + 1} vertebrates · no coding sequence in view: the bases' conservation is the conservation track's (phyloP / phastCons)${mzGot?.loading ? ' · updating…' : ''}`
       : `${(mzWin?.species.length ?? 0) + 1} vertebrates · residues as tall as the codon's information${multizRows ? ' · region (± 3 codons) · clades: kept down to the dark line' : ''}${mzGot?.loading ? ' · updating…' : ''}`;
     const name = (sp: string) => { const n = MULTIZ_SPECIES[sp]?.[0] ?? sp; return n.length > 11 ? `${n.slice(0, 10)}…` : n; };

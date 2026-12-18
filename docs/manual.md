@@ -517,7 +517,7 @@ usage** (median exon depth over the gene's other coding exons) against the other
 opposite strand in violet below. An opposite-strand arc's panel names the gene it joins, or says *likely the gene's
 reads on the wrong strand* under 5 % of an intron with ≥ 20 reads (stranded kits leave about 0.5–3 % there).
 
-**Conservation** (*Tracks › phyloP 100 vert.*, off by default, human builds; views up to 100 kb): **phyloP across 100
+**Conservation** (*Tracks › phyloP 100 vert.*, off by default, human builds; views up to 50 kb, as CADD and Multiz): **phyloP across 100
 vertebrates** (Pollard et al. 2010; UCSC's `phyloP100way` on hg38, `phyloP100wayAll` on hg19, through its API), each
 base's own score: positive where it changed less than neutral evolution would (conserved), negative where it changed
 more (accelerated). Zoomed in to the bases (7 px a base), each base is drawn as its **letter, as tall as its
@@ -531,7 +531,7 @@ The score is chosen beside the switch: **phyloP** (above) or **phastCons** (Siep
 probability (0 to 1) that a base lies in a conserved element, smoothed over its neighbours: drawn above the line only,
 from 0 to 1.
 
-**Multiz alignment** (*Tracks › Multiz 20 vert.*, off by default, human builds; views up to 10 kb): the **UCSC multiz
+**Multiz alignment** (*Tracks › Multiz 20 vert.*, off by default, human builds; views up to 50 kb, as phyloP and CADD): the **UCSC multiz
 100-way vertebrate alignment** (Blanchette et al. 2004; `multiz100way` on hg38 and hg19) drawn as a **sequence logo**,
 over **20 of its species**: the best characterised genomes, from the closest to human to the most distant (chimp,
 gorilla, orangutan, rhesus, marmoset; mouse, rat, rabbit; pig, cow, dog, cat, horse; elephant; opossum, platypus;
@@ -558,8 +558,8 @@ together), the 20 kept from them: the logo, the counts and the rows are theirs.
   a pixel's highest). The species' rows write their residues from 7 px a codon, a coloured cell under that; the depth line
   is left out under 2 px a codon (unreadable there). The alignment is read in 1-kb tiles, the view's from its centre out,
   then 5 kb (or half a view, if more) around it, the way the view moves first (see *Loading the tracks*); each tile's
-  codons are computed once and kept while the tile is; zoomed out past 10 kb, the stretch
-  read **stays drawn** (nothing more is read until the view is under 10 kb again).
+  codons are computed once and kept while the tile is; zoomed out past 50 kb, the stretch
+  read **stays drawn** (nothing more is read until the view is under 50 kb again).
 - **Region and clades** (the **▸ depth and clades** button at the right of the track's title line, or its grip menu; off
   by default). Two readings, kept apart. **Region** (± 3 codons), a row of bars: each codon's conservation mixed with
   its neighbours', after Capra & Singh (Bioinformatics 2007;23:1875-82): half its own share of vertebrates keeping the
@@ -588,7 +588,7 @@ together), the 20 kept from them: the logo, the counts and the rows are theirs.
   is 255 blocks and 1.9 MB in 2 requests, a 10 kb one 658 blocks and 4.5 MB in 9, the 100 species' rows being in the
   file (the 20 are kept from them).
 
-**CADD** (*Tracks › CADD*, off by default, human builds; views up to 20 kb, the view alone past 10 kb): the **CADD 1.7 PHRED** (Schubach et al.,
+**CADD** (*Tracks › CADD*, off by default, human builds; views up to 50 kb, as phyloP and Multiz, the view alone past 10 kb): the **CADD 1.7 PHRED** (Schubach et al.,
 *Nucleic Acids Res* 2024) of **every possible substitution** of each base, from UCSC's `cadd1_7_A/C/G/T` tracks through
 its API, the same scores as the variant panel's CADD column. PHRED 10 is the top 10 % of all possible substitutions of
 the genome, 20 the top 1 %, 30 the top 0.1 %; the track is drawn up to **30**, higher scores cut there with a dark
@@ -1842,7 +1842,7 @@ confirm findings with your validated pipeline before reporting.
 **Loading the tracks.** Every track read by tiles (phyloP / phastCons, CADD, Multiz, regulatory elements, ClinVar,
 common SNPs) follows one rhythm: once the view rests (0.2 s), its tiles from its centre out, three at a time per
 track, then a stretch around the view, **the way the view moved first** and longer on that side (half as long on the
-side it left), so that the next stretch is read before it is reached. Nothing is asked while the view moves: a request
+side it left; after a zoom, evenly around the centre), so that the next stretch is read before it is reached. Nothing is asked while the view moves: a request
 sent cannot be taken back, and the place landed on would wait behind the stretches passed over. The tiles that land
 together redraw the view once (at most every 80 ms). phyloP and CADD keep 10-kb tiles, the size their
 sources are read in (smaller tiles would only mean more requests for the same data); what they compute and draw is
