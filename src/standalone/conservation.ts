@@ -45,9 +45,12 @@ async function turn<T>(key: string, f: () => Promise<T>): Promise<T> {
   try { return await f(); } finally { q.inFlight--; q.waiting.shift()?.(); }
 }
 
-/** one tile's values of each track (asked in one request), a base each (NaN where the track has none) */
-function tile(build: GenomeBuild, tracks: string[], chrom: string, t: number, signal?: AbortSignal): Promise<Float32Array[]> {
-  const ucscChrom = /^chr/i.test(chrom) ? chrom : `chr${chrom}`, start = t * TILE, end = start + TILE;
+/**
+ * The values of each track over [start, end), a stretch of one tile (the whole tile, or the part of it asked for: the
+ * exons of a view whose introns are compressed), asked in one request, a base each (NaN where the track has none)
+ */
+function tile(build: GenomeBuild, tracks: string[], chrom: string, start: number, end: number, signal?: AbortSignal): Promise<Float32Array[]> {
+  const ucscChrom = /^chr/i.test(chrom) ? chrom : `chr${chrom}`;
   return turn(tracks.join(), async () => {
     const r = await fetch(`${API}?genome=${build === 'GRCh38' ? 'hg38' : 'hg19'};track=${tracks.join(',')};chrom=${ucscChrom};start=${start};end=${end}`, { signal });
     if (!r.ok) { const body = await r.json().catch(() => null); throw new Error(`UCSC ${tracks[0]}: ${body?.error ?? `HTTP ${r.status}`}`); }
@@ -61,14 +64,15 @@ function tile(build: GenomeBuild, tracks: string[], chrom: string, t: number, si
 
 /**
  * Base-wise values of UCSC bigWig tracks over [start, end) (0-based half-open), one array a track (NaN: none), read in
- * 10-kb tiles (every track of a tile in one request), three requests at a time.
+ * 10-kb tiles (every track of a tile in one request; a tile in part, only the part of it in [start, end)), three
+ * requests at a time.
  */
 export async function baseValues(build: GenomeBuild, tracks: string[], chrom: string, start: number, end: number, signal?: AbortSignal): Promise<Float32Array[]> {
   const out = tracks.map(() => new Float32Array(Math.max(0, end - start)).fill(NaN));
   const t0 = Math.floor(start / TILE), t1 = Math.floor((end - 1) / TILE);
   await Promise.all(Array.from({ length: t1 - t0 + 1 }, async (_, k) => {
-    const t = t0 + k, got = await tile(build, tracks, chrom, t, signal), base = t * TILE;
-    got.forEach((g, j) => { for (let i = Math.max(start, base); i < Math.min(end, base + TILE); i++) out[j][i - start] = g[i - base]; });
+    const t = t0 + k, a = Math.max(start, t * TILE), b = Math.min(end, (t + 1) * TILE), got = await tile(build, tracks, chrom, a, b, signal);
+    got.forEach((g, j) => out[j].set(g, a - start));
   }));
   return out;
 }

@@ -553,7 +553,7 @@ usage** (median exon depth over the gene's other coding exons) against the other
 opposite strand in violet below. An opposite-strand arc's panel names the gene it joins, or says *likely the gene's
 reads on the wrong strand* under 5 % of an intron with ≥ 20 reads (stranded kits leave about 0.5–3 % there).
 
-**Conservation** (*Tracks › phyloP 100 vert.*, off by default, human builds; views up to 50 kb, as CADD and Multiz): **phyloP across 100
+**Conservation** (*Tracks › phyloP 100 vert.*, off by default, human builds; views up to 50 kb of displayed bases, as CADD and Multiz, see below): **phyloP across 100
 vertebrates** (Pollard et al. 2010; UCSC's `phyloP100way` on hg38, `phyloP100wayAll` on hg19, through its API), each
 base's own score: positive where it changed less than neutral evolution would (conserved), negative where it changed
 more (accelerated). Zoomed in to the bases (7 px a base), each base is drawn as its **letter, as tall as its
@@ -567,10 +567,17 @@ The score is chosen beside the switch: **phyloP** (above) or **phastCons** (Siep
 probability (0 to 1) that a base lies in a conserved element, smoothed over its neighbours: drawn above the line only,
 from 0 to 1.
 
+*Displayed bases.* The 50-kb limit of the base-wise tracks (phyloP / phastCons, CADD, Multiz) counts the bases the axis
+draws at full scale, not the view's genomic span: on the genome they are the same; with *Equal introns* or the protein
+view's *No introns*, the exons (and any intron or flank left uncompressed) only, so the coding exons of a large gene fit
+though its introns do not. A compressed intron or flank is neither read nor drawn in these tracks (phyloP and CADD
+read a 10-kb tile over its exons only; Multiz reads only its 1-kb tiles holding some), and their *reading…* bands cover
+the exons still to come. Too wide, the status says *zoom in below 50 kb of displayed bases*.
+
 Zooming out, the base-wise tracks (phyloP / phastCons, CADD) follow the zoom without per-base marks (letters and
 tooltips come back when it rests), and are rebuilt a few pieces a frame, so a fast zoom-out from the bases stays fluid.
 
-**Multiz alignment** (*Tracks › Multiz 20 vert.*, off by default, human builds; views up to 50 kb, as phyloP and CADD): the **UCSC multiz
+**Multiz alignment** (*Tracks › Multiz 20 vert.*, off by default, human builds; views up to 50 kb of displayed bases, as phyloP and CADD): the **UCSC multiz
 100-way vertebrate alignment** (Blanchette et al. 2004; `multiz100way` on hg38 and hg19) drawn as a **sequence logo**,
 over **20 of its species**: the best characterised genomes, from the closest to human to the most distant (chimp,
 gorilla, orangutan, rhesus, marmoset; mouse, rat, rabbit; pig, cow, dog, cat, horse; elephant; opossum, platypus;
@@ -597,7 +604,7 @@ together), the 20 kept from them: the logo, the counts and the rows are theirs.
   a pixel's highest). The species' rows write their residues from 7 px a codon, a coloured cell under that; the depth line
   is left out under 2 px a codon (unreadable there). The alignment is read in 1-kb tiles, the view's from its centre out,
   then 5 kb (or half a view, if more) around it, the way the view moves first (see *Loading the tracks*); each tile's
-  codons are computed once and kept while the tile is; zoomed out past 50 kb, the stretch
+  codons are computed once and kept while the tile is; zoomed out past 50 kb of displayed bases, the stretch
   read **stays drawn** (nothing more is read until the view is under 50 kb again).
 - **Region and clades** (the **▸ depth and clades** button at the right of the track's title line, or its grip menu; off
   by default). Two readings, kept apart. **Region** (± 3 codons), a row of bars: each codon's conservation mixed with
@@ -629,7 +636,7 @@ together), the 20 kept from them: the logo, the counts and the rows are theirs.
   is 255 blocks and 1.9 MB in 2 requests, a 10 kb one 658 blocks and 4.5 MB in 9, the 100 species' rows being in the
   file (the 20 are kept from them).
 
-**CADD** (*Tracks › CADD*, off by default, human builds; views up to 50 kb, as phyloP and Multiz, the view alone past 10 kb): the **CADD 1.7 PHRED** (Schubach et al.,
+**CADD** (*Tracks › CADD*, off by default, human builds; views up to 50 kb of displayed bases, as phyloP and Multiz, the view alone past 10 kb): the **CADD 1.7 PHRED** (Schubach et al.,
 *Nucleic Acids Res* 2024) of **every possible substitution** of each base, from UCSC's `cadd1_7_A/C/G/T` tracks through
 its API, the same scores as the variant panel's CADD column. PHRED 10 is the top 10 % of all possible substitutions of
 the genome, 20 the top 1 %, 30 the top 0.1 %; the track is drawn up to **30**, higher scores cut there with a dark

@@ -85,6 +85,11 @@ export interface VirtualAxis {
   fromV(v: number): number;
   /** Virtual length given to every intron (equal-intron axis only). */
   intronV: number;
+  /**
+   * The axis's stretches in genomic order, each drawn at `factor` virtual units a base (the flanks reach ±Infinity);
+   * none on the linear axis (every base at 1).
+   */
+  segments?: readonly { start: number; end: number; factor: number }[];
 }
 
 export const LINEAR_AXIS: VirtualAxis = {
@@ -164,7 +169,36 @@ export function equalIntronAxis(tx: TxModel, intronWidth?: number | null, flankW
     const s = segs[lo];
     return s.gStart + (val - s.vStart) / s.factor;
   };
-  return { kind: 'equal-intron', toV, fromV, intronV };
+  const segments = segs.map((s, i) => ({ start: s.gStart, end: i + 1 < segs.length ? segs[i + 1].gStart : Infinity, factor: s.factor })).filter(s => s.end > s.start);
+  return { kind: 'equal-intron', toV, fromV, intronV, segments };
+}
+
+/**
+ * The bases of [start, end) the axis draws at full scale (a unit a base or more: exons, the introns and flanks it does
+ * not compress), as genomic runs [a, b) in order, neighbours merged; the whole stretch on the linear axis. A compressed
+ * intron or flank is left out: its bases share pixels, as a base-wise track would draw them nowhere.
+ */
+export function displayedSegments(axis: VirtualAxis, start: number, end: number): [number, number][] {
+  if (!(end > start)) return [];
+  if (!axis.segments) return [[start, end]];
+  const segs = axis.segments, out: [number, number][] = [];
+  // the first stretch ending past start (binary search: a view's chunks ask this of every tile)
+  let lo = 0, hi = segs.length;
+  while (lo < hi) { const mid = (lo + hi) >> 1; if (segs[mid].end <= start) lo = mid + 1; else hi = mid; }
+  for (let j = lo; j < segs.length && segs[j].start < end; j++) {
+    const s = segs[j];
+    if (s.factor < 1 - 1e-9) continue;
+    const a = Math.max(start, s.start), b = Math.min(end, s.end);
+    if (b <= a) continue;
+    const last = out[out.length - 1];
+    if (last && last[1] === a) last[1] = b; else out.push([a, b]);
+  }
+  return out;
+}
+
+/** How many bases of [start, end) the axis draws at full scale (displayedSegments): the view's span on the linear axis. */
+export function displayedBp(axis: VirtualAxis, start: number, end: number): number {
+  return displayedSegments(axis, start, end).reduce((t, [a, b]) => t + b - a, 0);
 }
 
 // ======================== Pixel scale ========================
