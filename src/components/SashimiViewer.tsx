@@ -1942,6 +1942,23 @@ export default function SashimiViewer({
   // Multiz: a tile of 1 kb read whole when any of it is displayed (its codons need their neighbours)
   const mzClip = useMemo<TileClip | null>(() => (axis.segments ? (a, b) => (displayedSegments(axis, a, b).length ? [[a, b]] : []) : null), [axis]);
   const baseTooWide = shownBp > BASE_TRACKS_MAX_BP;
+  /**
+   * The view lies wholly in a compressed intron or flank: the base-wise tracks have nothing to read or draw there, and
+   * their status says why (not "reading…"); null when some of the view is displayed at full scale (always on the genome)
+   */
+  const noIntrons = vcfProtein && protNoIntrons && tx?.cdsStart != null && tx?.cdsEnd != null;
+  const baseNoneShown = axis.segments && shownBp === 0 && viewEnd > viewStart
+    ? `${noIntrons ? 'the introns are removed (No introns)' : 'the introns are compressed (Equal introns)'}: not read or drawn here; zoom onto an exon, or turn ${noIntrons ? 'No introns' : 'Equal introns'} off, to read them`
+    : null;
+  /**
+   * The narrowest base displayed in view, in px (each run of displayedSegments at its own scale): the letter level of
+   * phyloP and CADD (7 px a base) is told from it, not from the px of a virtual unit, which a compressed stretch shares
+   */
+  const basePx = (sc: Scale) => {
+    let m = Infinity;
+    for (const [a] of displayedSegments(axis, viewStart, viewEnd)) m = Math.min(m, Math.abs(sc.x(a + 1) - sc.x(a)));
+    return m;
+  };
   /** the status of a base-wise track zoomed out too far */
   const zoomInText = (max: number) => `zoom in below ${formatBp(max)}${axis.segments ? ' of displayed bases' : ''}`;
   // the view and half of it on each side read, so that a pan stays within what was read
@@ -8691,7 +8708,7 @@ export default function SashimiViewer({
     const humanY = base + MZ_HUMAN - 3, rowsTop = base + MZ_HUMAN + 6;
     const inView = mzCols?.filter(c => c.cells.some(([a, b]) => b > viewStart && a < viewEnd));
     const nMajor = inView?.filter(c => c.major && c.kind === 'codon').length ?? 0;
-    const status = tooWide ? (mzCols ? `${zoomInText(BASE_TRACKS_MAX_BP)} to read more: the stretch read stays drawn` : `${zoomInText(BASE_TRACKS_MAX_BP)} to read it`) : mzGot?.error && !mzCols ? `not read: ${mzGot.error.slice(0, 90)}` : !mzCols ? (mzGot?.loading ? 'reading the alignment…' : 'no coding sequence in view: nothing read (the bases\' conservation is the conservation track\'s, phyloP / phastCons)')
+    const status = tooWide ? (mzCols ? `${zoomInText(BASE_TRACKS_MAX_BP)} to read more: the stretch read stays drawn` : `${zoomInText(BASE_TRACKS_MAX_BP)} to read it`) : baseNoneShown && !inView?.some(c => c.kind === 'codon') ? baseNoneShown : mzGot?.error && !mzCols ? `not read: ${mzGot.error.slice(0, 90)}` : !mzCols ? (mzGot?.loading ? 'reading the alignment…' : 'no coding sequence in view: nothing read (the bases\' conservation is the conservation track\'s, phyloP / phastCons)')
       : !inView!.some(c => c.kind === 'codon') ? `${(mzWin?.species.length ?? 0) + 1} vertebrates · no coding sequence in view: the bases' conservation is the conservation track's (phyloP / phastCons)${mzGot?.loading ? ' · updating…' : ''}`
       : `${(mzWin?.species.length ?? 0) + 1} vertebrates · residues as tall as the codon's information${multizRows ? ' · region (± 3 codons) · clades: kept down to the dark line' : ''}${mzGot?.loading ? ' · updating…' : ''}`;
     const name = (sp: string) => { const n = MULTIZ_SPECIES[sp]?.[0] ?? sp; return n.length > 11 ? `${n.slice(0, 10)}…` : n; };
@@ -8757,8 +8774,8 @@ export default function SashimiViewer({
     const H = CONS_PANEL_H, base = yOff + 18 + CONS_UP + 2, plotRight = PLOT_LEFT + plotWidth;
     const tooWide = consTooWide;
     const err = consData?.error;
-    const status = tooWide ? `${zoomInText(CONS_MAX_BP)} to read it` : err ? `not read: ${err.slice(0, 80)}` : !consShapes?.length || consData?.gaps.length ? 'reading…'
-      : kView < 7 ? 'zoom in to the bases to see each one as its letter' : 'each base as tall as its conservation';
+    const status = tooWide ? `${zoomInText(CONS_MAX_BP)} to read it` : baseNoneShown ?? (err ? `not read: ${err.slice(0, 80)}` : !consShapes?.length || consData?.gaps.length ? 'reading…'
+      : basePx(scale) < 7 ? 'zoom in to the bases to see each one as its letter' : 'each base as tall as its conservation');
     return (
       <g fontFamily={FONT} data-cons-track>
         <defs><clipPath id={`${idPrefix}sashimi-clip-cons`}><rect x={PLOT_LEFT} y={yOff} width={plotWidth} height={H} /></clipPath></defs>
@@ -9012,8 +9029,8 @@ export default function SashimiViewer({
     const H = CADD_PANEL_H, base = yOff + 18 + CADD_UP + 2, plotRight = PLOT_LEFT + plotWidth;
     const tooWide = caddTooWide;
     const err = caddBaseData?.error;
-    const status = tooWide ? `${zoomInText(CADD_MAX_BP)} to read it` : err ? `not read: ${err.slice(0, 80)}` : !caddShapes?.length || caddBaseData?.gaps.length ? 'reading…'
-      : kView < 7 ? 'zoom in to the bases to see which substitution' : 'each bar as tall as the highest substitution, shared between the three in proportion to their scores; hover for them';
+    const status = tooWide ? `${zoomInText(CADD_MAX_BP)} to read it` : baseNoneShown ?? (err ? `not read: ${err.slice(0, 80)}` : !caddShapes?.length || caddBaseData?.gaps.length ? 'reading…'
+      : basePx(scale) < 7 ? 'zoom in to the bases to see which substitution' : 'each bar as tall as the highest substitution, shared between the three in proportion to their scores; hover for them');
     return (
       <g fontFamily={FONT} data-cadd-track>
         <defs><clipPath id={`${idPrefix}sashimi-clip-cadd`}><rect x={PLOT_LEFT} y={yOff} width={plotWidth} height={H} /></clipPath></defs>

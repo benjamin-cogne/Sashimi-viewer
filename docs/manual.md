@@ -572,7 +572,8 @@ draws at full scale, not the view's genomic span: on the genome they are the sam
 view's *No introns*, the exons (and any intron or flank left uncompressed) only, so the coding exons of a large gene fit
 though its introns do not. A compressed intron or flank is neither read nor drawn in these tracks (phyloP and CADD
 read a 10-kb tile over its exons only; Multiz reads only its 1-kb tiles holding some), and their *reading…* bands cover
-the exons still to come. Too wide, the status says *zoom in below 50 kb of displayed bases*.
+the exons still to come. Too wide, the status says *zoom in below 50 kb of displayed bases*; a view wholly inside a compressed intron
+or flank says that nothing is read or drawn there (zoom onto an exon, or turn the compression off).
 
 Zooming out, the base-wise tracks (phyloP / phastCons, CADD) follow the zoom without per-base marks (letters and
 tooltips come back when it rests), and are rebuilt a few pieces a frame, so a fast zoom-out from the bases stays fluid.
