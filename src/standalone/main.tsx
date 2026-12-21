@@ -51,10 +51,10 @@ import { findIndexUrl, isRemote, probeUrl, sameSource, sizeLabel, type SampleFil
 import type { KnownVariant, LibraryEvidence, LibraryStrand, LibraryType, SampleCoverage, StrandEvidence } from '../components/sashimi/types';
 import { breakpointsOf } from './alignments';
 import { safeFileName, serializePlotSvg, stackSvgs } from '../components/sashimi/svgExport';
-import { alignKnown as alignKnownIn, knownOfText as knownOfTextIn } from './knownText';
+import { alignKnown as alignKnownIn, knownOfSaved, knownOfText as knownOfTextIn } from './knownText';
 import { isTranscriptHgvs } from './variantResolve';
 import { kindOfVcfAllele } from '../components/sashimi/knownVariants';
-import { describeLink, parseLink, parseLinkFiles, variantOfInterest, parseSvLink, parsePageLink, svLinkHref, type LinkFile } from './link';
+import { describeLink, parseLink, parseLinkFiles, parseSvLink, parsePageLink, svLinkHref, type LinkFile } from './link';
 import { cgh, useCgh } from '../components/sashimi/cnvStore';
 import { CghPageSlot } from '../components/sashimi/CnvPage';
 import { ClearButton, Icon, MenuItem, Popover, Segmented } from '../components/sashimi/controls';
@@ -1393,13 +1393,7 @@ function App() {
   const applySession = useCallback((session: SessionFile) => {
     // a variant typed on a transcript comes back from its genomic name, kept with it
     if (session.knownVariants) {
-      const kv = session.knownVariants.map(k => {
-      const v0 = variantOfInterest(k.hgvsg ?? k.text, k.label, `user${nextKnownId.current++}`);
-      const v = v0 && k.vcf ? { ...v0, vcf: k.vcf } : v0;
-      if (!v || !k.hgvsg) return v;
-      const tx = /^\s*([A-Z]{2}_?\d+(?:\.\d+)?)(?:\s*\(([^)]*)\))?\s*:\s*([cn]\.\S+)/i.exec(k.text);
-      return { ...v, text: k.text, hgvsg: k.hgvsg, label: k.label || v.label, ...(tx ? { cdna: `${tx[1]}:${tx[3]}`, gene: tx[2] || undefined } : {}) };
-      }).filter((v): v is KnownVariant => !!v).map((v, i) => ({ ...v, id: `session${i + 1}` }));
+      const kv = session.knownVariants.map(k => knownOfSaved(k, `user${nextKnownId.current++}`)).filter((v): v is KnownVariant => !!v).map((v, i) => ({ ...v, id: `session${i + 1}` }));
       setKnown(kv);
       realignKnown(kv);
     }

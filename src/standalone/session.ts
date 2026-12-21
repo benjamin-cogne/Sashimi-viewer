@@ -49,8 +49,9 @@ export interface SessionFile {
   /** every registered view (tab), in order; `gene` / `viewer` above describe the active one (older readers use them) */
   views?: SessionView[];
   activeView?: number;
-  /** variants of interest entered in the header (notation as typed, label shown), drawn on every view */
-  knownVariants?: { text: string; label: string; hgvsg?: string; vcf?: { pos: number; ref: string; alt: string } }[];
+  /** variants of interest entered in the header (notation as typed, label shown), drawn on every view; `cdna` / `gene`: a
+   *  variant typed on a transcript, its c. name as HGVS writes it (3′ rule, dup) when it differs from the typed one */
+  knownVariants?: { text: string; label: string; hgvsg?: string; cdna?: string; gene?: string; vcf?: { pos: number; ref: string; alt: string } }[];
   /** RNA-seq samples linked as the conditions of one analysis, by name (the reference first), and their condition labels by name */
   links?: { samples: string[]; labels?: Record<string, string> }[];
 }
@@ -83,7 +84,7 @@ export function buildSession(args: {
   /** every registered view with its own state (the active one included) */
   views?: { label: string; state: ViewerState }[];
   activeView?: number;
-  knownVariants?: { text: string; label: string; hgvsg?: string; vcf?: { pos: number; ref: string; alt: string } }[];
+  knownVariants?: { text: string; label: string; hgvsg?: string; cdna?: string; gene?: string; vcf?: { pos: number; ref: string; alt: string } }[];
   links?: SampleLink[];
 }): SessionFile {
   const { build, samples, fasta, state } = args;
@@ -121,7 +122,7 @@ export function buildSession(args: {
       samples: l.sampleIds.map(nameOf).filter((n): n is string => !!n),
       ...(l.labels ? { labels: Object.fromEntries(Object.entries(l.labels).map(([id, t]) => [nameOf(Number(id)), t]).filter((e): e is [string, string] => !!e[0])) } : {}),
     })).filter(l => l.samples.length > 1) } : {}),
-    knownVariants: args.knownVariants?.length ? args.knownVariants.map(k => ({ text: k.text, label: k.label, ...(k.hgvsg && k.hgvsg !== k.text ? { hgvsg: k.hgvsg } : {}), ...(k.vcf ? { vcf: { pos: k.vcf.pos, ref: k.vcf.ref, alt: k.vcf.alt } } : {}) })) : undefined,
+    knownVariants: args.knownVariants?.length ? args.knownVariants.map(k => ({ text: k.text, label: k.label, ...(k.hgvsg && k.hgvsg !== k.text ? { hgvsg: k.hgvsg } : {}), ...(k.cdna && k.cdna !== k.text.trim() ? { cdna: k.cdna, ...(k.gene ? { gene: k.gene } : {}) } : {}), ...(k.vcf ? { vcf: { pos: k.vcf.pos, ref: k.vcf.ref, alt: k.vcf.alt } } : {}) })) : undefined,
   };
 }
 
@@ -194,7 +195,7 @@ export function parseSession(text: string): SessionFile {
     : undefined;
   const activeView = views?.length ? Math.min(Math.max(0, Number(raw.activeView) || 0), views.length - 1) : undefined;
   const knownVariants = Array.isArray(raw.knownVariants)
-    ? raw.knownVariants.filter((k: any) => k && typeof k.text === 'string' && k.text.trim()).map((k: any) => ({ text: String(k.text), label: typeof k.label === 'string' ? k.label : '', ...(typeof k.hgvsg === 'string' && k.hgvsg ? { hgvsg: k.hgvsg } : {}), ...(k.vcf && Number.isFinite(Number(k.vcf.pos)) && /^[ACGTN]+$/i.test(String(k.vcf.ref)) && /^[ACGTN]+$/i.test(String(k.vcf.alt)) ? { vcf: { pos: Number(k.vcf.pos), ref: String(k.vcf.ref).toUpperCase(), alt: String(k.vcf.alt).toUpperCase() } } : {}) }))
+    ? raw.knownVariants.filter((k: any) => k && typeof k.text === 'string' && k.text.trim()).map((k: any) => ({ text: String(k.text), label: typeof k.label === 'string' ? k.label : '', ...(typeof k.hgvsg === 'string' && k.hgvsg ? { hgvsg: k.hgvsg } : {}), ...(typeof k.cdna === 'string' && /^[A-Z]{2}_?\d+(?:\.\d+)?:[cn]\.\S+$/i.test(k.cdna) ? { cdna: k.cdna, ...(typeof k.gene === 'string' && k.gene ? { gene: k.gene } : {}) } : {}), ...(k.vcf && Number.isFinite(Number(k.vcf.pos)) && /^[ACGTN]+$/i.test(String(k.vcf.ref)) && /^[ACGTN]+$/i.test(String(k.vcf.alt)) ? { vcf: { pos: Number(k.vcf.pos), ref: String(k.vcf.ref).toUpperCase(), alt: String(k.vcf.alt).toUpperCase() } } : {}) }))
     : undefined;
   return { app: SESSION_APP, version: raw.version, saved: String(raw.saved || ''), build, folder: typeof raw.folder === 'string' ? raw.folder : null, samples, fasta: raw.fasta && typeof raw.fasta.file === 'string' ? raw.fasta : null,
     annotations: Array.isArray(raw.annotations) ? raw.annotations.filter((a: any) => a && typeof a.file === 'string').map((a: any) => ({ file: String(a.file), size: Number(a.size) || 0, path: typeof a.path === 'string' ? a.path : undefined, index: typeof a.index === 'string' ? a.index : undefined, indexPath: typeof a.indexPath === 'string' ? a.indexPath : undefined })) : undefined,

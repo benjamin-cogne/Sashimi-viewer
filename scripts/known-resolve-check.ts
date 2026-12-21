@@ -9,11 +9,14 @@
  *  - a variant typed by its genomic name or VCF line gets the c. name hgvsC gives with the whole reference around it
  *    (the 3′ rule on the transcript), and a c. name typed otherwise than HGVS writes it (ins for a dup) is stored as HGVS
  *    writes it, the text typed kept;
+ *  - a session saved and loaded again keeps a c. name as HGVS writes it (and the text typed); a warning of an earlier
+ *    check is dropped by a clean one; an N stated in a REF takes the reference's base;
  *  - a database variant whose stored bases the genome contradicts is kept, drawn on the genome's bases, marked and counted.
  *   npx tsx scripts/known-resolve-check.ts
  */
 import { readFileSync } from 'node:fs';
-import { alignKnown, knownOfText, type KnownContext } from '../src/standalone/knownText';
+import { alignKnown, knownOfSaved, knownOfText, type KnownContext } from '../src/standalone/knownText';
+import { buildSession, parseSession } from '../src/standalone/session';
 import { checkRef } from '../src/standalone/variantResolve';
 import { getRefseqTranscript } from '../src/standalone/ucsc';
 import { VariantDb, VariantDbVcf, type DbVariant } from '../src/standalone/variantDb';
@@ -91,6 +94,26 @@ async function main() {
   await named('NM_007294.4:c.5265_5266insC', { cdna: 'NM_007294.4:c.5266dup', text: 'NM_007294.4:c.5265_5266insC', label: 'BRCA1 c.5266dup', hgvsg: 'NC_000017.11:g.43057065dup' });
   await named('NM_007294.4:c.5266dupC', { cdna: 'NM_007294.4:c.5266dup' });
   // a session's or a link's variant whose REF is wrong: the error, for the list to show it
+  // Save session → Load: the stored c. name (5266dup), not the typed one, after the round trip and the realignment
+  const typed = await knownOfText(ctx, 'NM_007294.4:c.5265_5266insC', '');
+  if (!('error' in typed)) {
+    const file = parseSession(JSON.stringify(buildSession({ build: 'GRCh38', samples: [], fasta: null, state: null, knownVariants: [typed] })));
+    const back = knownOfSaved(file.knownVariants![0], 's1');
+    const re = back && await alignKnown(ctx, back);
+    ok('session round trip keeps the normalised c. name and the typed text', !!back && back.cdna === 'NM_007294.4:c.5266dup' && back.text === 'NM_007294.4:c.5265_5266insC' && back.gene === 'BRCA1', back);
+    ok('session round trip, realigned', !!re && !('error' in re) && re.cdna === 'NM_007294.4:c.5266dup' && re.hgvsg === 'NC_000017.11:g.43057065dup', re);
+  } else ok('c.5265_5266insC typed', false, typed);
+  // a c. name typed as HGVS writes it is not saved twice
+  const plain = await knownOfText(ctx, 'NM_007294.4:c.69G>A', '');
+  ok('a c. name typed as written is saved as its text only', !('error' in plain) && !('cdna' in buildSession({ build: 'GRCh38', samples: [], fasta: null, state: null, knownVariants: [plain] }).knownVariants![0]), plain);
+  // a warning of an earlier check does not survive a clean one
+  const warned = await alignKnown(ctx, { id: 'w1', kind: 'snv', chrom: 'chr17', start: 43124027, end: 43124028, label: 'x', text: '17-43124028-C-T', source: 'indication', build: null, vcf: { pos: 43124028, ref: 'C', alt: 'T' }, warning: 'old' });
+  ok('a clean realignment drops an earlier warning', !('error' in warned) && warned.warning === undefined, warned);
+  // an N stated in the REF is any base: the allele and its names take the reference's (CAC at 43124026 is CAC once
+  // N is read, left-aligned in the AC repeat of 43124025–43124028)
+  await named('17-43124028-N-T', { vcf: { pos: 43124028, ref: 'C', alt: 'T' }, hgvsg: 'NC_000017.11:g.43124028C>T', cdna: 'NM_007294.4:c.69G>A' });
+  const nDel = await knownOfText(ctx, '17-43124026-NAC-N', '');
+  ok('17-43124026-NAC-N: the anchor N too', !('error' in nDel) && JSON.stringify(nDel.vcf) === JSON.stringify({ pos: 43124024, ref: 'GAC', alt: 'G' }) && nDel.hgvsg === 'NC_000017.11:g.43124027_43124028del' && nDel.cdna === 'NM_007294.4:c.71_72del', nDel);
   const linkVar: KnownVariant = { id: 'l1', kind: 'snv', chrom: 'chr17', start: 43124027, end: 43124028, label: 'x', text: 'chr17:g.43124028G>A', source: 'indication', build: null, vcf: { pos: 43124028, ref: 'G', alt: 'A' } };
   const al = await alignKnown(ctx, linkVar);
   ok('alignKnown: a wrong REF is an error, not a silent fallback', 'error' in al && /not G/.test(al.error), al);

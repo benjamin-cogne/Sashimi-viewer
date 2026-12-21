@@ -1582,7 +1582,8 @@ writes it is listed as HGVS writes it, with what was typed under it (`NM_007294.
 `NM_007294.4:c.5266dup`, *typed as c.5265_5266insC*); the label, the view's tab and the splicing row use that name too.
 A label given when adding it follows the transcript name; a position without an allele says so. A variant a session or
 a link brought whose bases the reference contradicts, or whose genomic name is of the other build, stays where its text
-puts it, with the reason in red under it and in its tooltip. A filter past 8 of them; a click on one opens its locus;
+puts it, with the reason in red under it and in its tooltip. **Save session** keeps each variant's text as typed and
+the name it is listed by, so a session loaded again lists `NM_007294.4:c.5266dup`, *typed as c.5265_5266insC*, as before. A filter past 8 of them; a click on one opens its locus;
 × removes it; *clear all*.
 Every known variant that names its bases (a substitution or an indel, typed or created on the reference) is looked
 up in **gnomAD** as soon as it is added (gnomAD API, once each: v4.1 exomes and genomes joint, v2.1.1 on GRCh37):
@@ -1600,8 +1601,9 @@ substitution's REF (`chr17:g.43124028G>A`, `17-43045712-A-C`, `NM_007294.4:c.555
 `delins` names and their number (`NM_007294.4:c.68_69delTT`, `g.43124027_43124028delGGGG` over 2 bases), read on the
 transcript's strand for a c. name; a mismatch is refused with what the reference holds there (*the reference there is
 C, not G (the other build?)*, *the transcript's bases there are AG, not TT (another transcript version, or the other
-build?)*). A genomic name on the other build's accession (`NC_000017.10:g.…` on a GRCh38 page) is refused, a
-substitution as an indel, with the build to switch the page to. The variant is **drawn where a normalised VCF puts it**: an indel in a repeat left-aligned on the genome and
+build?)*); an `N` given as a base stands for any base and takes the reference's (`17-43124028-N-T` is named
+`g.43124028C>T`). A genomic name on the other build's accession (`NC_000017.10:g.…` on a GRCh38 page) is refused,
+substitutions and indels alike, with the build to switch the page to. The variant is **drawn where a normalised VCF puts it**: an indel in a repeat left-aligned on the genome and
 anchored on the base before (as `bcftools norm` and `vt normalize` write it; Tan et al., *Bioinformatics* 2015), which is
 where ClinVar's track, gnomAD and a sample's VCF call put the same allele, whichever way it was typed (a g. name at the
 genome's 3′ end, a c. name at the transcript's 3′ end, which is the genome's 5′ end on a minus-strand gene, a VCF line or

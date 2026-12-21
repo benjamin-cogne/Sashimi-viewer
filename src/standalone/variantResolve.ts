@@ -147,8 +147,16 @@ export async function placeAllele(build: GenomeBuild | null, chrom: string, v: V
   const al0 = alleleOf(rec, 1), pad = padOf(al0);
   const seqAt = await refWindow(refAt, chrom, Math.min(v.pos - 1, al0.pos0 - pad), al0.pos0 + al0.ref.length + pad);
   if (seqAt) {
-    const bad = checkRef(v.ref, seqAt(v.pos - 1, v.pos - 1 + v.ref.length));
+    const here = seqAt(v.pos - 1, v.pos - 1 + v.ref.length), bad = checkRef(v.ref, here);
     if (bad) return { error: `${chrom}:${v.pos.toLocaleString('en-US')}: ${bad}` };
+    // an N stated in the REF (any base) takes the reference's base, so the allele and its name give real bases; an
+    // indel's anchor base, the same N first in the ALT, too
+    if (/N/i.test(v.ref)) {
+      const ref = [...v.ref.toUpperCase()].map((c, i) => (c === 'N' ? here[i].toUpperCase() : c)).join('');
+      const alt = v.alt.length !== v.ref.length && /^N/i.test(v.alt) && /^N/i.test(v.ref) ? ref[0] + v.alt.slice(1) : v.alt;
+      // (an N the reference gives too stays: no change, no second pass)
+      if (ref !== v.ref.toUpperCase()) return placeAllele(build, chrom, { ...v, ref, alt }, refAt);
+    }
   }
   const { al, vcf } = leftAligned(al0, seqAt, v);
   const hgvsg = hgvsG(al, (build && ncAccession(build, chrom)) || chrom, seqAt ?? undefined) ?? null;

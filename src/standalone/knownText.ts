@@ -11,6 +11,7 @@ import { toTxModel } from '../components/sashimi/geometry';
 import { isHumanBuild, type Assembly, type GenomeBuild } from './ensembl';
 import { cdnaOfAllele, isTranscriptHgvs, otherBuild, placeAllele, resolveGenomic, resolveTranscriptHgvs } from './variantResolve';
 import { variantOfInterest } from './link';
+import type { SessionFile } from './session';
 
 export interface KnownContext {
   ds: SashimiDataSource;
@@ -44,7 +45,9 @@ async function cdnaOfKnown(ds: SashimiDataSource, v: KnownVariant, gene: string)
  * gene(s) and, a genomic name, its c. name on the gene's transcript. An error when the bases it names are not the
  * reference's (checkRef), or a genomic name of the other build (the resolver's).
  */
-export async function alignKnown(ctx: KnownContext, v: KnownVariant, text = v.hgvsg ?? v.text): Promise<KnownVariant | { error: string }> {
+export async function alignKnown(ctx: KnownContext, v0: KnownVariant, text = v0.hgvsg ?? v0.text): Promise<KnownVariant | { error: string }> {
+  // a warning of an earlier check is not carried over: this one gives its own
+  let { warning: _warning, ...v }: KnownVariant = v0;
   const hb = humanOf(ctx.build), refAt = refAtOf(ctx.ds);
   // a genomic name of the other build (its NC_ version) is not placed at the same number on this one; of this build, no warning
   if (v.build && hb && v.build !== hb) return { error: otherBuild(text, v.build, hb) };
@@ -80,4 +83,18 @@ export async function knownOfText(ctx: KnownContext, text: string, label: string
   // no label given: the gene and the c. name, as for a variant typed by its transcript name
   const c = placed.cdna?.replace(/^[^:]*:/, '');
   return !label.trim() && c && placed.gene && !placed.gene.includes(',') ? { ...placed, label: `${placed.gene} ${c}` } : placed;
+}
+
+/**
+ * A known variant of a session file as it was saved: from its genomic name (else the text typed) and its VCF allele;
+ * a variant typed on a transcript keeps the text typed and its c. name as saved (as HGVS writes it), else the one typed.
+ * Placed again on the reference afterwards (alignKnown).
+ */
+export function knownOfSaved(k: NonNullable<SessionFile['knownVariants']>[number], id: string): KnownVariant | null {
+  const v0 = variantOfInterest(k.hgvsg ?? k.text, k.label, id);
+  const v = v0 && k.vcf ? { ...v0, vcf: k.vcf } : v0;
+  if (!v || !k.hgvsg) return v;
+  const tx = /^\s*([A-Z]{2}_?\d+(?:\.\d+)?)(?:\s*\(([^)]*)\))?\s*:\s*([cn]\.\S+)/i.exec(k.text);
+  return { ...v, text: k.text, hgvsg: k.hgvsg, label: k.label || v.label,
+    ...(k.cdna ? { cdna: k.cdna, gene: k.gene ?? (tx?.[2] || undefined) } : tx ? { cdna: `${tx[1]}:${tx[3]}`, gene: tx[2] || undefined } : {}) };
 }
