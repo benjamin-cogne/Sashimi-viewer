@@ -436,6 +436,9 @@ export interface KnownVariant {
   vcf?: { pos: number; ref: string; alt: string };
   /** its genomic name on the build (NC_…:g.), when it was typed on a transcript or worked out from the reference */
   hgvsg?: string;
+  /** what is wrong with its notation, for a variant a session or a link brought (its REF not the reference's, the
+   *  other build): kept where its text puts it, with this warning in the list and the tooltip */
+  warning?: string;
 }
 
 /** A common variant of the SNP track (0-based half-open), with one allele frequency per frequency project. */

@@ -29,7 +29,7 @@ async function main() {
       if (p0 !== pos) moved++;
       n++;
       const r = await placeAllele('GRCh38', chrom, v, refAt);
-      if (!(r.vcf.pos === pos && r.vcf.ref === ref && r.vcf.alt === alt && r.start === it.chromStart && r.end === it.chromEnd)) {
+      if ('error' in r || !(r.vcf.pos === pos && r.vcf.ref === ref && r.vcf.alt === alt && r.start === it.chromStart && r.end === it.chromEnd)) {
         bad++;
         if (bad <= 5) console.log('MISMATCH', it.vcfDesc, it.chromStart, it.chromEnd, JSON.stringify(v), JSON.stringify(r));
       }

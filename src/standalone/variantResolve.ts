@@ -13,7 +13,7 @@
 import { cdnaGenomicRange, parseCdna, toTxModel, type TxModel } from '../components/sashimi/geometry';
 import { buildOfNc, kindOfVcfAllele, ncAccession, parseHgvsGenomic } from '../components/sashimi/knownVariants';
 import type { KnownVariant } from '../components/sashimi/types';
-import { hgvsG, rc, shift3prime } from '../components/sashimi/vcfConsequence';
+import { hgvsC, hgvsG, rc, shift3prime } from '../components/sashimi/vcfConsequence';
 import { alleleOf, parseVcfRecord, type Allele } from '../components/sashimi/vcfModel';
 import { getRefseqTranscript } from './ucsc';
 import type { GenomeBuild } from './ensembl';
@@ -37,17 +37,35 @@ const ENST_HGVS = /^\s*(ENST\d+(?:\.\d+)?)(?:\s*\(([^)]*)\))?\s*:\s*([cn]\.\S+)\
 export const isTranscriptHgvs = (t: string) => TX_HGVS.test(t) || ENST_HGVS.test(t);
 
 /**
- * The VCF allele of a change over the genomic span [lo, hi) (0-based, + strand): `op` is the description's operation
- * read on the + strand (bases already turned to the + strand): sub (REF>ALT), del, dup, ins SEQ, delins SEQ.
+ * Whether the bases a notation or a record states are the reference's: null when they are (or none are stated), else
+ * what is wrong, as the user reads it. `stated` and `ref` on the + strand; `strand`: the notation is on a transcript of
+ * that strand, the bases named on its strand (none: a genomic notation or record). An N on either side matches any base (a base the reference does not give).
+ * A length that differs is a mismatch too (delGGGG over a 2-base span).
  */
-async function vcfOf(chrom: string, lo: number, hi: number, op: { type: 'sub' | 'del' | 'dup' | 'ins' | 'delins'; ref?: string; seq?: string }, refAt: RefAt, minus = false): Promise<VcfAllele | { error: string }> {
+export function checkRef(stated: string | undefined, ref: string, strand?: 1 | -1): string | null {
+  if (!stated) return null;
+  const s = stated.toUpperCase(), r = ref.toUpperCase();
+  if (s.length === r.length && [...s].every((c, i) => c === r[i] || c === 'N' || r[i] === 'N')) return null;
+  const many = r.length > 1, on = (x: string) => (strand === -1 ? rc(x) : x);
+  return strand
+    ? `the transcript's base${many ? 's' : ''} there ${many ? 'are' : 'is'} ${on(r)}, not ${on(s)} (another transcript version, or the other build?)`
+    : `the reference there ${many ? 'reads' : 'is'} ${r}, not ${s} (the other build?)`;
+}
+
+type Op = { type: 'sub' | 'del' | 'dup' | 'ins' | 'delins'; ref?: string; seq?: string };
+
+/**
+ * The VCF allele of a change over the genomic span [lo, hi) (0-based, + strand): `op` is the description's operation
+ * read on the + strand (bases already turned to the + strand): sub (REF>ALT), del, dup, ins SEQ, delins SEQ. The bases
+ * it names (a substitution's REF, a del's, dup's or delins' deleted bases) are checked against the reference (checkRef;
+ * `strand`: a transcript's notation).
+ */
+async function vcfOf(chrom: string, lo: number, hi: number, op: Op, refAt: RefAt, strand?: 1 | -1): Promise<VcfAllele | { error: string }> {
   const span = await refAt(chrom, Math.max(0, lo - 1), hi + 1);
   if (!span || span.length < hi - lo + 2) return { error: 'the reference could not be read there' };
   const S = span.toUpperCase(), before = S[0], here = S.slice(1, 1 + hi - lo);
-  if (op.type === 'sub') {
-    if (op.ref && op.ref !== here) return { error: minus ? `the transcript's base there is ${rc(here)}, not ${rc(op.ref)} (another transcript version, or the other build?)` : `the reference there is ${here}, not ${op.ref} (the other build?)` };
-    return { pos: lo + 1, ref: here, alt: op.seq! };
-  }
+  if (op.type !== 'ins') { const bad = checkRef(op.ref, here, strand); if (bad) return { error: bad }; }
+  if (op.type === 'sub') return { pos: lo + 1, ref: here, alt: op.seq! };
   if (op.type === 'del') return { pos: lo, ref: before + here, alt: before };
   if (op.type === 'dup') return { pos: hi, ref: here[here.length - 1], alt: here[here.length - 1] + here };
   // an insertion between two adjacent bases, given as [lo, lo + 1): after the first
@@ -55,15 +73,16 @@ async function vcfOf(chrom: string, lo: number, hi: number, op: { type: 'sub' | 
   return { pos: lo + 1, ref: here, alt: op.seq! };
 }
 
-/** The operation of a c./g. description's tail, on the + strand when `minus` (its bases complemented). */
-function opOf(tail: string, minus: boolean): { type: 'sub' | 'del' | 'dup' | 'ins' | 'delins'; ref?: string; seq?: string } | null {
+/** The operation of a c./g. description's tail, on the + strand when `minus` (its bases complemented); `ref`: the bases it names as there. */
+function opOf(tail: string, minus: boolean): Op | null {
   const t = tail.toUpperCase();
   const flip = (s: string) => (minus ? rc(s) : s);
+  const named = (s: string) => (s ? flip(s) : undefined);
   let m: RegExpMatchArray | null;
   if ((m = t.match(/^([ACGT])>([ACGT])$/))) return { type: 'sub', ref: flip(m[1]), seq: flip(m[2]) };
-  if ((m = t.match(/^DELINS([ACGT]+)$/))) return { type: 'delins', seq: flip(m[1]) };
-  if (/^DEL[ACGT]*$/.test(t)) return { type: 'del' };
-  if (/^DUP[ACGT]*$/.test(t)) return { type: 'dup' };
+  if ((m = t.match(/^DEL([ACGT]*)INS([ACGT]+)$/))) return { type: 'delins', ref: named(m[1]), seq: flip(m[2]) };
+  if ((m = t.match(/^DEL([ACGT]*)$/))) return { type: 'del', ref: named(m[1]) };
+  if ((m = t.match(/^DUP([ACGT]*)$/))) return { type: 'dup', ref: named(m[1]) };
   if ((m = t.match(/^INS([ACGT]+)$/))) return { type: 'ins', seq: flip(m[1]) };
   return null;
 }
@@ -90,30 +109,62 @@ function leftAligned(al: Allele, seqAt: ((x: number, y: number) => string) | nul
 }
 
 /**
+ * The reference over [lo, hi) as the HGVS namers read it (shift3prime, hgvsC, hgvsG): base by base, N wherever the
+ * window read does not reach, so that the 3′ rule stops there instead of reading misplaced bases. null: not read.
+ */
+export async function refWindow(refAt: RefAt, chrom: string, lo: number, hi: number): Promise<((x: number, y: number) => string) | null> {
+  const w0 = Math.max(0, lo), win = ((await refAt(chrom, w0, hi).catch(() => null)) ?? '').toUpperCase();
+  return win ? (x: number, y: number) => { let t = ''; for (let p = x; p < y; p++) t += (p >= w0 ? win[p - w0] : undefined) ?? 'N'; return t; } : null;
+}
+/** the bases around an allele the 3′ rule may need (shift3prime reads 400 + its length each side) */
+const padOf = (al: Allele) => 450 + Math.max(al.ref.length, al.alt.length);
+
+/**
+ * The c. (n.) name of a VCF allele on a transcript (hgvsC): at its most 3′ position on the transcript, an insertion
+ * copying the bases before it a dup, with the reference around it. undefined when it cannot be named there.
+ */
+export async function cdnaOfAllele(tx: TxModel, chrom: string, v: VcfAllele, refAt: RefAt): Promise<string | undefined> {
+  const rec = parseVcfRecord(`${chrom}\t${v.pos}\t.\t${v.ref}\t${v.alt}\t.\t.\t.`);
+  if (!rec) return undefined;
+  const al = alleleOf(rec, 1), pad = padOf(al);
+  const seqAt = await refWindow(refAt, chrom, al.pos0 - pad, al.pos0 + al.ref.length + pad);
+  return hgvsC(al, tx, seqAt ?? undefined);
+}
+
+/**
  * Where a VCF allele is drawn, and its names: left-aligned on the genome (leftAligned), where ClinVar's track, gnomAD and
  * a normalised VCF put the same allele, so that a known variant and ClinVar's or a sample's call of it stand on the same
  * bases whichever way it was typed (a c. name puts an indel in a repeat at the transcript's 3′ end, a g. name at the
  * genome's 3′ end, the variant editor where it was drawn); its genomic name by the 3′ rule (hgvsG), as HGVS writes it.
+ * Its REF is checked against the reference first (checkRef): an error when they differ. Without the reference, placed
+ * as given, unchecked.
  * `build` null (a genome no human build names): the chromosome's own name in place of its NC_ accession.
  */
-export async function placeAllele(build: GenomeBuild | null, chrom: string, v: VcfAllele, refAt: RefAt): Promise<{ hgvsg: string | null; start: number; end: number; kind: KnownVariant['kind']; vcf: VcfAllele }> {
+export async function placeAllele(build: GenomeBuild | null, chrom: string, v: VcfAllele, refAt: RefAt): Promise<{ hgvsg: string | null; start: number; end: number; kind: KnownVariant['kind']; vcf: VcfAllele } | { error: string }> {
   const rec = parseVcfRecord(`${chrom}\t${v.pos}\t.\t${v.ref}\t${v.alt}\t.\t.\t.`);
   const kind = kindOfVcfAllele(v.ref, v.alt);
   if (!rec) { const start = v.pos - 1; return { hgvsg: null, start, end: start + Math.max(1, v.ref.length), kind, vcf: v }; }
-  const al0 = alleleOf(rec, 1), PAD = 450 + Math.max(al0.ref.length, al0.alt.length);
-  const w0 = Math.max(0, al0.pos0 - PAD), win = ((await refAt(chrom, w0, al0.pos0 + al0.ref.length + PAD).catch(() => null)) ?? '').toUpperCase();
-  const seqAt = win ? (x: number, y: number) => { let t = ''; for (let p = x; p < y; p++) t += win[p - w0] ?? 'N'; return t; } : null;
+  const al0 = alleleOf(rec, 1), pad = padOf(al0);
+  const seqAt = await refWindow(refAt, chrom, Math.min(v.pos - 1, al0.pos0 - pad), al0.pos0 + al0.ref.length + pad);
+  if (seqAt) {
+    const bad = checkRef(v.ref, seqAt(v.pos - 1, v.pos - 1 + v.ref.length));
+    if (bad) return { error: `${chrom}:${v.pos.toLocaleString('en-US')}: ${bad}` };
+  }
   const { al, vcf } = leftAligned(al0, seqAt, v);
   const hgvsg = hgvsG(al, (build && ncAccession(build, chrom)) || chrom, seqAt ?? undefined) ?? null;
   const [start, end] = alleleDrawSpan(al);
   return { hgvsg, start, end: Math.max(start + 1, end), kind, vcf };
 }
 
+/** Why a notation of another build is not placed: worded from the page's build, which the user can switch. */
+export const otherBuild = (text: string, its: string, page: string) =>
+  `${text.trim()} is a ${its} position, the page is on ${page}: switch the page to ${its} (Genome build) to place it, or give its ${page} name`;
+
 /** A genomic HGVS name: its span and kind (parseHgvsGenomic), and its VCF allele from the reference. */
 export async function resolveGenomic(text: string, build: GenomeBuild, refAt: RefAt): Promise<Resolved | { error: string }> {
   const g = parseHgvsGenomic(text);
   if (!g || !g.chrom) return { error: 'not a genomic HGVS name with its chromosome' };
-  if (g.build && g.build !== build) return { error: `${text} is on ${g.build}, the page is on ${build}` };
+  if (g.build && g.build !== build) return { error: otherBuild(text, g.build, build) };
   const desc = /g\.([^\s;,]+)/i.exec(text)?.[1] ?? '';
   const tail = desc.replace(/^[\d_()?]+/, '');
   const op = opOf(tail, false);
@@ -124,7 +175,8 @@ export async function resolveGenomic(text: string, build: GenomeBuild, refAt: Re
     vcf = r;
   }
   if (!vcf) return { chrom: g.chrom, start: g.start, end: g.end, kind: g.kind, vcf, hgvsg: null, via: 'genomic' };
-  return { chrom: g.chrom, ...(await placeAllele(build, g.chrom, vcf, refAt)), via: 'genomic' };
+  const p = await placeAllele(build, g.chrom, vcf, refAt);
+  return 'error' in p ? p : { chrom: g.chrom, ...p, via: 'genomic' };
 }
 
 const ENSEMBL = (build: GenomeBuild) => (build === 'GRCh38' ? 'https://rest.ensembl.org' : 'https://grch37.rest.ensembl.org');
@@ -166,9 +218,13 @@ export async function resolveTranscriptHgvs(text: string, build: GenomeBuild, re
       const op = opOf(tail, tx.strand < 0);
       if ('error' in span) notes.push(span.error);
       else if (op) {
-        const v = await vcfOf(tx.chrom, span.start, op.type === 'ins' ? span.start + 1 : span.end, op, refAt, tx.strand < 0);
+        const v = await vcfOf(tx.chrom, span.start, op.type === 'ins' ? span.start + 1 : span.end, op, refAt, tx.strand < 0 ? -1 : 1);
         if ('error' in v) return { error: `${text}: ${v.error}` };
-        return { chrom: tx.chrom, ...(await placeAllele(build, tx.chrom, v, refAt)), via: 'refseq', gene: td.gene_name || geneInBrackets, transcript: td.transcript_id, cdna: cpart };
+        const p = await placeAllele(build, tx.chrom, v, refAt);
+        if ('error' in p) return { error: `${text}: ${p.error}` };
+        // its name as HGVS writes it on that transcript (the 3′ rule, dup), whatever way it was typed
+        const named = await cdnaOfAllele(tx, tx.chrom, v, refAt);
+        return { chrom: tx.chrom, ...p, via: 'refseq', gene: td.gene_name || geneInBrackets, transcript: td.transcript_id, cdna: named?.replace(/^[^:]*:/, '') ?? cpart };
       }
     } else if (!td) notes.push(`${acc} is not among UCSC's RefSeq models on ${build}`);
   }

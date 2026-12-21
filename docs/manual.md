@@ -1577,8 +1577,12 @@ their **list**, with the box that adds one under it. Each variant is shown the s
 `NM_…:c.` name, an `NC_…:g.` or `chr…:g.` name, a VCF-like line): its **transcript name** (`NM_007294.4:c.5266dup`),
 its **genomic name** under it (`NC_000017.11:g.43057065dup`), and its **gene** on the right. A variant typed by its
 genomic name is named on its gene's MANE Select transcript, by the 3′ rule; a deletion or a duplication is named
-without its bases, as HGVS recommends (`c.5266dupC` is shown `c.5266dup`). A label given when adding it follows the
-transcript name; a position without an allele says so. A filter past 8 of them; a click on one opens its locus;
+without its bases, as HGVS recommends (`c.5266dupC` is shown `c.5266dup`). A transcript name typed otherwise than HGVS
+writes it is listed as HGVS writes it, with what was typed under it (`NM_007294.4:c.5265_5266insC` is listed
+`NM_007294.4:c.5266dup`, *typed as c.5265_5266insC*); the label, the view's tab and the splicing row use that name too.
+A label given when adding it follows the transcript name; a position without an allele says so. A variant a session or
+a link brought whose bases the reference contradicts, or whose genomic name is of the other build, stays where its text
+puts it, with the reason in red under it and in its tooltip. A filter past 8 of them; a click on one opens its locus;
 × removes it; *clear all*.
 Every known variant that names its bases (a substitution or an indel, typed or created on the reference) is looked
 up in **gnomAD** as soon as it is added (gnomAD API, once each: v4.1 exomes and genomes joint, v2.1.1 on GRCh37):
@@ -1588,11 +1592,16 @@ its allele frequency, count and homozygotes show in its tooltip and in the varia
 an HGVS name on a RefSeq transcript (`NM_024298.5:c.-101C>T`, `NM_007294.4(BRCA1):c.68_69del`, `n.` for a
 non-coding one) or VCF-like line (`19-54189435-G-A`), with a label (`BRCA1 p.Glu23Asp`; for a transcript name, its
 gene and c. by default). A transcript name is mapped to the genome on the page's build (GRCh38 / GRCh37) by the RefSeq
-model of that very accession and version (UCSC's NCBI RefSeq track), the reference base it names checked against the
-genome; when UCSC lacks that version, for an Ensembl transcript (`ENST…:c.`) or a notation it does not read, by
+model of that very accession and version (UCSC's NCBI RefSeq track); when UCSC lacks that version, for an Ensembl transcript (`ENST…:c.`) or a notation it does not read, by
 Ensembl's Variant Recoder (rest.ensembl.org, slower). Its genomic name follows HGVS: the indel at its most 3′ position
 on the + strand, a duplication named `dup` (`NM_007294.4:c.68_69del` → `NC_000017.11:g.43124030_43124031del`, as
-Ensembl). The variant is **drawn where a normalised VCF puts it**: an indel in a repeat left-aligned on the genome and
+Ensembl). **The bases a name gives are checked against the reference** before it is added, whatever the notation: a
+substitution's REF (`chr17:g.43124028G>A`, `17-43045712-A-C`, `NM_007294.4:c.5558G>A`), the bases a `del`, `dup` or
+`delins` names and their number (`NM_007294.4:c.68_69delTT`, `g.43124027_43124028delGGGG` over 2 bases), read on the
+transcript's strand for a c. name; a mismatch is refused with what the reference holds there (*the reference there is
+C, not G (the other build?)*, *the transcript's bases there are AG, not TT (another transcript version, or the other
+build?)*). A genomic name on the other build's accession (`NC_000017.10:g.…` on a GRCh38 page) is refused, a
+substitution as an indel, with the build to switch the page to. The variant is **drawn where a normalised VCF puts it**: an indel in a repeat left-aligned on the genome and
 anchored on the base before (as `bcftools norm` and `vt normalize` write it; Tan et al., *Bioinformatics* 2015), which is
 where ClinVar's track, gnomAD and a sample's VCF call put the same allele, whichever way it was typed (a g. name at the
 genome's 3′ end, a c. name at the transcript's 3′ end, which is the genome's 5′ end on a minus-strand gene, a VCF line or

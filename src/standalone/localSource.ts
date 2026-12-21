@@ -522,7 +522,11 @@ export class LocalDataSource implements SashimiDataSource {
 
   /** a variant database dropped on the page (variantDb.ts), read as one more VCF file without samples */
   private dbVcf: VariantDbVcf | null = null;
-  setVariantDb(db: VariantDb | null): void { this.dbVcf = db ? new VariantDbVcf(db, (c, s, e) => this.getReference(c, s, e).catch(() => null)) : null; }
+  /** `onRefMismatch`: told how many of its variants the genome contradicts so far (their stored bases are not the genome's) */
+  setVariantDb(db: VariantDb | null, onRefMismatch?: (n: number) => void): void {
+    this.dbVcf = db ? new VariantDbVcf(db, (c, s, e) => this.getReference(c, s, e).catch(() => null)) : null;
+    if (this.dbVcf && onRefMismatch) this.dbVcf.onRefMismatch = onRefMismatch;
+  }
   isVariantDb(file: string): boolean { return !!this.dbVcf && this.dbVcf.info.name === file && !this.vcfs.some(x => x.info.name === file); }
   /** the database's variant behind one of its records (the panel shows its history and patients) */
   dbVariantOf(file: string, rec: VcfRecord): DbVariant | null { return this.dbVcf && this.dbVcf.info.name === file ? this.dbVcf.variantOf(rec) : null; }

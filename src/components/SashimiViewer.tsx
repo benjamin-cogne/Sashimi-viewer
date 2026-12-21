@@ -7850,7 +7850,9 @@ export default function SashimiViewer({
       const b0 = !onBar ? base : dn ? barBot : on ? barMid : barTop;
       const r = (sel ? L.r0 * 1.4 : L.r0) * (on ? 0.75 : 1), cy = !onBar ? base - L.gap - level * L.step : dn ? b0 + 12 + level * 9 : on ? barMid : b0 - 12 - level * 9, pass = filterPassed(it.rec);
       const dbv = ds.dbVariantOf?.(file, it.rec), dbCls = dbv ? latestClass(dbv) ?? 0 : null;
-      const dbLine = dbv ? `\nvariant database: class ${dbCls || '–'} (${VDB_CLASS[dbCls ?? 0]?.name ?? dbCls}) · ${dbv.history.length} classification${dbv.history.length === 1 ? '' : 's'}${dbv.patients.length ? ` · ${dbv.patients.length} patient${dbv.patients.length === 1 ? '' : 's'}` : ''} · ${dbv.assembly} ${dbv.g}` : '';
+      // a database variant whose stored bases the genome contradicts (variantDb.ts: INFO DBREF): drawn on the genome's, ringed
+      const dbRef = dbv ? it.rec.info.DBREF : undefined;
+      const dbLine = dbv ? `\nvariant database: class ${dbCls || '–'} (${VDB_CLASS[dbCls ?? 0]?.name ?? dbCls}) · ${dbv.history.length} classification${dbv.history.length === 1 ? '' : 's'}${dbv.patients.length ? ` · ${dbv.patients.length} patient${dbv.patients.length === 1 ? '' : 's'}` : ''} · ${dbv.assembly} ${dbv.g}${dbRef ? `\n⚠ the database stores ${dbRef} there, the genome holds ${it.rec.info.GREF ?? '?'} (wrong build or entry?)` : ''}` : '';
       const title = `${it.cons.hgvsp?.replace(/^[^:]*:/, '') ?? ''}${it.cons.hgvsp ? '  ' : ''}${it.cons.hgvsc ?? `${it.rec.chrom}:${it.rec.pos} ${it.rec.ref}>${it.rec.alts[it.a - 1]}`}\n${it.cons.terms.map(termText).join(', ')}${it.cons.where ? ` · ${it.cons.where}` : ''} (${it.cons.source === 'file' ? 'from the file' : 'computed'} on ${it.cons.transcript || 'no transcript'})${dbLine}\n` +
         `${sIdx >= 0 ? `${sample}: ${z === 'het' ? 'heterozygous' : z === 'hom' ? 'homozygous' : 'hemizygous'} · ` : ''}QUAL ${it.rec.qual ?? '.'} · ${it.rec.filter}${it.rec.id && it.rec.id !== '.' ? ` · ${it.rec.id}` : ''}${(() => { const f = freqOfItem(it), api = apiFreqOf(it); return f != null ? ` · gnomAD AF ${f < 0.001 && f > 0 ? f.toExponential(1) : f.toFixed(4)}${api ? ` (API ${api.version})` : ''}` : api === null ? ' · not in gnomAD' : ''; })()}${(() => { const c = caddOfItem(it); return c ? ` · CADD ${c.value.toFixed(1)}${c.source === 'api' ? ' (CADD 1.7, UCSC)' : ''}` : ''; })()}\nclick for its details and the NMD test`;
       els.push(
@@ -7866,8 +7868,9 @@ export default function SashimiViewer({
             const r = (sel ? L.r0 * 1.4 : L.r0) * (on ? 0.75 : 1) * (dbCls >= 5 ? 1.22 : dbCls >= 3 ? 1.1 : 0.92);
             const k = VDB_CLASS[dbCls] ?? VDB_CLASS[0], solid = dbCls >= 3, fill = dbCls === 3 ? '#fbbf24' : solid ? k.color : '#ffffff';
             const ink = dbCls === 3 ? '#78350f' : solid ? '#ffffff' : k.color, pats = dbv?.patients.length ?? 0;
-            return <g data-vdb-class={dbCls}>
+            return <g data-vdb-class={dbCls} data-vdb-refbad={dbRef ? '' : undefined}>
               {dbCls === 5 && <circle cx={x} cy={cy} r={r + 3.2} fill={k.color} opacity={0.2} />}
+              {dbRef && <circle cx={x} cy={cy} r={r + 2.6} fill="none" stroke="#dc2626" strokeWidth={1.3} strokeDasharray="2 1.6" />}
               <circle cx={x} cy={cy} r={r} fill={fill} stroke={dbCls === 3 ? '#b45309' : k.color} strokeWidth={solid ? 1.2 : 1.6} />
               <text x={x} y={cy + r * 0.42} textAnchor="middle" fontSize={r * 1.2} fontWeight={800} fill={ink} pointerEvents="none">{dbCls || '–'}</text>
               <rect x={x - r * 0.6} y={cy + r + 1.2} width={r * 1.2} height={2} rx={1} fill={c.color} />
@@ -10788,7 +10791,7 @@ export default function SashimiViewer({
             {hoverInfo.known.map(k => (
               <div key={k.v.id + (k.sample || '')} className="text-[10px] leading-4 mb-1 whitespace-pre-line border-l-2 pl-1.5" style={{ borderColor: KNOWN_VARIANT_COLORS[k.v.kind] }}>
                 <span className="font-semibold text-gray-900">{k.sample ? `${k.sample} · ` : ''}{k.v.label}</span>
-                {'\n'}{knownVariantTitle(k.v)}
+                {'\n'}{knownVariantTitle(k.v, build)}
                 <span className="text-gray-400">{'\n'}{k.off ? 'click the arrow to go there' : 'click the mark to centre the view on it'}</span>
               </div>
             ))}

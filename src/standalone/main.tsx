@@ -52,6 +52,7 @@ import type { KnownVariant, LibraryEvidence, LibraryStrand, LibraryType, SampleC
 import { breakpointsOf } from './alignments';
 import { safeFileName, serializePlotSvg, stackSvgs } from '../components/sashimi/svgExport';
 import { alignKnown as alignKnownIn, knownOfText as knownOfTextIn } from './knownText';
+import { isTranscriptHgvs } from './variantResolve';
 import { kindOfVcfAllele } from '../components/sashimi/knownVariants';
 import { describeLink, parseLink, parseLinkFiles, variantOfInterest, parseSvLink, parsePageLink, svLinkHref, type LinkFile } from './link';
 import { cgh, useCgh } from '../components/sashimi/cnvStore';
@@ -522,9 +523,13 @@ function App() {
   const addVariantDb = useCallback(async (file: File) => {
     try {
       const db = await openVariantDb(file);
-      ds.setVariantDb(db); setVariantDbSeq(n => n + 1);
       const c = db.counts;
-      setNotes(n => [...n, `${file.name}: ${db.variants.length.toLocaleString('en-US')} variants (${Object.entries(c).map(([b, k]) => `${b} ${k!.toLocaleString('en-US')}`).join(', ')}), drawn as a variant track; those of the other build lifted over.`]);
+      const note = `${file.name}: ${db.variants.length.toLocaleString('en-US')} variants (${Object.entries(c).map(([b, k]) => `${b} ${k!.toLocaleString('en-US')}`).join(', ')}), drawn as a variant track; those of the other build lifted over.`;
+      // the variants whose stored bases the genome contradicts, counted in the same note as the windows read meet them
+      const bad = (k: number) => ` ${k.toLocaleString('en-US')} of those shown so far store bases the genome does not hold there (wrong build or entry?): drawn on the genome's bases, ringed in red dashes.`;
+      ds.setVariantDb(db, k => setNotes(n => n.map(x => (x.startsWith(note) ? note + bad(k) : x))));
+      setVariantDbSeq(n => n + 1);
+      setNotes(n => [...n, note]);
     } catch (e: any) { setError(`${file.name} not read: ${e?.message || e}`); }
   }, [ds]);
   const addFiles = useCallback((list: FileList | File[] | PathedFile[], opts: { bedFromFolder?: boolean } = {}) => { void (async () => {
@@ -777,7 +782,8 @@ function App() {
    */
   const realignKnown = useCallback((list: KnownVariant[]) => {
     if (!list.some(v => v.vcf || /g\./i.test(v.hgvsg ?? v.text))) return;
-    void Promise.all(list.map(v => alignKnown(v).catch(() => v))).then(out => {
+    // one whose bases or build the reference contradicts stays where its text puts it, with the reason shown
+    void Promise.all(list.map(v => alignKnown(v).then(r => ('error' in r ? { ...v, warning: r.error } : r)).catch(() => v))).then(out => {
       if (ds.knownVariants === list && out.some((v, i) => v !== list[i])) setKnown(out);
     });
   }, [alignKnown, ds, setKnown]);
@@ -1921,7 +1927,7 @@ function App() {
                                 <li key={v.id} className="group flex items-center gap-2 px-3 py-1 hover:bg-rose-50">
                                   <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-rose-600" />
                                   <button className="min-w-0 flex-1 text-left" disabled={!v.chrom}
-                                    title={`${v.text}${v.label !== v.text ? ` · ${v.label}` : ''}\nClick to open its locus`}
+                                    title={`${v.text}${v.label !== v.text ? ` · ${v.label}` : ''}${v.warning ? `\n⚠ ${v.warning}` : ''}\nClick to open its locus`}
                                     onClick={() => { close(); void open(`${v.chrom}:${Math.max(1, v.start + 1 - 40)}-${v.end + 40}`); }}>
                                     {/* the same layout whatever was typed: the transcript name (else the genomic one), the genomic name under it */}
                                     <div className="truncate font-mono text-[12px] font-medium text-slate-900 group-hover:text-rose-800" data-known-c>
@@ -1929,6 +1935,13 @@ function App() {
                                       {customLabel(v) && <span className="ml-1.5 font-sans text-[11px] font-normal text-slate-500">{v.label}</span>}
                                     </div>
                                     <div className="truncate font-mono text-[11px] text-slate-500" data-known-g>{v.cdna ? (v.hgvsg ?? locus) : v.hgvsg || v.vcf ? locus : 'a position, no allele given'}</div>
+                                    {(() => {
+                                      // a transcript name typed otherwise than HGVS writes it (ins for a dup, not at the 3′ end): what was typed
+                                      const typed = isTranscriptHgvs(v.text) ? v.text.trim().replace(/^.*?:\s*/, '') : '', named = v.cdna?.replace(/^[^:]*:/, '') ?? '';
+                                      return typed && named && typed.replace(/(del|dup)[ACGTN]+$/i, '$1').toLowerCase() !== named.toLowerCase()
+                                        ? <div className="truncate text-[11px] text-slate-500" data-known-typed>typed as <span className="font-mono">{typed}</span></div> : null;
+                                    })()}
+                                    {v.warning && <div className="text-[11px] text-red-700 whitespace-normal" data-known-warning>⚠ {v.warning}</div>}
                                   </button>
                                   {v.gene && <span className="shrink-0 max-w-[140px] truncate text-[11.5px] font-semibold italic text-slate-700" title={`Gene${v.gene.includes(',') ? 's' : ''} at the variant: ${v.gene}`} data-known-gene>{v.gene}</span>}
                                   <button onClick={() => removeKnown(v.id)} className="shrink-0 text-slate-300 hover:text-red-600" title="Remove" aria-label={`Remove ${v.label}`}><Icon name="x" size={12} /></button>

@@ -169,8 +169,8 @@ export const isPointVariant = (v: KnownVariant) => v.end - v.start < LARGE;
 
 const SOURCE_NAMES: Record<KnownVariant['source'], string> = { indication: 'clinical indication', diagnostic: 'diagnostic conclusion', chromosome_map: 'chromosome map' };
 
-/** Tooltip text of a known variant. */
-export function knownVariantTitle(v: KnownVariant): string {
+/** Tooltip text of a known variant; `pageBuild`: the build the page is on (GRCh38 when not given). */
+export function knownVariantTitle(v: KnownVariant, pageBuild = 'GRCh38'): string {
   const span = v.end - v.start;
   const lines = [
     `${v.gene ? `${v.gene} · ` : ''}${KNOWN_VARIANT_KIND_NAMES[v.kind]} · ${SOURCE_NAMES[v.source]}`,
@@ -179,6 +179,7 @@ export function knownVariantTitle(v: KnownVariant): string {
   ];
   if (v.cdna) lines.push(v.cdna);
   if (v.protein) lines.push(v.protein);
-  if (v.build === 'GRCh37') lines.push('⚠ GRCh37 notation: the viewer is GRCh38, the position may be off');
+  if (v.build && v.build !== pageBuild) lines.push(`⚠ ${v.build} notation: the page is on ${pageBuild}, the position may be off`);
+  if (v.warning) lines.push(`⚠ ${v.warning}`);
   return lines.join('\n');
 }

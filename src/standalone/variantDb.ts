@@ -10,6 +10,7 @@
 import type { GenomeBuild } from './ensembl';
 import { liftSegments, liftRange } from './liftover';
 import { parseVcfHeader, parseVcfRecord, type VcfHeader, type VcfRecord } from '../components/sashimi/vcfModel';
+import { checkRef } from './variantResolve';
 
 export interface DbAnnotation { transcript: string; gene: string; hgnc: number | null; c: string; p: string; effect: string; coding: boolean }
 export interface DbHistory { created: string; updated: string; by: string; acmg: string; cls: number | null; note: string; hgnc: number | null }
@@ -27,8 +28,8 @@ export interface DbVariant {
   history: DbHistory[];
   patients: DbPatient[];
 }
-/** a variant placed on the view's build (0-based half-open; its own coordinates when it was lifted) */
-export interface DbVariantHit { v: DbVariant; start: number; end: number; lifted: boolean }
+/** a variant placed on the view's build (0-based half-open; its own coordinates when it was lifted; `minus`: lifted onto the other strand) */
+export interface DbVariantHit { v: DbVariant; start: number; end: number; lifted: boolean; minus?: boolean }
 
 /** the file names read as a variant database */
 export const VARIANT_DB_EXT = /\.(db|sqlite3?)$/i;
@@ -82,7 +83,9 @@ export class VariantDb {
     const back = await liftSegments(other, build, there.chrom, Math.min(...vs.map(v => v.start)), Math.max(...vs.map(v => v.end)), signal);
     for (const v of vs) {
       const r = liftRange(back, v.start, v.end);
-      if (r && r.chrom.replace(/^chr/i, '') === chrom.replace(/^chr/i, '') && r.end > start && r.start - 1 < end) out.push({ v, start: r.start - 1, end: r.end, lifted: true });
+      // the strand of the stretch it lifted through: its bases read reverse-complemented on this build when -1
+      const minus = back.find(g => v.start >= g.from.start && v.start <= g.from.end)?.to.strand === -1;
+      if (r && r.chrom.replace(/^chr/i, '') === chrom.replace(/^chr/i, '') && r.end > start && r.start - 1 < end) out.push({ v, start: r.start - 1, end: r.end, lifted: true, minus });
     }
     return out.sort((a, b) => a.start - b.start);
   }
@@ -142,6 +145,8 @@ const VDB_HEADER_LINES = [
   '##INFO=<ID=DBID,Number=1,Type=Integer,Description="The variant\'s id in the variant database">',
   '##INFO=<ID=CLASS,Number=1,Type=Integer,Description="Its latest classification in the database (1 benign, 2 likely benign, 3 uncertain significance, 4 likely pathogenic, 5 pathogenic; 0 not classified)">',
   '##INFO=<ID=DBG,Number=1,Type=String,Description="Its genomic name in the database, on its own assembly">',
+  '##INFO=<ID=DBREF,Number=1,Type=String,Description="The bases the database stores as deleted, when the genome holds others there (REF drawn from the genome)">',
+  '##INFO=<ID=GREF,Number=1,Type=String,Description="With DBREF: the bases the genome holds over the variant\'s span">',
   '#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO',
 ];
 const COMP: Record<string, string> = { A: 'T', C: 'G', G: 'C', T: 'A', N: 'N' };
@@ -157,6 +162,10 @@ export class VariantDbVcf {
   readonly header: VcfHeader = parseVcfHeader(VDB_HEADER_LINES);
   readonly info: { name: string; samples: string[]; mode: 'whole'; annotation: null; records: number };
   private byRecord = new WeakMap<VcfRecord, DbVariant>();
+  /** the variants whose stored bases the genome contradicts, met so far (a window at a time): id → build */
+  readonly refMismatch = new Set<number>();
+  /** told when that set grows */
+  onRefMismatch: ((n: number) => void) | null = null;
   constructor(readonly db: VariantDb, private refAt: (chrom: string, start: number, end: number) => Promise<string | null>) {
     this.info = { name: db.name, samples: [], mode: 'whole', annotation: null, records: db.variants.length };
   }
@@ -172,19 +181,25 @@ export class VariantDbVcf {
     const out: VcfRecord[] = [];
     for (const h of hits) {
       const v = h.v, s1 = h.start + 1, e1 = h.end, t = v.type.toLowerCase();
-      // the bases the database gives, turned when the lift found them on the other strand
-      const flip = h.lifted && !!seq && v.ref.length > 0 && bases(s1, e1) === revComp(v.ref) && bases(s1, e1) !== v.ref.toUpperCase();
-      const ins = (flip ? revComp(v.alt) : v.alt).toUpperCase().replace(/[^ACGTN]/g, '');
+      // the bases the database gives, turned when the lift put them on the other strand
+      const flip = !!h.minus, turn = (x: string) => (flip ? revComp(x) : x.toUpperCase());
+      const ins = turn(v.alt).replace(/[^ACGTN]/g, '');
+      // the bases the database stores as there, checked against the genome's: a variant that disagrees is kept, drawn on
+      // the genome's bases, marked (INFO DBREF, as stored) and counted
+      const stored = v.ref.toUpperCase(), there = !seq || t.startsWith('ins') ? '' : bases(s1, Math.max(s1, e1));
+      const refBad = !!there && /^[ACGTN]+$/.test(stored) && !!checkRef(turn(stored), there);
       let pos: number, ref: string, alt: string;
-      if (t.startsWith('sub')) { pos = s1; ref = seq ? base(s1) : v.ref.toUpperCase(); alt = ins; }
+      // a substitution of several bases (an MNV) over all of them
+      if (t.startsWith('sub')) { pos = s1; ref = seq ? bases(s1, Math.max(s1, e1)) : v.ref.toUpperCase(); alt = ins; }
       else if (t.startsWith('dup')) { pos = e1; ref = base(e1); alt = ref + bases(s1, e1); }
       else if (t.startsWith('ins')) { pos = s1; ref = base(s1); alt = ref + ins; }
       else if (t.startsWith('delins')) { pos = s1 - 1; ref = base(s1 - 1) + bases(s1, e1); alt = base(s1 - 1) + ins; }
       else { pos = s1 - 1; ref = base(s1 - 1) + bases(s1, e1); alt = base(s1 - 1); }
       if (!seq && !t.startsWith('sub')) continue;   // an indel needs its anchor base
       if (!ref || !alt || ref === alt || /[^ACGTN]/.test(ref + alt)) continue;
-      const rec = parseVcfRecord(`${chrom}\t${pos}\t.\t${ref}\t${alt}\t.\tPASS\tDBID=${v.id};CLASS=${latestClass(v) ?? 0};DBG=${v.assembly}:${v.chrom}:${v.g.replace(/[;=\s]/g, '_')}`);
+      const rec = parseVcfRecord(`${chrom}\t${pos}\t.\t${ref}\t${alt}\t.\tPASS\tDBID=${v.id};CLASS=${latestClass(v) ?? 0};DBG=${v.assembly}:${v.chrom}:${v.g.replace(/[;=\s]/g, '_')}${refBad ? `;DBREF=${stored};GREF=${there}` : ''}`);
       if (!rec) continue;
+      if (refBad && !this.refMismatch.has(v.id)) { this.refMismatch.add(v.id); this.onRefMismatch?.(this.refMismatch.size); }
       this.byRecord.set(rec, v);
       out.push(rec);
     }

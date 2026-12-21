@@ -214,7 +214,7 @@ function AllelePanel({ sel, ds, tx, ts, chrom, build, apiFreq, apiCadd, splice, 
         <button type="button" onClick={onClose} className="w-7 h-7 grid place-items-center rounded-md text-slate-400 hover:text-slate-700 hover:bg-slate-100 text-lg leading-none" title="Close the panel (Esc)" aria-label="Close the variant panel">×</button>
       </div>
       <div className="flex-1 overflow-y-auto px-4 py-3 space-y-4">
-        {cv ? <ClinvarSection v={cv} /> : kv ? <KnownSection v={kv} rec={rec} /> : dbv ? <VariantDbSection v={dbv} file={sel.file} build={build} /> : (
+        {cv ? <ClinvarSection v={cv} /> : kv ? <KnownSection v={kv} rec={rec} /> : dbv ? <VariantDbSection v={dbv} file={sel.file} build={build} rec={rec} /> : (
         <section>
           <H>Call · {sel.file}</H>
           <div className="grid grid-cols-4 gap-1.5">
@@ -396,7 +396,7 @@ function AcmgChips({ text }: { text: string }) {
   return <span className="inline-flex flex-wrap gap-1">{list.map((c, i) => <span key={`${c}${i}`} className={`px-1.5 py-px rounded font-mono text-[10.5px] font-semibold ${tone(c)}`}>{c}</span>)}</span>;
 }
 /** A variant database's record: its latest class and criteria, its names as recorded, its classification history and its patients. */
-function VariantDbSection({ v, file, build }: { v: DbVariant; file: string; build: string }) {
+function VariantDbSection({ v, file, build, rec }: { v: DbVariant; file: string; build: string; rec: VcfRecord }) {
   const cls = latestClass(v) ?? 0, k = VDB_CLASS[cls] ?? VDB_CLASS[0];
   const last = [...v.history].reverse().find(e => e.cls != null) ?? v.history[v.history.length - 1];
   const history = [...v.history].reverse();
@@ -420,6 +420,8 @@ function VariantDbSection({ v, file, build }: { v: DbVariant; file: string; buil
           <div key={i} className="font-mono text-[11px] break-all"><span className="font-sans font-semibold">{a.gene}</span> {a.transcript}:{a.c}{a.p ? <span className="text-slate-600"> {a.p}</span> : null}{a.effect ? <span className="font-sans text-slate-500"> · {a.effect}</span> : null}</div>
         ))}
         <div className="font-mono text-[11px] text-slate-500 break-all">{v.assembly} {v.chrom}:{v.g}{v.assembly !== build ? <span className="font-sans"> · lifted to {build}</span> : null} · <span className="font-sans">{v.type}</span></div>
+        {rec.info.DBREF && <div className="mt-1 rounded border border-red-200 bg-red-50 px-2 py-1 text-[11px] text-red-800" data-vdb-refbad>
+          ⚠ The database stores <span className="font-mono">{rec.info.DBREF}</span> there; the {build} genome holds <span className="font-mono">{rec.info.GREF ?? '?'}</span>. The allele is drawn on the genome's bases: check the entry and its build.</div>}
       </div>
       {history.length > 0 && (
         <div className="mt-3">
