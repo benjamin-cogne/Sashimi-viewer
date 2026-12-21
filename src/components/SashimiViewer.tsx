@@ -5006,9 +5006,14 @@ export default function SashimiViewer({
     const meLayer: JSX.Element[] = [], meN = [0, 0, 0];
     const mmPaths = new Map<string, string[]>(), mmLetters: JSX.Element[] = [];
     const meDeferred = methylOn && viewMoving && visible.reduce((n, r, i) => n + (rows[i] >= 0 && r.me ? 1 : 0), 0) > METHYL_TICK_READS_BUDGET;
+    // a read's key: its name, start and flags, numbered when another read has them too (React would otherwise keep the
+    // nodes of both and add more at each render)
+    const keyCount = new Map<string, number>();
     const readEls = visible.map((r: AlignedRead, idx: number) => {
       const row = rows[idx];
       if (row < 0) return null;
+      const rk0 = `${r.n}\t${r.s}\t${r.f}`, rkN = keyCount.get(rk0) ?? 0, readKey = rkN ? `${rk0}\t${rkN}` : rk0;
+      keyCount.set(rk0, rkN + 1);
       if (methylOn && !meDeferred && r.me) {
         const t0 = readsTop + row * (rowH + 1);
         if (linearAxis) {
@@ -5016,7 +5021,7 @@ export default function SashimiViewer({
           methylTicksIn(c, viewStart, viewEnd, meN);   // the calls in the view, as the panel counts them
           // two nodes per read at most (the page's cost grows with its nodes): calls below the confidence threshold are
           // left uncoloured, the read's own grey reading as "no confident call"
-          const [dm, du] = tickFine ? [c.mod, c.unmod] : c.runs, at = `translate(${r.s - tickOrigin},${t0})`, key = r.n + r.s + r.f;
+          const [dm, du] = tickFine ? [c.mod, c.unmod] : c.runs, at = `translate(${r.s - tickOrigin},${t0})`, key = readKey;
           if (du) meLayer.push(<path key={`u${key}`} transform={at} d={du} stroke={METHYL_COLORS[0]} fill={tickFine ? 'none' : METHYL_COLORS[0]} vectorEffect="non-scaling-stroke" />);
           if (dm) meLayer.push(<path key={`m${key}`} transform={at} d={dm} stroke={METHYL_COLORS[METHYL_COLORS.length - 1]} fill={tickFine ? 'none' : METHYL_COLORS[METHYL_COLORS.length - 1]} vectorEffect="non-scaling-stroke" />);
         } else {
@@ -5180,7 +5185,7 @@ export default function SashimiViewer({
         (r.sa ? `\nsplit read: other part${parseSa(r.sa).length > 1 ? 's' : ''} at ${parseSa(r.sa).map(p => `${p.chrom}:${(p.start + 1).toLocaleString('en-US')} (${p.strand})`).join(', ')}${partsOf[idx].length ? ' · drawn on this row, joined by the dashed line' : ''}` : '') +
         `\nclick for the sequences (clipped, inserted, hard-clipped from the primary record)`;
       return (
-        <g key={r.n + r.s + r.f} style={{ cursor: 'pointer' }}
+        <g key={readKey} style={{ cursor: 'pointer' }}
           onClick={e => { e.stopPropagation(); openReadPanel(sid, r, e); }}
           onMouseEnter={e => { const t = e.currentTarget.firstChild as SVGTitleElement | null; if (t) t.textContent = titleText(); }}
           onMouseLeave={e => { const t = e.currentTarget.firstChild as SVGTitleElement | null; if (t) t.textContent = ''; }}>
