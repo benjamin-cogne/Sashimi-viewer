@@ -268,6 +268,16 @@ export function panAnchor(scale: Scale): { anchor: number; span: number } {
 export function makePanScale(axis: VirtualAxis, anchor: number, span: number, plotLeft: number, plotWidth: number, reverse: boolean): Scale {
   return makeScaleV(axis, anchor - span / 2, anchor + 1.5 * span, plotLeft - plotWidth / 2, plotWidth * 2, reverse);
 }
+/**
+ * Shapes built on an anchored scale (`layer`, makePanScale) still serve `view` by a transform alone: the same axis,
+ * plot and direction, the view inside the layer's stretch, and zoomed in at most twice since (stretched further,
+ * they would read too coarse).
+ */
+export function panLayerHolds(layer: Scale, view: Scale): boolean {
+  return layer.axis === view.axis && layer.reverse === view.reverse &&
+    Math.abs(layer.plotLeft - (view.plotLeft - view.plotWidth / 2)) < 1e-6 && Math.abs(layer.plotWidth - 2 * view.plotWidth) < 1e-6 &&
+    view.vStart >= layer.vStart && view.vEnd <= layer.vEnd && 4 * (view.vEnd - view.vStart) >= layer.vEnd - layer.vStart;
+}
 
 // ======================== Coverage ========================
 

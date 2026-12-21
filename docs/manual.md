@@ -1580,6 +1580,9 @@ subclonal variants).
   one row; **Inserted** writes inserted bases. **Click a read** for its clipped and inserted sequences, its other
   parts, and *Fetch from the primary record* for a supplementary one. **Click a soft-clip pill** for a consensus to
   paste into BLAT.
+- While you drag or zoom, the reads are packed once over a stretch twice the view's width and slide with it; the
+  header, the height and the variant sites stay those of the view where it started. They are packed again for the
+  view itself as soon as it stops (0.2 s).
 
 **Collapsed** folds the reads (up to 40,000 decoded, in the background):
 - *haplotypes: 2 phased*: one consensus row per haplotype and phase set; coloured bases are variants carried by ≥ half

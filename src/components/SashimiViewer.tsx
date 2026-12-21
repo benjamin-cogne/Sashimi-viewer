@@ -13,7 +13,7 @@ import { Q_COLORS, binomialHalf, readEvidence, siteChecks, worstLevel, type QChe
 import { PHASE_HI, PHASE_LO, PHASE_MIN_DEPTH, sitePhase } from './sashimi/sitePhase';
 import { METHYL_BLOCK_BP, callClass, thresholdAt, type MethylWindow } from '../standalone/methylation';
 import {
-  LINEAR_AXIS, equalIntronAxis, defaultIntronV, displayedSegments, displayedBp, makeScale, panAnchor, makePanScale, toTxModel, intronsOf, canonicalContig,
+  LINEAR_AXIS, equalIntronAxis, defaultIntronV, displayedSegments, displayedBp, makeScale, panAnchor, makePanScale, panLayerHolds, toTxModel, intronsOf, canonicalContig,
   buildCoveragePaths, depthAt, maxDepthIn, type CoveragePaths,
   parseCdna, cdnaGenomicRange, parseExonQuery, exonGenomicRange,
   classifyJunction, layerJunctions, junctionKey, arcGeom, arcYAtX, arcPathIn,
@@ -1289,6 +1289,8 @@ const methylTickCache = new WeakMap<AlignedRead, { thr: string; h: number; mod: 
  */
 const METHYL_TICK_FINE_PX_PER_BP = 0.08, METHYL_RUN_GAP_BP = 100;
 const METHYL_TICK_READS_BUDGET = 400, METHYL_SETTLE_MS = 200;
+/** the reads track is laid out for the view itself once the view has not moved for this long (ms) */
+const READS_SETTLE_MS = 200;
 function methylReadTicks(r: AlignedRead, thrAt: (pos: number) => number, thr: string, h: number) {
   const c = methylTickCache.get(r);
   if (c && c.thr === thr && c.h === h) return c;
@@ -4405,14 +4407,57 @@ export default function SashimiViewer({
     return { aaRowH, aaModels, revRowH, seqRowH, els, note, drawn: els.length > 0 };
   };
 
-  type ReadsTrack = { height: number; el: JSX.Element; sites: VariantSite[]; /** reads of the window are shown (not a placeholder message) */ loaded: boolean; /** only an arc's or a variant's supporting reads: `sites` are theirs */ subset?: boolean };
+  type ReadsTrack = {
+    height: number;
+    /** the track, or (in motion) the track given the transform that places its reads, built on `shift`, on the view */
+    el: JSX.Element | ((xf: string) => JSX.Element);
+    shift?: Scale;
+    sites: VariantSite[]; /** reads of the window are shown (not a placeholder message) */ loaded: boolean; /** only an arc's or a variant's supporting reads: `sites` are theirs */ subset?: boolean;
+  };
+  /**
+   * The reads track in motion. At rest the reads are packed and drawn for the view itself. Once the view moves again
+   * within READS_SETTLE_MS of its last move (a pan or zoom gesture), the raw reads are laid out once over two views (the
+   * anchored scale, livePan) and that layer is only moved by a transform at each frame; it is laid out again when the
+   * view leaves it (or is zoomed in more than twice), and for the view itself once the view rests. Meanwhile the track
+   * keeps its height, row height, rows at most, header and variant sites from rest. A single move (a click on a gene, a
+   * step) is drawn for the view at once, as before.
+   */
+  const readsMotion = useRef({ key: '', chrom: '', at: -Infinity, moving: false, layer: null as Scale | null });
+  const readsRest = useRef(new Map<number, { chrom: string; span: number; height: number; info: string; fresh: boolean; sites: VariantSite[]; rowH: number; nRows: number }>());
+  const [, readsSettled] = useReducer((x: number) => x + 1, 0);
+  const readsViewKey = `${currentChrom}:${viewStart}-${viewEnd}`;
+  {
+    const m = readsMotion.current;
+    if (m.key !== readsViewKey) {
+      const now = performance.now();
+      m.moving = m.chrom === currentChrom && now - m.at < READS_SETTLE_MS;
+      m.at = now; m.key = readsViewKey; m.chrom = currentChrom;
+    }
+    const panOk = m.moving && showReads && !collapseReads && readsSampleIds.length > 0 && readsSampleIds.every(sid => readsRest.current.get(sid)?.chrom === currentChrom);
+    m.layer = !panOk ? null : m.layer && panLayerHolds(m.layer, scale) ? m.layer : livePan;
+  }
+  const readsLayer = readsMotion.current.layer;
+  useEffect(() => {
+    if (!readsMotion.current.moving) return;
+    const id = window.setTimeout(() => { readsMotion.current.moving = false; readsMotion.current.layer = null; readsSettled(); }, READS_SETTLE_MS);
+    return () => window.clearTimeout(id);
+  }, [readsViewKey]);
+  /** where the reads are laid out: the view (at rest), or the layer in motion over its genomic stretch */
+  const readsLay = useMemo(() => {
+    if (!readsLayer) return { rsc: scale, vLo: viewStart, vHi: viewEnd, pan: false };
+    const a = axis.fromV(readsLayer.vStart), b = axis.fromV(readsLayer.vEnd);
+    return { rsc: readsLayer, vLo: Math.floor(Math.min(a, b)), vHi: Math.ceil(Math.max(a, b)), pan: true };
+  }, [readsLayer ?? scale]); // eslint-disable-line react-hooks/exhaustive-deps
   /** One reads track per shown sample (Map in track order); each is drawn under its sample's coverage track. */
   const readsTracks = useMemo((): Map<number, ReadsTrack> => {
     const out = new Map<number, ReadsTrack>();
     if (!showReads) return out;
+    const { rsc, vLo, vHi, pan } = readsLay;
     const yOff = 0; // drawn in local coordinates; placed under its sample's coverage track with a translate
-    const span = viewEnd - viewStart;
     const build = (sid: number): ReadsTrack => {
+    const rest = pan ? readsRest.current.get(sid)! : null;
+    if (!pan) readsRest.current.delete(sid);   // set again below once its raw reads are drawn
+    const span = rest ? rest.span : vHi - vLo;
     const name = tracks.find(t => t.sampleId === sid)?.sampleName ?? '';
     const clipId = `${idPrefix}sashimi-clip-reads-${sid}`;
     const frame = (h: number) => <rect x={PLOT_LEFT} y={yOff} width={plotWidth} height={h} fill="none" stroke={INK.grid} strokeWidth={1} rx={4} />;
@@ -4438,7 +4483,7 @@ export default function SashimiViewer({
     if (!current) return message(collapseReads ? (haplotypes === 'any' ? 'collapsing reads…' : 'phasing reads…') : 'loading reads…');
     // The entry answers the window and the options in force; an older one (a request still running, or one that failed)
     // keeps its reads on screen while the new answer comes, but its variant sites are not the window's: none go to the coverage.
-    const fresh = !!entry && covers(entry.fetched, { chrom: currentChrom, start: viewStart, end: viewEnd, minMapq, secondary: showSecondary, minLen: minReadLength ?? 0 }) &&
+    const fresh = rest ? rest.fresh : !!entry && covers(entry.fetched, { chrom: currentChrom, start: vLo, end: vHi, minMapq, secondary: showSecondary, minLen: minReadLength ?? 0 }) &&
       entry.support === (mode === 'reads' ? supportFor(sid)?.key : undefined) && entry.minLen === (minReadLength ?? undefined) &&
       entry.minVaf === Math.min(1, Math.max(0, minVafPct / 100)) && entry.minIndel === minIndelBp && entry.longVaf === longReadMinVafPct &&
       (mode === 'reads' || (entry.minSupport === minJunctionCount && entry.haplotypes === haplotypes && entry.phaseSource === phaseSource && entry.strands === (senseOf(sid) ?? undefined)));
@@ -4452,19 +4497,19 @@ export default function SashimiViewer({
     // and Min VAF of those over the site), take the place of the window's in the variants track and the stars: the
     // variant picked reads ~100 %, a variant in cis with it high, one in trans or elsewhere not at all
     const subset = mode === 'reads' && !!entry?.support;
-    let sites: VariantSite[] = fresh ? (current.sites || []).filter(st => st.pos >= viewStart && st.pos < viewEnd) : [];
-    if (antiOf && fresh && mode === 'reads') {
+    let sites: VariantSite[] = rest ? rest.sites : fresh ? (current.sites || []).filter(st => st.pos >= vLo && st.pos < vHi) : [];
+    if (antiOf && fresh && mode === 'reads' && !rest) {
       const senseReads = current.reads.filter(r => !antiOf(r)), antiReads = current.reads.filter(antiOf);
       const long = !!current.long_reads, minVaf = Math.min(1, Math.max(0, (long ? longReadMinVafPct : minVafPct) / 100));
-      sites = callSites(senseReads, viewStart, viewEnd, ref?.seq ?? null, ref?.start ?? 0, 3, minVaf, 20, long ? minIndelBp : 1);
+      sites = callSites(senseReads, vLo, vHi, ref?.seq ?? null, ref?.start ?? 0, 3, minVaf, 20, long ? minIndelBp : 1);
       if (sites.length) {
-        const altOf = new Map(callSites(antiReads, viewStart, viewEnd, ref?.seq ?? null, ref?.start ?? 0, 1, 0, 20, long ? minIndelBp : 1).map(x => [`${x.pos}\t${x.kind}\t${x.alt}`, x]));
+        const altOf = new Map(callSites(antiReads, vLo, vHi, ref?.seq ?? null, ref?.start ?? 0, 1, 0, 20, long ? minIndelBp : 1).map(x => [`${x.pos}\t${x.kind}\t${x.alt}`, x]));
         const depthAt = (pos: number) => { let n = 0; for (const r of antiReads) if (r.s <= pos && r.e > pos && r.b.some(([bs, be]) => bs <= pos && be > pos)) n++; return n; };
         sites = sites.map(st => { const a = altOf.get(`${st.pos}\t${st.kind}\t${st.alt}`); return { ...st, anti: { alt: a?.alt_count ?? 0, depth: a?.depth ?? depthAt(st.pos) } }; });
       }
     }
     const sitesRowH = 0; // stars are drawn in a strip above the sample's sashimi track, not here
-    const basePx = (pos: number) => { const a = scale.x(pos), b = scale.x(pos + 1); return { left: Math.min(a, b), w: Math.max(1, Math.abs(b - a)) }; };
+    const basePx = (pos: number) => { const a = rsc.x(pos), b = rsc.x(pos + 1); return { left: Math.min(a, b), w: Math.max(1, Math.abs(b - a)) }; };
 
     // no reference rows over the reads: the sequence strip under the gene model shows the bases and amino acids already
     const aaRowH = 0, revRowH = 0, seqRowH = 0;
@@ -4503,7 +4548,7 @@ export default function SashimiViewer({
         const ph = current.phase;
         const rowStep = GROUP_ROW_H + 4;
         const unit = hv.source === 'tags' ? 'reads' : 'fragments';
-        const sets = hv.sets.filter(st => st.end > viewStart && st.start < viewEnd);
+        const sets = hv.sets.filter(st => st.end > vLo && st.start < vHi);
         const laneEnd: number[] = [], laneOf: number[] = [];
         for (const st of sets) { let k = laneEnd.findIndex(e => e <= st.start); if (k < 0) { k = laneEnd.length; laneEnd.push(0); } laneEnd[k] = st.end; laneOf.push(k); }
         const hapsPerLane = laneEnd.map(() => 2);
@@ -4515,7 +4560,7 @@ export default function SashimiViewer({
         const siteTxt = (x: VariantSite) => x.kind === 'snv' ? `${posTxt(x.pos)} ${x.ref}>${x.alt}` : x.kind === 'ins' ? `${posTxt(x.pos)} insertion of ${x.length} bp` : `${posTxt(x.pos)} deletion of ${x.length} bp`;
         const rows: JSX.Element[] = [];
         sets.forEach((st, i) => {
-          const a = scale.x(st.start), z = scale.x(st.end), setLeft = Math.min(a, z);
+          const a = rsc.x(st.start), z = rsc.x(st.end), setLeft = Math.min(a, z);
           st.haps.forEach((h, hi) => {
             const row = laneTop[laneOf[i]] + hi;
             const top = bodyTop + 4 + row * rowStep, mid = top + GROUP_ROW_H / 2;
@@ -4524,14 +4569,14 @@ export default function SashimiViewer({
             const color = h.hap === 1 ? tone.ink : h.hap === 2 ? tone.hp[0] : HAP_COLORS[(h.hap - 1) % HAP_COLORS.length];
             const parts: JSX.Element[] = [];
             for (const [cs, ce] of h.covered) {
-              const x1 = scale.x(cs), x2 = scale.x(ce);
+              const x1 = rsc.x(cs), x2 = rsc.x(ce);
               parts.push(<rect key={`c${cs}`} x={Math.min(x1, x2)} y={top + 3} width={Math.max(1, Math.abs(x2 - x1))} height={GROUP_ROW_H - 6} fill={READ_FILL} rx={1} />);
             }
             // splice junctions of the haplotype (RNA): a line across each intron, an arc over the introns of another
             // junction (an exon skip); in the haplotype's colour where the two haplotypes use it differently
-            const js = (h.junctions ?? []).filter(j => j.end > viewStart && j.start < viewEnd);
+            const js = (h.junctions ?? []).filter(j => j.end > vLo && j.start < vHi);
             for (const j of js) {
-              const x1 = scale.x(j.start), x2 = scale.x(j.end), l = Math.min(x1, x2), r = Math.max(x1, x2);
+              const x1 = rsc.x(j.start), x2 = rsc.x(j.end), l = Math.min(x1, x2), r = Math.max(x1, x2);
               const al = st.allelic?.find(a => a.start === j.start && a.end === j.end);
               const nested = js.some(o => o !== j && o.start >= j.start && o.end <= j.end);
               const stroke = al ? color : '#5b6b7e', sw = al ? 2 : 1.2, op = Math.max(0.35, j.psi);
@@ -4550,10 +4595,10 @@ export default function SashimiViewer({
             for (const x of h.sites) {
               const tip = `${siteTxt(x)} · carried by ${x.alt_count} of ${x.depth} reads of H${h.hap}`;
               if (x.kind === 'del') {
-                const x1 = scale.x(x.pos), x2 = scale.x(x.pos + x.length), l = Math.min(x1, x2), w = Math.max(1, Math.abs(x2 - x1));
+                const x1 = rsc.x(x.pos), x2 = rsc.x(x.pos + x.length), l = Math.min(x1, x2), w = Math.max(1, Math.abs(x2 - x1));
                 parts.push(<g key={`d${x.pos}-${x.length}`}><title>{tip}</title><rect x={l} y={top + 2} width={w} height={GROUP_ROW_H - 4} fill={INK.bg} /><line x1={l} y1={mid} x2={l + w} y2={mid} stroke="#111827" strokeWidth={2} /></g>);
               } else if (x.kind === 'ins') {
-                const xi = scale.x(x.pos);
+                const xi = rsc.x(x.pos);
                 parts.push(<g key={`i${x.pos}-${x.length}`}><title>{tip}</title><rect x={xi - 1} y={top + 1} width={2} height={GROUP_ROW_H - 2} fill={INSERTION_COLOR} /></g>);
               } else {
                 const { left, w } = basePx(x.pos);
@@ -4589,7 +4634,7 @@ export default function SashimiViewer({
         const flagged = [
           ...hv.notSplit.map(n => ({ pos: n.pos, text: `${posTxt(n.pos)} ${n.alt}: not split by the haplotypes of ${n.set} (alternate allele on ${n.fractions.map(f => `${Math.round(f * 100)} %`).join(' / ')} of the H1 / H2 ${unit}): mis-phased, mosaic, a third haplotype or a collapsed duplication` })),
           ...(ph ? ph.unphased.map(u => ({ pos: ph.sites[u.site].pos, text: `${posTxt(ph.sites[u.site].pos)} ${ph.sites[u.site].alt} (${(ph.sites[u.site].vaf * 100).toFixed(0)} % of ${ph.sites[u.site].depth} reads): unphased, ${why[u.reason]}` })) : []),
-        ].filter(f => f.pos >= viewStart && f.pos < viewEnd);
+        ].filter(f => f.pos >= vLo && f.pos < vHi);
         if (flagged.length) {
           const top = bodyTop + 4 + ri * rowStep, mid = top + GROUP_ROW_H / 2;
           ri++;
@@ -4600,7 +4645,7 @@ export default function SashimiViewer({
         }
         if (!sets.length) rows.push(<text key="none" x={PLOT_LEFT + 8} y={bodyTop + 14} fill={INK.muted} fontSize={10}>{!current.total ? 'no reads in this window' : hv.source === 'tags' ? 'no haplotagged read in this window' : `no phase block in this window (heterozygous sites ${HET_MIN * 100}–${HET_MAX * 100} %, linked by at least 2 fragments)`}</text>);
         const bodyHeight = Math.max(1, ri) * rowStep + 6;
-        const nAllelic = sets.reduce((n, st) => n + (st.allelic?.filter(a => a.end > viewStart && a.start < viewEnd).length ?? 0), 0);
+        const nAllelic = sets.reduce((n, st) => n + (st.allelic?.filter(a => a.end > vLo && a.start < vHi).length ?? 0), 0);
         const info = `${hv.source === 'tags' ? 'haplotags of the file (HP, PS)' : 'read-based phasing'} · ${sets.length} phase set${sets.length === 1 ? '' : 's'} · ${hv.assigned.toLocaleString('en-US')} reads on a haplotype, ${hv.unassigned.toLocaleString('en-US')} not` +
           (hv.checked ? ` · ${hv.checked} heterozygous site${hv.checked === 1 ? '' : 's'} checked: ${hv.notSplit.length} not split, ${hv.conflicting.toLocaleString('en-US')} ${unit} against their haplotype` : '') +
           (nAllelic ? ` · ${nAllelic} junction${nAllelic === 1 ? '' : 's'} used differently by the haplotypes` : '') +
@@ -4650,15 +4695,15 @@ export default function SashimiViewer({
             </g>
           );
         };
-        const blocks = ph.blocks.filter(b => b.end > viewStart && b.start < viewEnd);
-        const homIn = ph.hom.filter(si => allSites[si].pos >= viewStart && allSites[si].pos < viewEnd);
-        const unphasedIn = ph.unphased.filter(u => allSites[u.site].pos >= viewStart && allSites[u.site].pos < viewEnd);
+        const blocks = ph.blocks.filter(b => b.end > vLo && b.start < vHi);
+        const homIn = ph.hom.filter(si => allSites[si].pos >= vLo && allSites[si].pos < vHi);
+        const unphasedIn = ph.unphased.filter(u => allSites[u.site].pos >= vLo && allSites[u.site].pos < vHi);
         const rows: JSX.Element[] = [];
         let ri = 0;
         const reasonTxt: Record<'no link' | 'conflict', string> = { 'no link': 'no fragment links it to the previous block', conflict: 'the links to the previous block contradict each other (a third haplotype, mosaic alleles or errors)' };
         for (const b of blocks) {
           const nFrag = b.support[0] + b.support[1];
-          const a = scale.x(b.start), z = scale.x(b.end);
+          const a = rsc.x(b.start), z = rsc.x(b.end);
           const left = Math.min(a, z), right = Math.max(a, z);
           const adjacent = b.sites.slice(0, -1).map((si, k) => { const sj = b.sites[k + 1]; const l = b.links.find(x => (x.a === si && x.b === sj) || (x.a === sj && x.b === si)); return `${posTxt(si).split(':')[1]}–${posTxt(sj).split(':')[1]}: ${l ? `${l.same} same, ${l.diff} opposite` : 'no fragment'}`; });
           const common = `${b.id}: ${currentChrom}:${(b.start + 1).toLocaleString('en-US')}-${b.end.toLocaleString('en-US')} · ${b.sites.length} heterozygous sites` +
@@ -4705,7 +4750,7 @@ export default function SashimiViewer({
       if (collapseReads) {
         // Consensus rows in display order (left to right on the plot) so that the groups of one phase
         // block sit next to each other; ambiguous buckets follow, the minor bucket last.
-        const leftPx = (g: ReadGroup) => Math.min(...g.blocks.map(([bs, be]) => Math.min(scale.x(bs), scale.x(be))));
+        const leftPx = (g: ReadGroup) => Math.min(...g.blocks.map(([bs, be]) => Math.min(rsc.x(bs), rsc.x(be))));
         const rank = { consensus: 0, ambiguous: 1, minor: 2 } as const;
         const groups: ReadGroup[] = [...(current.groups || [])].sort((a, b) => rank[a.kind] - rank[b.kind] || (a.kind === 'consensus' ? leftPx(a) - leftPx(b) : b.n - a.n));
         const allSites: VariantSite[] = current.sites || [];
@@ -4722,20 +4767,20 @@ export default function SashimiViewer({
           const fill = isCons ? READ_FILL : '#e2e5ea';
           const parts: JSX.Element[] = [];
           for (const [bs, be] of g.blocks) {
-            const a = scale.x(bs), b = scale.x(be);
+            const a = rsc.x(bs), b = rsc.x(be);
             parts.push(<rect key={`u${bs}`} x={Math.min(a, b)} y={top + 3} width={Math.max(1, Math.abs(b - a))} height={GROUP_ROW_H - 6} fill={fill} opacity={0.4} rx={1} />);
           }
           for (const [bs, be] of g.dense) {
-            const a = scale.x(bs), b = scale.x(be);
+            const a = rsc.x(bs), b = rsc.x(be);
             parts.push(<rect key={`d${bs}`} x={Math.min(a, b)} y={top} width={Math.max(1, Math.abs(b - a))} height={GROUP_ROW_H} fill={fill} rx={1.5}
               strokeDasharray={isCons ? undefined : '3 2'} stroke={isCons ? undefined : INK.faint} strokeWidth={isCons ? 0 : 0.8} />);
           }
           for (const [js, je] of g.chain) {
-            parts.push(<line key={`j${js}`} x1={scale.x(js)} y1={mid} x2={scale.x(je)} y2={mid} stroke="#5b6b7e" strokeWidth={1.4} />);
+            parts.push(<line key={`j${js}`} x1={rsc.x(js)} y1={mid} x2={rsc.x(je)} y2={mid} stroke="#5b6b7e" strokeWidth={1.4} />);
           }
           if (!g.chain.length) {
             for (let k = 0; k + 1 < g.blocks.length; k++) {
-              parts.push(<line key={`c${k}`} x1={scale.x(g.blocks[k][1])} y1={mid} x2={scale.x(g.blocks[k + 1][0])} y2={mid} stroke={INK.faint} strokeWidth={1} strokeDasharray="2 3" />);
+              parts.push(<line key={`c${k}`} x1={rsc.x(g.blocks[k][1])} y1={mid} x2={rsc.x(g.blocks[k + 1][0])} y2={mid} stroke={INK.faint} strokeWidth={1} strokeDasharray="2 3" />);
             }
           }
           // Alleles at the variable sites
@@ -4757,7 +4802,7 @@ export default function SashimiViewer({
             alleleTxt.push(`${currentChrom}:${(st.pos + 1).toLocaleString('en-US')} ${st.kind === 'snv' ? `${st.ref}>${letter}` : `${isAlt ? st.alt : 'ref'}`}${isAlt ? '' : ' (ref)'}`);
           });
           // Support badge just after the last block (or pinned inside the right edge)
-          const xs = g.blocks.flatMap(([bs, be]) => [scale.x(bs), scale.x(be)]);
+          const xs = g.blocks.flatMap(([bs, be]) => [rsc.x(bs), rsc.x(be)]);
           const rightEnd = Math.min(plotRight - 4, Math.max(...xs) + 6);
           const badge = `${g.n.toLocaleString('en-US')} reads · ${(g.frac * 100).toFixed(g.frac < 0.1 ? 1 : 0)}%`;
           const bw = badge.length * 5.6 + 10;
@@ -4830,7 +4875,7 @@ export default function SashimiViewer({
     const extAll = (r: AlignedRead): { s: number; e: number } => showClipped
       ? { s: r.s - r.c[0] - (r.h?.[0] ?? 0), e: r.e + r.c[1] + (r.h?.[1] ?? 0) }
       : { s: r.s, e: r.e };
-    const visible = current.reads.filter(r => { const x = extAll(r); return x.e > viewStart && x.s < viewEnd; });
+    const visible = current.reads.filter(r => { const x = extAll(r); return x.e > vLo && x.s < vHi; });
     // Pairs: two mates both in the window share one row (their span packed as one unit) and are joined by a line
     const pairMode = showPairs && visible.some(r => r.mp != null);
     // Split reads: the parts of one read (SA tag) in the window share a row too, joined by a line
@@ -4851,7 +4896,7 @@ export default function SashimiViewer({
     });
     /** drawn extent of each visible read: soft clips always (when shown), hard clips only next to another part of the read */
     // with only an arc's supporting reads, every one of them gets a row (up to READS_SUPPORT_MAX_ROWS)
-    const rowCap = current.supporting ? READS_SUPPORT_MAX_ROWS : READS_MAX_ROWS;
+    const rowCap = rest ? rest.nRows : current.supporting ? READS_SUPPORT_MAX_ROWS : READS_MAX_ROWS;
     const extOf = visible.map((r, i) => showClipped
       ? { s: r.s - r.c[0] - (partsOf[i].length ? r.h?.[0] ?? 0 : 0), e: r.e + r.c[1] + (partsOf[i].length ? r.h?.[1] ?? 0 : 0) }
       : { s: r.s, e: r.e });
@@ -4977,9 +5022,9 @@ export default function SashimiViewer({
       if (!(r.f & 2)) return { text: 'not a proper pair', cls: 'other' };
       return null;
     };
-    const rowH = nRows > 300 ? 2 : nRows > 60 ? 5 : 9; // squished rows beyond 60, like IGV's squished mode; dense beyond 300
+    const rowH = rest ? rest.rowH : nRows > 300 ? 2 : nRows > 60 ? 5 : 9; // squished rows beyond 60, like IGV's squished mode; dense beyond 300
     const bodyHeight = Math.max(1, nRows) * (rowH + 1) + 6;
-    const height = READS_HEADER_H + sitesRowH + aaRowH + revRowH + seqRowH + bodyHeight + 4;
+    const height = rest ? rest.height : READS_HEADER_H + sitesRowH + aaRowH + revRowH + seqRowH + bodyHeight + 4;
     const showLetters = rowH >= 9;
     const readsTop = bodyTop + 2;
 
@@ -4996,12 +5041,12 @@ export default function SashimiViewer({
     // CpG calls of the reads (Methylation on, narrow view). On a linear axis each read's ticks are built once, relative to
     // its start (methylReadTicks), and the layer is placed by one transform: a pan or zoom frame then changes two
     // attributes instead of rebuilding and re-parsing tens of thousands of rectangles
-    const methylOn = showMethyl && !!readsData[sid]?.methyl && viewEnd - viewStart <= METHYL_READS_MAX_BP;
+    const methylOn = showMethyl && !!readsData[sid]?.methyl && span <= METHYL_READS_MAX_BP;
     // each call against the confidence threshold of its block (methylation.ts), the key naming them for the ticks' cache
     const methylW = methylData[sid]?.w, methylThrAt = (pos: number) => (methylW ? thresholdAt(methylW, pos) : 0);
     const methylThrKey = methylW ? methylW.thresholds.map(t => `${t.start}=${t.threshold}`).join('/') : '';
-    const linearAxis = scale.axis.kind === 'linear', tickOrigin = entry?.fetched.start ?? 0;
-    const pxPerBp = linearAxis ? (scale.x(tickOrigin + 10000) - scale.x(tickOrigin)) / 10000 : 0, tickFine = Math.abs(pxPerBp) >= METHYL_TICK_FINE_PX_PER_BP;
+    const linearAxis = rsc.axis.kind === 'linear', tickOrigin = entry?.fetched.start ?? 0;
+    const pxPerBp = linearAxis ? (rsc.x(tickOrigin + 10000) - rsc.x(tickOrigin)) / 10000 : 0, tickFine = Math.abs(pxPerBp) >= METHYL_TICK_FINE_PX_PER_BP;
     const meMod: string[] = [], meUnmod: string[] = [], meLow: string[] = [];
     const meLayer: JSX.Element[] = [], meN = [0, 0, 0];
     const mmPaths = new Map<string, string[]>(), mmLetters: JSX.Element[] = [];
@@ -5018,7 +5063,7 @@ export default function SashimiViewer({
         const t0 = readsTop + row * (rowH + 1);
         if (linearAxis) {
           const c = methylReadTicks(r, methylThrAt, methylThrKey, rowH);
-          methylTicksIn(c, viewStart, viewEnd, meN);   // the calls in the view, as the panel counts them
+          methylTicksIn(c, vLo, vHi, meN);   // the calls in the view, as the panel counts them
           // two nodes per read at most (the page's cost grows with its nodes): calls below the confidence threshold are
           // left uncoloured, the read's own grey reading as "no confident call"
           const [dm, du] = tickFine ? [c.mod, c.unmod] : c.runs, at = `translate(${r.s - tickOrigin},${t0})`, key = readKey;
@@ -5030,18 +5075,18 @@ export default function SashimiViewer({
           const me: number[] = r.me;
           for (let k = 0; k < me.length; k += 2) {
             const pos = me[k];
-            if (pos < viewStart - 2 || pos >= viewEnd) continue;
-            const xa = scale.x(pos), xb = scale.x(pos + 2), mid = (xa + xb) / 2, w = Math.max(1.5, Math.abs(xb - xa) - 0.5);
+            if (pos < vLo - 2 || pos >= vHi) continue;
+            const xa = rsc.x(pos), xb = rsc.x(pos + 2), mid = (xa + xb) / 2, w = Math.max(1.5, Math.abs(xb - xa) - 0.5);
             const cls = callClass(me[k + 1], methylThrAt(pos));
             (cls === 2 ? meLow : cls === 0 ? meMod : meUnmod).push(`M${(mid - w / 2).toFixed(1)},${t0}h${w.toFixed(1)}v${hh}h${(-w).toFixed(1)}z`);
-            if (pos >= viewStart) meN[cls]++;
+            if (pos >= vLo) meN[cls]++;
           }
         }
       }
       const top = readsTop + row * (rowH + 1);
       const mid = top + rowH / 2;
       const forward = r.r === 0;
-      const tipX = scale.x(forward ? r.e : r.s);
+      const tipX = rsc.x(forward ? r.e : r.s);
       const parts: JSX.Element[] = [];
       // an ambiguous placement (MAPQ under LOW_MAPQ, a multi-mapped read) drawn hollow, as IGV draws MAPQ 0 reads
       const lowMapq = r.q < LOW_MAPQ;
@@ -5054,7 +5099,7 @@ export default function SashimiViewer({
       // the line to the mate, drawn once per pair from the left mate
       const mate = pairMode && mateOf[idx] >= 0 ? visible[mateOf[idx]] : null;
       if (mate && (r.s < mate.s || (r.s === mate.s && idx < mateOf[idx]))) {
-        const a = scale.x(Math.min(r.e, mate.e)), b = scale.x(Math.max(r.s, mate.s));
+        const a = rsc.x(Math.min(r.e, mate.e)), b = rsc.x(Math.max(r.s, mate.s));
         if (Math.abs(b - a) > 0.5) parts.push(<line key="pair" x1={a} y1={mid} x2={b} y2={mid} stroke={discordant ? PAIR_CLASS_LINE[discordant.cls] : PAIR_LINK_COLOR} strokeWidth={discordant ? 1.5 : 1} />);
       }
       // the line to the other parts of a split read, drawn once from the left part (parts that overlap on the reference get none)
@@ -5063,12 +5108,12 @@ export default function SashimiViewer({
         if (o.s < r.s || (o.s === r.s && j < idx)) continue;
         const xr = extOf[idx], xo = extOf[j];
         if (xo.s <= xr.e) continue;
-        parts.push(<line key={`split${j}`} x1={scale.x(xr.e)} y1={mid} x2={scale.x(xo.s)} y2={mid} stroke={SPLIT_LINK_COLOR} strokeWidth={1.2} strokeDasharray="4 2" />);
+        parts.push(<line key={`split${j}`} x1={rsc.x(xr.e)} y1={mid} x2={rsc.x(xo.s)} y2={mid} stroke={SPLIT_LINK_COLOR} strokeWidth={1.2} strokeDasharray="4 2" />);
       }
       // clipped bases beyond the alignment: letters or base-coloured bars when the zoom allows, one bar otherwise; hard clips as stubs
       const clipTxt: string[] = [];
       if (showClipped && (r.c[0] || r.c[1] || r.h)) {
-        const pxb = Math.abs(scale.x(r.s + 1) - scale.x(r.s));
+        const pxb = Math.abs(rsc.x(r.s + 1) - rsc.x(r.s));
         ([0, 1] as const).forEach(side => {
           const len = r.c[side], seq = r.cs?.[side] ?? '';
           const hard = r.h?.[side] ?? 0;
@@ -5080,7 +5125,7 @@ export default function SashimiViewer({
             const known = Math.min(seq.length, len);
             const kFrom = side === 0 ? r.s - known : r.e;          // genomic start of the stored bases
             if (seq && pxb >= 2.5) {
-              for (let pos = Math.max(kFrom, viewStart), end = Math.min(kFrom + known, viewEnd); pos < end; pos++) {
+              for (let pos = Math.max(kFrom, vLo), end = Math.min(kFrom + known, vHi); pos < end; pos++) {
                 const base = seq[pos - kFrom] ?? 'N';
                 const { left, w } = basePx(pos);
                 const same = !!ref && ref.seq[pos - ref.start] === base;
@@ -5089,11 +5134,11 @@ export default function SashimiViewer({
               }
               if (known < len) {
                 const ua = side === 0 ? from : r.e + known, ub = ua + (len - known);
-                const xa = scale.x(ua), xb = scale.x(ub);
+                const xa = rsc.x(ua), xb = rsc.x(ub);
                 parts.push(<rect key={`cu${side}`} x={Math.min(xa, xb)} y={top + 1} width={Math.max(1, Math.abs(xb - xa))} height={Math.max(1, rowH - 2)} fill={HARD_CLIP_FILL} opacity={0.45} rx={1} />);
               }
             } else {
-              const xa = scale.x(from), xb = scale.x(from + len);
+              const xa = rsc.x(from), xb = rsc.x(from + len);
               parts.push(<rect key={`c${side}`} x={Math.min(xa, xb)} y={top + 1} width={Math.max(1, Math.abs(xb - xa))} height={Math.max(1, rowH - 2)} fill={seq ? CLIP_FILL : HARD_CLIP_FILL} opacity={seq ? 0.6 : 0.45} rx={1} />);
             }
             const kept = seq && known < len ? ` (the ${known.toLocaleString('en-US')} bases next to the alignment are stored)` : '';
@@ -5101,14 +5146,14 @@ export default function SashimiViewer({
           }
           if (hard && partsOf[idx].length) {
             const hs = side === 0 ? r.s - len - hard : r.e + len;
-            const xa = scale.x(hs), xb = scale.x(hs + hard);
+            const xa = rsc.x(hs), xb = rsc.x(hs + hard);
             parts.push(<rect key={`h${side}`} x={Math.min(xa, xb)} y={top + 1.5} width={Math.max(1, Math.abs(xb - xa))} height={Math.max(1, rowH - 3)} fill={HARD_CLIP_FILL} opacity={0.25} stroke="#5b6b7e" strokeWidth={0.8} strokeDasharray="2 2" rx={1} />);
             clipTxt.push(`${side === 0 ? 'left' : 'right'} hard clip ${hard} bp (bases in the primary record)`);
           } else if (hard) clipTxt.push(`${side === 0 ? 'left' : 'right'} hard clip ${hard} bp (bases in the primary record, outside the window)`);
         });
       }
       r.b.forEach(([bs, be], k) => {
-        const xa = scale.x(bs), xb = scale.x(be);
+        const xa = rsc.x(bs), xb = rsc.x(be);
         const left = Math.min(xa, xb), right = Math.max(xa, xb), w = Math.max(1, right - left);
         const isTipBlock = forward ? k === r.b.length - 1 : k === 0;
         if (isTipBlock && w > 8) {
@@ -5123,7 +5168,7 @@ export default function SashimiViewer({
         if (k + 1 < r.b.length) {
           const gs = be, ge = r.b[k + 1][0];
           const isDel = r.d.some(dd => dd[0] === gs);
-          const g1 = scale.x(gs), g2 = scale.x(ge);
+          const g1 = rsc.x(gs), g2 = rsc.x(ge);
           // a deletion below the long-read threshold, or absent from the called sites in consensus view, is drawn as read body;
           // one of SV_MIN_DELETION bases or more never is: it is structural evidence, not sequencing noise, and each read of
           // a large deletion often places its breakpoint a few bases apart (long reads, repeats), so no site gathers them
@@ -5135,7 +5180,7 @@ export default function SashimiViewer({
       // mismatches go to the track's shared paths (one per colour and quality class), not one rectangle each: a
       // noisy library, or a reference of another build, gives each read hundreds of them
       for (const [pos, base, qual] of r.m) {
-        if (pos < viewStart - 1 || pos > viewEnd) continue;
+        if (pos < vLo - 1 || pos > vHi) continue;
         if (consensus && !snvSites.has(`${pos}\t${base}`)) continue;
         const { left, w } = basePx(pos);
         const key = `${BASE_COLORS[base] || BASE_COLORS.N}|${qual < 10 ? 0.3 : qual < 20 ? 0.6 : 1}`;
@@ -5145,10 +5190,10 @@ export default function SashimiViewer({
       }
       r.i.forEach(([pos, len], k) => {
         if (len < SV_MIN_DELETION && (len < indelMin || (consensus && !insSites.has(pos)))) return;   // large ones always, as deletions
-        const x = scale.x(pos);
+        const x = rsc.x(pos);
         const seq = r.is?.[k] ?? '';
         const label = `insertion of ${len} bp at ${currentChrom}:${pos.toLocaleString('en-US')}${seq ? `: ${seq}` : ''}`;
-        const pxb = Math.abs(scale.x(pos + 1) - scale.x(pos));
+        const pxb = Math.abs(rsc.x(pos + 1) - rsc.x(pos));
         if (showInserted && seq && showLetters && pxb >= 4) {
           // the inserted bases written in a box over the insertion point (they have no width on the reference)
           const shown = seq.length > 14 ? `${seq.slice(0, 13)}…` : seq;
@@ -5234,7 +5279,7 @@ export default function SashimiViewer({
     // the layer's transform: genome (relative to tickOrigin) to pixels; ticks 2 bases wide, at least 1.5 px (runs: their
     // extent, and a 1.2 px outline so a lone call stays visible)
     const methylEls = !meCalls ? [] : linearAxis ? [
-      <g key="methyl" pointerEvents="none" transform={`matrix(${pxPerBp},0,0,1,${scale.x(tickOrigin)},0)`} strokeWidth={tickFine ? Math.max(1.5, Math.abs(2 * pxPerBp) - 0.4) : 1.2}>{meLayer}</g>,
+      <g key="methyl" pointerEvents="none" transform={`matrix(${pxPerBp},0,0,1,${rsc.x(tickOrigin)},0)`} strokeWidth={tickFine ? Math.max(1.5, Math.abs(2 * pxPerBp) - 0.4) : 1.2}>{meLayer}</g>,
     ] : [
       <g key="methyl" pointerEvents="none">
         {meLow.length > 0 && <path d={meLow.join('')} fill="#8796a8" opacity={0.35} />}
@@ -5243,18 +5288,35 @@ export default function SashimiViewer({
       </g>,
     ];
     const methylInfo = meDeferred ? ' · CpG calls: drawn when the view stops (deep window)' : methylOn ? ` · CpG calls of the reads drawn: ${meCalls ? `${meN[0].toLocaleString('en-US')} methylated (red), ${meN[1].toLocaleString('en-US')} unmethylated (blue)${meN[2] ? `, ${meN[2].toLocaleString('en-US')} below the confidence threshold (not coloured)` : ''}` : 'none (no MM / ML tags)'}`
-      : showMethyl && isDnaSample(sid) && mode === 'reads' && viewEnd - viewStart > METHYL_READS_MAX_BP ? ` · zoom in to ≤ ${formatBp(METHYL_READS_MAX_BP)} for the CpG calls of each read` : '';
+      : showMethyl && isDnaSample(sid) && mode === 'reads' && span > METHYL_READS_MAX_BP ? ` · zoom in to ≤ ${formatBp(METHYL_READS_MAX_BP)} for the CpG calls of each read` : '';
     const mismatchEls = mmPaths.size ? [
       <g key="mismatches" pointerEvents="none">
         {[...mmPaths].map(([k, d]) => { const [fill, op] = k.split('|'); return <path key={k} d={d.join('')} fill={fill} opacity={+op} />; })}
         {mmLetters}
       </g>,
     ] : [];
-    return wrap(height, info + methylInfo, [...groupEls, ...readEls.filter((e): e is JSX.Element => e !== null), ...mismatchEls, ...methylEls], bodyHeight);
+    const moved = [...readEls.filter((e): e is JSX.Element => e !== null), ...mismatchEls, ...methylEls];
+    if (rest) {
+      // in motion: the header and the group rows stay, the reads layer is placed by the transform the view gives it
+      const head = header(rest.info, !rest.fresh && readsError[sid] ? UNIQUE_COLOR : undefined), layer = <g>{moved}</g>;
+      return {
+        height, sites, loaded: true, subset, shift: rsc,
+        el: (xf: string) => (
+          <g key={`reads${sid}`} fontFamily={FONT}>
+            <defs><clipPath id={clipId}><rect x={PLOT_LEFT} y={yOff} width={plotWidth} height={height} /></clipPath></defs>
+            {frame(height)}
+            {head}
+            <g clipPath={`url(#${clipId})`}>{groupEls}<g transform={xf}>{layer}</g></g>
+          </g>
+        ),
+      };
+    }
+    readsRest.current.set(sid, { chrom: currentChrom, span, height, info: info + methylInfo, fresh, sites, rowH, nRows: Math.max(1, nRows) });
+    return wrap(height, info + methylInfo, [...groupEls, ...moved], bodyHeight);
     };
     for (const sid of readsSampleIds) out.set(sid, build(sid));
     return out;
-  }, [showReads, readsSampleIds, collapseReads, readsSupport, haplotypes, phaseSource, readsGroup, readsWindow, senseOf, sampleStrands, readsColor, minJunctionCount, viewStart, viewEnd, tracks, readsData, readsError, readsLoading, scale, plotWidth, currentChrom, tx, axis, junctionContext, reverse, isDnaSample, consensusMode, minIndelBp, showPairs, showClipped, showInserted, openReadPanel, showMethyl, methylThresholds, viewMoving, psTone, minReadLength]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [showReads, readsSampleIds, collapseReads, readsSupport, haplotypes, phaseSource, readsGroup, readsWindow, senseOf, sampleStrands, readsColor, minJunctionCount, readsLay, readsLay.pan ? null : tracks, readsData, readsLay.pan ? null : readsError, readsLay.pan ? null : readsLoading, plotWidth, currentChrom, tx, axis, junctionContext, reverse, isDnaSample, consensusMode, minIndelBp, showPairs, showClipped, showInserted, openReadPanel, showMethyl, methylThresholds, viewMoving, psTone, minReadLength]); // eslint-disable-line react-hooks/exhaustive-deps
   // Clipped reads of each DNA track rescued at the breakpoints the other DNA tracks show (second-pass style, borrowed
   // breakpoints): asked once per set of candidates, merged into the track's evidence for the panels
   const rescueAsked = useRef(new Map<number, string>());
@@ -6282,6 +6344,11 @@ export default function SashimiViewer({
   // no sample yet: a line under the annotations for the hint that says so
   const lastTrackBottom = Math.max(annotBottom + (tracks.length ? 0 : 22), lastLayout ? lastLayout.yOff + lastLayout.height + TRACK_GAP : RULER_H);
   /** Each reads track sits right under the coverage track of its sample. */
+  /** the transform that places a reads layer built on `from` (in motion) on the view */
+  const readsShift = (from: Scale) => {
+    const b = scale.vToPx(from.pxToV(0)), k = scale.vToPx(from.pxToV(1)) - b;
+    return Math.abs(k - 1) < 1e-6 ? `translate(${b},0)` : `translate(${b},0) scale(${k},1)`;
+  };
   const readsPlacements = [...readsTracks].map(([sid, rt]) => {
     const L = layouts.find(l => l.track.sampleId === sid);
     return { sid, rt, y: L ? L.yOff + L.height + TRACK_GAP : lastTrackBottom };
@@ -10810,7 +10877,7 @@ export default function SashimiViewer({
           {shownSignals.map(f => (annotH[`sig:${f.file}`] ? renderSignal(f, annotY[`sig:${f.file}`] ?? RULER_H) : null))}
           {vcfKeys.map((k, ti) => (annotH[k] ? renderVcfTrack(k, annotY[k] ?? RULER_H, ti) : null))}
           {layouts.map(renderTrack)}
-          {readsPlacements.map(p => <g key={`reads-${p.sid}`} transform={`translate(0, ${p.y})`}>{p.rt.el}</g>)}
+          {readsPlacements.map(p => <g key={`reads-${p.sid}`} transform={`translate(0, ${p.y})`}>{typeof p.rt.el === 'function' ? p.rt.el(readsShift(p.rt.shift!)) : p.rt.el}</g>)}
 
           {/* Variant sites: stars in the strip above each sample's sashimi, guide lines through coverage and reads */}
           {layouts.filter(l => l.strip > 0).map(L => {
