@@ -318,14 +318,18 @@ columns with a number in the fourth, or with a `track type=bedGraph` line, is on
   x.bedGraph.gz`) and add it with its `.tbi`: it is then read by region in 1-Mb tiles, never held whole. A bigWig is read
   through its own index, and its zoom levels (each span's min, max and mean) for wide views: whole-chromosome views
   stay instant. Coordinates are 0-based, end excluded, as bedGraph defines them; a stretch no row covers is **no data**
-  (a gap in the track), not 0. A `track` line's `name`, `color`, `altColor`, `viewLimits` and `autoScale` are read.
+  (a gap in the track), not 0. A `track` line's `name`, `color`, `altColor`, `viewLimits`, `autoScale` and `db` are read.
+- **The genome build.** A bigWig's build is told from its chromosomes' lengths (as an alignment's header), a
+  bedGraph's from its `track` line's `db=` (hg19, hg38) when it has one. A file on another build than the page's is
+  named in an amber note under the header and marked **⚠** in its track's title: its values are not at their places
+  (an hg19 bigWig on GRCh38 lies about 1.8 Mb off over BRCA1). Lift it over, or switch the page's build.
 - **The kind of data, told from the values.** A sample of the values (200,000 spread over the file; a bigWig's raw
   values from a few stretches, as its zoom levels average them) says which kind it holds, and so its scale:
 
   | Kind | Told by | Scale |
   |---|---|---|
   | fraction (methylation β, allele fraction) | every value between 0 and 1 | fixed 0–1 |
-  | percentage (Bismark methylation) | between 0 and 100, with 0 and 100 piling up or a name saying methylation | fixed 0–100 |
+  | percentage (Bismark methylation) | between 0 and 100, with both 0 and 100 piling up (each 5 % at least, 30 % together) or a name saying methylation; whole numbers that never reach 100 are counts | fixed 0–100 |
   | log2 ratio (CNV, fold change) | both signs, centred on 0, 99 % within ±8, a tight bulk (robust SD < 0.6) | fixed ± a round bound (±1, ±2, ±2.5, ±5) |
   | signed score (z-score, conservation) | both signs, wider than a log2 ratio | ± the view's largest |
   | −log10 p / q-value | positive, a name saying p- or q-value | 0 to the view's highest |

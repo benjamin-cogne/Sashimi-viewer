@@ -29,6 +29,7 @@ import { TileCache } from './sashimi/browserTiles';
 import { CCRE_CLASSES, CCRE_CLASS, ccreTitle, type Ccre, type CcreClass } from './sashimi/ccre';
 import { signalColumns, columnsExtent, signalRange, SIGNAL_COLORS, fmtSignal, type SignalColumns, type SignalGraph, type SignalScale } from './sashimi/signalTrack';
 import type { SignalInfo, SignalKind, SignalWindow } from '../standalone/signal';
+import { signalBuildMismatch } from '../standalone/signal';
 import { deltaClass, mergedTranscripts, type SplicePrediction, type SpliceSite, type SpliceTx } from './sashimi/spliceLookup';
 import { classSourceText, clinvarClassOn, onGene, type ClinvarClass } from './sashimi/clinvarClass';
 import VcfVariantPanel, { type VcfSelection } from './sashimi/VcfVariantPanel';
@@ -8693,6 +8694,7 @@ export default function SashimiViewer({
       }
     }
     const name = f.track.name || f.file;
+    const wrongBuild = signalBuildMismatch(f, build);
     const status = err ? `not read: ${err.slice(0, 90)}` : !d || (d.chrom !== currentChrom) ? 'reading…' : !c || !columnsExtent(c) ? 'no data in view' : null;
     const hov = sigHover?.file === f.file && c && sigHover.col >= 0 && sigHover.col < c.has.length ? sigHover.col : null;
     return (
@@ -8704,7 +8706,8 @@ export default function SashimiViewer({
           <tspan fill={asSample && own ? own : INK.text} fontWeight={700}>{name}</tspan>
           <tspan fill={INK.muted}>{`  ${prof.label} · ${f.format === 'bigwig' ? 'bigWig' : 'bedGraph sample'} · scale ${fmtSignal(lo)} to ${fmtSignal(hi)} (${o.scale === 'fixed' ? 'fixed' : o.scale === 'shared' ? 'shared with its kind' : 'the view'})`}</tspan>
           {status && <tspan fill={err ? UNIQUE_COLOR : INK.muted}>{`  · ${status}`}</tspan>}
-          <title>{`${f.file}\n${prof.label}: told from its values (${prof.why})\nvalues in the file: ${fmtSignal(f.stats.min)} to ${fmtSignal(f.stats.max)}, median ${fmtSignal(f.stats.median)}\n${o.graph === 'heat' ? 'heatmap: each pixel coloured by the mean of the values under it' : 'each pixel: the mean of the values under it, their range (min to max) lighter behind it'}; a gap is a stretch with no data. Scale, graph and height: click the track's grip.`}</title>
+          {wrongBuild && <tspan fill={UNIQUE_COLOR} fontWeight={600} data-signal-build>{`  · ⚠ ${(f.asm?.build ?? f.asm?.other)}, not ${build}`}</tspan>}
+          <title>{`${f.file}${wrongBuild ? `\n⚠ ${wrongBuild}` : ''}\n${prof.label}: told from its values (${prof.why})\nvalues in the file: ${fmtSignal(f.stats.min)} to ${fmtSignal(f.stats.max)}, median ${fmtSignal(f.stats.median)}\n${o.graph === 'heat' ? 'heatmap: each pixel coloured by the mean of the values under it' : 'each pixel: the mean of the values under it, their range (min to max) lighter behind it'}; a gap is a stretch with no data. Scale, graph and height: click the track's grip.`}</title>
         </text>
         {o.graph !== 'heat' && asSample && <>
           {/* a sample's axis: in the margin, as the depth axis of the alignments, with the kind written along it */}

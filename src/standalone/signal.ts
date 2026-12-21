@@ -16,16 +16,20 @@
  * coverage track draws them).
  *
  * The kind of experiment is told from the values (signalProfile): a fraction (methylation β, 0–1), a percentage (0–100
- * with 0 and 100 piling up, or a name saying methylation), a log2 ratio (centred on 0, both signs, a few units:
+ * with both 0 and 100 piling up, or a name saying methylation; whole numbers that never reach 100 are counts), a log2 ratio (centred on 0, both signs, a few units:
  * CNV, fold change), a signed score (z-score, phyloP-like), a −log10 p-value, counts (integers), or a positive signal
  * (coverage, CPM, ChIP / ATAC fold enrichment). It sets the scale: fixed 0–1, 0–100 or ±a round bound for the first
  * three, the view's own maximum (symmetric for a signed score) for the others; a `track` line's viewLimits wins.
+ *
+ * The genome build is told from a bigWig's chromosome lengths (as an alignment's header: assembly.ts) and from a
+ * `track` line's db= (hg19, hg38…); the page warns when it is not the build it uses (signalBuild).
  */
 import { TabixIndexedFile } from '@gmod/tabix';
 import { BigWig } from '@gmod/bbi';
 import { readLineBatches, isGzipped } from './annotationScan';
 import { handleOf } from './remote';
 import { resolveContig } from '../components/sashimi/geometry';
+import { assemblyOfHeader, type AssemblyCall } from './assembly';
 
 export const SIGNAL_EXT = /\.(bedgraph|bdg|bg)(\.gz)?$/i;
 export const BIGWIG_EXT = /\.(bw|bigwig)$/i;
@@ -48,8 +52,12 @@ export interface SignalProfile {
   /** why: the evidence the kind was told from */
   why: string;
 }
-export interface TrackLine { name?: string; description?: string; color?: string; altColor?: string; viewLimits?: [number, number]; autoScale?: boolean; graphType?: string }
-export interface SignalStats { n: number; min: number; max: number; p005: number; p995: number; median: number; integers: number; zeroOrHundred: number; negative: number;
+export interface TrackLine { name?: string; description?: string; color?: string; altColor?: string; viewLimits?: [number, number]; autoScale?: boolean; graphType?: string;
+  /** the UCSC assembly the track line names (db=hg19…) */
+  db?: string }
+export interface SignalStats { n: number; min: number; max: number; p005: number; p995: number; median: number; integers: number;
+  /** shares of values exactly 0, exactly 100, and the two together */
+  zeros: number; hundreds: number; zeroOrHundred: number; negative: number;
   /** robust spread: the interquartile range / 1.349 (the SD of a normal distribution) */
   spread: number }
 export interface SignalInfo {
@@ -63,6 +71,8 @@ export interface SignalInfo {
   track: TrackLine;
   stats: SignalStats;
   profile: SignalProfile;
+  /** the genome build told from the file (a bigWig's chromosome lengths, a track line's db=), when it tells one */
+  asm?: AssemblyCall | null;
 }
 /** A window's values: intervals sorted by start, with their min, max and mean (equal for a raw interval). */
 export interface SignalWindow {
@@ -85,6 +95,7 @@ export function parseTrackLine(line: string): TrackLine {
     else if (k === 'viewLimits') { const [a, b] = v.split(':').map(Number); if (Number.isFinite(a) && Number.isFinite(b) && b > a) out.viewLimits = [a, b]; }
     else if (k === 'autoScale') out.autoScale = !/^(off|false|0)$/i.test(v);
     else if (k === 'graphType') out.graphType = v;
+    else if (k === 'db') out.db = v;
   }
   return out;
 }
@@ -95,19 +106,20 @@ export function statsOf(values: ArrayLike<number>): SignalStats {
   const n = values.length;
   const step = Math.max(1, Math.floor(n / 200_000));
   const s: number[] = [];
-  let integers = 0, zh = 0, neg = 0;
+  let integers = 0, zeros = 0, hundreds = 0, neg = 0;
   for (let i = 0; i < n; i += step) {
     const v = values[i];
     if (!Number.isFinite(v)) continue;
     s.push(v);
     if (Number.isInteger(v)) integers++;
-    if (v === 0 || v === 100) zh++;
+    if (v === 0) zeros++;
+    else if (v === 100) hundreds++;
     if (v < 0) neg++;
   }
   s.sort((a, b) => a - b);
   const q = (p: number) => (s.length ? s[Math.min(s.length - 1, Math.max(0, Math.round(p * (s.length - 1))))] : 0);
   const m = s.length || 1;
-  return { n: s.length, min: s[0] ?? 0, max: s[s.length - 1] ?? 0, p005: q(0.005), p995: q(0.995), median: q(0.5), integers: integers / m, zeroOrHundred: zh / m, negative: neg / m, spread: (q(0.75) - q(0.25)) / 1.349 };
+  return { n: s.length, min: s[0] ?? 0, max: s[s.length - 1] ?? 0, p005: q(0.005), p995: q(0.995), median: q(0.5), integers: integers / m, zeros: zeros / m, hundreds: hundreds / m, zeroOrHundred: (zeros + hundreds) / m, negative: neg / m, spread: (q(0.75) - q(0.25)) / 1.349 };
 }
 
 /** a round bound at or above x: 1, 2, 2.5, 5 × 10^k */
@@ -125,7 +137,11 @@ export function signalProfile(stats: SignalStats, name: string, track: TrackLine
   const signed = stats.negative > 0.001;
   const base = (): SignalProfile => {
     if (!signed && stats.min >= 0 && stats.max <= 1 && stats.integers < 0.98) return { kind: 'fraction', label: 'fraction 0–1 (methylation β, allele fraction…)', fixed: [0, 1], diverging: false, why: 'every value between 0 and 1, not only 0 and 1' };
-    if (!signed && stats.min >= 0 && stats.max <= 100 && stats.max > 1 && (methName || stats.zeroOrHundred >= 0.3)) return { kind: 'percent', label: 'percentage 0–100 (methylation…)', fixed: [0, 100], diverging: false, why: methName ? 'every value between 0 and 100, a name saying methylation' : `every value between 0 and 100, ${Math.round(stats.zeroOrHundred * 100)} % of them exactly 0 or 100` };
+    // a percentage: methylation calls pile up at both 0 and 100 (zeros alone are a depth's or a CPM's gaps); whole numbers
+    // that never reach 100 are counts, whatever the name
+    const wholeBelow100 = stats.integers >= 0.98 && stats.hundreds === 0;
+    const pileUp = stats.zeros >= 0.05 && stats.hundreds >= 0.05 && stats.zeroOrHundred >= 0.3;
+    if (!signed && stats.min >= 0 && stats.max <= 100 && stats.max > 1 && !wholeBelow100 && (methName || pileUp)) return { kind: 'percent', label: 'percentage 0–100 (methylation…)', fixed: [0, 100], diverging: false, why: methName ? 'every value between 0 and 100, a name saying methylation' : `every value between 0 and 100, ${Math.round(stats.zeros * 100)} % of them exactly 0 and ${Math.round(stats.hundreds * 100)} % exactly 100` };
     if (signed) {
       const bound = Math.max(Math.abs(stats.p005), Math.abs(stats.p995));
       // a log2 ratio: both signs, centred on 0, within a few units, the bulk tight around 0 (CNV log2 ratios: a noise
@@ -144,6 +160,38 @@ export function signalProfile(stats: SignalStats, name: string, track: TrackLine
   if (track.viewLimits) return { ...p, fixed: track.viewLimits, diverging: track.viewLimits[0] < 0, why: `${p.why}; the file's track line sets viewLimits=${track.viewLimits.join(':')}` };
   if (track.autoScale === true && p.fixed) return { ...p, fixed: null, why: `${p.why}; the file's track line asks for autoScale` };
   return p;
+}
+
+// ---------------------------------------------------------------- the genome build
+
+/** The build a track line's db= names (UCSC's names, or GRC's), null when it names none. */
+export function buildOfDb(db: string | undefined): AssemblyCall | null {
+  if (!db) return null;
+  if (/^(hg38|grch38)$/i.test(db)) return { build: 'GRCh38', note: `its track line says db=${db}` };
+  if (/^(hg19|grch37|b37|hs37d5)$/i.test(db)) return { build: 'GRCh37', note: `its track line says db=${db}` };
+  if (/^(hs1|chm13|t2t)/i.test(db)) return { build: null, other: 'T2T-CHM13', note: `its track line says db=${db}` };
+  if (/^hg18$/i.test(db)) return { build: null, other: 'NCBI36 (hg18)', note: `its track line says db=${db}` };
+  return { build: null, other: db, note: `its track line says db=${db}` };
+}
+
+/**
+ * The build a signal file is on: a bigWig's chromosome lengths first (the file's own), else its track line's db=; null
+ * when neither tells (a bedGraph has no lengths).
+ */
+export function signalBuild(lengths: { name: string; length: number }[] | null, track: TrackLine): AssemblyCall | null {
+  const byLen = lengths?.length ? assemblyOfHeader('', lengths) : null;
+  return byLen ?? buildOfDb(track.db);
+}
+
+/**
+ * Whether a signal file is on another build than the page's, in words (null when it is on it, or does not tell): drawn
+ * there, its values would sit at the wrong places.
+ */
+export function signalBuildMismatch(info: Pick<SignalInfo, 'asm'>, build: string): string | null {
+  const a = info.asm;
+  if (!a || build === 'custom') return null;
+  if (a.build ? a.build === build : !a.other) return null;
+  return `on ${a.build ?? a.other} (${a.note}), not on ${build}, the page's build: its values are not at their places`;
 }
 
 // ---------------------------------------------------------------- windows
@@ -262,7 +310,7 @@ async function openWhole(file: File, name: string): Promise<SignalFile> {
   const all = new Float32Array(total);
   { let k = 0; for (const d of data.values()) { all.set(d.vals, k); k += d.vals.length; } }
   const stats = statsOf(all), names = [...data.keys()];
-  const info: SignalInfo = { file: name, format: 'bedgraph', mode: 'whole', intervals: total, contigs: names, track, stats, profile: signalProfile(stats, `${name} ${track.name ?? ''}`, track) };
+  const info: SignalInfo = { file: name, format: 'bedgraph', mode: 'whole', intervals: total, contigs: names, track, stats, profile: signalProfile(stats, `${name} ${track.name ?? ''}`, track), asm: signalBuild(null, track) };
   return {
     info,
     async window(chrom, start, end, res) {
@@ -302,7 +350,7 @@ async function openTabix(file: File, index: File, name: string): Promise<SignalF
     if (sample.length >= 200_000) break;
   }
   const stats = statsOf(sample);
-  const info: SignalInfo = { file: name, format: 'bedgraph', mode: 'tabix', intervals: null, contigs: names, track, stats, profile: signalProfile(stats, `${name} ${track.name ?? ''}`, track) };
+  const info: SignalInfo = { file: name, format: 'bedgraph', mode: 'tabix', intervals: null, contigs: names, track, stats, profile: signalProfile(stats, `${name} ${track.name ?? ''}`, track), asm: signalBuild(null, track) };
   return {
     info,
     async window(chrom, start, end, res) {
@@ -346,7 +394,9 @@ async function openBigWig(file: File, name: string): Promise<SignalFile> {
   const ts = h.totalSummary;
   const stats: SignalStats = ts && Number.isFinite(ts.scoreMin) && Number.isFinite(ts.scoreMax) && ts.basesCovered > 0
     ? { ...st, min: ts.scoreMin, max: ts.scoreMax, negative: ts.scoreMin < 0 ? Math.max(st.negative, 0.002) : 0 } : st;
-  const info: SignalInfo = { file: name, format: 'bigwig', mode: 'bigwig', intervals: null, contigs: names, track: {}, stats, profile: signalProfile(stats, name) };
+  // the build from the chromosomes' lengths in its header (a bigWig has no track line)
+  const lengths = names.map(n => ({ name: n, length: h.refsByNumber[h.refsByName[n]]?.length ?? 0 })).filter(x => x.length > 0);
+  const info: SignalInfo = { file: name, format: 'bigwig', mode: 'bigwig', intervals: null, contigs: names, track: {}, stats, profile: signalProfile(stats, name), asm: signalBuild(lengths, {}) };
   return {
     info,
     async window(chrom, start, end, res, signal) {

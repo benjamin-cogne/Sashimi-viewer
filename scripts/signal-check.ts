@@ -4,10 +4,12 @@
  * CNV log2 ratios, Bismark methylation, β values in a `.bed`, MACS2 fold enrichment, z-scores, −log10 p-values), and a
  * track line's viewLimits winning; (2) a `.bed` told a bedGraph by its content, a BED of genes not; (3) a window merged
  * into bins past 200,000 intervals keeps every bin's min, max and mean (brute force); (4) the pixel columns keep the
- * extremes of the values under them, on a reversed axis too (brute force); (5) gaps are no data, not 0.
+ * extremes of the values under them, on a reversed axis too (brute force); (5) gaps are no data, not 0; (6) zeros alone
+ * do not make a percentage (a low-pass depth, an RNA CPM with empty introns); (7) the genome build, from a bigWig's
+ * chromosome lengths and a track line's db=, and the warning when it is not the page's.
  *   npx tsx scripts/signal-check.ts
  */
-import { openSignal, isBedGraph, windowOf, type SignalKind } from '../src/standalone/signal';
+import { openSignal, isBedGraph, windowOf, signalBuild, signalBuildMismatch, type SignalKind } from '../src/standalone/signal';
 import { signalColumns, columnsExtent, signalRange } from '../src/components/sashimi/signalTrack';
 
 let pass = 0, fail = 0;
@@ -78,7 +80,48 @@ async function main() {
       ok(r[0] === -Math.max(Math.abs(ext[0]), Math.abs(ext[1])) && r[1] === -r[0], 'a signed kind is drawn ± its largest magnitude');
     }
   }
+  // (6) 0 and 100 counted apart: zeros alone (a depth's or a CPM's empty stretches) are no percentage
+  {
+    const kinds: [string, File, SignalKind, [number, number] | null][] = [
+      ['low-pass depth 0–6, 40 % zeros', file('lowpass.depth.bedGraph', steps(20000, 1000, () => (rnd() < 0.4 ? 0 : Math.floor(rnd() * 6) + 1))), 'counts', null],
+      ['RNA CPM 0–80, introns 0', file('rna.cpm.bedGraph', steps(20000, 100, i => (i % 2 ? 0 : +(rnd() * 80).toFixed(2)))), 'positive', null],
+      ['a CpG depth named like methylation: whole numbers below 100', file('cpg_depth.bedGraph', steps(5000, 40, () => (rnd() < 0.3 ? 0 : Math.floor(rnd() * 60)))), 'counts', null],
+      ['methylation % without a telling name: 0 and 100 both pile up', file('sample1.bedGraph', steps(3000, 40, i => (i % 3 === 0 ? 0 : i % 3 === 1 ? 100 : +(rnd() * 100).toFixed(1)))), 'percent', [0, 100]],
+      ['a percentage of integers reaching 100', file('sample2.bedGraph', steps(3000, 40, i => (i % 4 === 0 ? 0 : i % 4 === 1 ? 100 : Math.round(rnd() * 100)))), 'percent', [0, 100]],
+    ];
+    for (const [label, f, kind, fixed] of kinds) {
+      const s = await openSignal(f);
+      ok(s.info.profile.kind === kind, `${label}: kind ${s.info.profile.kind}, expected ${kind} (${s.info.profile.why})`);
+      ok(JSON.stringify(s.info.profile.fixed) === JSON.stringify(fixed), `${label}: fixed ${JSON.stringify(s.info.profile.fixed)}, expected ${JSON.stringify(fixed)}`);
+    }
+  }
+  // (7) the genome build: a bigWig's chromosome lengths (tiny bigWigs written with pyBigWig, chr17 alone, three values
+  // over hg19's BRCA1 exon 24: hg19 chr17 is 81,195,210 bp, hg38's 83,257,441), a bedGraph's track line db=
+  {
+    const bw = (b64: string) => new File([Buffer.from(b64, 'base64')], 'x.bw');
+    const h19 = await openSignal(bw(HG19_BW)), h38 = await openSignal(bw(HG38_BW));
+    ok(h19.info.asm?.build === 'GRCh37' && /chr17 is 81,195,210 bp/.test(h19.info.asm.note), `hg19 bigWig: ${JSON.stringify(h19.info.asm)}`);
+    ok(h38.info.asm?.build === 'GRCh38', `hg38 bigWig: ${JSON.stringify(h38.info.asm)}`);
+    ok(!!signalBuildMismatch(h19.info, 'GRCh38') && /GRCh37/.test(signalBuildMismatch(h19.info, 'GRCh38')!), 'an hg19 bigWig on GRCh38 warns');
+    ok(signalBuildMismatch(h19.info, 'GRCh37') === null && signalBuildMismatch(h38.info, 'GRCh38') === null, 'a bigWig on its own build does not warn');
+    ok(signalBuildMismatch(h19.info, 'custom') === null, 'a custom genome: nothing said');
+    const w = (await h19.window('chr17', 41196300, 41196700, 1))!;
+    ok(w.starts.length === 3 && w.starts[0] === 41196311 && w.mean[1] === 4.25, 'the bigWig values read, 0-based');
+    const db19 = await openSignal(file('cnv.bedgraph', steps(500, 1000, () => +(gauss() * 0.15).toFixed(3)), 'track type=bedGraph name="cnv" db=hg19\n'));
+    ok(db19.info.track.db === 'hg19' && db19.info.asm?.build === 'GRCh37', `db=hg19: ${JSON.stringify(db19.info.asm)}`);
+    ok(!!signalBuildMismatch(db19.info, 'GRCh38') && signalBuildMismatch(db19.info, 'GRCh37') === null, 'db=hg19 warns on GRCh38 only');
+    const db38 = await openSignal(file('c38.bedgraph', steps(50, 10, () => 1), 'track type=bedGraph db=hg38\n'));
+    ok(db38.info.asm?.build === 'GRCh38' && signalBuildMismatch(db38.info, 'GRCh38') === null, 'db=hg38 on GRCh38: no warning');
+    const mm = await openSignal(file('m.bedgraph', steps(50, 10, () => 1), 'track type=bedGraph db=mm10\n'));
+    ok(mm.info.asm?.other === 'mm10' && !!signalBuildMismatch(mm.info, 'GRCh38'), 'db=mm10: another genome, warned');
+    const none = await openSignal(file('n.bedgraph', steps(50, 10, () => 1)));
+    ok(none.info.asm === null && signalBuildMismatch(none.info, 'GRCh38') === null, 'a bedGraph telling no build: nothing said');
+    ok(signalBuild([{ name: 'chr1', length: 249250621 }], { db: 'hg38' })?.build === 'GRCh37', 'the lengths win over a db=');
+  }
   console.log(`signal-check: ${pass} passed, ${fail} failed`);
   if (fail) process.exit(1);
 }
+// pyBigWig: addHeader([('chr17', length)], maxZooms=0); addEntries chr17 41196311-41196411 1.5, 41196411-41196511 4.25, 41196511-41196611 2.0
+const HG19_BW = 'JvyPiAQAAABoAAAAAAAAAJkAAAAAAAAAzQAAAAAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAACAAAAAAAAAAAAAACwBAAAAAAAAAAAAAAAA+D8AAAAAAAARQAAAAAAAOIhAAAAAAID+okCRjMp4AQAAAAUAAAAIAAAAAQAAAAAAAAAAAAAAAAAAAAEAAQBjaHIxNwAAAADK8NYEAQAAAAAAAAB4nGNgYGAQn13C5DynhIkBChgZmMFi1bNBYgfsQfR9MLvD4T5CrQMAaB4N/uCsaCRAAAAAAQAAAAAAAAAAAAAAF5t0AgAAAABDnHQCHAAAAAAAAAABAAAAAAAAAAEAAQAAAAAAF5t0AgAAAABDnHQCoQAAAAAAAAAsAAAAAAAAACb8j4g=';
+const HG38_BW = 'JvyPiAQAAABoAAAAAAAAAJkAAAAAAAAAzQAAAAAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAACAAAAAAAAAAAAAACwBAAAAAAAAAAAAAAAA+D8AAAAAAAARQAAAAAAAOIhAAAAAAID+okCRjMp4AQAAAAUAAAAIAAAAAQAAAAAAAAAAAAAAAAAAAAEAAQBjaHIxNwAAAABhaPYEAQAAAAAAAAB4nGNgYGAQn13C5DynhIkBChgZmMFi1bNBYgfsQfR9MLvD4T5CrQMAaB4N/uCsaCRAAAAAAQAAAAAAAAAAAAAAF5t0AgAAAABDnHQCHAAAAAAAAAABAAAAAAAAAAEAAQAAAAAAF5t0AgAAAABDnHQCoQAAAAAAAAAsAAAAAAAAACb8j4g=';
 void main();

@@ -32,7 +32,7 @@ import { fromBase64, toBase64 } from './columnar';
 import type { ProteinDomain } from '../components/sashimi/types';
 import FileDetailsDialog from './FileDetailsDialog';
 import { VCF_EXT, VCF_MAX_RECORDS, VcfFile, pairVcfFiles, type VcfFileInfo } from './vcf';
-import { BIGWIG_EXT, SIGNAL_EXT, isBedGraph, openSignal, packSignal, type SignalFile, type SignalInfo } from './signal';
+import { BIGWIG_EXT, SIGNAL_EXT, isBedGraph, openSignal, packSignal, signalBuildMismatch, type SignalFile, type SignalInfo } from './signal';
 import { CnvScanShortcut, registerScan } from './CnvScanStrip';
 import { registerScanReads } from './cnvReads';
 import { READS_PHASE_CAP } from './readsWindow';
@@ -846,6 +846,8 @@ function App() {
   const changeBuild = (b: Assembly) => { setBuild(b); ds.setReference({ build: b, fasta: fastaRef.current }); if (liftTo === b || !isHumanBuild(b)) setLiftTo(null); };
   /** The files whose header says another build than the page's, and the build they share when they agree (a custom genome: none asked). */
   const asmOther = build === 'custom' ? [] : samples.filter(s => s.asm && (s.asm.build ? s.asm.build !== build : !!s.asm.other));
+  /** the signal files on another build than the page's (a bigWig's lengths, a track line's db=): drawn at the wrong places */
+  const sigOther = EMBEDDED ? [] : signalInfo.filter(f => signalBuildMismatch(f, build));
   const filesBuild = (() => { const b = new Set(samples.map(s => s.asm?.build).filter(Boolean)); return b.size === 1 ? [...b][0] as GenomeBuild : null; })();
   // The first file that tells its build sets the page's, while nothing is open and the build was not chosen by hand
   useEffect(() => {
@@ -2031,6 +2033,11 @@ function App() {
           {filesBuild && filesBuild !== build && (
             <button onClick={() => requestBuild(filesBuild)} className="h-6 px-2.5 rounded-md bg-amber-600 text-white font-semibold hover:bg-amber-700">Use {filesBuild}</button>
           )}
+        </div>
+      )}
+      {sigOther.length > 0 && (
+        <div className="mx-5 my-1 rounded-lg border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs text-amber-900" role="alert" data-signal-build-warning>
+          <b>Genome build:</b> {sigOther.map(f => `signal ${f.file} is ${signalBuildMismatch(f, build)}`).join('; ')}. Lift it over to {build}, or switch the page's build.
         </div>
       )}
       {!opened ? (
