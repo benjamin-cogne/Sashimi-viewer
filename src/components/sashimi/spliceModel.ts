@@ -440,8 +440,8 @@ const mod3 = (n: number) => ((n % 3) + 3) % 3;
  * splice product: the canonical row is the 5′ partner's transcript, the observed row the fusion. Translation starts at
  * the 5′ partner's start codon, or at the 3′ partner's when the junction lies in the 5′ partner's 5′ UTR (a promoter
  * swap). The stop codon is premature unless it is the 3′ partner's own, so the NMD rules apply as to any transcript:
- * an in-frame fusion read to the 3′ partner's stop escapes; a stop more than 55 nt before the fused transcript's last
- * exon junction is degraded. The 5′ partner's domains are kept up to the junction; the 3′ partner's are carried when
+ * an in-frame fusion read to the 3′ partner's stop escapes; a stop more than 50 nt before the fused transcript's last
+ * exon junction is degraded (51–55 nt: borderline, nmd.ts ptcZone). The 5′ partner's domains are kept up to the junction; the 3′ partner's are carried when
  * they lie after it and the fusion is read in their frame.
  */
 export function fusionStory(five: FusionEnd, three: FusionEnd, seqAt: (s: number, e: number, chrom?: string) => string, featuresFive: ProteinDomain[], featuresThree: ProteinDomain[]): SpliceStory {

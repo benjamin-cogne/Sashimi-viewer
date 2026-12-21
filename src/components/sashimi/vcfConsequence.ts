@@ -29,9 +29,11 @@ export const rc = (s: string) => s.split('').reverse().map(c => COMP[c] ?? 'N').
  * reference lets it (a repeat's units are indistinguishable). `seqAt` gives the + strand reference; where it has none
  * (N), the allele stays where it is. Other alleles are returned as they are.
  */
+/** how far shift3prime reads on each side of an allele: a shift that reaches it stops there, not at the repeat's end */
+const shiftPad = (al: Allele) => 400 + Math.max(al.ref.length, al.alt.length);
 export function shift3prime(al: Allele, tx: TxModel, seqAt: (start: number, end: number) => string): Allele {
   if (al.kind !== 'del' && al.kind !== 'ins') return al;
-  const plus = tx.strand > 0, L = al.ref.length, PAD = 400 + Math.max(L, al.alt.length);
+  const plus = tx.strand > 0, L = al.ref.length, PAD = shiftPad(al);
   const w0 = Math.max(0, al.pos0 - PAD), win = seqAt(w0, al.pos0 + L + PAD).toUpperCase();
   const g = (p: number) => { const c = win[p - w0]; return c === 'A' || c === 'C' || c === 'G' || c === 'T' ? c : ''; };
   let pos = al.pos0, alt = al.alt;
@@ -49,12 +51,13 @@ export function shift3prime(al: Allele, tx: TxModel, seqAt: (start: number, end:
  * A deletion or an insertion left-aligned and anchored as VCF normalisation writes it (vt normalize, bcftools norm: Tan A
  * et al., Bioinformatics 2015;31:2202-4): moved to its leftmost position on the genome, the base before it as anchor.
  * gnomAD's, ClinVar's and a normalised VCF's alleles are written so. null when the reference does not give the base
- * where the shift stops (it may go further: not normalised), or for an allele of another kind.
+ * where the shift stops (it may go further: not normalised), when the shift reached the edge of what shift3prime reads
+ * (a repeat longer than its window: the leftmost position is not known), or for an allele of another kind.
  */
 export function leftAlign(al: Allele, seqAt: (start: number, end: number) => string): { al: Allele; vcf: { pos: number; ref: string; alt: string } } | null {
   if (al.kind !== 'del' && al.kind !== 'ins') return null;
   const l = shift3prime(al, { strand: -1 } as TxModel, seqAt), anchor = l.pos0 >= 1 ? seqAt(l.pos0 - 1, l.pos0).toUpperCase() : '';
-  if (!/^[ACGT]$/.test(anchor)) return null;
+  if (!/^[ACGT]$/.test(anchor) || l.pos0 <= al.pos0 - shiftPad(al)) return null;
   return { al: l, vcf: l.kind === 'del' ? { pos: l.pos0, ref: anchor + l.ref, alt: anchor } : { pos: l.pos0, ref: anchor, alt: anchor + l.alt } };
 }
 

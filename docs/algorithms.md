@@ -204,7 +204,7 @@ partner's exons up to its donor, then the 3′ partner's from its acceptor, each
 codon (from the 3′ partner's when the junction lies in the 5′ partner's 5′ UTR and its start codon is kept: a promoter
 swap). The stop codon reached is premature unless it is the 3′ partner's own, so the NMD rules of §4.3 apply to the
 fused transcript and its exon junctions, the fusion junction included: an in-frame fusion read to the 3′ partner's stop
-is an **in-frame fusion protein** (no PTC); a frameshift's stop more than 55 nt before the last junction is degraded.
+is an **in-frame fusion protein** (no PTC); a frameshift's stop more than 50 nt before the last junction is degraded (51–55 nt: degraded, flagged borderline).
 The 3′ partner's residues are counted as carried only where the fused protein matches its own translation, residue for
 residue. Domains (UniProt, else Pfam) of the 5′ partner are intact, disrupted or lost by the junction's residue; those
 of the 3′ partner are mapped onto the fusion protein by the frame offset, and lost when the fusion is read out of their
@@ -236,7 +236,8 @@ stop codon are read from the intron's bases, from the codon it splits; a stop wi
 | No stop codon before the poly(A) | no stop (non-stop decay) |
 | The canonical stop codon is reached | no PTC |
 | The PTC lies in the last exon | escapes NMD |
-| The PTC lies ≤ **55 nt** upstream of the last exon–exon junction | escapes NMD |
+| The PTC lies ≤ **50 nt** upstream of the last exon–exon junction | escapes NMD |
+| The PTC lies **51–55 nt** upstream of the last exon–exon junction | degraded by NMD, borderline (`nmd_borderline`) |
 | The PTC lies < **150 nt** after the start codon | probable escape by re-initiation (uncertain) |
 | Otherwise | degraded by NMD |
 

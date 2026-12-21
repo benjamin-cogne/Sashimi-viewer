@@ -348,7 +348,14 @@ export function scoresOf(r: VcfRecord, al: Allele, c: TxConsequence | null, h?: 
   };
   for (const [k, v] of Object.entries(c?.fields ?? {})) take(k, v, 'annotation');
   // (a value of '|'-separated fields, SpliceAI's, is read per allele by its own reader below)
-  for (const [k, v] of Object.entries(r.info)) if (!v.includes('|')) take(k, infoOfAllele(r, k, v, a, h), 'INFO');
+  // a list still whole after infoOfAllele (undeclared, not one value per ALT) of a multi-allelic record: whose value is
+  // which is not known, so none is given (its first may be REF's or another ALT's)
+  for (const [k, v] of Object.entries(r.info)) {
+    if (v.includes('|')) continue;
+    const x = infoOfAllele(r, k, v, a, h);
+    if (r.alts.length > 1 && x.includes(',')) continue;
+    take(k, x, 'INFO');
+  }
   const sa = spliceAiOf(r, al);
   if (sa && !seen.has('SpliceAI')) scores.push({ name: 'SpliceAI', value: sa.max, text: sa.text, max: 1, cut: 0.5, higherWorse: true, source: 'INFO' });
   return { scores };

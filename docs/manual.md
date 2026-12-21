@@ -256,7 +256,8 @@ index also opens a file at once. Its chip says how it is read, its samples and i
   annotates first, the others on demand; *VCF* or *calc.* says where each comes from), the scores and frequency the
   file carries (REVEL, AlphaMissense, CADD, SpliceAI's largest delta and where, PrimateAI, BayesDel, SIFT, PolyPhen;
   the population frequency the *gnomAD AF* filter reads, with its key; ClinVar's significance; each read at the allele
-  when the INFO lists one value per ALT, `Number=A`, or per allele, `Number=R`), every INFO and FORMAT field with the header's description, and links (gnomAD,
+  when the INFO lists one value per ALT, `Number=A`, or per allele, `Number=R`; in a record of several ALTs, an
+  undeclared list of another length is shown for no allele), every INFO and FORMAT field with the header's description, and links (gnomAD,
   ClinVar for an rs id).
 - **Splicing predictions** (the panel's *Predict splicing*, GRCh38 / GRCh37): the variant's SpliceAI (Jaganathan
   K et al., Cell 2019) and Pangolin (Zeng T & Li YI, Genome Biol 2022) scores from SpliceAI-lookup (Broad Institute,

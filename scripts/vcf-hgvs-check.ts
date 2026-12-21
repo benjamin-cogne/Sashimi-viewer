@@ -157,8 +157,11 @@ ok('alleles were named', named > 4000, named);
   ok('multi-allelic: scoresOf finds its allele from the Allele', sc(r, 2).CADD === 1.5 && scoresOf(r, alleleOf(r, 2), null).scores.find(x => x.name === 'CADD')?.value === 1.5);
   ok('multi-allelic: VAF 10/42 and 30/42', Math.abs(vafOf(r, 0, 1)! - 10 / 42) < 1e-9 && Math.abs(vafOf(r, 0, 2)! - 30 / 42) < 1e-9, [vafOf(r, 0, 1), vafOf(r, 0, 2)]);
   // a list whose length is not one per ALT, undeclared: not read per allele (no value of another allele)
-  const odd = parseVcfRecord('chr1\t100\t.\tA\tC,G\t50\tPASS\tREVEL=0.9,0.05,0.3')!;
-  ok('undeclared list of another length: not given to an allele', sc(odd, 2).REVEL === 0.9 || sc(odd, 2).REVEL === undefined, sc(odd, 2));
+  const odd = parseVcfRecord('chr1\t100\t.\tA\tC,G\t50\tPASS\tREVEL=0.9,0.05,0.3;CADD_PHRED=1,32,1.5;gnomAD_AF=0.5,0.25,0.00001')!;
+  for (const a of [1, 2]) {
+    const s = sc(odd, a);
+    ok(`undeclared list of another length: allele ${a} gets no REVEL, CADD or AF`, s.REVEL === undefined && s.CADD === undefined && popFreqOf(odd, a, null) === null, [s, popFreqOf(odd, a, null)]);
+  }
 }
 
 // ---- 6. NMD: the variant panel's test (nmdTest) and the ClinVar track's call (predictNmd) agree, stop by stop ----
@@ -212,6 +215,13 @@ ok('alleles were named', named > 4000, named);
   // the run reaching past the reference read: the shift cannot finish, not exact
   const cut = key('chr17\t43097352\t.\tAA\tA', 1, (a, b) => { let t = ''; for (let p = a; p < b; p++) t += p >= 43097348 ? dna[p - off] ?? 'N' : 'N'; return t; });
   ok('an indel whose repeat runs out of the reference read: not exact', !cut.exact, cut);
+  // a run longer than the window the shift reads (500 A): the shift stops at the window's edge, not the run's start
+  const long = 'G'.repeat(1000) + 'C' + 'A'.repeat(500) + 'G'.repeat(1000);
+  const longAt = (a: number, b: number) => { let t = ''; for (let p = a; p < b; p++) t += long[p] ?? 'N'; return t; };
+  const lk = gnomadKeyOf('chr1', parseVcfRecord('chr1\t1500\t.\tAA\tA\t50\tPASS\t.')!, 1, longAt);
+  ok('a deletion at the end of a 500-A run: not exact (the shift stopped at its window, not at 1-1001-CA-C)', !lk.exact, lk);
+  const sk = gnomadKeyOf('chr1', parseVcfRecord('chr1\t1200\t.\tAA\tA\t50\tPASS\t.')!, 1, (a, b) => { let t = ''; for (let p = a; p < b; p++) t += (p < 1100 ? long[p] : p < 1300 ? 'A' : 'G') ?? 'N'; return t; });
+  ok('a run shorter than the window: left-aligned to its start', sk.exact && sk.key === '1-1001-CA-C', sk);
 }
 
 console.log(`vcf-hgvs-check: ${pass} passed, ${fail} failed`);
