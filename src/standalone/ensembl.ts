@@ -6,6 +6,7 @@
  * Ensembl REST answers cross-origin requests, so this runs straight from the browser.
  */
 import type { TranscriptData, AllTranscripts, TranscriptModel, GeneModel, ProteinDomain } from '../components/sashimi/types';
+import { fetchTimed } from './net';
 
 export type GenomeBuild = 'GRCh38' | 'GRCh37';
 /** The genome the page works on: a human build (gene models, annotations and reference from UCSC / Ensembl), or a custom
@@ -16,7 +17,7 @@ export const humanBuild = (a: Assembly | null | undefined): GenomeBuild | null =
 const HOSTS: Record<GenomeBuild, string> = { GRCh38: 'https://rest.ensembl.org', GRCh37: 'https://grch37.rest.ensembl.org' };
 
 async function getJson(url: string): Promise<any> {
-  const resp = await fetch(url, { headers: { Accept: 'application/json' } });
+  const resp = await fetchTimed(url, { headers: { Accept: 'application/json' } });
   if (!resp.ok) throw new Error(`Ensembl ${resp.status} for ${url.replace(/\?.*/, '')}`);
   return resp.json();
 }
@@ -52,6 +53,8 @@ function buildTranscript(data: any, label: string): TranscriptData {
   const seq = String(data.seq_region_name || '');
   return {
     gene_name: data.display_name || label, transcript_id: tx.id || '', translation_id: tr.id ?? null, is_mane_select: !!tx.is_mane_select,
+    // an answer without MANE flags cannot say the model is not MANE Select
+    ...(data.maneKnown ? {} : { mane_unknown: true }),
     model_kind: tx.is_mane_select ? 'mane' : tx.is_canonical ? 'canonical' : 'longest', biotype: tx.biotype || '', source: 'ensembl',
     // the transcript's own span (data.start/end is the gene's, which may extend beyond this model)
     chrom: seq.startsWith('chr') ? seq : `chr${seq}`, strand, start: tx.start ?? exons[0]?.start ?? data.start ?? 0, end: tx.end ?? exons[exons.length - 1]?.end ?? data.end ?? 0,
@@ -60,12 +63,20 @@ function buildTranscript(data: any, label: string): TranscriptData {
 }
 
 const geneCache = new Map<string, Promise<any>>();
-/** /lookup with expand=1: null on 404 (unknown id or symbol), throws on API errors. */
+/**
+ * /lookup with expand=1 and mane=1: null on 404 (unknown id or symbol), throws on API errors. With mane=1 each transcript
+ * carries its MANE records (`MANE: [{type: 'MANE_Select', refseq_match: 'NM_…'}]`, empty when it has none), read into
+ * `is_mane_select`; `maneKnown` says the answer carried them at all (without, no transcript can be said not MANE).
+ */
 async function lookupRaw(host: string, path: string): Promise<any | null> {
-  const resp = await fetch(`${host}${path}?expand=1;content-type=application/json`, { headers: { Accept: 'application/json' } });
+  const resp = await fetchTimed(`${host}${path}?expand=1;mane=1;content-type=application/json`, { headers: { Accept: 'application/json' } });
   if (resp.status === 404 || resp.status === 400) return null;
   if (!resp.ok) throw new Error(`Ensembl REST error ${resp.status}`);
-  return resp.json();
+  const data = await resp.json();
+  const txs: any[] = Array.isArray(data?.Transcript) ? data.Transcript : [];
+  data.maneKnown = txs.some(t => Array.isArray(t.MANE));
+  for (const t of txs) if (Array.isArray(t.MANE)) t.is_mane_select = t.MANE.some((m: any) => m?.type === 'MANE_Select');
+  return data;
 }
 /**
  * Gene record by Ensembl id, then symbol, then symbol aliases / previous symbols (xrefs/symbol),
@@ -189,7 +200,7 @@ async function fetchChunk(build: GenomeBuild, chrom: string, idx: number): Promi
     const retry = () => { chunkCache.delete(key); return null; };
     // at most 512 chunks kept, the oldest let go: a long session stays bounded
     if (chunkCache.size >= 512) chunkCache.delete(chunkCache.keys().next().value!);
-    chunkCache.set(key, fetch(url, { headers: { Accept: 'text/plain' } })
+    chunkCache.set(key, fetchTimed(url, { headers: { Accept: 'text/plain' } })
       .then(async r => (r.ok ? (await r.text()).trim().toUpperCase() : r.status === 429 || r.status >= 500 ? retry() : null)).catch(retry));
   }
   return chunkCache.get(key)!;
@@ -268,7 +279,7 @@ export async function getRegionGenes(build: GenomeBuild, chrom: string, start: n
 // ======================== Protein features of a translation ========================
 
 export async function getProteinDomains(build: GenomeBuild, translationId: string): Promise<ProteinDomain[]> {
-  const r = await fetch(`${HOSTS[build]}/overlap/translation/${encodeURIComponent(translationId)}?feature=protein_feature`, { headers: { Accept: 'application/json' } });
+  const r = await fetchTimed(`${HOSTS[build]}/overlap/translation/${encodeURIComponent(translationId)}?feature=protein_feature`, { headers: { Accept: 'application/json' } });
   if (!r.ok) throw new Error(`Ensembl protein features: HTTP ${r.status}`);
   const data = await r.json();
   const skip = new Set(['low_complexity', 'seg', 'ncoils', 'sigp', 'tmhmm', 'Seg']);
@@ -305,7 +316,7 @@ export function mapAssembly(from: GenomeBuild, to: GenomeBuild, chrom: string, s
 export async function recodeHgvs(build: GenomeBuild, hgvs: string): Promise<{ hgvsg: string; spdi: string | null; warnings: string[] }> {
   const url = `${HOSTS[build]}/variant_recoder/human/${encodeURIComponent(hgvs)}?fields=hgvsg,spdi&content-type=application/json`;
   let resp: Response;
-  try { resp = await fetch(url, { headers: { Accept: 'application/json' } }); }
+  try { resp = await fetchTimed(url, { headers: { Accept: 'application/json' } }); }
   catch { throw new Error(`Ensembl (${HOSTS[build].replace('https://', '')}) unreachable: type the variant on the genome (chr2:g.…)`); }
   const body: any = await resp.json().catch(() => null);
   if (!resp.ok) throw new Error(`Ensembl could not read ${hgvs}${body?.error ? `: ${String(body.error).split('\n')[0].slice(0, 300)}` : ` (${resp.status})`}`);

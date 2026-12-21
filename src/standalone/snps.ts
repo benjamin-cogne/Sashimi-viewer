@@ -9,6 +9,8 @@
  */
 import type { CommonSnp } from '../components/sashimi/types';
 import type { GenomeBuild } from './ensembl';
+import { fetchTimed } from './net';
+import { memoTile, listBytes } from './tileMemo';
 
 const UCSC_API = 'https://api.genome.ucsc.edu';
 const ENSEMBL: Record<GenomeBuild, string> = { GRCh38: 'https://rest.ensembl.org', GRCh37: 'https://grch37.rest.ensembl.org' };
@@ -60,7 +62,7 @@ async function ucscChunk(build: GenomeBuild, chrom: string, idx: number): Promis
   const start = idx * SNP_CHUNK, end = start + SNP_CHUNK;
   const c = chrom.startsWith('chr') ? chrom : `chr${chrom}`;
   const url = `${UCSC_API}/getData/track?genome=${UCSC_GENOME[build]};track=dbSnp155Common;chrom=${encodeURIComponent(c)};start=${start};end=${end};maxItemsOutput=100000`;
-  const resp = await fetch(url, { headers: { Accept: 'application/json' } });
+  const resp = await fetchTimed(url, { headers: { Accept: 'application/json' } });
   if (!resp.ok) throw new Error(`UCSC API ${resp.status}`);
   const data = await resp.json();
   const items = data?.dbSnp155Common ?? (Array.isArray(data) ? data : null);
@@ -73,14 +75,14 @@ async function ensemblChunk(build: GenomeBuild, chrom: string, idx: number): Pro
   const host = ENSEMBL[build];
   const bare = chrom.startsWith('chr') ? chrom.slice(3) : chrom;
   const start = idx * SNP_CHUNK + 1, end = (idx + 1) * SNP_CHUNK;
-  const r = await fetch(`${host}/overlap/region/human/${bare}:${start}-${end}?feature=variation;content-type=application/json`, { headers: { Accept: 'application/json' } });
+  const r = await fetchTimed(`${host}/overlap/region/human/${bare}:${start}-${end}?feature=variation;content-type=application/json`, { headers: { Accept: 'application/json' } });
   if (!r.ok) throw new Error(`Ensembl ${r.status}`);
   const feats: any[] = await r.json();
   const rs = feats.filter(f => String(f.id || '').startsWith('rs')).slice(0, 4000);
   const out: CommonSnp[] = [];
   for (let i = 0; i < rs.length; i += 200) {
     const ids = rs.slice(i, i + 200).map(f => f.id);
-    const p = await fetch(`${host}/variation/homo_sapiens?content-type=application/json`, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify({ ids }) });
+    const p = await fetchTimed(`${host}/variation/homo_sapiens?content-type=application/json`, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify({ ids }) });
     if (!p.ok) throw new Error(`Ensembl ${p.status}`);
     const info: Record<string, any> = await p.json();
     for (const f of rs.slice(i, i + 200)) {
@@ -95,13 +97,15 @@ async function ensemblChunk(build: GenomeBuild, chrom: string, idx: number): Pro
   return out;
 }
 
-/** one chunk, from UCSC (else Ensembl once UCSC failed); not kept here: the viewer's tile cache keeps what it shows */
-async function chunk(build: GenomeBuild, chrom: string, idx: number): Promise<CommonSnp[]> {
-  if (!ucscBroken) {
-    try { return await ucscChunk(build, chrom, idx); }
-    catch (e: any) { ucscBroken = e?.message || String(e); console.warn(`[sashimi] UCSC dbSnp155Common unavailable (${ucscBroken}); using Ensembl variation`); }
-  }
-  return ensemblChunk(build, chrom, idx);
+/** one chunk, from UCSC (else Ensembl once UCSC failed); kept for the page (tileMemo) */
+function chunk(build: GenomeBuild, chrom: string, idx: number): Promise<CommonSnp[]> {
+  return memoTile(`snp|${build}|${chrom}|${idx}`, async () => {
+    if (!ucscBroken) {
+      try { return await ucscChunk(build, chrom, idx); }
+      catch (e: any) { ucscBroken = e?.message || String(e); console.warn(`[sashimi] UCSC dbSnp155Common unavailable (${ucscBroken}); using Ensembl variation`); }
+    }
+    return ensemblChunk(build, chrom, idx);
+  }, listBytes(400));
 }
 
 /** Common variants overlapping the 0-based half-open window (SNVs and indels ≤ SNP_MAX_INDEL bp), sorted by position. */

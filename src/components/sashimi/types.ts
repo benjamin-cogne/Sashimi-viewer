@@ -7,6 +7,8 @@ export interface TranscriptData {
   gene_name: string; transcript_id: string; translation_id?: string | null; is_mane_select?: boolean;
   /** how the displayed model was chosen: MANE Select, RefSeq Select / Ensembl canonical, or the longest CDS / transcript */
   model_kind?: 'mane' | 'canonical' | 'longest' | 'chosen'; biotype?: string; source?: 'refseq' | 'ensembl' | 'file';
+  /** the source could not tell which model is MANE Select (its MANE flags missing or not read): not 'mane' says nothing then */
+  mane_unknown?: boolean;
   /** the annotation file the model comes from (source 'file') */
   source_label?: string;
   /** the genetic code of the CDS (NCBI transl_table), when the annotation file gives one other than the standard */

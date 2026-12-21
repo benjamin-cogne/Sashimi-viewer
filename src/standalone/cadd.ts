@@ -18,6 +18,7 @@
 import { alleleKey, alleleOf, parseVcfRecord } from '../components/sashimi/vcfModel';
 import type { GenomeBuild } from './ensembl';
 import { baseValues } from './conservation';
+import { fetchTimed, TIMEOUT_LONG } from './net';
 
 const API = 'https://api.genome.ucsc.edu/getData/track';
 const SPAN = 10000, GAP = 2000;
@@ -42,7 +43,7 @@ function trackWindow(build: GenomeBuild, tracks: string[], chrom: string, start:
   if (!p) {
     const ucscChrom = /^chr/i.test(chrom) ? chrom : `chr${chrom}`;
     p = turn(async () => {
-      const r = await fetch(`${API}?genome=${build === 'GRCh38' ? 'hg38' : 'hg19'};track=${tracks.join(',')};chrom=${ucscChrom};start=${start};end=${end}`, { signal });
+      const r = await fetchTimed(`${API}?genome=${build === 'GRCh38' ? 'hg38' : 'hg19'};track=${tracks.join(',')};chrom=${ucscChrom};start=${start};end=${end}`, { signal }, TIMEOUT_LONG);
       const body = await r.json().catch(() => null);
       if (!r.ok || !body) throw new Error(`UCSC CADD: ${body?.error ?? `HTTP ${r.status}`}`);
       return Object.fromEntries(tracks.map(t => { const items = body[t]; return [t, Array.isArray(items) ? items : items ? Object.values(items).flat() as any[] : []]; }));

@@ -1457,10 +1457,12 @@ const withAlpha = (hex: string, alpha: number) => {
 
 const isEnsemblId = (id: string) => /^ENST/i.test(id);
 /** How the displayed model was chosen, worded for its source (RefSeq via UCSC, or Ensembl as fallback). */
-function modelKindLabel(m: { transcriptId: string; modelKind: string; sourceFile?: string }): string {
+function modelKindLabel(m: { transcriptId: string; modelKind: string; sourceFile?: string; maneUnknown?: boolean }): string {
   if (m.modelKind === 'chosen') return 'chosen in the transcript list';
   if (m.sourceFile) return `${m.modelKind === 'canonical' ? 'tagged canonical' : 'longest CDS, else longest'} in ${m.sourceFile}`;
   if (m.modelKind === 'mane') return 'MANE Select';
+  // the source did not say which model is MANE Select: nothing is said of it
+  if (m.maneUnknown) return m.modelKind === 'canonical' ? (isEnsemblId(m.transcriptId) ? 'Ensembl canonical (MANE status not given)' : 'RefSeq Select (MANE status not given)') : 'longest CDS (MANE status not given)';
   if (m.modelKind === 'canonical') return isEnsemblId(m.transcriptId) ? 'Ensembl canonical (no MANE Select)' : 'RefSeq Select (no MANE Select)';
   return isEnsemblId(m.transcriptId) ? 'longest CDS (no MANE Select, no canonical flag)' : 'longest CDS (no MANE Select, no RefSeq Select)';
 }
@@ -2284,6 +2286,11 @@ export default function SashimiViewer({
     return { list: out, loading: got.gaps.length, total: got.tiles, failed: got.failed, error: got.error, gaps: got.gaps };
   }, [clinvarTiles, clinvarVer, cvT0, cvT1, cvTooWide]);
   const retryClinvar = useCallback(() => clinvarTiles?.retry(), [clinvarTiles]);
+  /** "retry" after a track's failure (its failed tiles asked again): a host that did not answer is asked again by hand, never in a loop */
+  const retryTiles = (tiles: { retry(): void } | null, track: string) => <>
+    <tspan fill={INK.muted}>{'  ·  '}</tspan>
+    <tspan fill="#0c625b" fontWeight={600} textDecoration="underline" style={{ cursor: 'pointer' }} onMouseDown={e => e.stopPropagation()} onClick={e => { e.stopPropagation(); tiles?.retry(); }} data-export="skip" data-track-retry={track}>retry</tspan>
+  </>;
 
   /** Common SNPs in the window above the frequency threshold, and a position index for the read variant sites. */
   const visibleSnps = useMemo(() => {
@@ -8718,6 +8725,7 @@ export default function SashimiViewer({
         <text x={PLOT_LEFT + 4} y={yOff + 11} fontSize={10}>
           <tspan fill={INK.text} fontWeight={600}>Multiz vertebrates</tspan>
           <tspan fill={INK.muted}>{`  ${status}`}</tspan>
+          {mzGot?.error && !tooWide && retryTiles(mzTiles, 'multiz')}
           {inView?.some(c => c.kind === 'codon') && <>
             <tspan fill={INK.muted}>{'  ·  '}</tspan>
             {AA_CLASSES.map(c => <tspan key={c.name} fill={c.color} fontWeight={600} data-aa-class={c.name}>{`${c.name} `}<title>{`${c.name}: ${[...c.aa].join(' ')}`}</title></tspan>)}
@@ -8784,6 +8792,7 @@ export default function SashimiViewer({
           <tspan fill={INK.text} fontWeight={700}>Conservation</tspan>
           <tspan fill={INK.muted}>{consScore === 'phastcons' ? '  phastCons, 100 vertebrates (UCSC) · the probability of a conserved element · ' : '  phyloP, 100 vertebrates (UCSC) · above the line conserved, below accelerated · '}</tspan>
           <tspan fill={err ? UNIQUE_COLOR : INK.muted}>{status}</tspan>
+          {err && !tooWide && retryTiles(consTiles, 'conservation')}
           <title>{consScore === 'phastcons'
             ? 'phastCons (Siepel et al. 2005) across UCSC\'s alignment of 100 vertebrates: the probability (0 to 1) that a base lies in a conserved element, smoothed over its neighbours (a run of bases at much the same height).'
             : 'phyloP (Pollard et al. 2010) across UCSC\'s alignment of 100 vertebrates: each base\'s own score, positive where it changed less than neutral evolution would (conserved), negative where it changed more (accelerated). Drawn up to +7.5 above the line and down to −4 below it.'}</title>
@@ -9039,6 +9048,7 @@ export default function SashimiViewer({
           <tspan fill={INK.text} fontWeight={700}>CADD</tspan>
           <tspan fill={INK.muted}>{`  highest PHRED of each base's substitutions, v1.7 (UCSC) · capped at ${CADD_CAP} · `}</tspan>
           <tspan fill={err ? UNIQUE_COLOR : INK.muted}>{status}</tspan>
+          {err && !tooWide && retryTiles(caddTiles, 'cadd')}
           <title>{`CADD 1.7 (Schubach et al. 2024): the PHRED-scaled deleteriousness of every possible substitution of each base (10: the top 10 % of all possible substitutions of the genome, 20: the top 1 %, 30: the top 0.1 %). Each base is drawn as its highest substitution: how sensitive it is to change (away from coding sequence its three substitutions score within a PHRED or so of each other; in a CDS a stop gain dominates). Drawn up to ${CADD_CAP}; higher scores are cut at ${CADD_CAP} and carry a dark tick. Each bar is shared between the colours of the three new bases in proportion to their scores (each cut at the cap): three alike, three equal parts; one far below the others, a thin part. Its tooltip gives the three scores.`}</title>
         </text>
         {[[CADD_CAP, `≥${CADD_CAP}`], [20, '20'], [10, '10']].map(([v, t]) => <g key={t as string}>

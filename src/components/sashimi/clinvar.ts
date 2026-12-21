@@ -81,6 +81,27 @@ const KIND: Record<string, ClinvarKind> = { LOSS: 'loss', GAIN: 'gain', INV: 'in
 const ORIGIN: Record<string, string> = { GERM: 'germline', SOM: 'somatic', GERMSOM: 'germline and somatic', UNK: 'unknown', NOVO: 'de novo' };
 const strip = (s: unknown) => String(s ?? '').replace(/<[^>]*>/g, '').replace(/&nbsp;/g, ' ').replace(/\s+/g, ' ').trim();
 
+/**
+ * The first row of UCSC's `_jsonHgvsTable` (a JSON array of rows, each [c. or g. name, p. name, …]), read without the
+ * rest: the table may hold thousands of rows (126 kB for one item), of which only the first is used. A table not shaped
+ * as expected is parsed whole; null when it has no first row or is not JSON.
+ */
+export function hgvsFirstRow(table: string): unknown[] | null {
+  const whole = (): unknown[] | null => { try { const t = JSON.parse(table); return Array.isArray(t) && Array.isArray(t[0]) ? t[0] : null; } catch { return null; } };
+  let j = table.indexOf('[');
+  if (j < 0 || table.slice(0, j).trim()) return whole();
+  for (j++; j < table.length && /\s/.test(table[j]); j++);
+  if (table[j] !== '[') return whole();
+  for (let k = j + 1, str = false; k < table.length; k++) {
+    const c = table.charCodeAt(k);
+    if (str) { if (c === 92) k++; else if (c === 34) str = false; }
+    else if (c === 34) str = true;
+    else if (c === 91 || c === 123) return whole();   // a nested array or object: not the expected shape
+    else if (c === 93) { try { return JSON.parse(table.slice(j, k + 1)); } catch { return whole(); } }
+  }
+  return whole();
+}
+
 /** One item of a UCSC ClinVar track, or null when it is not pathogenic / likely pathogenic (or unreadable). */
 export function parseClinvarItem(it: Record<string, unknown>, vus = false): ClinvarVariant | null {
   const code = String(it._clinSignCode ?? '').toUpperCase();
@@ -95,7 +116,8 @@ export function parseClinvarItem(it: Record<string, unknown>, vus = false): Clin
   // "GeneID|SYMBOL" (or the symbol alone), several separated by commas
   const genes = String(it.geneId ?? '').split(/[,;]\s*/).map(g => g.split('|').pop()!.trim()).filter(g => g && !/^\d+$/.test(g));
   let hgvs: string | null = null, protein: string | null = null;
-  try { const t = JSON.parse(String(it._jsonHgvsTable || '[]')); if (Array.isArray(t) && Array.isArray(t[0])) { hgvs = t[0][0] ? String(t[0][0]) : null; protein = t[0][1] ? String(t[0][1]) : null; } } catch { /* none */ }
+  const row = hgvsFirstRow(String(it._jsonHgvsTable || '[]'));
+  if (row) { hgvs = row[0] ? String(row[0]) : null; protein = row[1] ? String(row[1]) : null; }
   // UCSC's table often starts with an empty row ("-", "-"): the variant's ClinVar title then names it
   // ("NM_007294.4(BRCA1):c.2130del (p.Lys711fs)", the first line of the track's mouse-over)
   const title = strip(String(it._mouseOver ?? '').split(/<br\s*\/?>/i)[0]);

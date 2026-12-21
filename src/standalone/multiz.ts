@@ -8,6 +8,8 @@
  * lines come together).
  */
 import type { GenomeBuild } from './ensembl';
+import { fetchTimed, isTimeout, TIMEOUT_LONG } from './net';
+import { memoTile } from './tileMemo';
 
 /** the widest window read: 10 kb is about 4.5 MB of alignment on a well-aligned coding gene, read in a few requests */
 export const MULTIZ_MAX_BP = 10_000;
@@ -62,7 +64,7 @@ async function readBlock(url: string, offset: number, guess: number, human: stri
   if (kept) { blocks.delete(key); blocks.set(key, kept); return kept; }
   let size = Math.max(4096, guess);
   for (;;) {
-    const r = await turn(() => fetch(url, { headers: { Range: `bytes=${offset}-${offset + size - 1}` }, signal }));
+    const r = await turn(() => fetchTimed(url, { headers: { Range: `bytes=${offset}-${offset + size - 1}` }, signal }, TIMEOUT_LONG));
     if (!r.ok && r.status !== 206) throw new Error(`UCSC multiz100way: HTTP ${r.status}`);
     const text = await r.text();
     const cut = text.indexOf('\n\n');
@@ -94,7 +96,8 @@ async function readBlocks(url: string, offsets: number[], human: string, signal?
   // a run whose request fails (a dropped connection over a slow link) is read again as two halves, down to single blocks
   const readRun = async (run: number[]): Promise<void> => {
     try { await readRunOnce(run); } catch (e) {
-      if (signal?.aborted || (e as Error).name === 'AbortError' || /HTTP/.test((e as Error).message)) throw e;
+      // a host that did not answer in time is not asked again piece by piece (each piece would wait as long)
+      if (signal?.aborted || (e as Error).name === 'AbortError' || isTimeout(e) || /HTTP/.test((e as Error).message)) throw e;
       if (run.length === 1) { await readRunOnce(run); return; }
       const h = run.length >> 1;
       await Promise.all([readRun(run.slice(0, h)), readRun(run.slice(h))]);
@@ -103,7 +106,7 @@ async function readBlocks(url: string, offsets: number[], human: string, signal?
   const readRunOnce = async (run: number[]) => {
     const first = offsets[run[0]], lastI = run[run.length - 1];
     const next = offsets[lastI + 1], end = next != null && next > offsets[lastI] && next - offsets[lastI] < 4 << 20 ? next : offsets[lastI] + (64 << 10);
-    const r = await turn(() => fetch(url, { headers: { Range: `bytes=${first}-${end - 1}` }, signal }));
+    const r = await turn(() => fetchTimed(url, { headers: { Range: `bytes=${first}-${end - 1}` }, signal }, TIMEOUT_LONG));
     if (!r.ok && r.status !== 206) throw new Error(`UCSC multiz100way: HTTP ${r.status}`);
     // one character a byte (the file is ASCII), so that the blocks' byte offsets are the text's
     const text = new TextDecoder('latin1').decode(await r.arrayBuffer());
@@ -126,10 +129,16 @@ async function readBlocks(url: string, offsets: number[], human: string, signal?
 /** The alignment over [start, end) (0-based half-open, at most MULTIZ_MAX_BP), a base of every species under each human base. */
 export { readBlocks as readMafBlocks };
 
-export async function multizWindow(build: GenomeBuild, chrom: string, start: number, end: number, signal?: AbortSignal): Promise<MultizWindow> {
-  if (end - start > MULTIZ_MAX_BP) throw new Error(`zoom in below ${MULTIZ_MAX_BP.toLocaleString('en-US')} bp`);
+export function multizWindow(build: GenomeBuild, chrom: string, start: number, end: number, signal?: AbortSignal): Promise<MultizWindow> {
+  if (end - start > MULTIZ_MAX_BP) return Promise.reject(new Error(`zoom in below ${MULTIZ_MAX_BP.toLocaleString('en-US')} bp`));
+  // kept for the page (tileMemo): another view or a tab returned to does not ask UCSC's index again
+  return memoTile(`multiz|${build}|${chrom}|${start}-${end}`, () => readWindow(build, chrom, start, end),
+    w => 256 + (w.species.length + 1) * (w.end - w.start) * 2, signal);
+}
+
+async function readWindow(build: GenomeBuild, chrom: string, start: number, end: number, signal?: AbortSignal): Promise<MultizWindow> {
   const db = build === 'GRCh38' ? 'hg38' : 'hg19', ucscChrom = /^chr/i.test(chrom) ? chrom : `chr${chrom}`;
-  const r = await fetch(`${API}?genome=${db};track=multiz100way;chrom=${ucscChrom};start=${start};end=${end}`, { signal });
+  const r = await fetchTimed(`${API}?genome=${db};track=multiz100way;chrom=${ucscChrom};start=${start};end=${end}`, { signal });
   const body = await r.json().catch(() => null);
   if (!r.ok || !body) throw new Error(`UCSC multiz100way: ${body?.error ?? `HTTP ${r.status}`}`);
   const index = ((body.multiz100way ?? []) as { chromStart: number; chromEnd: number; offset: number }[]).sort((a, b) => a.offset - b.offset);

@@ -13,17 +13,34 @@
  * Coordinates: the UCSC API is 0-based half-open; the viewer types are 1-based inclusive, as the
  * Ensembl payloads were, so the conversion happens here.
  */
-import { parseClinvarItem, type ClinvarVariant } from '../components/sashimi/clinvar';
+import type { ClinvarVariant } from '../components/sashimi/clinvar';
 import { parseCcreItem, type Ccre } from '../components/sashimi/ccre';
 import type { TranscriptData, AllTranscripts, TranscriptModel, GeneModel, ProteinDomain, ProteinModelRef, RegionHint } from '../components/sashimi/types';
 import * as ensembl from './ensembl';
 import type { GenomeBuild } from './ensembl';
+import { fetchTimed, isTimeout } from './net';
+import { memoTile, listBytes } from './tileMemo';
+import { clinvarTile, ClinvarTileError } from './ucscWorkerClient';
 
 export const UCSC_API = 'https://api.genome.ucsc.edu';
 const GENOME: Record<GenomeBuild, string> = { GRCh38: 'hg38', GRCh37: 'hg19' };
 
-/** Set when the UCSC API refused or failed a request at the network level; later calls go to Ensembl. */
-let ucscBroken: string | null = null;
+/**
+ * When the UCSC API fails at the network level (unreachable, 5xx, no answer in time), the gene models, reference and
+ * domains go to Ensembl for a while, then UCSC is tried again: 20 s after a first failure, doubling with each failure in
+ * a row up to 5 min; any answer from UCSC ends the pause. A blip thus costs a few requests, never the session.
+ */
+const UCSC_PAUSE_MS = 20_000, UCSC_PAUSE_MAX_MS = 300_000;
+let ucscFailures = 0, ucscPausedUntil = 0;
+const ucscPaused = () => Date.now() < ucscPausedUntil;
+function ucscFailed(msg: string): void {
+  if (ucscPaused()) return;   // the requests of one lookup failing together are one failure
+  ucscFailures++;
+  const ms = Math.min(UCSC_PAUSE_MAX_MS, UCSC_PAUSE_MS * 2 ** (ucscFailures - 1));
+  ucscPausedUntil = Date.now() + ms;
+  console.warn(`[sashimi] UCSC API unavailable (${msg}); Ensembl REST for the next ${Math.round(ms / 1000)} s`);
+}
+const ucscAnswered = () => { ucscFailures = 0; ucscPausedUntil = 0; };
 
 const ucscChrom = (chrom: string): string => {
   const bare = chrom.startsWith('chr') ? chrom.slice(3) : chrom;
@@ -31,18 +48,24 @@ const ucscChrom = (chrom: string): string => {
 };
 const viewerChrom = (chrom: string): string => (chrom.startsWith('chr') ? chrom : `chr${chrom}`);
 
-class UcscError extends Error { constructor(msg: string, public network: boolean) { super(msg); } }
+class UcscError extends Error { constructor(msg: string, public network: boolean, public timeout = false) { super(msg); } }
+
+const netError = (e: unknown) => new UcscError(isTimeout(e) ? `UCSC API: ${(e as Error).message}` : 'UCSC API unreachable: network down or blocked', true, isTimeout(e));
 
 async function getJson(url: string): Promise<any> {
   let r: Response;
-  try { r = await fetch(url, { headers: { Accept: 'application/json' } }); }
-  catch { throw new UcscError('UCSC API unreachable: network down or blocked', true); }
+  try { r = await fetchTimed(url, { headers: { Accept: 'application/json' } }); }
+  catch (e) { throw netError(e); }
   if (!r.ok) {
     let detail = '';
     try { const j = await r.json(); detail = j?.error ? `: ${String(j.error).slice(0, 200)}` : ''; } catch { /* no body */ }
     throw new UcscError(`UCSC API ${r.status}${detail}`, r.status >= 500);
   }
-  return r.json();
+  let body: any;
+  try { body = await r.json(); }
+  catch (e) { if (isTimeout(e) || e instanceof TypeError) throw netError(e); throw new UcscError('UCSC API: not a JSON answer', false); }
+  ucscAnswered();
+  return body;
 }
 
 /** Items of a `getData/track` answer: `{track: [...]}`, `{track: {chr1: [...]}}` or a bare array. */
@@ -88,15 +111,19 @@ const cdsLength = (g: GenePred) => isCoding(g) ? g.exons.reduce((a, e) => a + Ma
 const txLength = (g: GenePred) => g.exons.reduce((a, e) => a + e.end - e.start, 0);
 
 const trackCache = new Map<string, Promise<any[]>>();
+/** a raw track item's memory, about (a cCRE: a dozen short fields) */
+const TRACK_ITEM_BYTES = 600;
+const trackUrl = (build: GenomeBuild, track: string, chrom: string, start: number, end: number) =>
+  `${UCSC_API}/getData/track?genome=${GENOME[build]};track=${track};chrom=${encodeURIComponent(ucscChrom(chrom))};start=${Math.max(0, start)};end=${end};maxItemsOutput=100000`;
 /**
- * Raw items of a track over a 0-based half-open window (cached per exact window, unless `keep` is false: tracks read by
- * the viewer's tiles, whose cache follows the view, are not kept here for the page's life).
+ * Raw items of a track over a 0-based half-open window (cached per exact window, unless `keep` is false: the tiles of
+ * the viewer's tracks, kept for the page by tileMemo, bounded by their memory, rather than here for the page's life).
  */
 function trackWindow(build: GenomeBuild, track: string, chrom: string, start: number, end: number, keep = true): Promise<any[]> {
   const key = `${build}|${track}|${chrom}|${start}-${end}`;
   if (!trackCache.has(key)) {
-    const url = `${UCSC_API}/getData/track?genome=${GENOME[build]};track=${track};chrom=${encodeURIComponent(ucscChrom(chrom))};start=${Math.max(0, start)};end=${end};maxItemsOutput=100000`;
-    if (!keep) return getJson(url).then(d => trackItems(d, track));
+    const url = trackUrl(build, track, chrom, start, end);
+    if (!keep) return memoTile(`track|${key}`, () => getJson(url).then(d => trackItems(d, track)), listBytes(TRACK_ITEM_BYTES));
     trackCache.set(key, getJson(url).then(d => trackItems(d, track)).catch(e => { trackCache.delete(key); throw e; }));
     if (trackCache.size > CACHE_MAX) trackCache.delete(trackCache.keys().next().value!); // shortcut: oldest out (FIFO), not least used; fine at this size
   }
@@ -108,10 +135,10 @@ async function genePreds(build: GenomeBuild, track: string, chrom: string, start
   return items.map(parseGenePred).filter((g): g is GenePred => !!g);
 }
 
-/** Accessions (without version) of the RefSeq Select models in a window; empty when the track does not answer. */
-async function selectAccessions(build: GenomeBuild, chrom: string, start: number, end: number): Promise<Set<string>> {
+/** Accessions (without version) of the RefSeq Select models in a window; null when the track does not answer. */
+async function selectAccessions(build: GenomeBuild, chrom: string, start: number, end: number): Promise<Set<string> | null> {
   try { return new Set((await genePreds(build, 'ncbiRefSeqSelect', chrom, start, end)).map(g => accession(g.name))); }
-  catch { return new Set(); }
+  catch { return null; }
 }
 
 /**
@@ -159,7 +186,7 @@ function locateGene(build: GenomeBuild, geneName: string, geneId?: string): Prom
   if (!locusCache.has(key)) {
     const run = async (): Promise<Locus> => {
       const q = geneName || geneId || '';
-      if (!ucscBroken && q && !q.toUpperCase().startsWith('ENSG')) {
+      if (!ucscPaused() && q && !q.toUpperCase().startsWith('ENSG')) {
         try {
           const d = await getJson(`${UCSC_API}/search?genome=${GENOME[build]};search=${encodeURIComponent(q)}`);
           const hits = searchHits(d).filter(h => h.name.toUpperCase() === q.toUpperCase() && h.end > h.start);
@@ -170,7 +197,7 @@ function locateGene(build: GenomeBuild, geneName: string, geneId?: string): Prom
             const best = [...byChrom.values()].sort((a, b) => b.length - a.length)[0];
             return { chrom: viewerChrom(best[0].chrom), start: Math.min(...best.map(h => h.start)), end: Math.max(...best.map(h => h.end)), symbol: q };
           }
-        } catch (e: any) { if (e instanceof UcscError && e.network) ucscBroken = e.message; }
+        } catch (e: any) { if (e instanceof UcscError && e.network) throw e; /* UCSC unreachable: the whole lookup goes to Ensembl (withFallback) */ }
       }
       const g = await ensembl.locateGene(build, geneName, geneId);
       return { chrom: g.chrom, start: g.start, end: g.end, symbol: g.symbol || geneName };
@@ -182,7 +209,7 @@ function locateGene(build: GenomeBuild, geneName: string, geneId?: string): Prom
 
 // ======================== Transcript models of a gene ========================
 
-interface GeneModels { symbol: string; chrom: string; strand: 1 | -1; start: number; end: number; models: GenePred[]; select: Set<string>; mane: Map<string, 'select' | 'plus'>; /** GRCh38: RefSeq Select is the MANE Select set for coding genes */ build38: boolean }
+interface GeneModels { symbol: string; chrom: string; strand: 1 | -1; start: number; end: number; models: GenePred[]; select: Set<string>; mane: Map<string, 'select' | 'plus'>; /** GRCh38: RefSeq Select is the MANE Select set for coding genes */ build38: boolean; /** the RefSeq Select track did not answer: no model can be said not MANE Select */ selectUnknown: boolean }
 
 const geneCache = new Map<string, Promise<GeneModels>>();
 
@@ -222,7 +249,7 @@ function geneModels(build: GenomeBuild, geneName: string, geneId?: string, hint?
       const strand = mine.filter(g => g.strand === -1).length > mine.length / 2 ? -1 : 1;
       const start = Math.min(...mine.map(g => g.txStart)), end = Math.max(...mine.map(g => g.txEnd));
       const [select, mane] = await Promise.all([selectAccessions(build, locus.chrom, start, end), maneStatus(build, locus.chrom, start, end)]);
-      return { symbol: mine[0].symbol || geneName, chrom: locus.chrom, strand, start, end, models: mine, select, mane, build38: build === 'GRCh38' };
+      return { symbol: mine[0].symbol || geneName, chrom: locus.chrom, strand, start, end, models: mine, select: select ?? new Set(), mane, build38: build === 'GRCh38', selectUnknown: !select && !mane.size };
     };
     const p = run();
     geneCache.set(key, p.catch(e => { geneCache.delete(key); throw e; }));
@@ -253,6 +280,7 @@ function toTranscriptData(g: GeneModels): TranscriptData {
   const exons = m.exons.map((e, i) => ({ start: e.start + 1, end: e.end, rank: m.strand > 0 ? i + 1 : m.exons.length - i }));
   return {
     gene_name: g.symbol, transcript_id: m.name, translation_id: null, is_mane_select: kind === 'mane', model_kind: kind, biotype: biotypeOf(m),
+    ...(g.selectUnknown && kind !== 'mane' ? { mane_unknown: true } : {}),
     // the model's own span, not the gene's: another isoform starting upstream must not draw as an intron before exon 1
     source: 'refseq', chrom: g.chrom, strand: m.strand, start: m.txStart + 1, end: m.txEnd, exons,
     cds_start: isCoding(m) ? m.cdsStart + 1 : null, cds_end: isCoding(m) ? m.cdsEnd : null,
@@ -269,13 +297,21 @@ function toModels(g: GeneModels): TranscriptModel[] {
   })).sort((a, b) => rank(a) - rank(b) || a.id.localeCompare(b.id, undefined, { numeric: true }));
 }
 
-/** Falls back on Ensembl when the UCSC API cannot be reached (identifiers are then ENST). */
+/**
+ * Falls back on Ensembl when the UCSC API cannot be reached (identifiers are then ENST): a failed request is tried once
+ * more a second later (a connection reset is often a blip), then this request goes to Ensembl and UCSC is paused
+ * (ucscFailed); a request that timed out is not tried again (it waited long enough).
+ */
 async function withFallback<T>(ucsc: () => Promise<T>, fallback: () => Promise<T>): Promise<T> {
-  if (ucscBroken) return fallback();
-  try { return await ucsc(); }
-  catch (e: any) {
-    if (e instanceof UcscError && e.network) { ucscBroken = e.message; console.warn(`[sashimi] UCSC API unavailable (${e.message}); using Ensembl REST`); return fallback(); }
-    throw e;
+  if (ucscPaused()) return fallback();
+  for (let attempt = 0; ; attempt++) {
+    try { return await ucsc(); }
+    catch (e: any) {
+      if (!(e instanceof UcscError && e.network)) throw e;
+      if (attempt === 0 && !e.timeout) { await new Promise(res => setTimeout(res, 1000)); continue; }
+      ucscFailed(e.message);
+      return fallback();
+    }
   }
 }
 
@@ -316,7 +352,7 @@ function regionChunk(build: GenomeBuild, chrom: string, chunk: number): Promise<
       for (const m of models) if (m.symbol) byGene.set(m.symbol, [...(byGene.get(m.symbol) || []), m]);
       const out: GeneModel[] = [];
       for (const [symbol, ms] of byGene) {
-        const sel = ms.filter(m => select.has(accession(m.name))).sort((a, b) => cdsLength(b) - cdsLength(a))[0];
+        const sel = ms.filter(m => select?.has(accession(m.name))).sort((a, b) => cdsLength(b) - cdsLength(a))[0];
         const coding = ms.filter(isCoding);
         const m = sel ?? (coding.length ? coding.reduce((b, x) => (cdsLength(x) > cdsLength(b) ? x : b)) : ms.reduce((b, x) => (txLength(x) > txLength(b) ? x : b)));
         out.push({
@@ -385,7 +421,7 @@ function fetchChunk(build: GenomeBuild, chrom: string, idx: number): Promise<str
 export async function getReference(build: GenomeBuild, chrom: string, start: number, end: number): Promise<string | null> {
   if (end <= start) return '';
   start = Math.max(0, start);
-  if (!ucscBroken) {
+  if (!ucscPaused()) {
     try {
       const idx: number[] = [];
       for (let i = Math.floor(start / CHUNK); i <= Math.floor((end - 1) / CHUNK); i++) idx.push(i);
@@ -396,7 +432,7 @@ export async function getReference(build: GenomeBuild, chrom: string, start: num
         if (seq.length === end - start || parts[parts.length - 1]!.length < CHUNK) return seq;   // short last chunk = chromosome end
       }
     } catch (e: any) {
-      if (e instanceof UcscError && e.network) ucscBroken = e.message;
+      if (e instanceof UcscError && e.network) ucscFailed(e.message);
       console.warn(`[sashimi] UCSC sequence unavailable (${e?.message || e}); trying Ensembl`);
     }
   }
@@ -449,13 +485,13 @@ async function domainTrack(build: GenomeBuild, track: string, type: string, mode
 /** Protein domains of a coding model: UniProt domains first, Pfam when UniProt has none; empty when the tracks fail. */
 export async function getProteinDomains(build: GenomeBuild, model: ProteinModelRef): Promise<ProteinDomain[]> {
   if (model.cdsEnd <= model.cdsStart) return [];
-  if (!ucscBroken) {
+  if (!ucscPaused()) {
     try {
       const unip = await domainTrack(build, 'unipDomain', 'UniProt', model);
       if (unip.length) return unip;
       return await domainTrack(build, 'ucscGenePfam', 'Pfam', model);
     } catch (e: any) {
-      if (e instanceof UcscError && e.network) ucscBroken = e.message;
+      if (e instanceof UcscError && e.network) ucscFailed(e.message);
       console.warn(`[sashimi] UCSC domain tracks unavailable (${e?.message || e})`);
     }
   }
@@ -487,7 +523,7 @@ export async function getRegionTranscripts(build: GenomeBuild, chrom: string, st
       id: m.name, gene: m.symbol, strand: m.strand, start: m.txStart, end: m.txEnd,
       exons: m.exons.map((e, i) => ({ start: e.start, end: e.end, rank: m.strand > 0 ? i + 1 : n - i })),
       cdsStart: isCoding(m) ? m.cdsStart : null, cdsEnd: isCoding(m) ? m.cdsEnd : null,
-      status: st === 'select' ? 'mane' : st === 'plus' ? 'mane-plus' : select.has(acc) ? 'select' : null,
+      status: st === 'select' ? 'mane' : st === 'plus' ? 'mane-plus' : select?.has(acc) ? 'select' : null,
     };
   });
 }
@@ -591,8 +627,16 @@ export async function getDgvGold(build: GenomeBuild, chrom: string, start: numbe
  * or more (clinvarCnv), `snv` from that of the shorter ones (clinvarMain); with `vus`, those of uncertain significance too.
  */
 export async function getClinvar(build: GenomeBuild, which: 'sv' | 'snv', chrom: string, start: number, end: number, opts?: { vus?: boolean }): Promise<ClinvarVariant[]> {
-  return (await trackWindow(build, which === 'sv' ? 'clinvarCnv' : 'clinvarMain', chrom, start, end, false)).map(it => parseClinvarItem(it, !!opts?.vus)).filter((v): v is ClinvarVariant => !!v);
+  const track = which === 'sv' ? 'clinvarCnv' : 'clinvarMain';
+  // fetched and read in the UCSC worker as it streams (a BRCA1 tile is 195 MB of JSON), kept for the page with the
+  // variants of uncertain significance (each caller then takes those it asked for)
+  const all = await memoTile(`clinvar|${build}|${track}|${ucscChrom(chrom)}|${Math.max(0, start)}-${end}`,
+    () => clinvarTile(trackUrl(build, track, chrom, start, end), track).catch(e => { throw e instanceof ClinvarTileError ? new UcscError(e.message, e.network) : e; }),
+    listBytes(CLINVAR_ITEM_BYTES));
+  return opts?.vus ? all.slice() : all.filter(v => v.code !== 'VUS');
 }
+/** a ClinVar variant's memory, about (its strings: names, conditions, review) */
+const CLINVAR_ITEM_BYTES = 1500;
 
 /**
  * ENCODE's candidate cis-regulatory elements (registry v4, UCSC `cCREregistry`) over [start, end): read in tiles of

@@ -25,6 +25,8 @@ export interface TxModel {
   translationId?: string | null;
   isMane: boolean;
   modelKind: 'mane' | 'canonical' | 'longest' | 'chosen';
+  /** the source could not tell the MANE Select model (TranscriptData.mane_unknown) */
+  maneUnknown?: boolean;
   /** the annotation file the model comes from, when it is the user's (not RefSeq / Ensembl) */
   sourceFile?: string;
   /** the genetic code of its CDS (NCBI transl_table) when not the standard one */
@@ -52,6 +54,7 @@ export function toTxModel(t: TranscriptData): TxModel {
     translationId: t.translation_id ?? null,
     isMane: !!t.is_mane_select,
     modelKind: t.model_kind ?? (t.is_mane_select ? 'mane' : 'canonical'),
+    ...(t.mane_unknown ? { maneUnknown: true } : {}),
     sourceFile: t.source === 'file' ? t.source_label ?? 'annotation file' : undefined,
     translTable: t.transl_table && t.transl_table !== 1 ? t.transl_table : undefined,
     biotype: t.biotype,
