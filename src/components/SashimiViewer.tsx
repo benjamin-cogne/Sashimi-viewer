@@ -2204,10 +2204,10 @@ export default function SashimiViewer({
   const cvT0 = Math.floor(Math.max(0, viewStart) / CLINVAR_TILE), cvT1 = Math.floor(Math.max(0, viewEnd - 1) / CLINVAR_TILE), cvTooWide = viewEnd - viewStart > CLINVAR_MAX_WINDOW;
   const clinvarView = useMemo(() => {
     const out: ClinvarVariant[] = [], seen = new Set<string>();
-    if (!clinvarTiles || cvTooWide) return { list: out, loading: 0, total: 0, error: null, gaps: [] };
+    if (!clinvarTiles || cvTooWide) return { list: out, loading: 0, total: 0, failed: 0, error: null, gaps: [] };
     const got = clinvarTiles.collect(cvT0 * CLINVAR_TILE, (cvT1 + 1) * CLINVAR_TILE, CLINVAR_TILE);
     for (const x of got.items) { const k = `${x.id}:${x.start}:${x.end}`; if (!seen.has(k)) { seen.add(k); out.push(x); } }
-    return { list: out, loading: got.gaps.length, total: cvT1 - cvT0 + 1, error: got.error, gaps: got.gaps };
+    return { list: out, loading: got.gaps.length, total: got.tiles, failed: got.failed, error: got.error, gaps: got.gaps };
   }, [clinvarTiles, clinvarVer, cvT0, cvT1, cvTooWide]);
   const retryClinvar = useCallback(() => clinvarTiles?.retry(), [clinvarTiles]);
 
@@ -9035,9 +9035,12 @@ export default function SashimiViewer({
     // counted in view (two views are laid out)
     const inView = placed.filter(p => p.v.end > viewStart && p.v.start < viewEnd), pl = inView.filter(p => p.v.code !== 'VUS'), nVus = inView.length - pl.length;
     const n = (side: Side) => pl.filter(p => p.side === side).length;
-    const tooWide = viewEnd - viewStart > CLINVAR_MAX_WINDOW, { loading, total, error } = clinvarView;
+    const tooWide = viewEnd - viewStart > CLINVAR_MAX_WINDOW, { loading, total, failed, error } = clinvarView;
+    // no tile read (offline, the API blocked): no count, which would read as "none"; some tiles not read: a lower bound
+    const unread = !tooWide && !!error && failed > 0 && failed >= total, partial = !tooWide && failed > 0 && !unread;
     const status = tooWide ? `zoom in below ${formatBp(CLINVAR_MAX_WINDOW)} to load ClinVar`
-      : `${loading ? `loading… ${total - loading}/${total} · ` : ''}`
+      : unread ? 'ClinVar not read'
+      : `${loading ? `loading… ${total - loading - failed}/${total} · ` : ''}${partial ? '≥ ' : ''}`
         + `${pl.length.toLocaleString('en-US')} pathogenic / likely pathogenic variant${pl.length === 1 ? '' : 's'} ${'in view'}${clinvarVus ? ` · ${nVus.toLocaleString('en-US')} of uncertain significance` : ''}${pl.length ? ` · ${n('lof') + n('lofesc')} loss of function${n('lofesc') ? ` (${n('lofesc')} NMD escape)` : ''} · ${n('missense')} missense · ${n('mid')} other` : ''}${sum ? ' · density (zoom in for each variant)' : ''}`;
     return (
       <g fontFamily={FONT} data-clinvar-track>
@@ -9047,12 +9050,12 @@ export default function SashimiViewer({
           <tspan fill={INK.text} fontWeight={700}>ClinVar</tspan>
           <tspan fill={INK.muted}>{clinvarVus ? '  P / LP / VUS short variants (UCSC)  ' : '  P / LP short variants (UCSC)  '}</tspan>
           <tspan fill={CLIN_COLOR.lof}>● LoF</tspan><tspan fill={INK.muted}>{' · '}</tspan><tspan fill={CLIN_COLOR.lofesc}>● NMD escape</tspan><tspan fill={INK.muted}>{' · '}</tspan><tspan fill={CLIN_COLOR.missense}>▼ missense</tspan><tspan fill={INK.muted}>{' · '}</tspan><tspan fill={CLIN_COLOR.inframe}>◆ other</tspan>{clinvarVus && <><tspan fill={INK.muted}>{' · '}</tspan><tspan fill={CLIN_VUS}>● VUS</tspan></>}
-          <tspan fill={tooWide ? UNIQUE_COLOR : INK.muted}>{'   '}{status}</tspan>
-          <tspan fill={INK.muted}>{'  ·  '}</tspan>{protLink('clinvar')}
+          <tspan fill={tooWide || unread ? UNIQUE_COLOR : INK.muted} data-clinvar-status>{'   '}{status}</tspan>
           {error && !tooWide && <>
-            <tspan fill={UNIQUE_COLOR}>{'  ·  part of the window not read ('}{error.slice(0, 60)}{')  '}</tspan>
+            <tspan fill={UNIQUE_COLOR} data-clinvar-unread={unread ? 'all' : `${failed}/${total}`}>{unread ? ` (${error.slice(0, 60)})  ·  ` : `  (${failed} of ${total} tile${total === 1 ? '' : 's'} not read: ${error.slice(0, 60)})  ·  `}</tspan>
             <tspan fill="#0c625b" fontWeight={600} textDecoration="underline" style={{ cursor: 'pointer' }} onClick={e => { e.stopPropagation(); retryClinvar(); }} data-clinvar-retry>retry</tspan>
           </>}
+          <tspan fill={INK.muted}>{'  ·  '}</tspan>{protLink('clinvar')}
         </text>
         {!onBar && <line x1={PLOT_LEFT} y1={mid} x2={plotRight} y2={mid} stroke={INK.grid} strokeWidth={1} />}
         <g clipPath={`url(#${idPrefix}sashimi-clip-clinvar)`}>{!tooWide && loadingBands(clinvarView.gaps, yOff + 17, H - 19)}{onBar && <g data-prot-bar>{proteinBar(midOn - 8.5, false)?.els}</g>}<g transform={panXf(0)}>{marks}</g></g>

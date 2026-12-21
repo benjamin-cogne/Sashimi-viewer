@@ -6,7 +6,8 @@
  * function, from ClinVar's p. name and from the consequence computed on the transcript; (2) frameshifts it calls
  * "initiator codon variant" get an NMD call, not "start lost", which only a variant on codon 1 gets; (3) the consequence
  * engine reads an insertion at an exon's edge inside the exon (c.4986dup, c.4676dup) and a two-base change bringing a
- * stop as a stop (c.66_67delinsTT); (4) the track's NMD call matches the variant panel's NMD test.
+ * stop as a stop (c.66_67delinsTT); (4) the track's NMD call matches the variant panel's NMD test; (5) the tile cache
+ * counts the tiles that failed (the ClinVar header: "not read" rather than a count of 0).
  *   npx esbuild scripts/clinvar-nmd-check.ts --bundle --platform=node --format=esm --outfile=<tmp>/c.mjs && node <tmp>/c.mjs
  */
 import { readFileSync } from 'node:fs';
@@ -15,6 +16,7 @@ import { clinvarClassOn, effectOfTerms } from '../src/components/sashimi/clinvar
 import { stopResidue } from '../src/components/sashimi/nmd';
 import { computeConsequence, nmdTest, seqFromWindows, txSequence } from '../src/components/sashimi/vcfConsequence';
 import { alleleOf, alleleSpan, parseVcfRecord } from '../src/components/sashimi/vcfModel';
+import { TileCache } from '../src/components/sashimi/browserTiles';
 import type { TxModel } from '../src/components/sashimi/geometry';
 import type { SvTranscript } from '../src/components/sashimi/svGenes';
 
@@ -119,6 +121,21 @@ for (const [c, p, want] of eff) ok(`clinvarEffect(${c}, ${p}) = ${want}`, clinva
 ok('effectOfTerms', effectOfTerms(['start_lost']) === 'lof' && effectOfTerms(['stop_lost']) === 'inframe' && effectOfTerms(['splice_region_variant', 'intron_variant']) === 'other' && effectOfTerms(['protein_altering_variant']) === 'missense');
 for (const [p, r] of [['p.(Cys64Leufs*2)', 65], ['p.(Glu1817*)', 1817], ['p.(Cys1828_Glu1829delinsTer)', 1828], ['p.(Leu22_Glu23delinsPheTer)', 23], ['p.(Lys2_Cys3insGlyTer)', 4], ['p.(Met48Ter)', 48], ['p.(Cys64Leufs*?)', null], ['p.(Arg5Trp)', null]] as const)
   ok(`stopResidue ${p}`, stopResidue(p) === r, stopResidue(p));
+
+// ---- 5. the tile cache counts the tiles that failed ----
+async function tiles() {
+  const fails = new TileCache<number>(() => Promise.reject(new Error('UCSC API unreachable')), 1e9, 0, () => {});
+  fails.want(0, 300_000, 100_000, 0);
+  for (let i = 0; i < 5; i++) await new Promise(r => setTimeout(r, 0));
+  const a = fails.collect(0, 300_000, 100_000);
+  ok('every tile failed: failed = tiles, no gap', a.failed === 3 && a.tiles === 3 && !a.gaps.length && a.error === 'UCSC API unreachable', a);
+  const some = new TileCache<number>((s, _e, size) => (s / size === 1 ? Promise.reject(new Error('down')) : Promise.resolve([s])), 1e9, 0, () => {});
+  some.want(0, 300_000, 100_000, 0);
+  for (let i = 0; i < 5; i++) await new Promise(r => setTimeout(r, 0));
+  const b = some.collect(0, 300_000, 100_000);
+  ok('one tile of three failed', b.failed === 1 && b.tiles === 3 && b.items.length === 2, b);
+}
+await tiles();
 
 console.log(`clinvar-nmd-check: ${pass} passed, ${fail} failed`);
 if (fail) process.exit(1);

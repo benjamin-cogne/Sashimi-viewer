@@ -123,19 +123,21 @@ export class TileCache<T> {
 
   /**
    * The items over [start, end) at `size`, a tile not loaded yet replaced by the loaded tiles of other sizes over it.
-   * `loading`: some of the stretch is still on its way (`gaps`: those tiles' stretches); `error`: the last failure met.
+   * `loading`: some of the stretch is still on its way (`gaps`: those tiles' stretches); `error`: the last failure met,
+   * `failed`: how many of the stretch's tiles failed (of `tiles`).
    */
-  collect(start: number, end: number, size: number): { items: T[]; loading: boolean; error: string | null; gaps: [number, number][] } {
+  collect(start: number, end: number, size: number): { items: T[]; loading: boolean; error: string | null; gaps: [number, number][]; failed: number; tiles: number } {
     const out: T[] = [], gaps: [number, number][] = [];
-    let error: string | null = null;
+    let error: string | null = null, failed = 0, tiles = 0;
     const last = Math.floor((this.length - 1) / size);
     for (let i = Math.max(0, Math.floor(start / size)); i * size < end && i <= last; i++) {
       const e = this.entries.get(this.key(size, i));
+      tiles++;
       if (e?.items) { out.push(...e.items); continue; }
       const a = i * size, b = (i + 1) * size;
-      if (e?.error) error = e.error; else gaps.push([a, Math.min(b, this.length)]);
+      if (e?.error) { error = e.error; failed++; } else gaps.push([a, Math.min(b, this.length)]);
       for (const o of this.entries.values()) if (o.items && o.size !== size && o.i * o.size < b && (o.i + 1) * o.size > a) out.push(...o.items);
     }
-    return { items: out, loading: gaps.length > 0, error, gaps };
+    return { items: out, loading: gaps.length > 0, error, gaps, failed, tiles };
   }
 }

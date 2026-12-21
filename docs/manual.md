@@ -792,6 +792,9 @@ with its bands, no name cut. A mark gathering several variants keeps its count. 
 alone, without marks or counts: loss of function above the line, missense below, log heights; a bin's tooltip counts
 it, a click zooms in. It loads up to 4 Mb, in 100-kb tiles, three at a time, the centre of the view first (a light band
 where a tile is still on its way), one tile more around it (see *Loading the tracks*); the tiles kept follow the view.
+When no tile of the view could be read (offline, the API blocked), the title says *ClinVar not read* with the reason
+and *retry*, never a count; when some could not, the count is a lower bound (*≥ N pathogenic / likely pathogenic*)
+followed by how many tiles were not read.
 *VUS* (beside the switch, off by default) adds the variants of uncertain significance: grey, smaller, on a shorter
 stem, at the place of their kind (conflicting, benign and likely benign classifications are never shown).
 Dragged by its grip onto the Protein track (*Show › Protein*), the ClinVar track is drawn above the protein (see
