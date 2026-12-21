@@ -73,6 +73,12 @@ export interface FileKind {
 
 const kinds = new Map<string, FileKind>();
 
+/** Plugin hook: how a plugin under src/plugins/ adds a file kind (nothing in the viewer itself calls it). */
+export function registerFileKind(k: FileKind): void {
+  if (k.id === 'bam' || k.id === 'cram') throw new Error(`file kind "${k.id}" is built in`);
+  kinds.set(k.id, k);
+}
+
 export const fileKind = (id: string): FileKind | undefined => kinds.get(id);
 /** the registered kind a file name ends with */
 export function fileKindOf(name: string): FileKind | undefined {
