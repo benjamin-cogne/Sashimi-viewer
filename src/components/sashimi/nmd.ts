@@ -115,7 +115,12 @@ function hitsStartCodon(v: { start: number; end: number }, tx: SvTranscript): bo
  * The consequence of the variant computed on the transcript given (clinvarClass.ts: from ClinVar's allele, the same
  * engine as the VCF tracks): its terms (the worst first) and its protein HGVS numbered on that transcript.
  */
-export interface NmdOnTx { terms: string[]; hgvsp: string | null }
+export interface NmdOnTx {
+  terms: string[]; hgvsp: string | null;
+  /** the allele's length change (alt less ref): the stop its p. name places is in the mutant mRNA, where an indel 5'
+   * of the last exon junction moves that junction by as much */
+  net?: number;
+}
 
 /**
  * The NMD call of a loss-of-function variant on `tx`. What it does there comes from `on` (the consequence computed on
@@ -180,7 +185,9 @@ export function predictNmd(v: ClinvarVariant, tx: SvTranscript | null | undefine
   if (on && cds0 != null) {
     if (kind === 'frameshift' && /fs(?:Ter|\*|X)\?/.test(p)) return { call: 'escape', assumed: false, why: 'frameshift with no stop codon before the transcript\'s end: no NMD (non-stop decay)' };
     const r = stopResidue(p);
-    if (r != null) return stopCall(cds0 + (r - 1) * 3, kind === 'frameshift' ? `frameshift, new stop at codon ${r},` : `stop at codon ${r}`);
+    // back to reference mRNA offsets: less the indel's length when it lies before the last exon junction
+    const vm = toMrna(lay, tx.strand, g), shift = vm != null && vm < lastEJ ? on.net ?? 0 : 0;
+    if (r != null) return stopCall(cds0 + (r - 1) * 3 - shift, kind === 'frameshift' ? `frameshift, new stop at codon ${r},` : `stop at codon ${r}`);
   }
   const m = toMrna(lay, tx.strand, g);
   if (m == null) return { call: 'nmd', assumed: true, why: `not in an exon of ${id}: NMD assumed` };

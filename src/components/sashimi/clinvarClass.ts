@@ -54,7 +54,7 @@ export function clinvarClassOn(v: ClinvarVariant, chrom: string, tx: TxModel | n
       if (al.kind !== 'sv' && al.kind !== 'other') {
         const c = computeConsequence(al, alleleSpan(al, rec), tx, ts), effect = effectOfTerms(c.terms);
         return { effect, source: 'allele', term: termText(c.terms[0] ?? ''), hgvsp: c.hgvsp ?? null,
-          nmd: effect === 'lof' ? predictNmd(v, sv, { terms: c.terms, hgvsp: c.hgvsp ?? null }) : null };
+          nmd: effect === 'lof' ? predictNmd(v, sv, { terms: c.terms, hgvsp: c.hgvsp ?? null, net: v.vcf.alt.length - v.vcf.ref.length }) : null };
       }
     }
   }

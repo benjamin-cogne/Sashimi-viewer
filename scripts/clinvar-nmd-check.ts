@@ -109,6 +109,36 @@ const cons = (pos: number, ref: string, alt: string) => {
   ok('NMD compared on the fixture', n >= 10, n);
 }
 
+// ---- 4b. an indel moves the last exon junction in the mutant mRNA: the stop's distance counts it (track = panel) ----
+{
+  const at = (pos: number, ref: string, alt: string) => {
+    const v: ClinvarVariant = { ...get('c.5449G>T'), start: pos - 1, end: pos - 1 + ref.length, vcf: { pos, ref, alt }, protein: null, conseq: '', genes: ['BRCA1'] };
+    const k = clinvarClassOn(v, 'chr17', tx, sv, ts);
+    const rec = parseVcfRecord(`chr17\t${pos}\t.\t${ref}\t${alt}\t.\t.\t.`)!, al = alleleOf(rec, 1), sp = alleleSpan(al, rec);
+    const c = computeConsequence(al, sp, tx, ts);
+    return { k, c, verdict: nmdTest(al, sp, tx, ts, c, []).story.verdict.verdict };
+  };
+  const ins = at(43047692, 'T', 'TAG');
+  ok('c.5417_5418insCT p.(Ile1807Ter): 51 nt, borderline NMD (not 49 nt, escape)', ins.c.hgvsp === 'p.(Ile1807Ter)' && ins.k.nmd?.call === 'nmd' && !!ins.k.nmd.borderline && /51 nt/.test(ins.k.nmd.why) && ins.verdict === 'nmd_borderline', [ins.c.hgvsc, ins.c.hgvsp, ins.k.nmd, ins.verdict]);
+  // every 1-nt deletion, 1- and 2-nt insertion over the coding part of the last four exons: track and panel agree
+  const S = (a: number, b: number) => ts.seqAt(a, b).toUpperCase();
+  const word = (vd: string) => (vd === 'nmd_borderline' ? 'nmd-b' : vd === 'nmd' ? 'nmd' : /escape|no_ptc|no_stop/.test(vd) ? 'escape' : vd);
+  let n = 0, bad = 0;
+  const tail = [...tx.exons].sort((a, b) => (tx.strand > 0 ? a.start - b.start : b.start - a.start)).slice(-4);
+  for (const e of tail) for (let p = Math.max(e.start, tx.cdsStart!); p < Math.min(e.end, tx.cdsEnd!); p++) {
+    const r = S(p - 1, p + 1);
+    if (!/^[ACGT]{2}$/.test(r)) continue;
+    for (const [ref, alt] of [[r, r[0]], [r[0], r[0] + 'A'], [r[0], r[0] + 'AG']]) {
+      const t = at(p, ref, alt);
+      if (!t.k.nmd || /start lost/.test(t.k.nmd.why) || t.verdict === 'escape_start_proximal' || t.c.terms[0] !== 'frameshift_variant' && t.c.terms[0] !== 'stop_gained') continue;
+      const track = t.k.nmd.call === 'nmd' ? (t.k.nmd.borderline ? 'nmd-b' : 'nmd') : 'escape';
+      n++;
+      if (track !== word(t.verdict) && bad++ < 5) console.log(`  ${t.c.hgvsc} ${t.c.hgvsp}: track ${track} (${t.k.nmd.why}), panel ${t.verdict}`);
+    }
+  }
+  ok(`indels over the last four exons: track = panel (${n} compared)`, n > 500 && bad === 0, { n, bad });
+}
+
 // ---- the words: p. name first, then the consequence ----
 const eff: [string, string | null, string][] = [
   ['missense variant', 'p.Glu1817Ter', 'lof'], ['missense variant', 'p.(Glu1817*)', 'lof'], ['initiator codon variant', 'p.Cys64fs', 'lof'],
