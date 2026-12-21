@@ -10,7 +10,7 @@
 import { useMemo, useRef, useState } from 'react';
 import { GeneSuggest } from '../components/sashimi/GeneSuggest';
 import { parseCdna, parseExonQuery } from '../components/sashimi/geometry';
-import SashimiViewer, { type ViewerSettings } from '../components/SashimiViewer';
+import SashimiViewer, { type ViewControl, type ViewerSettings } from '../components/SashimiViewer';
 import type { KnownVariant } from '../components/sashimi/types';
 import { LocalDataSource } from './localSource';
 import { knownOfText } from './knownText';
@@ -70,10 +70,12 @@ export function PhoneApp() {
   /** the transcript the viewer draws, on which c. positions and exon numbers are read (it reports a chosen one) */
   const [viewerTx, setViewerTx] = useState<string | null>(null);
   const ids = useRef(1);
-  /** where the view is now (the viewer reports it): kept when the viewer is drawn again (Hide introns) */
+  /** where the view is now (the viewer reports it): the card names it after Hide introns */
   const lastView = useRef<{ start: number; end: number } | null>(null);
   /** the viewer's move to a place of its transcript (c.522, exon 12): set by the viewer once drawn */
   const inGene = useRef<((q: string, opts?: { around?: number }) => Promise<string | null>) | null>(null);
+  /** the viewer's window, mark and No introns, changed in place: the card's buttons do not draw a new viewer (it would read every track again) */
+  const control = useRef<ViewControl | null>(null);
   /** a place of the gene shown, as the viewer reads it: why not, or null when the view went there */
   const goInGene = async (q: string) => {
     if (!inGene.current) return 'open a gene first';
@@ -131,8 +133,17 @@ export function PhoneApp() {
       setError(/failed to fetch|networkerror|load failed/i.test(msg) ? 'The gene and variant services could not be reached (network).' : msg);
     } finally { setBusy(false); }
   };
-  /** Hide introns: the view drawn again on the axis without them, where it was */
-  const toggleIntrons = () => { setNoIntrons(x => !x); setShown(s => (s ? { ...s, key: Date.now(), view: lastView.current ?? s.view } : s)); };
+  /** Hide introns: the axis without them, the view where it was */
+  const toggleIntrons = () => {
+    control.current?.proteinNoIntrons(!noIntrons);
+    setNoIntrons(!noIntrons); setShown(s => (s ? { ...s, view: lastView.current ?? s.view } : s));
+  };
+  /** the viewer moved to a window of the place shown, its mark pinned again (Back to it, Whole gene) */
+  const showView = (view: { start: number; end: number }) => {
+    if (!shown) return;
+    control.current?.show(view, shown.mark);
+    setShown({ ...shown, view });
+  };
 
   const full = () => { try { localStorage.setItem(STORE, 'desktop'); } catch { /* private browsing */ } location.search = '?view=desktop'; };
   const v = shown?.v;
@@ -179,9 +190,9 @@ export function PhoneApp() {
                 className={`h-8 px-3 rounded-full text-[12.5px] font-semibold ring-1 ${noIntrons ? 'bg-accent-600 text-white ring-accent-600' : 'bg-white text-slate-700 ring-slate-300'}`}>
                 {noIntrons ? '✓ Introns hidden' : 'Hide introns'}
               </button>
-              {shown.mark && <button type="button" onClick={() => setShown(s => (s ? { ...s, key: Date.now(), view: { start: Math.max(1, s.mark!.start - AROUND), end: s.mark!.end + AROUND } } : s))}
+              {shown.mark && <button type="button" onClick={() => showView({ start: Math.max(1, shown.mark!.start - AROUND), end: shown.mark!.end + AROUND })}
                 className="h-8 px-3 rounded-full text-[12.5px] font-semibold ring-1 ring-slate-300 bg-white text-slate-700">Back to it</button>}
-              {shown.kind !== 'locus' && <button type="button" onClick={() => setShown(s => (s ? { ...s, key: Date.now(), view: { start: s.gene.start, end: s.gene.end } } : s))}
+              {shown.kind !== 'locus' && <button type="button" onClick={() => showView({ start: shown.gene.start, end: shown.gene.end })}
                 className="h-8 px-3 rounded-full text-[12.5px] font-semibold ring-1 ring-slate-300 bg-white text-slate-700">Whole gene</button>}
               {!!shown.gene.exons && (
                 // an exon in one tap: the view moves to it with its splice sites (the viewer's exon search)
@@ -202,7 +213,7 @@ export function PhoneApp() {
               sampleId={0} sampleName="" runId={0} darkMode={false} onClose={() => setShown(null)} embedded bare compact hideSamplePicker dataSource={ds} build={build}
               initialView={shown.view} initialMark={shown.mark}
               onStateChange={st => { if (st.view) lastView.current = { start: st.view.start, end: st.view.end }; setViewerTx(st.transcriptId ?? shown.gene.mane ?? shown.gene.transcript ?? null); }}
-              onInGeneNavigator={go => { inGene.current = go; }}
+              onInGeneNavigator={go => { inGene.current = go; }} onViewControl={c => { control.current = c; }}
               knownVariantsVersion={shown.key} initialSettings={{ ...PHONE_SETTINGS, proteinNoIntrons: noIntrons, ...(shown.gene.mane ? { transcriptId: shown.gene.transcript } : {}) }} />
           </div>
           <p className="px-4 pt-2 text-center text-[11.5px] text-slate-400">Two fingers to zoom · one finger sideways to pan · type c.522 or exon 12 to go there</p>

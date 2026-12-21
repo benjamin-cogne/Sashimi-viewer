@@ -74,6 +74,8 @@ interface SashimiViewerProps {
   onNavigator?: (goTo: (locus: { chrom: string; start: number; end: number }, pad?: number) => void) => void;
   /** Receives a function moving the view to a place of the transcript shown, typed as in the search box (c.234, c.*30, exon 12, exons 3-5): null when it went there, else why not. */
   onInGeneNavigator?: (go: (query: string, opts?: { around?: number }) => Promise<string | null>) => void;
+  /** Receives the way for the host to move the view and change the protein's No introns without remounting the viewer (ViewControl), so that nothing is read again. */
+  onViewControl?: (control: ViewControl) => void;
   geneName: string;
   geneId?: string;
   chrom: string;
@@ -173,6 +175,14 @@ export interface IsoformFocus {
   alt: { start: number; end: number };
   /** a line under the labels (the signature, the counts) */
   note?: string;
+}
+
+/** What a host can change in a viewer it keeps mounted (the phone's card buttons), as a new viewer would open it. */
+export interface ViewControl {
+  /** Shows a window of the chromosome in view (1-based inclusive) with a mark pinned (null: none), as initialView and initialMark open it. */
+  show: (view: { start: number; end: number }, mark: { start: number; end: number } | null) => void;
+  /** Turns the protein's No introns on or off (initialSettings.proteinNoIntrons), the view kept on the same bases. */
+  proteinNoIntrons: (on: boolean) => void;
 }
 
 export interface ViewerSettings {
@@ -1542,7 +1552,7 @@ function renderFrameGlyph(cx: number, cy: number, f: FrameInfo, key: string): JS
 
 export default function SashimiViewer({
   geneName, geneId, chrom, geneStart, geneEnd, sampleId, sampleName, runId, onClose, embedded, closable, onSnapshot,
-  dataSource, links: linksProp, toolbarExtra, onNavigator, onInGeneNavigator, hideSamplePicker, allowPrimarySwitch, onPrimaryChange, initialView, initialMark, initialReads, sampleNames, knownVariantsVersion, onAddKnown, isoformFocus, sampleTypes, sampleStrands, onStrandEvidence, onLibraryEvidence, initialSettings, onStateChange, svHints = true, liftover = null, build = 'GRCh38', bare = false, compact = false, idPrefix = '',
+  dataSource, links: linksProp, toolbarExtra, onNavigator, onInGeneNavigator, onViewControl, hideSamplePicker, allowPrimarySwitch, onPrimaryChange, initialView, initialMark, initialReads, sampleNames, knownVariantsVersion, onAddKnown, isoformFocus, sampleTypes, sampleStrands, onStrandEvidence, onLibraryEvidence, initialSettings, onStateChange, svHints = true, liftover = null, build = 'GRCh38', bare = false, compact = false, idPrefix = '',
 }: SashimiViewerProps) {
   // the plot's margins: the depth axis and the track labels on the left, the tracks' remove buttons on the right; on a phone the grips only
   const PLOT_LEFT = compact ? 30 : PLOT_LEFT_FULL, PLOT_RIGHT_PAD = compact ? 6 : PLOT_RIGHT_PAD_FULL;
@@ -4209,6 +4219,15 @@ export default function SashimiViewer({
     return null;
   }, [goToLocus]);
   useEffect(() => { onInGeneNavigator?.(goInGene); }, [goInGene, onInGeneNavigator]);
+  // the window and the mark set as the initial state sets them (initialView, initialMark), and No introns as its pill does
+  const viewControl = useMemo<ViewControl>(() => ({
+    show: (v, mark) => {
+      setViewStart(Math.max(0, v.start - 1)); setViewEnd(Math.max(v.end, v.start));
+      setLocusMark(mark ? { chrom: currentChrom, start: mark.start - 1, end: mark.end } : null);
+    },
+    proteinNoIntrons: on => { setProtNoIntrons(on); setJunctionOffsets({}); },
+  }), [currentChrom]);
+  useEffect(() => { onViewControl?.(viewControl); }, [viewControl, onViewControl]);
 
   const navigateToGene = useCallback(async () => {
     const query = geneSearch.trim();
