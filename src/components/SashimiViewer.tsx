@@ -1894,6 +1894,8 @@ export default function SashimiViewer({
 
   // ---- Transcript model, axis and scale ----
   const tx: TxModel | null = useMemo(() => (transcript ? toTxModel(transcript) : null), [transcript]);
+  /** no gene model for the view (a locus without a gene, or a gene the lookup could not find): the gene row lists the window's genes */
+  const geneless = !tx && !!transcriptMissing;
   // the Multiz alignment read by tiles as the other base-wise tracks (the same rhythm: centre first, a wave the way the
   // view moves), each tile with the bases across introns of the codons split at its exons' ends; the transcript is part
   // of the key (another one splits other codons)
@@ -2270,14 +2272,15 @@ export default function SashimiViewer({
   const [vcfSel, setVcfSel] = useState<VcfSelection | null>(null);
   /** Centre the window on a known variant (bands get a 10 % margin, points a 1 kb window at most). */
   // ---- Neighbouring genes: canonical transcript of every other gene overlapping the window ----
-  // The data sources cache 500 kb chunks, so panning only costs a request when a new chunk is entered.
+  // The data sources cache 500 kb chunks, so panning only costs a request when a new chunk is entered. A view without a
+  // gene model asks the same, once the model is known to be missing: its gene row is the window's genes.
   /** a neighbouring gene's drawn model; geneStart / geneEnd: the span of all its transcripts (≥ the model's) */
   interface NeighbourModel extends TxModel { geneId: string; biotype: string; isCanonical: boolean; geneStart: number; geneEnd: number; otherExons: { start: number; end: number }[] }
   const [neighbours, setNeighbours] = useState<{ chrom: string; start: number; end: number; models: NeighbourModel[] } | null>(null);
   const [neighbourError, setNeighbourError] = useState<string | undefined>();
   const neighbourSeq = useRef(0);
   useEffect(() => {
-    if (!tx) return;
+    if (!tx && !geneless) return;
     // Nothing to look for while the window sits inside the queried gene body (no other gene can show its exons there
     // unless it overlaps the gene, which the chunk cache makes cheap to check anyway on the first pan).
     const seq = ++neighbourSeq.current;
@@ -2292,7 +2295,7 @@ export default function SashimiViewer({
         .catch(e => { if (seq === neighbourSeq.current) setNeighbourError(errText(e)); });
     }, 250);
     return () => window.clearTimeout(timer);
-  }, [tx, currentChrom, viewStart, viewEnd, currentGeneName]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [tx, geneless, currentChrom, viewStart, viewEnd, currentGeneName]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ---- Exon usage cohort: fetched when a popover first needs it, cached per gene / read filter ----
   const usageKey = tx ? `${runId}|${tx.transcriptId}|q${minMapq}` : null;
@@ -2371,12 +2374,12 @@ export default function SashimiViewer({
 
   /** Neighbouring genes visible in the window, packed into rows (a row holds genes that do not overlap on screen). */
   const neighbourRows = useMemo((): NeighbourModel[][] => {
-    if (!tx || (!dnaOnly && (!neighbours || neighbours.chrom !== currentChrom))) return [];
+    if (!tx ? !geneless || neighbours?.chrom !== currentChrom : !dnaOnly && (!neighbours || neighbours.chrom !== currentChrom)) return [];
     const plotRight = PLOT_LEFT + plotWidth;
-    const others = neighbours?.chrom === currentChrom ? neighbours.models.filter(m => m.geneName !== tx.geneName) : [];
+    const others = neighbours?.chrom === currentChrom ? neighbours.models.filter(m => m.geneName !== tx?.geneName) : [];
     // DNA samples only: the queried gene is one gene among the others, drawn like them (no exon numbers, no reading-frame signs)
-    const own = neighbours?.chrom === currentChrom ? neighbours.models.find(m => m.geneName === tx.geneName) : undefined;
-    const query: NeighbourModel[] = dnaOnly ? [{ ...tx, geneId: QUERY_GENE_ID, biotype: own?.biotype ?? (tx.cdsStart != null ? 'protein_coding' : 'non-coding'), isCanonical: tx.isMane || !!own?.isCanonical,
+    const own = tx && neighbours?.chrom === currentChrom ? neighbours.models.find(m => m.geneName === tx.geneName) : undefined;
+    const query: NeighbourModel[] = dnaOnly && tx ? [{ ...tx, geneId: QUERY_GENE_ID, biotype: own?.biotype ?? (tx.cdsStart != null ? 'protein_coding' : 'non-coding'), isCanonical: tx.isMane || !!own?.isCanonical,
       geneStart: Math.min(tx.start, own?.geneStart ?? tx.start), geneEnd: Math.max(tx.end, own?.geneEnd ?? tx.end), otherExons: [] }] : [];
     const visible = [...query, ...others]
       .filter(m => m.geneEnd > viewStart && m.geneStart < viewEnd)
@@ -2393,9 +2396,9 @@ export default function SashimiViewer({
       row.items.push(m); row.spans.push(span);
     }
     return rows.map(r => r.items);
-  }, [neighbours, currentChrom, tx, viewStart, viewEnd, scale, plotWidth, dnaOnly]);
-  /** DNA samples only: a header line, then the gene rows (the queried gene among them) */
-  const transcriptHeadH = dnaOnly && tx ? DNA_TX_HEAD_H : TRANSCRIPT_H;
+  }, [neighbours, currentChrom, tx, geneless, viewStart, viewEnd, scale, plotWidth, dnaOnly]);
+  /** DNA samples only, or no gene model: a header line, then the gene rows (the queried gene among them) */
+  const transcriptHeadH = (dnaOnly && tx) || geneless ? DNA_TX_HEAD_H : TRANSCRIPT_H;
 
   // ---- Annotation tracks: one per annotation file of the page (GFF3 / GTF / BED), every entity of the window ----
   const annFiles = useMemo(() => ds.annotationTrackFiles?.() ?? [], [ds]);
@@ -6363,7 +6366,7 @@ export default function SashimiViewer({
         </g>
       ),
     });
-    if (neighbourRows.length) {
+    if (neighbourRows.length && (tx || !mergedFile)) {   // no model and a file's track in the gene row: the window's genes are not drawn
       const g = (color: string, label: string, key: string) => items.push({
         w: label.length * 5.6 + 40,
         el: (
@@ -6375,8 +6378,11 @@ export default function SashimiViewer({
           </g>
         ),
       });
-      g(SAME_SENSE_COLOR, 'neighbouring gene, same strand', 'ln1');
-      g(ANTISENSE_COLOR, 'neighbouring gene, antisense', 'ln2');
+      if (!tx) g(SAME_SENSE_COLOR, 'gene (arrows: its direction)', 'ln0');
+      else {
+        g(SAME_SENSE_COLOR, 'neighbouring gene, same strand', 'ln1');
+        g(ANTISENSE_COLOR, 'neighbouring gene, antisense', 'ln2');
+      }
     }
     if (anyDna && svHints) {
       line(SV_COLORS.deletion, false, 'deletion ≥ 50 bp in CIGARs', 'lsv1');
@@ -7537,6 +7543,29 @@ export default function SashimiViewer({
         </g>
       );
     }
+    if (!tx && geneless) {
+      // no gene model: a header line like the DNA one (why there is none, and how many genes the window shows), then the
+      // window's genes, drawn and packed as neighbouring genes
+      const shown = neighbourRows.reduce((n, r) => n + r.length, 0);
+      const loaded = neighbours?.chrom === currentChrom;
+      // a locus: none there, or the opening lookup failed (said until the window's genes come, or fail with their own error)
+      const atLocus = !parseLocus(currentGeneName, ds.contigs?.()) ? `no transcript model for ${currentGeneName}: ${transcriptMissing} · `
+        : /^no /.test(String(transcriptMissing)) ? `none at ${currentGeneName} · ` : loaded || neighbourError ? '' : `${transcriptMissing} · `;
+      return (
+        <g fontFamily={FONT}>
+          <rect x={PLOT_LEFT} y={yOff} width={plotWidth} height={transcriptPanelH} fill="none" stroke={INK.grid} strokeWidth={1} rx={4} />
+          <text x={PLOT_LEFT + 8} y={yOff + 14} fontSize={10} fill={INK.muted}>
+            genes · {atLocus}{neighbourError
+              ? <tspan fill={UNIQUE_COLOR}>the genes of the window are unavailable: {neighbourError}</tspan>
+              : !loaded ? 'looking up the genes of the window…' : shown ? `${shown} gene${shown > 1 ? 's' : ''} in view` : 'no gene in view'}
+          </text>
+          <defs><clipPath id={`${idPrefix}sashimi-clip-tx`}><rect x={PLOT_LEFT} y={yOff} width={plotWidth} height={transcriptPanelH} /></clipPath></defs>
+          <g clipPath={`url(#${idPrefix}sashimi-clip-tx)`}>
+            {neighbourRows.map((row, ri) => renderNeighbourRow(row, yOff + DNA_TX_HEAD_H + ri * NEIGHBOUR_ROW_H))}
+          </g>
+        </g>
+      );
+    }
     if (!tx) {
       return (
         <text x={PLOT_LEFT + 4} y={yOff + 20} fill={INK.muted} fontSize={11} fontFamily={FONT}>
@@ -8058,7 +8087,7 @@ export default function SashimiViewer({
         : right + 4 + lw <= plotRight ? right + 4 : Math.max(PLOT_LEFT + 3, left - lw - 4);
       const relation = m.geneId === QUERY_GENE_ID ? 'the gene searched' : tx ? (same ? `same strand as ${tx.geneName}` : `antisense to ${tx.geneName}`) : '';
       const title = `${m.geneName} · ${m.transcriptId}${m.isCanonical ? (isEnsemblId(m.transcriptId) ? ' (Ensembl canonical)' : ' (RefSeq Select)') : ''} · ${m.biotype}\n` +
-        `${currentChrom}:${(m.start + 1).toLocaleString('en-US')}-${m.end.toLocaleString('en-US')} · ${m.strand > 0 ? '+' : '−'} strand · ${relation}\n` +
+        `${currentChrom}:${(m.start + 1).toLocaleString('en-US')}-${m.end.toLocaleString('en-US')} · ${m.strand > 0 ? '+' : '−'} strand${relation ? ` · ${relation}` : ''}\n` +
         `${m.exons.length} exon${m.exons.length > 1 ? 's' : ''}${m.cdsStart == null ? ' · non-coding' : ''}` +
         (m.geneStart < m.start || m.geneEnd > m.end ? `\nthe gene's other transcripts span ${currentChrom}:${(m.geneStart + 1).toLocaleString('en-US')}-${m.geneEnd.toLocaleString('en-US')} (dotted)` : '');
       return (

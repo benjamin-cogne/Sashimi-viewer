@@ -31,7 +31,10 @@ validation and references, are in [Methods and validation](algorithms.md).
    *Run folder…* / *Files…*. The first file is the **primary sample** (★), the others comparison samples (controls,
    parents, other patients). Double-click a chip to rename it.
 3. **Open a gene**: type a symbol (`NF1`), an ENSG id or coordinates (`chr17:31,229,000-31,231,000`) and press
-   **Open**. Names are suggested from the third letter (HGNC symbols, aliases, previous symbols).
+   **Open**. Names are suggested from the third letter (HGNC symbols, aliases, previous symbols). Coordinates open the
+   gene there (coding first, largest overlap); a stretch with no gene opens as the region itself, without a model: its
+   gene row then lists the genes of the window as it pans and zooms (*genes · none at chr… · 2 genes in view*, or *no
+   gene in view*), drawn as neighbouring genes.
 
 **Files.** Coordinate-sorted and indexed (the index is matched by name). RNA-seq must come from a spliced aligner
 (STAR, HISAT2, `minimap2 -ax splice`, DRAGEN RNA): junctions are CIGAR `N` gaps. **CRAM needs its FASTA** (`.fa` +
@@ -1835,7 +1838,7 @@ split reads elsewhere are named `chrN`.
   how many more; windows over 10 Mb are not drawn. GFF3 rows that span a whole sequence (`region`, `chromosome`…) are
   left out. Sessions keep each track's visibility, folding and place; HTML exports carry the entities of each view's
   window (20,000 at most per view).
-- A locus with no gene opens as the region itself, without a model.
+- A locus with no gene opens as the region itself, without a model; its gene row lists the genes of the window.
 - The annotations of the human genome are off: SNPs, ClinVar, gnomAD, GTEx, PanelApp, STR catalogue, cytobands and
   lift-over. The SV browser keeps its own human build.
 
