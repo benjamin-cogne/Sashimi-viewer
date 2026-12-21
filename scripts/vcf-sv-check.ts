@@ -5,11 +5,12 @@
  * vcfConsequence.ts): the whole transcript deleted is transcript_ablation (loss of function), whole coding exons deleted
  * between two introns in frame or not, the start or the stop codon deleted, a breakpoint inside an exon, a duplication,
  * an insertion, an intronic deletion; (3) a VCF read whole (src/standalone/vcf.ts) gives the deletion's record to a
- * window inside it, which starts after its POS.
+ * window inside it, which starts after its POS; (4) a deletion cut into an exon's UTR alone is a UTR variant, not a
+ * coding one; an intronic one is drawn at the codon next to it; its place named by the bases it changes.
  *   npx tsx scripts/vcf-sv-check.ts
  */
 import { computeConsequence } from '../src/components/sashimi/vcfConsequence';
-import { alleleOf, alleleSpan, parseVcfRecord, recordReach, svEvent } from '../src/components/sashimi/vcfModel';
+import { alleleOf, alleleSpan, parseVcfRecord, recordReach, svEvent, svWhere } from '../src/components/sashimi/vcfModel';
 import { VcfFile } from '../src/standalone/vcf';
 import type { TxModel } from '../src/components/sashimi/geometry';
 
@@ -79,6 +80,33 @@ is('+ the 3′ half of the gene deleted, its stop with it: stop_lost', cons(plus
 {
   const c = cons(plus, 1300, '<DEL>', 'END=1700');
   ok('drawn on the protein at the first residue deleted (c.101: residue 34)', c.aa === 34, c.aa);
+}
+
+// (4) an exon cut: the deleted bases decide coding or UTR
+for (const [s, tx] of [['+', plus], ['−', minus]] as const) {
+  // [1010, 1050): exon [1000,1200) before the CDS start 1100 on +: 5′UTR; on −, after its CDS end (its 3′UTR)
+  const c = cons(tx, 1009, '<DEL>', 'END=1050'), utr = s === '+' ? '5_prime_UTR_variant' : '3_prime_UTR_variant';
+  ok(`${s} a deletion in the UTR part of a coding exon: ${utr}, not coding`, c.terms.join() === `feature_truncation,${utr}` && c.cat === 'other', c.terms);
+  // [2700, 2750): exon [2500,2800) after the CDS end 2600 on +: 3′UTR; on − its 5′UTR
+  const d = cons(tx, 2699, '<DEL>', 'END=2750'), utr2 = s === '+' ? '3_prime_UTR_variant' : '5_prime_UTR_variant';
+  ok(`${s} a deletion in the UTR of the exon at the other end: ${utr2}`, d.terms.join() === `feature_truncation,${utr2}`, d.terms);
+  const e = cons(tx, 1550, '<DEL>', 'END=1700');
+  ok(`${s} a breakpoint in coding bases: coding_sequence_variant`, e.terms.join() === 'feature_truncation,coding_sequence_variant', e.terms);
+  // a deletion over a UTR and a coding part of the same exon is coding
+  const f = cons(tx, 1050, '<DEL>', 'END=1150');
+  ok(`${s} over the CDS's edge: coding`, f.terms.includes(s === '+' ? 'start_lost' : 'stop_lost'), f.terms);
+}
+{
+  // [1300, 1400) in intron 1 on + (c.100+101): residue 34; on − (c.299+101): residue 100, of 132
+  const p = cons(plus, 1299, '<DEL>', 'END=1400'), m = cons(minus, 1299, '<DEL>', 'END=1400');
+  ok('+ an intronic deletion is drawn at the codon next to it (34)', p.aa === 34 && p.terms[0] === 'intron_variant', p.aa);
+  ok('− and on the − strand (100)', m.aa === 100, m.aa);
+  ok('upstream and downstream stay at the protein\'s ends', cons(plus, 400, '<DEL>', 'END=900').aa === 1 && cons(minus, 400, '<DEL>', 'END=900').aa === 132);
+  const r = rec(43030000, '<DEL>', 'END=43140000'), al = alleleOf(r, 1);
+  ok('named by the bases deleted, 1-based, after the padding base', svWhere('chr17', al, alleleSpan(al, r)) === 'chr17:43,030,001-43,140,000 <DEL>, 110 kb', svWhere('chr17', al, alleleSpan(al, r)));
+  const r2 = rec(1550, '<INS>', 'SVLEN=300'), al2 = alleleOf(r2, 1);
+  ok('an insertion between its two bases', svWhere('chr1', al2, alleleSpan(al2, r2)) === 'chr1:1,550^1,551 <INS>', svWhere('chr1', al2, alleleSpan(al2, r2)));
+  ok('not a sequence allele', svWhere('chr1', alleleOf(parseVcfRecord('chr1\t10\t.\tA\tG\t50\tPASS\t.')!, 1), [9, 10]) === null);
 }
 
 // (3) a VCF read whole: a window inside the deletion finds it

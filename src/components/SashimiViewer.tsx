@@ -33,7 +33,7 @@ import { signalBuildMismatch } from '../standalone/signal';
 import { deltaClass, mergedTranscripts, type SplicePrediction, type SpliceSite, type SpliceTx } from './sashimi/spliceLookup';
 import { classSourceText, clinvarClassOn, onGene, type ClinvarClass } from './sashimi/clinvarClass';
 import VcfVariantPanel, { type VcfSelection } from './sashimi/VcfVariantPanel';
-import { CONS, CONS_CATS, parseVcfHeader, parseVcfRecord, popFreqOf, scoresOf, vafOf, alleleKey, type GnomadFreq, alleleOf, alleleSpan, svEvent, annotatedConsequences, filterPassed, sameTranscript, termText, zygosityOf, type ConsCat, type TxConsequence, type VcfHeader, type VcfRecord, type Allele } from './sashimi/vcfModel';
+import { CONS, CONS_CATS, parseVcfHeader, parseVcfRecord, popFreqOf, scoresOf, vafOf, alleleKey, type GnomadFreq, alleleOf, alleleSpan, svEvent, svWhere, annotatedConsequences, filterPassed, sameTranscript, termText, zygosityOf, type ConsCat, type TxConsequence, type VcfHeader, type VcfRecord, type Allele } from './sashimi/vcfModel';
 import { aa3, computeConsequence, gnomadKeyOf, hgvsC, hgvsG, seqFromWindows, txSequence, txWindows, type TxSeq } from './sashimi/vcfConsequence';
 import SvCartoon from './sashimi/SvCartoon';
 import { plainCopy } from './sashimi/SvNomenclatureBox';
@@ -2611,12 +2611,6 @@ export default function SashimiViewer({
   type VcfItem = { rec: VcfRecord; a: number; al: Allele; span: [number, number]; cons: TxConsequence & { aa: number | null }; freq: number | null; h: VcfHeader; g: ReturnType<typeof gnomadKeyOf> };
   /** a structural allele (<DEL> to its END), which has no c. name: its kind and length (DEL 110 kb); an insertion, its ALT */
   const svName = (it: VcfItem) => { const ev = svEvent(it.al, it.span); return !ev ? '' : ev.kind === 'INS' ? it.al.raw : `${ev.kind} ${formatBp(ev.end - ev.start)}`; };
-  /** and where: the bases it changes, 1-based (chr17:43,030,001-43,140,000 <DEL>, 110 kb) */
-  const svWhere = (it: VcfItem) => {
-    const ev = svEvent(it.al, it.span);
-    return !ev ? null : ev.kind === 'INS' ? `${it.rec.chrom}:${ev.start.toLocaleString('en-US')}^${(ev.start + 1).toLocaleString('en-US')} ${it.al.raw}`
-      : `${it.rec.chrom}:${(ev.start + 1).toLocaleString('en-US')}-${ev.end.toLocaleString('en-US')} ${it.al.raw}, ${formatBp(ev.end - ev.start)}`;
-  };
   /** each file's alleles with their consequence on the transcript shown: the file's own for it, else computed */
   const vcfAnnMemo = useRef(new WeakMap<VcfRecord, { tx: string; by: { ann: TxConsequence[]; fromFile: TxConsequence | undefined; freq: number | null }[] }>());
   const vcfItems = useMemo(() => {
@@ -7894,7 +7888,8 @@ export default function SashimiViewer({
     if (!dense) {
       const ends: number[] = [];
       placed.map(({ it }, j) => {
-        const xa = scale.x(it.span[0]), xb = scale.x(it.span[1]);
+        // a structural allele: the bases it changes (after its padding base), not its record's span
+        const ev = svEvent(it.al, it.span), xa = scale.x(ev ? ev.start : it.span[0]), xb = scale.x(ev ? ev.end : it.span[1]);
         return { j, l: Math.max(PLOT_LEFT, Math.min(xa, xb)), r: Math.min(plotRight, Math.max(xa, xb)) };
       }).filter(b => b.r - b.l >= 4).sort((p, q) => (q.r - q.l) - (p.r - p.l)).forEach(b => {
         let lane = ends.findIndex(e => e <= b.l);
@@ -7914,7 +7909,7 @@ export default function SashimiViewer({
       // a database variant whose stored bases the genome contradicts (variantDb.ts: INFO DBREF): drawn on the genome's, ringed
       const dbRef = dbv ? it.rec.info.DBREF : undefined;
       const dbLine = dbv ? `\nvariant database: class ${dbCls || '–'} (${VDB_CLASS[dbCls ?? 0]?.name ?? dbCls}) · ${dbv.history.length} classification${dbv.history.length === 1 ? '' : 's'}${dbv.patients.length ? ` · ${dbv.patients.length} patient${dbv.patients.length === 1 ? '' : 's'}` : ''} · ${dbv.assembly} ${dbv.g}${dbRef ? `\n⚠ the database stores ${dbRef} there, the genome holds ${it.rec.info.GREF ?? '?'} (wrong build or entry?)` : ''}` : '';
-      const title = `${it.cons.hgvsp?.replace(/^[^:]*:/, '') ?? ''}${it.cons.hgvsp ? '  ' : ''}${it.cons.hgvsc ?? svWhere(it) ?? `${it.rec.chrom}:${it.rec.pos} ${it.rec.ref}>${it.rec.alts[it.a - 1]}`}\n${it.cons.terms.map(termText).join(', ')}${it.cons.where ? ` · ${it.cons.where}` : ''} (${it.cons.source === 'file' ? 'from the file' : 'computed'} on ${it.cons.transcript || 'no transcript'})${dbLine}\n` +
+      const title = `${it.cons.hgvsp?.replace(/^[^:]*:/, '') ?? ''}${it.cons.hgvsp ? '  ' : ''}${it.cons.hgvsc ?? svWhere(it.rec.chrom, it.al, it.span) ?? `${it.rec.chrom}:${it.rec.pos} ${it.rec.ref}>${it.rec.alts[it.a - 1]}`}\n${it.cons.terms.map(termText).join(', ')}${it.cons.where ? ` · ${it.cons.where}` : ''} (${it.cons.source === 'file' ? 'from the file' : 'computed'} on ${it.cons.transcript || 'no transcript'})${dbLine}\n` +
         `${sIdx >= 0 ? `${sample}: ${z === 'het' ? 'heterozygous' : z === 'hom' ? 'homozygous' : 'hemizygous'} · ` : ''}QUAL ${it.rec.qual ?? '.'} · ${it.rec.filter}${it.rec.id && it.rec.id !== '.' ? ` · ${it.rec.id}` : ''}${(() => { const f = freqOfItem(it), api = apiFreqOf(it); return f != null ? ` · gnomAD AF ${f < 0.001 && f > 0 ? f.toExponential(1) : f.toFixed(4)}${api ? ` (API ${api.version})` : ''}` : api === null ? ' · not in gnomAD' : ''; })()}${(() => { const c = caddOfItem(it); return c ? ` · CADD ${c.value.toFixed(1)}${c.source === 'api' ? ' (CADD 1.7, UCSC)' : ''}` : ''; })()}\nclick for its details and the NMD test`;
       els.push(
         <g key={`${j}-${it.rec.pos}-${it.a}`} style={{ cursor: 'pointer' }} data-vcf-dot

@@ -253,7 +253,10 @@ index also opens a file at once. Its chip says how it is read, its samples and i
     (deletion, inversion) or *feature elongation* (duplication, insertion), the exons named (*exons 10–11/23 deleted*,
     *exon 6/23 cut* for a breakpoint inside it). A deletion is also read for the protein: its start or stop codon
     deleted (*start lost*, *stop lost*), else whole coding exons removed between two introns, in frame or not by their
-    lengths; a breakpoint inside a coding exon leaves the protein unpredicted.
+    lengths; a breakpoint inside a coding exon leaves the protein unpredicted, one that deletes only UTR bases of an
+    exon is a *5′* or *3′ UTR variant*. The variant panel names it by the same bases
+    (`chr17:43,030,001-43,140,000 <DEL>, 110 kb`); its **NMD test** is not computed (no sequence change to build the
+    transcript from): the consequence says what it does.
     Variants are drawn left-aligned, as the VCF, ClinVar and known variants all put them (see Known variants).
   - **Splice terms** (Ensembl's): donor / acceptor, the two intronic bases; donor region +3 to +6, its 5th base apart;
     polypyrimidine tract −3 to −17; splice region, the exon's 3 bases and the intron's 3 to 8.

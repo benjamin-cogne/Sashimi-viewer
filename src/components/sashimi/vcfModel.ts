@@ -5,6 +5,8 @@
  * columns are not parsed until a sample is drawn). Pure: no file access (vcf.ts reads the files).
  */
 
+import { formatBp } from './geometry';
+
 export interface VcfFieldDef { id: string; number: string; type: string; description: string }
 export interface VcfHeader {
   samples: string[];
@@ -197,6 +199,15 @@ export function svEvent(al: Allele, span: [number, number]): { kind: 'DEL' | 'DU
   if (!kind) return null;
   const start = span[0] + 1;
   return { kind, start, end: kind === 'INS' ? start : Math.max(start, span[1]) };
+}
+/**
+ * Where a structural allele is, by the bases it changes (svEvent), 1-based: chr17:43,030,001-43,140,000 <DEL>, 110 kb;
+ * an insertion between its two bases (chr1:1,000^1,001 <INS>). Null for another allele.
+ */
+export function svWhere(chrom: string, al: Allele, span: [number, number]): string | null {
+  const ev = svEvent(al, span);
+  return !ev ? null : ev.kind === 'INS' ? `${chrom}:${ev.start.toLocaleString('en-US')}^${(ev.start + 1).toLocaleString('en-US')} ${al.raw}`
+    : `${chrom}:${(ev.start + 1).toLocaleString('en-US')}-${ev.end.toLocaleString('en-US')} ${al.raw}, ${formatBp(ev.end - ev.start)}`;
 }
 /** The reference a record reaches, 0-based exclusive: its REF, or a structural allele's END / SVLEN (what a window holding it must overlap). */
 export function recordReach(r: VcfRecord): number {

@@ -18,7 +18,7 @@ import type { KnownVariant } from './types';
 import {
   CONS, ZYG_TEXT, alleleOf, alleleSpan, annotatedConsequences, clinvarOf, filterPassed, popFreqDetail, sameTranscript, sampleFields, scoresOf, termText, vafOf, zygosityOf,
   type TxConsequence, type VcfHeader, type VcfRecord,
-  alleleKey, SCORES, type GnomadFreq,
+  alleleKey, SCORES, svEvent, svWhere, type GnomadFreq,
 } from './vcfModel';
 import { computeConsequence, nmdTest, seqFromWindows, txSequence, txWindows, type NmdTest, type TxSeq } from './vcfConsequence';
 
@@ -111,6 +111,8 @@ function AllelePanel({ sel, ds, tx, ts, chrom, build, apiFreq, gnomad, apiCadd, 
   const dbCls = dbv ? latestClass(dbv) ?? 0 : null;
   const al = useMemo(() => alleleOf(rec, a), [rec, a]);
   const span = useMemo(() => alleleSpan(al, rec), [al, rec]);
+  // a structural allele (<DEL> to its END): no sequence change to build a transcript from; named by the bases it changes
+  const sv = svEvent(al, span), svAt = svWhere(chrom, al, span);
   const annotated = useMemo(() => annotatedConsequences(rec, header, a), [rec, header, a]);
   // the gene's transcripts and their sequences (each fetched once), for the consequences the file does not give
   const [models, setModels] = useState<TxModel[] | null>(null);
@@ -184,7 +186,7 @@ function AllelePanel({ sel, ds, tx, ts, chrom, build, apiFreq, gnomad, apiCadd, 
   const [nmdBusy, setNmdBusy] = useState(false);
   const nmdModel = (models ?? []).find(m => m.transcriptId === (nmdTx ?? main?.model?.transcriptId)) ?? main?.model ?? null;
   const runNmd = async () => {
-    if (!nmdModel) return;
+    if (!nmdModel || sv) return;
     setNmdBusy(true); setNmd(null);
     try {
       if (nmdModel.cdsStart == null || nmdModel.cdsEnd == null) throw new Error(`${nmdModel.transcriptId} is not coding: no NMD test`);
@@ -210,10 +212,10 @@ function AllelePanel({ sel, ds, tx, ts, chrom, build, apiFreq, gnomad, apiCadd, 
         <Disc color={cat.color} z={z} size={18} dashed={!pass} />
         <div className="min-w-0 flex-1">
           <div className="font-mono text-[15px] font-semibold text-slate-900 break-all" title={[main?.c.hgvsc, main?.c.hgvsp].filter(Boolean).join(' ')} data-vcf-panel-hgvs>
-            {shortHgvs(main?.c.hgvsc) ?? shortHgvs(main?.c.hgvsp) ?? `${chrom}:${rec.pos}`}
+            {shortHgvs(main?.c.hgvsc) ?? shortHgvs(main?.c.hgvsp) ?? `${chrom}:${sv ? sv.start + 1 : rec.pos}`}
             {main?.c.hgvsc && main?.c.hgvsp && <span className="ml-2 text-[13px] font-medium text-slate-600">{shortHgvs(main.c.hgvsp)}</span>}
           </div>
-          <div className="font-mono text-[11px] text-slate-500 truncate">{chrom}:{rec.pos.toLocaleString('en-US')} {rec.ref}&gt;{rec.alts[a - 1]}{rec.id && rec.id !== '.' ? ` · ${rec.id}` : ''}{main?.c.hgvsc ? ` · ${main.c.hgvsc.replace(/:.*$/, '')}` : ''}</div>
+          <div className="font-mono text-[11px] text-slate-500 truncate" title={sv ? `VCF record: ${chrom}:${rec.pos} ${rec.ref} ${rec.alts[a - 1]} (POS is the base before the event)` : undefined} data-vcf-panel-where>{svAt ?? <>{chrom}:{rec.pos.toLocaleString('en-US')} {rec.ref}&gt;{rec.alts[a - 1]}</>}{rec.id && rec.id !== '.' ? ` · ${rec.id}` : ''}{main?.c.hgvsc ? ` · ${main.c.hgvsc.replace(/:.*$/, '')}` : ''}</div>
           <div className="flex flex-wrap gap-1.5 mt-1.5">
             <span className="px-1.5 py-0.5 rounded font-semibold text-[11px]" style={{ background: cat.bg, color: cat.fg }}>{main ? termText(main.c.terms[0] ?? '') : 'consequence…'}</span>
             {main?.c.where && <span className="px-1.5 py-0.5 rounded bg-slate-100 text-[11px]">{main.c.where}</span>}
@@ -281,7 +283,7 @@ function AllelePanel({ sel, ds, tx, ts, chrom, build, apiFreq, gnomad, apiCadd, 
           <H>NMD test</H>
           <div className="flex items-center gap-2 flex-wrap">
             <span className="text-slate-600">on <b className="font-mono text-[11px]">{nmdModel?.transcriptId ?? '…'}</b></span>
-            <button type="button" onClick={() => void runNmd()} disabled={!nmdModel || nmdBusy} data-vcf-nmd-run
+            <button type="button" onClick={() => void runNmd()} disabled={!nmdModel || nmdBusy || !!sv} data-vcf-nmd-run
               className="ml-auto h-7 px-3 rounded-md text-[12px] font-semibold bg-violet-700 text-white hover:bg-violet-800 disabled:opacity-40">{nmdBusy ? 'testing…' : 'Test NMD'}</button>
           </div>
           {nmd && 'error' in nmd && <div className="mt-2 text-red-600">{nmd.error}</div>}
@@ -305,7 +307,8 @@ function AllelePanel({ sel, ds, tx, ts, chrom, build, apiFreq, gnomad, apiCadd, 
               </div>
             );
           })()}
-          {!nmd && <div className="mt-1 text-[11px] text-slate-500">The transcript is built from the reference with this allele and translated: a premature stop is judged by the 50-nt rule of PVS1 (last exon, within 50 nt of the last junction, start-proximal; 51–55 nt: NMD, borderline); a canonical splice-site allele is tested as the skipping of its exon. Click a transcript above to test another.</div>}
+          {sv && <div className="mt-1 text-[11.5px] text-slate-700" data-vcf-nmd-sv>Not computed for a structural allele ({al.raw}): the test builds the transcript from a sequence change, which a symbolic allele does not give. Its effect on each transcript is the consequence above: {sv.kind === 'DEL' ? 'the exons it deletes, and whether the coding bases lost keep the frame' : sv.kind === 'DUP' ? 'the exons it duplicates' : sv.kind === 'INV' ? 'the exons it inverts' : 'the exon it is inserted into'}.</div>}
+          {!nmd && !sv && <div className="mt-1 text-[11px] text-slate-500">The transcript is built from the reference with this allele and translated: a premature stop is judged by the 50-nt rule of PVS1 (last exon, within 50 nt of the last junction, start-proximal; 51–55 nt: NMD, borderline); a canonical splice-site allele is tested as the skipping of its exon. Click a transcript above to test another.</div>}
         </section>
 
         {(scores.length > 0 || freq || apiFreq !== undefined) && (

@@ -410,7 +410,9 @@ function svConsequence(sv: { kind: 'DEL' | 'DUP' | 'INV' | 'INS'; start: number;
     if (!coding) return null;
     const cs = tx.cdsStart!, ce = tx.cdsEnd!;
     const parts = tx.exons.map(x => [Math.max(x.start, cs, a), Math.min(x.end, ce, point ? a + 1 : b)] as const).filter(([p, q]) => p < q);
-    if (!parts.length) return a < cs === tx.strand > 0 ? 1 : protLen;
+    // none coding: the codon next to it (an intron between coding exons: that of the nearest coding base, as for a
+    // small allele there; before or after the coding sequence: the first or the last residue)
+    if (!parts.length) return aaOfLabel(cdnaPosition(tx.strand > 0 || point ? a : b - 1, tx).bare, Math.max(1, protLen));
     const g = tx.strand > 0 ? Math.min(...parts.map(p => p[0])) : Math.max(...parts.map(p => p[1])) - 1;
     return aaOfLabel(cdnaPosition(g, tx).bare, Math.max(1, protLen));
   };
@@ -439,7 +441,15 @@ function svConsequence(sv: { kind: 'DEL' | 'DUP' | 'INV' | 'INS'; start: number;
     else if (!cut.length) {
       const lost = whole.reduce((t, x) => t + Math.max(0, Math.min(x.end, ce) - Math.max(x.start, cs)), 0);
       if (lost % 3) { terms.push('frameshift_variant'); cat = 'frameshift'; } else if (lost) { terms.push('inframe_deletion'); cat = 'inframe'; }
-    } else if (hit.some(x => ov(x.start, x.end, cs, ce))) terms.push('coding_sequence_variant');
+    } else {
+      // an exon cut: what of it is deleted (its bases in [a, b)) is coding, or only UTR
+      const gone = hit.map(x => [Math.max(x.start, a), Math.min(x.end, b)] as const);
+      if (gone.some(([p, q]) => ov(p, q, cs, ce))) terms.push('coding_sequence_variant');
+      else {
+        if (gone.some(([p]) => p < cs)) terms.push(tx.strand > 0 ? '5_prime_UTR_variant' : '3_prime_UTR_variant');
+        if (gone.some(([, q]) => q > ce)) terms.push(tx.strand > 0 ? '3_prime_UTR_variant' : '5_prime_UTR_variant');
+      }
+    }
   }
   const worst = worstTerm(terms);
   return { terms: [worst, ...terms.filter(t => t !== worst)], cat, where, aa: aaAt() };
