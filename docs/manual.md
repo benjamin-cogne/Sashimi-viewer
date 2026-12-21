@@ -567,6 +567,9 @@ The score is chosen beside the switch: **phyloP** (above) or **phastCons** (Siep
 probability (0 to 1) that a base lies in a conserved element, smoothed over its neighbours: drawn above the line only,
 from 0 to 1.
 
+Zooming out, the base-wise tracks (phyloP / phastCons, CADD) follow the zoom without per-base marks (letters and
+tooltips come back when it rests), and are rebuilt a few pieces a frame, so a fast zoom-out from the bases stays fluid.
+
 **Multiz alignment** (*Tracks › Multiz 20 vert.*, off by default, human builds; views up to 50 kb, as phyloP and CADD): the **UCSC multiz
 100-way vertebrate alignment** (Blanchette et al. 2004; `multiz100way` on hg38 and hg19) drawn as a **sequence logo**,
 over **20 of its species**: the best characterised genomes, from the closest to human to the most distant (chimp,

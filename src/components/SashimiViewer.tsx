@@ -713,7 +713,10 @@ const CHUNK_PX = 1024;
 /** a Multiz codon's longer piece (a codon split by an intron is drawn over it) */
 const LONGER_PIECE = new WeakMap<LogoColumn, [number, number]>();
 /** a chunk's own scale: positions to its px (from its left edge), nothing culled */
-type ChunkScale = { x: (pos: number) => number; plotLeft: number; plotRight: number };
+// rich: each base may get its own marks (letters, tooltips) where wide enough; off for the chunks built while zooming out
+type ChunkScale = { x: (pos: number) => number; plotLeft: number; plotRight: number; rich?: boolean };
+/** the chunks of the base-wise tracks built at most a frame: the others stand in from the cache meanwhile, built next frames */
+const CHUNK_BUILDS = 4;
 function useViewTiles<T>(on: boolean, chrom: string, start: number, end: number, max: number, size: number, ahead: number, fetch: (a: number, b: number) => Promise<T[]>, cap = 0): [TileCache<T> | null, number] {
   const [ver, bump] = useReducer((x: number) => x + 1, 0);
   // the tiles that land together redraw the viewer once (each redraw of every track costs tens of ms)
@@ -1980,6 +1983,14 @@ export default function SashimiViewer({
     return () => window.clearTimeout(id);
   }, [livePan]); // eslint-disable-line react-hooks/exhaustive-deps
   const panScale = restOk ? restPan : livePan;
+  // chunks of the base-wise tracks left to build (CHUNK_BUILDS a frame): the next frame builds more
+  const chunksDue = useRef(false), [, chunksTick] = useReducer((x: number) => x + 1, 0);
+  useEffect(() => {
+    if (!chunksDue.current) return;
+    chunksDue.current = false;
+    const id = requestAnimationFrame(() => chunksTick());
+    return () => cancelAnimationFrame(id);
+  });
   // the anchored drawing onto the view: x_view = panK * x_anchored + panB (a shift alone after a pan)
   const panB = scale.vToPx(panScale.pxToV(0)), panK = scale.vToPx(panScale.pxToV(1)) - panB;
   /**
@@ -1987,25 +1998,50 @@ export default function SashimiViewer({
    * (the rested scale's px per virtual unit, to the nearest power of 2), each built once in its own coordinates and
    * placed on the view by a transform. A pan, a zoom within the level, or a tile coming in (only the chunks over it are
    * built again: their key holds the tiles in) rebuild none of the others; chunks of another level are let go.
+   * Zooming out, the level follows the live scale as soon as the view is twice as wide as at rest (the chunks of the
+   * rested level would hold ever more bases), and the chunks built meanwhile carry no per-base marks (rich: off): a
+   * zoom-out from the bases never builds thousands of letters it shrinks at once. At most CHUNK_BUILDS chunks are built a
+   * frame; a chunk not built yet is stood in for by the chunks kept over its stretch (another level), the rest next frame.
    */
-  const lodK = 2 ** Math.round(Math.log2(Math.abs(panScale.vToPx(1) - panScale.vToPx(0)) || 1));
-  const kView = Math.abs(scale.vToPx(1) - scale.vToPx(0));
+  const kView = Math.abs(scale.vToPx(1) - scale.vToPx(0)), kRest = Math.abs(panScale.vToPx(1) - panScale.vToPx(0)) || 1;
+  const zoomingOut = kView < kRest * (1 - 1e-6);
+  const lodK = 2 ** Math.round(Math.log2(kView < kRest / 2 ? kView || 1 : kRest));
+  const chunkRich = !zoomingOut;
+  let chunkBudget = CHUNK_BUILDS;
   const chunked = (cache: Map<string, JSX.Element | null>, sig: (g0: number, g1: number) => string, draw: (sc: ChunkScale, g0: number, g1: number) => JSX.Element | null) => {
-    const chunkV = CHUNK_PX / lodK, span = scale.vEnd - scale.vStart, sgn = reverse ? -1 : 1;
+    const chunkV = CHUNK_PX / lodK, span = scale.vEnd - scale.vStart, sgn = reverse ? -1 : 1, lvl = `${lodK}|${chunkRich ? 1 : 0}|`;
     const c0 = Math.floor((scale.vStart - span / 2) / chunkV), c1 = Math.floor((scale.vEnd + span / 2) / chunkV);
     const out: JSX.Element[] = [], seen = new Set<string>();
+    let waiting = false;
     for (let c = c0; c <= c1; c++) {
       // 2 px more each side: neighbouring chunks overlap, no seam where they meet
       const v0 = c * chunkV, g0 = Math.max(0, Math.floor(axis.fromV(v0 - 2 / lodK))), g1 = Math.ceil(axis.fromV(v0 + chunkV + 2 / lodK));
       if (g1 <= g0) continue;
-      const key = `${lodK}|${c}|${sig(g0, g1)}`;
+      const key = `${lvl}${c}|${sig(g0, g1)}`;
       seen.add(key);
       let el = cache.get(key);
-      if (el === undefined) { el = draw({ x: p => sgn * (axis.toV(p) - v0) * lodK, plotLeft: -Infinity, plotRight: Infinity }, g0, g1); cache.set(key, el); }
+      if (el === undefined) {
+        if (chunkBudget <= 0) {
+          // not built this frame: the chunks kept over its stretch stand in (drawn below at their own level)
+          waiting = true;
+          for (const [k, o] of cache) {
+            if (!o || seen.has(k)) continue;
+            const [ks, , cs] = k.split('|'), k2 = +ks, ov0 = +cs * (CHUNK_PX / k2);
+            if (ov0 < v0 + chunkV && ov0 + CHUNK_PX / k2 > v0) { seen.add(k); out.push(<g key={k} transform={`translate(${scale.vToPx(ov0)},0) scale(${kView / k2},1)`}>{o}</g>); }
+          }
+          continue;
+        }
+        chunkBudget--;
+        const sc: ChunkScale = { x: p => sgn * (axis.toV(p) - v0) * lodK, plotLeft: -Infinity, plotRight: Infinity, rich: chunkRich };
+        el = draw(sc, g0, g1);
+        cache.set(key, el);
+      }
       if (el) out.push(<g key={key} transform={`translate(${scale.vToPx(v0)},0) scale(${kView / lodK},1)`}>{el}</g>);
     }
-    // the chunks of this level kept (a pan back finds them), others let go; a bound against a long walk at one level
-    for (const k of cache.keys()) if (!seen.has(k) && (!k.startsWith(`${lodK}|`) || cache.size > 400)) cache.delete(k);
+    if (waiting) chunksDue.current = true;
+    // the chunks of this level kept (a pan back finds them), others let go (once every chunk of the view is built); a
+    // bound against a long walk at one level
+    else for (const k of cache.keys()) if (!seen.has(k) && (!k.startsWith(lvl) || cache.size > 400)) cache.delete(k);
     return out;
   };
   const panXf = (y: number) => (Math.abs(panK - 1) < 1e-6 ? `translate(${panB},${y})` : `translate(${panB},${y}) scale(${panK},1)`);
@@ -8454,8 +8490,8 @@ export default function SashimiViewer({
       const a = sc.x(pos), b = sc.x(pos + 1), left = Math.min(a, b), w = Math.abs(b - a);
       if (left + w < sc.plotLeft || left > sc.plotRight) continue;
       // the reference base read only where its letter is drawn (zoomed out, a base is a bar or a pixel's part)
-      const refBase = w >= 7 && seqRef && seqRef.chrom === currentChrom ? seqRef.seq[pos - seqRef.start]?.toUpperCase() : undefined;
-      if (w >= 7 && refBase && /[ACGT]/.test(refBase)) {
+      const refBase = w >= 7 && sc.rich !== false && seqRef && seqRef.chrom === currentChrom ? seqRef.seq[pos - seqRef.start]?.toUpperCase() : undefined;
+      if (refBase && /[ACGT]/.test(refBase)) {
         // the base's letter, scaled to its width and to its score (a 20-px glyph: cap height ~14.4, advance ~13)
         const letter = flip ? COMPLEMENT[refBase] : refBase, h = v >= 0 ? up(v) : dn(v), sx = (w * 0.86) / 13, sy = h / 14.4;
         els.push(
@@ -8913,7 +8949,7 @@ export default function SashimiViewer({
       const segs: { b: string; y: number; hh: number }[] = [];
       let y0 = 0;
       order.forEach((x, k) => { const hh = (share[k] / sum) * H; if (hh > 0) segs.push({ b: shown(x.b), y: -(y0 + hh), hh }); y0 += hh; });
-      if (w >= 7) {
+      if (w >= 7 && sc.rich !== false) {
         const gap = w >= 14 ? 1.5 : 0.5, bw = Math.max(0.6, w - 2 * gap), col = BASE_COLORS[shown(top.b)] || BASE_COLORS.N;
         const title = `${currentChrom}:${(pos + 1).toLocaleString('en-US')} ${refBase ? shown(refBase) : '?'}${flip && refBase ? ` (${refBase} on the + strand)` : ''} · CADD PHRED, highest first\n${order.map(x => `${shown(refBase ?? 'N')}>${shown(x.b)} ${x.v.toFixed(1)}`).join(' · ')}\nThe bar: the highest, shared between the three in proportion to their scores (each cut at ${CADD_CAP})`;
         els.push(
