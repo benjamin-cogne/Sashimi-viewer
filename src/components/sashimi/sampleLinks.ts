@@ -49,3 +49,7 @@ export function primaryAnalysis(ids: number[], links: SampleLink[]): { own: Set<
   own.add(ids[0]);
   return { own, others: ids.filter(id => !own.has(id)) };
 }
+/** The other conditions of `id`'s analysis (none when it is not linked), in the analysis's order. */
+export function linkedConditions(links: SampleLink[], id: number): number[] {
+  return links.find(l => l.sampleIds.includes(id))?.sampleIds.filter(x => x !== id) ?? [];
+}

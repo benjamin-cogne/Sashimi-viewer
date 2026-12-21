@@ -2082,7 +2082,7 @@ function App() {
         const v = vcfRef.current.find(x => x.info.name === details.name);
         return v ? <FileDetailsDialog onClose={() => setDetails(null)} target={{ kind: 'vcf', vcf: v, onRemove: () => removeVcf(v.info.name) }} /> : null;
       })()}
-      {sigOpen && <SplicingSignaturePage key={sigKey} onClear={() => { setSigRuns([]); setSigKey(k => k + 1); }} ds={ds} makeCounter={() => new SignaturePool(ds)} build={build} runs={sigRuns} onRuns={setSigRuns} onClose={() => setSigOpen(false)} onAddFiles={() => void chooseFiles()}
+      {sigOpen && <SplicingSignaturePage key={sigKey} onClear={() => { setSigRuns([]); setSigKey(k => k + 1); }} ds={ds} makeCounter={() => new SignaturePool(ds)} build={build} links={links} runs={sigRuns} onRuns={setSigRuns} onClose={() => setSigOpen(false)} onAddFiles={() => void chooseFiles()}
         back={backLabel()}
         samples={samples.filter(x => !x.embedded && !x.pending && x.kind !== 'vcf').map(x => ({ id: x.id, name: x.name, kind: x.kind, rna: x.lib?.type !== 'dna', strand: x.lib?.strand?.call }))}
         onOpenEvent={(smp, ctl, e, note) => void openSignatureEvent(smp, ctl, e, note)} />}

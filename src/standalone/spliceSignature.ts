@@ -21,6 +21,7 @@
  * uniform sum of those, the LASSO-weighted sum, and P(case) = σ(intercept + weighted sum). A sample with no read on an
  * event (IJC = SJC = 0) is scored on the events it has, never imputed.
  */
+import { linkedConditions, type SampleLink } from '../components/sashimi/sampleLinks';
 
 /** An A5SS event as rMATS writes it: 0-based starts, 1-based ends (half-open intervals), GRCh38. */
 export interface A5ssEvent {
@@ -454,6 +455,26 @@ export async function countSampleEvents(
 // ---------------------------------------------------------------- scoring (renu-score's) ----------------
 
 export type SampleRole = 'case' | 'control';
+/**
+ * The samples' roles at once, by analysis (sampleLinks.ts): `first`, the first RNA sample and its linked conditions
+ * tested, every other RNA sample a control; `case` / `control`, every RNA sample. A sample that is not RNA is left out.
+ * A linked condition of a tested sample (the same patient, e.g. cycloheximide-treated) is never made a control.
+ */
+export function signatureRoles(samples: { id: number; rna: boolean }[], links: SampleLink[], how: SampleRole | 'first'): Record<number, SampleRole | 'skip'> {
+  const first = samples.find(s => s.rna);
+  const tested = new Set(first ? [first.id, ...linkedConditions(links, first.id)] : []);
+  return Object.fromEntries(samples.map(s => [s.id, !s.rna ? 'skip' : how === 'first' ? (tested.has(s.id) ? 'case' : 'control') : how]));
+}
+/** The controls linked to a tested sample (conditions of the same patient), with that sample: they cannot be controls. */
+export function linkedControls(roles: Record<number, SampleRole | 'skip'>, links: SampleLink[]): { control: number; tested: number }[] {
+  const out: { control: number; tested: number }[] = [];
+  for (const [k, r] of Object.entries(roles)) {
+    if (r !== 'control') continue;
+    const t = linkedConditions(links, Number(k)).find(x => roles[x] === 'case');
+    if (t != null) out.push({ control: Number(k), tested: t });
+  }
+  return out;
+}
 /** `counts` by event id: absent when the event was not counted, null when its counts are NA */
 export interface SignatureSampleInput { name: string; role: SampleRole; counts: Map<string, { ijc: number; sjc: number } | null> }
 export type EventStatus = 'used' | 'absent_from_file' | 'missing_counts' | 'zero_coverage' | 'below_min_read_depth' | 'no_control_baseline';

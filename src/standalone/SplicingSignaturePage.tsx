@@ -17,9 +17,10 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { SashimiDataSource } from '../components/sashimi/datasource';
 import type { LibraryStrand } from '../components/sashimi/types';
 import {
-  SIGNATURES, RENU_RMATS_OPTIONS, countSampleEvents, emptyOutcome, eventWindow, libraryOfReads, parseSignatureToml, readRmatsJc, scoreSignature,
+  SIGNATURES, RENU_RMATS_OPTIONS, countSampleEvents, emptyOutcome, eventWindow, libraryOfReads, linkedControls, parseSignatureToml, readRmatsJc, scoreSignature, signatureRoles,
   type A5ssEvent, type AlignmentRecord, type CountOutcome, type EventCounts, type RmatsLibType, type RmatsOptions, type SampleRole, type SignatureSampleInput, type SignatureScores, type SplicingSignature,
 } from './spliceSignature';
+import { linkedConditions, type SampleLink } from '../components/sashimi/sampleLinks';
 
 /** One scoring: the signatures, the samples with their roles and their counts. Everything else is computed from it. */
 export interface SplicingRun {
@@ -86,8 +87,10 @@ export interface SignatureCounter {
   dispose(): void;
 }
 
-export default function SplicingSignaturePage({ ds, makeCounter, samples, build, runs, onRuns, onOpenEvent, back, onClose, onClear, onAddFiles }: {
+export default function SplicingSignaturePage({ ds, makeCounter, samples, links = [], build, runs, onRuns, onOpenEvent, back, onClose, onClear, onAddFiles }: {
   ds: SashimiDataSource; samples: SignatureSample[]; build: string;
+  /** the page's linked conditions: a condition of a tested sample (the same patient) is never a control */
+  links?: SampleLink[];
   /** the samples counted in parallel (a pool of workers, made when the page opens, closed with it); without it, one after the other on the page */
   makeCounter?: () => SignatureCounter;
   runs: SplicingRun[]; onRuns: (runs: SplicingRun[]) => void;
@@ -118,7 +121,7 @@ export default function SplicingSignaturePage({ ds, makeCounter, samples, build,
   const allSigs = [...SIGNATURES, ...fileSigs];
   const [picked, setPicked] = useState<string[]>(() => SIGNATURES.map(s => s.key));
   const sigs = allSigs.filter(s => picked.includes(s.key));
-  const [roles, setRoles] = useState<Record<number, SampleRole | 'skip'>>(() => Object.fromEntries(samples.map((s, i) => [s.id, !s.rna ? 'skip' : i === samples.findIndex(x => x.rna) ? 'case' : 'control'])));
+  const [roles, setRoles] = useState<Record<number, SampleRole | 'skip'>>(() => signatureRoles(samples, links, 'first'));
   /** the library orientation (rMATS --libType), one for every sample: set from one sample's reads, or by hand */
   const [lib, setLib] = useState<RmatsLibType>(() => samples.map(s => libOf(s.strand)).find(Boolean) ?? 'fr-firststrand');
   const libs = useMemo(() => Object.fromEntries(samples.map(s => [s.id, lib])) as Record<number, RmatsLibType>, [samples, lib]);
@@ -147,8 +150,12 @@ export default function SplicingSignaturePage({ ds, makeCounter, samples, build,
     } catch { setLibFrom(null); }
   };
   useEffect(() => { if (samples.length && human38) void detectLibrary(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
-  /** every sample's role at once: all tested, all controls, the first tested and the others controls */
-  const setAllRoles = (how: SampleRole | 'first') => setRoles(Object.fromEntries(samples.map((s, i) => [s.id, !s.rna ? 'skip' : how === 'first' ? (i === samples.findIndex(x => x.rna) ? 'case' : 'control') : how])));
+  /** every sample's role at once: all tested, all controls, the first tested (with its linked conditions) and the others controls */
+  const setAllRoles = (how: SampleRole | 'first') => setRoles(signatureRoles(samples, links, how));
+  /** controls that are conditions of a tested sample (the same patient): not scored until changed */
+  const conflicts = linkedControls(roles, links);
+  const nameOf = (id: number) => samples.find(s => s.id === id)?.name ?? String(id);
+  const labelOf = (id: number) => links.find(l => l.sampleIds.includes(id))?.labels?.[String(id)] ?? nameOf(id);
   const [allowClipping, setAllowClipping] = useState(RENU_RMATS_OPTIONS.allowClipping);
   const [readLength, setReadLength] = useState<number | null>(RENU_RMATS_OPTIONS.readLength);
   const [busy, setBusy] = useState<{ done: number; total: number; what: string } | null>(null);
@@ -181,6 +188,7 @@ export default function SplicingSignaturePage({ ds, makeCounter, samples, build,
   const count = async () => {
     if (!ds.getAlignmentRecords) { setError('this page cannot read alignment records'); return; }
     if (!sigs.length) { setError('pick at least one signature'); return; }
+    if (conflicts.length) { setError('a condition of a tested sample cannot be a control'); return; }
     setError(null);
     const ctl = new AbortController(); abort.current = ctl;
     const out: SplicingRun['samples'] = [];
@@ -339,7 +347,7 @@ export default function SplicingSignaturePage({ ds, makeCounter, samples, build,
                 <span className="text-slate-500">All samples:</span>
                 <button className="rounded border border-rose-200 bg-rose-50 px-1.5 py-0.5 text-rose-800 hover:bg-rose-100" onClick={() => setAllRoles('case')}>tested</button>
                 <button className="rounded border border-slate-300 bg-slate-50 px-1.5 py-0.5 text-slate-700 hover:bg-slate-100" onClick={() => setAllRoles('control')}>controls</button>
-                <button className="rounded border border-slate-200 px-1.5 py-0.5 text-slate-600 hover:bg-slate-50" onClick={() => setAllRoles('first')} title="The first RNA sample tested, the other RNA samples controls">first tested, rest controls</button>
+                <button className="rounded border border-slate-200 px-1.5 py-0.5 text-slate-600 hover:bg-slate-50" onClick={() => setAllRoles('first')} title="The first RNA sample tested with its linked conditions, the other RNA samples controls">first tested, rest controls</button>
               </div>
             )}
             <div className="space-y-1">
@@ -347,6 +355,10 @@ export default function SplicingSignaturePage({ ds, makeCounter, samples, build,
                 <div key={s.id} className="flex items-center gap-1.5" data-sig-sample={s.name}>
                   <span className={`text-[11px] font-bold rounded px-1 ${s.rna ? 'bg-accent-100 text-accent-800' : 'bg-slate-100 text-slate-500'}`}>{s.rna ? 'RNA' : 'DNA?'}</span>
                   <span className="flex-1 min-w-0 truncate" title={s.name}>{s.name}</span>
+                  {linkedConditions(links, s.id).length > 0 && (
+                    <span className="shrink-0 max-w-[40%] truncate text-[11px] text-slate-500" data-sig-linked={linkedConditions(links, s.id).map(nameOf).join(',')}
+                      title={`Linked conditions of one analysis: ${[s.id, ...linkedConditions(links, s.id)].map(labelOf).join(', ')}. A condition of a tested sample cannot be a control.`}>⛓{labelOf(s.id) !== s.name ? ` ${labelOf(s.id)}` : ''}</span>
+                  )}
                   <span className="inline-flex rounded-md border border-slate-200 overflow-hidden text-[11px]" role="radiogroup" aria-label={`Role of ${s.name}`}>
                     {([['case', 'tested', 'bg-rose-700 text-white'], ['control', 'control', 'bg-slate-600 text-white'], ['skip', '—', 'bg-slate-200 text-slate-600']] as const).map(([v, label, on]) => (
                       <button key={v} role="radio" aria-checked={roles[s.id] === v} data-sig-role={v} onClick={() => setRoles(r => ({ ...r, [s.id]: v }))}
@@ -357,6 +369,8 @@ export default function SplicingSignaturePage({ ds, makeCounter, samples, build,
                 </div>
               ))}
             </div>
+            {conflicts.length > 0 && <div className="mt-1.5 rounded bg-amber-50 text-amber-800 px-2 py-1" data-sig-linked-control>
+              A condition of the same patient cannot be a control: {conflicts.map(c => `${nameOf(c.control)} is linked to ${nameOf(c.tested)}, tested`).join('; ')}. Mark it tested or left out (—).</div>}
             {samples.length > 0 && nCtrl < 2 && <div className="mt-1.5 rounded bg-amber-50 text-amber-800 px-2 py-1">Scores are centred on the controls: mark at least two, of the same tissue, library and pipeline as the tested samples (the more, the better).</div>}
             <details className="mt-2 text-[11.5px]">
               <summary className="cursor-pointer text-slate-500">Counting rules (rMATS-turbo, as the signatures were defined)</summary>
@@ -368,7 +382,7 @@ export default function SplicingSignaturePage({ ds, makeCounter, samples, build,
               </div>
             </details>
             <div className="mt-2.5 flex items-center gap-2">
-              <button disabled={!!busy || !chosen.length || !sigs.length || !human38} onClick={() => void count()} data-sig-run
+              <button disabled={!!busy || !chosen.length || !sigs.length || !human38 || conflicts.length > 0} onClick={() => void count()} data-sig-run
                 className="rounded-lg bg-accent-600 px-3 py-1.5 font-semibold text-white hover:bg-accent-700 disabled:opacity-40">{busy ? 'Counting…' : `Score ${chosen.length} sample${chosen.length === 1 ? '' : 's'} · ${sigs.length} signature${sigs.length === 1 ? '' : 's'}`}</button>
               {busy && <button className="text-slate-500 hover:text-red-600" onClick={() => abort.current?.abort()}>stop</button>}
               {!busy && <span className="text-[11px] text-slate-500" data-sig-took>{events.length} events{took != null ? ` · last run ${took.toFixed(1)} s` : ''}</span>}

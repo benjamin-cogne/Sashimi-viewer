@@ -433,6 +433,8 @@ blood…) can be linked as the conditions of one analysis, in the header, with o
   it: a junction is red in each of its conditions that has it, when no other sample has it. Its own conditions never
   count against it (a junction found in both untreated and CHX stays red). Junctions found in one condition and not in
   another of the same patient are not marked.
+- **Splicing signature:** a condition of a tested sample is tested with it, never a control (see
+  [Splicing signature](#splicing-signature)).
 - Sessions and exported pages keep the links and the condition names.
 
 The toolbar shows **one chip per category**, each naming what it has on (*Show · Variants ≥ 10 %*,
@@ -687,7 +689,11 @@ leave-one-case-out, λ 1-SE). *Load a signature file* reads another one in renu-
 *Its events, source and limits* lists them.
 
 **2 · The counts.** Each RNA sample is **tested**, **control** or *left out* (—), one click on its three-way switch;
-*All samples:* sets them at once (*tested*, *controls*, *first tested, rest controls*). The **library orientation**
+*All samples:* sets them at once (*tested*, *controls*, *first tested, rest controls*). **Linked conditions** (one
+patient's untreated and cycloheximide samples, linked in the header) are marked ⛓ (with the condition's label):
+*first tested, rest controls*, and the roles the page opens with, make the first RNA sample **and its linked conditions**
+tested; **a condition of a tested sample is never a control** — marked so by hand, an amber line names it and
+*Score* waits until it is tested or left out. The **library orientation**
 (rMATS's `--libType`) is one setting for all the samples, which come from one pipeline: it is **detected when the page
 opens** from the first RNA sample's spliced reads over the signatures' genes (whose strand is known) — the share standing
 for the gene's strand under the dUTP rule: ≥ 80 % *fr-firststrand* (dUTP / TruSeq Stranded), ≤ 20 % *fr-secondstrand*,
