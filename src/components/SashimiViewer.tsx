@@ -4106,6 +4106,10 @@ export default function SashimiViewer({
     const cdna = parseCdna(query);
     const exonQ = cdna ? null : parseExonQuery(query);
     if (!cdna && !exonQ) return 'not a c. position or an exon number';
+    // a transcript asked for at opening (initialSettings.transcriptId) is read on it, not on the default model drawn
+    // while it loads: wait for it (a few seconds at most; then on the model drawn, which the gene model names)
+    const want = wantedTxRef.current;
+    for (let i = 0; want && i < 80 && txRef.current?.transcriptId !== want && (wantedTxRef.current || i < 2); i++) await new Promise(r => setTimeout(r, 100));
     const model = txRef.current;
     if (!model) return cdna ? 'a c. position is read on a transcript: open a gene first' : 'an exon number is read on a transcript: open a gene first';
     const r = cdna ? cdnaGenomicRange(cdna, model) : exonGenomicRange(exonQ!, model);

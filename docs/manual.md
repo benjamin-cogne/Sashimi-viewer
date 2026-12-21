@@ -60,7 +60,10 @@ screen: no alignment files, one box, as the page's search box, for a **gene**, a
   introns*), where it was; **Back to it** returns to the variant, **Whole gene** shows the gene.
 - **Within the gene shown**, the box moves the view as the page's *Go to* box does: a c. position or range (`c.522`,
   `c.*30`, `c.234+5`) opens about fifteen codons around it, an exon number (`exon 12`, `12`, `exons 3-5`) the exon with
-  its splice sites; **Exon…** on the card lists the gene's exons for a jump in one tap.
+  its splice sites; **Exon…** on the card lists the gene's exons for a jump in one tap. Both are read on the transcript
+  drawn: the gene's MANE Select, or, for a variant named on another transcript (`NM_007300.4:c.5329dupC`), that
+  transcript, which the view opens on and the card and the box name (*c. and exons on NM_007300.4*). A transcript the
+  gene models do not have is said on the card, and MANE Select is used.
 - **The view** opens on the variant (about fifteen codons each side), the gene or the locus, at the screen's width
   (narrow margins, no legend): the gene model, the sequence and its amino acids, **phastCons**, the **Multiz** logo of
   the vertebrates' residues, **CADD** and **ClinVar on the protein** (with its domains).

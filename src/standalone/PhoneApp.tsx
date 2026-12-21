@@ -49,7 +49,13 @@ const kindOf = (q: string): 'variant' | 'locus' | 'gene' => (
 
 type Shown = {
   key: number; kind: 'variant' | 'locus' | 'gene';
-  gene: { name: string; chrom: string; start: number; end: number; transcript?: string; strand?: number; exons?: number };
+  gene: {
+    name: string; chrom: string; start: number; end: number; transcript?: string; strand?: number; exons?: number;
+    /** the gene's MANE Select, when the viewer is opened on another transcript (the one the variant was named on) */
+    mane?: string;
+    /** the variant was named on a transcript the gene models do not have: c. positions and exons are read on `transcript` */
+    unmatched?: string;
+  };
   view: { start: number; end: number }; mark: { start: number; end: number } | null; v?: KnownVariant;
 };
 
@@ -61,6 +67,8 @@ export function PhoneApp() {
   const [error, setError] = useState<string | null>(null);
   const [shown, setShown] = useState<Shown | null>(null);
   const [noIntrons, setNoIntrons] = useState(false);
+  /** the transcript the viewer draws, on which c. positions and exon numbers are read (it reports a chosen one) */
+  const [viewerTx, setViewerTx] = useState<string | null>(null);
   const ids = useRef(1);
   /** where the view is now (the viewer reports it): kept when the viewer is drawn again (Hide introns) */
   const lastView = useRef<{ start: number; end: number } | null>(null);
@@ -90,8 +98,17 @@ export function PhoneApp() {
         // the gene the variant is in (MANE Select), else the region around it drawn without a gene model
         const first = v.gene?.split(',')[0]?.trim();
         const t = first ? await ds.getTranscript(first).catch(() => null) : null;
-        const gene = t ? { name: t.gene_name, chrom: t.chrom, start: t.start, end: t.end, transcript: t.transcript_id, strand: t.strand, exons: t.exons.length }
+        let gene: Shown['gene'] = t ? { name: t.gene_name, chrom: t.chrom, start: t.start, end: t.end, transcript: t.transcript_id, strand: t.strand, exons: t.exons.length }
           : { name: `${v.chrom}:${v.start + 1}`, chrom: v.chrom, start: Math.max(1, v.start + 1 - 5000), end: v.end + 5000 };
+        // named on another transcript than MANE (NM_007300.4:c.5329dupC): the viewer opens on that one, so that a c.
+        // position or an exon number typed next is read where the variant was named
+        const named = v.cdna?.split(':')[0];
+        if (t && named && named !== t.transcript_id) {
+          const all = await ds.getAllTranscripts(t.gene_name, undefined, { chrom: t.chrom, start: t.start, end: t.end }).catch(() => null);
+          const m = all?.transcripts.find(x => x.id === named);
+          gene = m ? { ...gene, start: Math.min(gene.start, m.start), end: Math.max(gene.end, m.end), transcript: m.id, exons: m.exons.length, mane: t.transcript_id }
+            : { ...gene, unmatched: named };
+        }
         ds.knownVariants = [v];
         next = { key: Date.now(), kind, gene, v, view: { start: Math.max(1, v.start + 1 - AROUND), end: v.end + AROUND }, mark: { start: v.start + 1, end: Math.max(v.start + 1, v.end) } };
       } else if (kind === 'locus') {
@@ -106,6 +123,7 @@ export function PhoneApp() {
         ds.knownVariants = [];
       }
       lastView.current = null;
+      setViewerTx(null);
       setShown(next);
       (document.activeElement as HTMLElement | null)?.blur();
     } catch (e: any) {
@@ -125,7 +143,7 @@ export function PhoneApp() {
         <form className="flex items-center gap-2" onSubmit={e => { e.preventDefault(); void open(); }}>
           <button type="button" onClick={() => { setShown(null); setText(''); setError(null); }} aria-label="Home" className="shrink-0 -ml-0.5"><Logo size={32} /></button>
           <div className="flex-1 min-w-0 flex items-center h-10 rounded-xl bg-white/95 ring-1 ring-black/5 focus-within:ring-2 focus-within:ring-accent-400 pl-3 pr-1">
-            <GeneSuggest value={text} onChange={x => { setText(x); setError(null); }} placeholder={shown?.gene.exons ? 'Gene, variant, c.522, exon 12' : 'Gene, variant or chr:pos'} ariaLabel="Gene, variant or locus" width={Math.min(360, (typeof window !== 'undefined' ? window.innerWidth : 360) - 24)}
+            <GeneSuggest value={text} onChange={x => { setText(x); setError(null); }} placeholder={shown?.gene.exons ? (shown.gene.mane || shown.gene.unmatched ? `c.522 or exon 12 on ${viewerTx ?? shown.gene.transcript}` : 'Gene, variant, c.522, exon 12') : 'Gene, variant or chr:pos'} ariaLabel="Gene, variant or locus" width={Math.min(360, (typeof window !== 'undefined' ? window.innerWidth : 360) - 24)}
               className="flex-1 min-w-0 bg-transparent outline-none text-[16px] text-slate-900 placeholder:text-slate-400" />
             <button type="submit" disabled={busy || !text.trim()} data-phone-go aria-label="Open"
               className="shrink-0 h-8 px-3 rounded-lg bg-accent-600 text-white text-[14px] font-semibold disabled:opacity-40">{busy ? '…' : 'Go'}</button>
@@ -153,6 +171,9 @@ export function PhoneApp() {
               </div>
               {v?.gene && <span className="shrink-0 px-2 py-0.5 rounded-full bg-slate-100 text-[12.5px] font-semibold italic text-slate-700">{v.gene}</span>}
             </div>
+            {/* which transcript a typed c. position or exon number is read on, when it is not the obvious one */}
+            {shown.gene.mane && <div className="mt-1 text-[11.5px] text-slate-500" data-phone-tx>c. and exons on {shown.gene.transcript} (MANE Select: {shown.gene.mane})</div>}
+            {shown.gene.unmatched && <div className="mt-1 text-[11.5px] text-amber-700" data-phone-tx>{shown.gene.unmatched} is not among the gene's models: c. and exons on {shown.gene.transcript} (MANE Select)</div>}
             <div className="mt-2 flex flex-wrap gap-1.5">
               <button type="button" onClick={toggleIntrons} aria-pressed={noIntrons} data-phone-introns
                 className={`h-8 px-3 rounded-full text-[12.5px] font-semibold ring-1 ${noIntrons ? 'bg-accent-600 text-white ring-accent-600' : 'bg-white text-slate-700 ring-slate-300'}`}>
@@ -180,9 +201,9 @@ export function PhoneApp() {
             <SashimiViewer key={shown.key} geneName={shown.gene.name} chrom={shown.gene.chrom} geneStart={shown.gene.start} geneEnd={shown.gene.end}
               sampleId={0} sampleName="" runId={0} darkMode={false} onClose={() => setShown(null)} embedded bare compact hideSamplePicker dataSource={ds} build={build}
               initialView={shown.view} initialMark={shown.mark}
-              onStateChange={st => { if (st.view) lastView.current = { start: st.view.start, end: st.view.end }; }}
+              onStateChange={st => { if (st.view) lastView.current = { start: st.view.start, end: st.view.end }; setViewerTx(st.transcriptId ?? shown.gene.mane ?? shown.gene.transcript ?? null); }}
               onInGeneNavigator={go => { inGene.current = go; }}
-              knownVariantsVersion={shown.key} initialSettings={{ ...PHONE_SETTINGS, proteinNoIntrons: noIntrons }} />
+              knownVariantsVersion={shown.key} initialSettings={{ ...PHONE_SETTINGS, proteinNoIntrons: noIntrons, ...(shown.gene.mane ? { transcriptId: shown.gene.transcript } : {}) }} />
           </div>
           <p className="px-4 pt-2 text-center text-[11.5px] text-slate-400">Two fingers to zoom · one finger sideways to pan · type c.522 or exon 12 to go there</p>
         </main>
