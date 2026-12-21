@@ -3,9 +3,12 @@
  * (trackStream.ts), whatever the cuts, and the ClinVar variants read that way identical to those of the answer parsed
  * whole; (2) the first row of a ClinVar HGVS table read alone as the whole table gives it; (3) the page's tile memory
  * (tileMemo.ts): one request for concurrent asks, bounded by bytes, least recently used out first, failures not kept, a
- * caller's abort not cancelling the others; (4) fetchTimed: a host that never answers fails in time as a TimeoutError;
- * (5) Ensembl's MANE flags (mane=1) read, and none claimed when the answer has none; (6) a UCSC failure sends the gene
- * models to Ensembl for a pause only (tried twice first), UCSC asked again after it.
+ * caller's abort not cancelling the others; (4) fetchTimed: a host that never answers fails in time as a TimeoutError,
+ * an answer that keeps coming is never cut however long it takes, one that stops half-way fails, and the caller's signal
+ * is let go once the body is read; (5) Ensembl's MANE flags (mane=1) read, and none claimed when the answer has none or
+ * on GRCh37; (6) a UCSC failure sends the gene models to Ensembl for a pause only (tried twice first), UCSC asked again
+ * after it; GRCh37's RefSeq Select not said "no MANE Select"; (7) the common SNPs share that pause: a network failure
+ * sends their chunks to Ensembl until it ends, a refusal only the chunk refused.
  *   npm run check
  */
 import { TrackItemSplitter } from '../src/standalone/trackStream';
@@ -14,6 +17,7 @@ import { memoTile, memoStats, memoClear, MEMO_BYTES } from '../src/standalone/ti
 import { fetchTimed, isTimeout } from '../src/standalone/net';
 import * as ensembl from '../src/standalone/ensembl';
 import * as ucsc from '../src/standalone/ucsc';
+import { getCommonSnps, snpSourceLabel } from '../src/standalone/snps';
 
 let pass = 0, fail = 0;
 const ok = (c: boolean, m: string) => { if (c) pass++; else { fail++; console.log('FAIL', m); } };
@@ -112,6 +116,45 @@ async function main() {
   const own = new AbortController(); setTimeout(() => own.abort(), 10);
   const e2 = await fetchTimed('https://x.org/', { signal: own.signal }, 5000).then(() => null, e => e);
   ok(e2 && !isTimeout(e2), `the caller's abort is not a timeout (${e2?.name})`);
+  // an answer that comes slowly but keeps coming: 12 pieces 40 ms apart (480 ms in all) under a 150-ms deadline
+  const enc = new TextEncoder();
+  const dribble = (pieces: number, gap: number, stallAfter = Infinity) => ((_u: string, init?: RequestInit) => {
+    let n = 0, t: ReturnType<typeof setTimeout> | undefined;
+    const body = new ReadableStream<Uint8Array>({
+      pull: c => new Promise<void>(res => {
+        if (n >= stallAfter) return;   // stops sending, connection left open
+        t = setTimeout(() => { if (n++ < pieces) c.enqueue(enc.encode('x'.repeat(1000))); else c.close(); res(); }, gap);
+      }),
+      cancel: () => clearTimeout(t),
+    });
+    init?.signal?.addEventListener('abort', () => clearTimeout(t));
+    return Promise.resolve(new Response(body, { status: 206 }));
+  }) as typeof fetch;
+  globalThis.fetch = dribble(12, 40);
+  const t1 = Date.now();
+  const slowBody = await fetchTimed('https://hgdownload.soe.ucsc.edu/x.maf', {}, 150).then(r => r.status === 206 ? r.arrayBuffer() : null).then(b => b?.byteLength, e => e);
+  ok(slowBody === 12_000 && Date.now() - t1 >= 400, `a slow answer still coming is read whole (${typeof slowBody === 'number' ? slowBody : slowBody?.message}, ${Date.now() - t1} ms)`);
+  globalThis.fetch = dribble(12, 20, 3);
+  const t2 = Date.now();
+  const e3 = await fetchTimed('https://hgdownload.soe.ucsc.edu/x.maf', {}, 150).then(r => r.arrayBuffer()).then(() => null, e => e);
+  ok(isTimeout(e3) && /stopped sending for 0\.2 s/.test(e3?.message) && Date.now() - t2 < 1000, `an answer that stops half-way fails (${e3?.message}, ${Date.now() - t2} ms)`);
+  ok(/did not answer within 1\.5 s/.test(new (e1.constructor as any)('h', 1500).message), 'a 1.5-s deadline is said 1.5 s');
+  // the caller's signal: its listener let go once the body is read
+  globalThis.fetch = dribble(2, 5);
+  const mine = new AbortController();
+  let listeners = 0;
+  const add = mine.signal.addEventListener.bind(mine.signal), rem = mine.signal.removeEventListener.bind(mine.signal);
+  mine.signal.addEventListener = ((...a: Parameters<typeof add>) => { listeners++; add(...a); }) as typeof add;
+  mine.signal.removeEventListener = ((...a: Parameters<typeof rem>) => { listeners--; rem(...a); }) as typeof rem;
+  for (let k = 0; k < 5; k++) await (await fetchTimed('https://api.genome.ucsc.edu/y', { signal: mine.signal }, 1000)).arrayBuffer();
+  ok(listeners === 0, `no listener left on the caller's signal (${listeners})`);
+  // the caller's abort while the body comes
+  globalThis.fetch = dribble(50, 20);
+  const mid = new AbortController();
+  const r4 = await fetchTimed('https://api.genome.ucsc.edu/z', { signal: mid.signal }, 1000);
+  setTimeout(() => mid.abort(), 60);
+  const e4 = await r4.arrayBuffer().then(() => null, e => e);
+  ok(e4 && !isTimeout(e4), `the caller's abort while the body comes stops it, not as a timeout (${e4?.name})`);
 
   // (5) Ensembl's MANE flags
   const tx = (id: string, canonical: number, mane?: object[]) => ({ id, is_canonical: canonical, biotype: 'protein_coding', start: 100, end: 900, Exon: [{ start: 100, end: 300 }, { start: 600, end: 900 }], Translation: { id: `P${id}`, start: 150, end: 800 }, ...(mane ? { MANE: mane } : {}) });
@@ -131,6 +174,8 @@ async function main() {
   ok(tb.model_kind === 'canonical' && tb.mane_unknown === true, 'no MANE field: nothing said of MANE');
   const tc = await ensembl.getTranscript('GRCh38', 'GENEC');
   ok(tc.model_kind === 'canonical' && !tc.mane_unknown, 'MANE field empty: canonical, not MANE Select');
+  const tc37 = await ensembl.getTranscript('GRCh37', 'GENEC');
+  ok(tc37.model_kind === 'canonical' && tc37.mane_unknown === true, 'GRCh37: its empty MANE lists claim nothing');
   const all = await ensembl.getAllTranscripts('GRCh38', 'GENEA');
   ok(all.transcripts[0].id === 'ENST2' && all.transcripts[0].is_mane, 'the transcript list puts MANE Select first');
 
@@ -163,11 +208,49 @@ async function main() {
   now += 21_000;
   const f3 = await ucsc.getTranscript('GRCh38', 'GENED');
   ok(f3.source === 'refseq' && f3.transcript_id === 'NM_6.1' && f3.model_kind === 'mane', `after the pause: UCSC again (${f3.source} ${f3.transcript_id})`);
+  const f4 = await ucsc.getTranscript('GRCh37', 'GENEA');
+  ok(f4.source === 'refseq' && f4.model_kind === 'canonical' && f4.mane_unknown === true, `GRCh37 RefSeq Select: MANE status not given (${f4.model_kind} ${f4.mane_unknown})`);
+
+  // (7) common SNPs: a network failure pauses UCSC for them too, a refusal sends only that chunk to Ensembl
+  let snpMode: 'down' | 'refuse' | 'up' = 'down', snpUcsc = 0, snpEns = 0;
+  globalThis.fetch = ((u: string, init?: RequestInit) => {
+    if (u.startsWith('https://api.genome.ucsc.edu')) {
+      snpUcsc++;
+      if (snpMode === 'down') return Promise.reject(new TypeError('Failed to fetch'));
+      if (snpMode === 'refuse') return answer({ error: 'no such track' }, 400);
+      const from = Number(/start=(\d+)/.exec(u)?.[1] ?? 0);
+      return answer({ dbSnp155Common: [{ name: 'rs1', chromStart: from + 10, chromEnd: from + 11, ref: 'A', alts: 'G,', minorAlleleFreq: '0.2,', class: 'snv' }] });
+    }
+    snpEns++;
+    if (init?.method === 'POST') return answer({ rs9: { MAF: 0.3 } });
+    const from = Number(/:(\d+)-/.exec(u)?.[1] ?? 0);
+    return answer([{ id: 'rs9', start: from + 20, end: from + 20, alleles: ['C', 'T'] }]);
+  }) as typeof fetch;
+  memoClear();
+  const s1 = await getCommonSnps('GRCh38', 'chr17', 100_000, 100_100);
+  ok(s1.length === 1 && s1[0].source === 'ensembl' && snpUcsc === 1, `UCSC down: the chunk from Ensembl (${s1.map(v => v.id)})`);
+  ok(snpSourceLabel(s1) === 'Ensembl variation · 1000 Genomes MAF', `label: ${snpSourceLabel(s1)}`);
+  snpMode = 'up'; snpUcsc = 0;
+  const s2 = await getCommonSnps('GRCh38', 'chr17', 200_000, 200_100);
+  ok(s2[0]?.source === 'ensembl' && snpUcsc === 0, 'during the pause: Ensembl, UCSC not asked');
+  now += 21_000;
+  const s3 = await getCommonSnps('GRCh38', 'chr17', 100_000, 100_100);
+  ok(s3.length === 1 && s3[0].id === 'rs1' && snpUcsc === 1, `after the pause: dbSNP from UCSC again (${s3.map(v => v.id)})`);
+  ok(snpSourceLabel([...s2, ...s3]).includes('part from Ensembl'), 'mixed sources said');
+  snpMode = 'refuse'; snpUcsc = 0; snpEns = 0;
+  const s4 = await getCommonSnps('GRCh38', 'chr17', 300_000, 300_100);
+  snpMode = 'up';
+  const s5 = await getCommonSnps('GRCh38', 'chr17', 400_000, 400_100);
+  ok(s4[0]?.source === 'ensembl' && s5[0]?.source === 'dbSNP155' && snpUcsc === 2, `a refusal: that chunk from Ensembl, no pause (${snpUcsc} UCSC asks)`);
   console.warn = warn;
   Date.now = realNow;
   globalThis.fetch = realFetch;
 
+  finished = true;
   console.log(`${pass} passed, ${fail} failed`);
   if (fail) process.exit(1);
 }
+// a request left waiting for ever empties the event loop: node would leave quietly, as if all had passed
+let finished = false;
+process.on('exit', code => { if (!finished && !code) { console.log('FAIL the check stopped half-way (a request waiting for ever)'); process.exitCode = 1; } });
 main().catch(e => { console.error(e); process.exit(1); });

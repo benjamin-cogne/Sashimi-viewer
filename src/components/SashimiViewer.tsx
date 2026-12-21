@@ -1460,9 +1460,10 @@ const isEnsemblId = (id: string) => /^ENST/i.test(id);
 function modelKindLabel(m: { transcriptId: string; modelKind: string; sourceFile?: string; maneUnknown?: boolean }): string {
   if (m.modelKind === 'chosen') return 'chosen in the transcript list';
   if (m.sourceFile) return `${m.modelKind === 'canonical' ? 'tagged canonical' : 'longest CDS, else longest'} in ${m.sourceFile}`;
-  if (m.modelKind === 'mane') return 'MANE Select';
+  // an ENST model not from a file comes from Ensembl, the fallback when UCSC did not answer: said, not only shown by the id
+  if (m.modelKind === 'mane') return isEnsemblId(m.transcriptId) ? 'MANE Select (from Ensembl)' : 'MANE Select';
   // the source did not say which model is MANE Select: nothing is said of it
-  if (m.maneUnknown) return m.modelKind === 'canonical' ? (isEnsemblId(m.transcriptId) ? 'Ensembl canonical (MANE status not given)' : 'RefSeq Select (MANE status not given)') : 'longest CDS (MANE status not given)';
+  if (m.maneUnknown) return m.modelKind === 'canonical' ? (isEnsemblId(m.transcriptId) ? 'Ensembl canonical (MANE status not given)' : 'RefSeq Select (MANE status not given)') : isEnsemblId(m.transcriptId) ? 'Ensembl longest CDS (MANE status not given)' : 'longest CDS (MANE status not given)';
   if (m.modelKind === 'canonical') return isEnsemblId(m.transcriptId) ? 'Ensembl canonical (no MANE Select)' : 'RefSeq Select (no MANE Select)';
   return isEnsemblId(m.transcriptId) ? 'longest CDS (no MANE Select, no canonical flag)' : 'longest CDS (no MANE Select, no RefSeq Select)';
 }
@@ -8221,7 +8222,7 @@ export default function SashimiViewer({
         <rect x={PLOT_LEFT} y={yOff} width={plotWidth} height={SNP_PANEL_H} fill="none" stroke={INK.grid} strokeWidth={1} rx={4} />
         <text x={PLOT_LEFT + 8} y={yOff + 13} fontSize={10}>
           <tspan fill={INK.text} fontWeight={700}>Common SNPs</tspan>
-          <tspan fill={snpStatus.error ? UNIQUE_COLOR : INK.muted}>{'  '}{snpSourceLabel()} · {status}</tspan>
+          <tspan fill={snpStatus.error ? UNIQUE_COLOR : INK.muted}>{'  '}{snpSourceLabel(snps?.list)} · {status}</tspan>
         </text>
         <line x1={PLOT_LEFT} y1={base} x2={plotRight} y2={base} stroke={INK.grid} strokeWidth={1} />
         <g clipPath={`url(#${idPrefix}sashimi-clip-snp)`}>{loadingBands(snps?.gaps, yOff + 17, SNP_PANEL_H - 19)}<g transform={panXf(base)}>{snpMarks}</g></g>

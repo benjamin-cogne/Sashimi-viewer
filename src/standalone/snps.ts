@@ -9,7 +9,8 @@
  */
 import type { CommonSnp } from '../components/sashimi/types';
 import type { GenomeBuild } from './ensembl';
-import { fetchTimed } from './net';
+import { fetchTimed, isTimeout } from './net';
+import { ucscPaused, ucscFailed, ucscAnswered } from './ucsc';
 import { memoTile, listBytes } from './tileMemo';
 
 const UCSC_API = 'https://api.genome.ucsc.edu';
@@ -28,7 +29,7 @@ export const DBSNP_FREQ_SOURCES = ['1000Genomes', 'dbGaP_PopFreq', 'TOPMED', 'KO
   'ALSPAC', 'GENOME_DK', 'GnomAD', 'GoNL', 'Estonian', 'Vietnamese', 'Korea1K', 'HapMap', 'PRJEB36033', 'HGDP_Stanford', 'Daghestan', 'PAGE_STUDY',
   'Chileans', 'MGP', 'PRJEB37584', 'GnomAD_exomes', 'FINRISK', 'PharmGKB', 'PRJEB37766'];
 
-let ucscBroken: string | null = null;   // set when the UCSC API refused the track, so later chunks go straight to Ensembl
+let lastSource: CommonSnp['source'] = 'dbSNP155';   // of the last chunk read, for a view without variants
 
 const numList = (v: unknown): number[] => Array.isArray(v) ? v.map(Number) : typeof v === 'string' ? v.split(',').filter(Boolean).map(Number) : typeof v === 'number' ? [v] : [];
 const strList = (v: unknown): string[] => Array.isArray(v) ? v.map(String) : typeof v === 'string' ? v.split(',').filter(Boolean) : [];
@@ -97,15 +98,24 @@ async function ensemblChunk(build: GenomeBuild, chrom: string, idx: number): Pro
   return out;
 }
 
-/** one chunk, from UCSC (else Ensembl once UCSC failed); kept for the page (tileMemo) */
+/**
+ * One chunk, kept for the page (tileMemo), from UCSC; from Ensembl when UCSC fails for it or is paused. A network failure
+ * (unreachable, 5xx, no answer in time) pauses UCSC as it does for the gene models (ucsc.ts: 20 s, doubling, any answer
+ * ends it); another failure (a refusal, an answer not understood) sends only this chunk to Ensembl. The two sources are
+ * kept apart: once the pause is over, a chunk is asked of UCSC again.
+ */
 function chunk(build: GenomeBuild, chrom: string, idx: number): Promise<CommonSnp[]> {
-  return memoTile(`snp|${build}|${chrom}|${idx}`, async () => {
-    if (!ucscBroken) {
-      try { return await ucscChunk(build, chrom, idx); }
-      catch (e: any) { ucscBroken = e?.message || String(e); console.warn(`[sashimi] UCSC dbSnp155Common unavailable (${ucscBroken}); using Ensembl variation`); }
-    }
-    return ensemblChunk(build, chrom, idx);
-  }, listBytes(400));
+  const key = `${build}|${chrom}|${idx}`;
+  const fromEnsembl = () => memoTile(`snp-ensembl|${key}`, () => ensemblChunk(build, chrom, idx), listBytes(400)).then(v => { lastSource = 'ensembl'; return v; });
+  if (ucscPaused()) return fromEnsembl();
+  return memoTile(`snp|${key}`, async () => { const v = await ucscChunk(build, chrom, idx); ucscAnswered(); return v; }, listBytes(400)).then(
+    v => { lastSource = 'dbSNP155'; return v; },
+    (e: any) => {
+      const msg = e?.message || String(e);
+      if (isTimeout(e) || e instanceof TypeError || /^UCSC API 5\d\d/.test(msg)) ucscFailed(`dbSnp155Common: ${msg}`);
+      else console.warn(`[sashimi] UCSC dbSnp155Common refused (${msg}); this chunk from Ensembl variation`);
+      return fromEnsembl();
+    });
 }
 
 /** Common variants overlapping the 0-based half-open window (SNVs and indels ≤ SNP_MAX_INDEL bp), sorted by position. */
@@ -122,5 +132,9 @@ export async function getCommonSnps(build: GenomeBuild, chrom: string, start: nu
     .sort((a, b) => a.start - b.start);
 }
 
-/** Which source is in use, for the track header. */
-export function snpSourceLabel(): string { return ucscBroken ? 'Ensembl variation · 1000 Genomes MAF' : 'dbSNP 155 common (UCSC)'; }
+/** Which source the variants shown come from, for the track header (without them: that of the last chunk read). */
+export function snpSourceLabel(shown?: readonly CommonSnp[]): string {
+  const ens = shown?.length ? shown.some(v => v.source === 'ensembl') : lastSource === 'ensembl';
+  const ucsc = shown?.length ? shown.some(v => v.source !== 'ensembl') : lastSource !== 'ensembl';
+  return ens && ucsc ? 'dbSNP 155 common (UCSC) · part from Ensembl variation' : ens ? 'Ensembl variation · 1000 Genomes MAF' : 'dbSNP 155 common (UCSC)';
+}

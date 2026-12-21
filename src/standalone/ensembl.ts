@@ -66,7 +66,8 @@ const geneCache = new Map<string, Promise<any>>();
 /**
  * /lookup with expand=1 and mane=1: null on 404 (unknown id or symbol), throws on API errors. With mane=1 each transcript
  * carries its MANE records (`MANE: [{type: 'MANE_Select', refseq_match: 'NM_…'}]`, empty when it has none), read into
- * `is_mane_select`; `maneKnown` says the answer carried them at all (without, no transcript can be said not MANE).
+ * `is_mane_select`; `maneKnown` says the answer carried them at all (without, no transcript can be said not MANE), and
+ * is never set on GRCh37, where MANE is not defined (its empty lists claim nothing).
  */
 async function lookupRaw(host: string, path: string): Promise<any | null> {
   const resp = await fetchTimed(`${host}${path}?expand=1;mane=1;content-type=application/json`, { headers: { Accept: 'application/json' } });
@@ -74,7 +75,8 @@ async function lookupRaw(host: string, path: string): Promise<any | null> {
   if (!resp.ok) throw new Error(`Ensembl REST error ${resp.status}`);
   const data = await resp.json();
   const txs: any[] = Array.isArray(data?.Transcript) ? data.Transcript : [];
-  data.maneKnown = txs.some(t => Array.isArray(t.MANE));
+  // MANE is defined on GRCh38: the GRCh37 host answers `MANE: []` for every transcript, which says nothing
+  data.maneKnown = host === HOSTS.GRCh38 && txs.some(t => Array.isArray(t.MANE));
   for (const t of txs) if (Array.isArray(t.MANE)) t.is_mane_select = t.MANE.some((m: any) => m?.type === 'MANE_Select');
   return data;
 }

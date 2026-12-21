@@ -32,15 +32,18 @@ const GENOME: Record<GenomeBuild, string> = { GRCh38: 'hg38', GRCh37: 'hg19' };
  */
 const UCSC_PAUSE_MS = 20_000, UCSC_PAUSE_MAX_MS = 300_000;
 let ucscFailures = 0, ucscPausedUntil = 0;
-const ucscPaused = () => Date.now() < ucscPausedUntil;
-function ucscFailed(msg: string): void {
+/** UCSC is paused: its requests go to Ensembl meanwhile (shared with the common SNPs' track). */
+export const ucscPaused = () => Date.now() < ucscPausedUntil;
+/** A network failure of the UCSC API (unreachable, 5xx, no answer in time): the pause starts, or lengthens. */
+export function ucscFailed(msg: string): void {
   if (ucscPaused()) return;   // the requests of one lookup failing together are one failure
   ucscFailures++;
   const ms = Math.min(UCSC_PAUSE_MAX_MS, UCSC_PAUSE_MS * 2 ** (ucscFailures - 1));
   ucscPausedUntil = Date.now() + ms;
   console.warn(`[sashimi] UCSC API unavailable (${msg}); Ensembl REST for the next ${Math.round(ms / 1000)} s`);
 }
-const ucscAnswered = () => { ucscFailures = 0; ucscPausedUntil = 0; };
+/** UCSC answered: the pause ends. */
+export const ucscAnswered = () => { ucscFailures = 0; ucscPausedUntil = 0; };
 
 const ucscChrom = (chrom: string): string => {
   const bare = chrom.startsWith('chr') ? chrom.slice(3) : chrom;
@@ -280,7 +283,8 @@ function toTranscriptData(g: GeneModels): TranscriptData {
   const exons = m.exons.map((e, i) => ({ start: e.start + 1, end: e.end, rank: m.strand > 0 ? i + 1 : m.exons.length - i }));
   return {
     gene_name: g.symbol, transcript_id: m.name, translation_id: null, is_mane_select: kind === 'mane', model_kind: kind, biotype: biotypeOf(m),
-    ...(g.selectUnknown && kind !== 'mane' ? { mane_unknown: true } : {}),
+    // GRCh37 has no MANE track (MANE is defined on GRCh38): its RefSeq Select model cannot be said not MANE Select
+    ...((g.selectUnknown || !g.build38) && kind !== 'mane' ? { mane_unknown: true } : {}),
     // the model's own span, not the gene's: another isoform starting upstream must not draw as an intron before exon 1
     source: 'refseq', chrom: g.chrom, strand: m.strand, start: m.txStart + 1, end: m.txEnd, exons,
     cds_start: isCoding(m) ? m.cdsStart + 1 : null, cds_end: isCoding(m) ? m.cdsEnd : null,

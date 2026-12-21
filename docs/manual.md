@@ -498,7 +498,7 @@ The model is **MANE Select** (else RefSeq Select or the longest CDS). When the U
 not answer within 30 s), the lookup is tried again a second later, then taken from Ensembl (ENST identifiers, MANE
 Select read from Ensembl's own flags); UCSC is asked again after 20 s (longer after each failure in a row, up to 5
 min). A source that does not say which model is MANE Select is labelled *MANE status not given*, never *no MANE
-Select*. With *All transcripts* on (its track always right
+Select*; so is every model on GRCh37, where MANE is not defined. With *All transcripts* on (its track always right
 under the gene model; its grip opens its menu but does not move it), click a model to
 make it the reference for exon numbers, HGVS and usage. **A minus-strand gene is drawn 5′→3′**: positions decrease
 to the right (unlike IGV), with a red *antisense gene* warning. A page of DNA samples keeps genomic orientation.
@@ -1903,7 +1903,7 @@ confirm findings with your validated pipeline before reporting.
 |---|---|
 | "No index found for X" | Drop the `.bai` / `.crai` with its file, named alike (`x.bam` + `x.bam.bai` or `x.bai`) |
 | "Gene lookup failed" | Check the symbol and the build, and that the proxy lets the browser reach `api.genome.ucsc.edu` / `rest.ensembl.org` |
-| "… did not answer within 30 s" | The host took the request and never answered (a stalled proxy or link) → click *retry* on the track, or search again |
+| "… did not answer within 30 s", "… stopped sending for 60 s" | The host took the request and never answered, or stopped half-way through its answer (a stalled proxy or link) → click *retry* on the track, or search again |
 | CRAM slow or failing | No reference → add the alignment FASTA (+ `.fai`, + `.gzi` if bgzipped) |
 | Coverage but no arcs | Unspliced aligner, sample taken as **DNA** (click its badge), or *min* reads too high |
 | Variant sites missing, reference error on the track | No FASTA and a UCSC/Ensembl request failed → move the view to retry, or add the FASTA |
@@ -1930,9 +1930,10 @@ time (a 100-kb tile over BRCA1 is 9 MB on the wire and 195 MB of JSON: parsed wh
 second, five on a phone, with 270 MB of memory; now the page receives only the variants, and its memory stays near
 40 MB). The tiles read are kept for the page (about 100 MB of them, the least recently used let go first): a track
 switched off and on, a second view of the region, a tab returned to or a gene searched again reads nothing again.
-A request that gets no answer is given up after 30 s (60 s for a heavy tile: a CADD tile, a megabyte of alignment;
-ClinVar's, read as they arrive, after 30 s without a byte): the track then says *not read* with the reason and
-*retry*, and a gene lookup goes to Ensembl. phyloP and CADD keep 10-kb tiles, the size their
+A request that gets no answer is given up after 30 s (60 s for a heavy tile: a CADD tile, a megabyte of alignment),
+and so is an answer that stops coming for as long (ClinVar's after 30 s without a byte): the track then says *not
+read* with the reason and *retry*, and a gene lookup goes to Ensembl. An answer still coming is never cut, however
+slow the link. phyloP and CADD keep 10-kb tiles, the size their
 sources are read in (smaller tiles would only mean more requests for the same data); what they compute and draw is
 the view and half a view on each side, never the whole gene. phyloP and CADD are drawn as map tiles are: by chunks
 of 1,024 px at a zoom level (a power of 2), each built once and only moved after: a pan builds none, a zoom within
