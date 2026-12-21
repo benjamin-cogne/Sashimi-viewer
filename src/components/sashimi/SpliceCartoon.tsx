@@ -372,10 +372,10 @@ export default function SpliceCartoon({ story, loading, error, tx, sampleName, s
 
 function VerdictBadge({ story, reveal }: { story: SpliceStory; reveal: boolean }) {
   const v = story.verdict;
-  const cls = v.degraded ? 'bg-red-600 text-white' : v.verdict === 'no_ptc' ? (story.diff.kind === 'identical' || story.diff.kind === 'fusion' ? 'bg-emerald-600 text-white' : 'bg-amber-500 text-white') : v.verdict === 'escape_start_proximal' ? 'bg-amber-500 text-white' : 'bg-orange-600 text-white';
+  const cls = v.verdict === 'nmd_borderline' ? 'bg-orange-600 text-white' : v.degraded ? 'bg-red-600 text-white' : v.verdict === 'no_ptc' ? (story.diff.kind === 'identical' || story.diff.kind === 'fusion' ? 'bg-emerald-600 text-white' : 'bg-amber-500 text-white') : v.verdict === 'escape_start_proximal' ? 'bg-amber-500 text-white' : 'bg-orange-600 text-white';
   return (
     <span className={`px-3 py-1 rounded-full text-xs font-semibold transition-opacity duration-700 ${cls}`} style={{ opacity: reveal ? 1 : 0.15 }} title={v.text}>
-      {v.degraded ? '⛔ degraded by NMD' : v.verdict === 'no_ptc' ? (story.diff.kind === 'identical' ? '✓ normal protein' : story.diff.kind === 'fusion' ? `✓ in-frame fusion protein · ${story.diff.aberrantLength} aa` : `✎ ${story.diff.text}`) : `✂ ${v.headline}`}
+      {v.verdict === 'nmd_borderline' ? `⛔ ${v.headline}` : v.degraded ? '⛔ degraded by NMD' : v.verdict === 'no_ptc' ? (story.diff.kind === 'identical' ? '✓ normal protein' : story.diff.kind === 'fusion' ? `✓ in-frame fusion protein · ${story.diff.aberrantLength} aa` : `✎ ${story.diff.text}`) : `✂ ${v.headline}`}
     </span>
   );
 }

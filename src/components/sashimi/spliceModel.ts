@@ -4,11 +4,12 @@
  * Pure functions, shared by the application and the standalone viewer.
  *
  * NMD rules applied (see Nagy & Maquat 1998 TIBS; Lindeboom et al. 2016 Nat Genet; Kurosaki et
- * al. 2019 Nat Rev Mol Cell Biol): a premature termination codon (PTC) more than 50–55 nt upstream
- * of the last exon–exon junction triggers EJC-dependent NMD; a PTC in the last exon or within
- * ~50 nt of the last junction escapes; a PTC within ~150 nt of the start codon often escapes
+ * al. 2019 Nat Rev Mol Cell Biol; the PVS1 rule, Abou Tayoun et al. 2018 Hum Mutat): a premature
+ * termination codon (PTC) more than 50 nt upstream of the last exon–exon junction triggers EJC-dependent
+ * NMD (51–55 nt: borderline, nmd.ts ptcZone); a PTC in the last exon or within 50 nt of the last junction escapes; a PTC within ~150 nt of the start codon often escapes
  * through translation re-initiation; a long 3′ UTR (> ~1 kb) can trigger EJC-independent NMD.
  */
+import { NMD_BOUNDARY_NT, NMD_BORDERLINE_NT, NMD_BORDERLINE_WORDS, ptcZone } from './nmd';
 import { pseudoExonOf, translateCodon, type TxModel, type Exon0 } from './geometry';
 import type { ProteinDomain } from './types';
 import { fusionFrame, layoutOf, type FusionEnd, type FusionFrame } from './fusionFrame';
@@ -179,7 +180,7 @@ export function buildIsoform(blocksGenomic: Block[], tx: Pick<TxModel, 'strand' 
 
 // ======================== NMD verdict ========================
 
-export type Verdict = 'nmd' | 'escape_last_exon' | 'escape_near_junction' | 'escape_start_proximal' | 'no_ptc' | 'no_stop' | 'start_lost' | 'unknown';
+export type Verdict = 'nmd' | 'nmd_borderline' | 'escape_last_exon' | 'escape_near_junction' | 'escape_start_proximal' | 'no_ptc' | 'no_stop' | 'start_lost' | 'unknown';
 
 export interface NmdVerdict {
   verdict: Verdict;
@@ -199,7 +200,6 @@ export interface NmdVerdict {
   text: string;
 }
 
-export const NMD_JUNCTION_NT = 55;
 export const NMD_START_PROXIMAL_NT = 150;
 export const NMD_LONG_UTR_NT = 1000;
 
@@ -223,16 +223,22 @@ export function nmdVerdict(iso: Isoform, canonical: Isoform): NmdVerdict {
     return { ...common, verdict: 'escape_last_exon', degraded: false, headline: 'PTC in the last exon: escapes NMD',
       text: `The premature stop (codon ${ptcCodon}) lies in the last exon, downstream of every exon junction complex: the truncated protein is made.${utrNote}` };
   }
-  if (d! <= NMD_JUNCTION_NT) {
+  // the one rule of the page (nmd.ts ptcZone): escape within 50 nt, borderline at 51–55 nt
+  const zone = ptcZone(d!);
+  if (zone === 'escape') {
     return { ...common, verdict: 'escape_near_junction', degraded: false, headline: `PTC ${d} nt before the last junction: escapes NMD`,
-      text: `A stop within ${NMD_JUNCTION_NT} nt of the last exon–exon junction is not recognised as premature (the ribosome displaces the last EJC): the truncated protein is made.${utrNote}` };
+      text: `A stop within ${NMD_BOUNDARY_NT} nt of the last exon–exon junction is not recognised as premature (the ribosome displaces the last EJC): the truncated protein is made.${utrNote}` };
+  }
+  if (zone === 'borderline') {
+    return { ...common, verdict: 'nmd_borderline', degraded: true, headline: `PTC ${d} nt before the last junction: ${NMD_BORDERLINE_WORDS}`,
+      text: `The stop lies just beyond the ${NMD_BOUNDARY_NT} nt before the last exon–exon junction within which a stop escapes NMD (ACMG/ClinGen PVS1, Abou Tayoun et al. 2018): NMD is predicted, but stops ${NMD_BOUNDARY_NT + 1}–${NMD_BORDERLINE_NT} nt upstream of the junction sometimes escape it. Treat as uncertain.${utrNote}` };
   }
   if (fromStart < NMD_START_PROXIMAL_NT) {
     return { ...common, verdict: 'escape_start_proximal', degraded: false, headline: `PTC ${fromStart} nt after the AUG: probable escape by re-initiation`,
       text: `Start-proximal stops (< ${NMD_START_PROXIMAL_NT} nt) often escape NMD because translation re-initiates at a downstream AUG; the outcome is an N-truncated protein rather than decay. Treat as uncertain.` };
   }
   return { ...common, verdict: 'nmd', degraded: true, headline: `PTC ${d} nt upstream of the last junction: degraded by NMD`,
-    text: `The stop at codon ${ptcCodon} leaves ${iso.junctions.filter(x => x > iso.stopIndex!).length} exon junction complex${iso.junctions.filter(x => x > iso.stopIndex!).length > 1 ? 'es' : ''} downstream; UPF1 is recruited and the transcript is degraded (50–55-nt rule).` };
+    text: `The stop at codon ${ptcCodon} leaves ${iso.junctions.filter(x => x > iso.stopIndex!).length} exon junction complex${iso.junctions.filter(x => x > iso.stopIndex!).length > 1 ? 'es' : ''} downstream; UPF1 is recruited and the transcript is degraded (more than ${NMD_BOUNDARY_NT} nt before the last junction).` };
 }
 
 // ======================== Protein comparison and domains ========================

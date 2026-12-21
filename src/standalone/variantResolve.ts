@@ -13,7 +13,7 @@
 import { cdnaGenomicRange, parseCdna, toTxModel, type TxModel } from '../components/sashimi/geometry';
 import { buildOfNc, kindOfVcfAllele, ncAccession, parseHgvsGenomic } from '../components/sashimi/knownVariants';
 import type { KnownVariant } from '../components/sashimi/types';
-import { hgvsC, hgvsG, rc, shift3prime } from '../components/sashimi/vcfConsequence';
+import { hgvsC, hgvsG, leftAlign, rc } from '../components/sashimi/vcfConsequence';
 import { alleleOf, parseVcfRecord, type Allele } from '../components/sashimi/vcfModel';
 import { getRefseqTranscript } from './ucsc';
 import type { GenomeBuild } from './ensembl';
@@ -95,17 +95,9 @@ export function alleleDrawSpan(al: Allele): [number, number] {
   return al.ref.length ? [al.pos0, al.pos0 + al.ref.length] : [Math.max(0, al.pos0 - 1), al.pos0 + 1];
 }
 
-/**
- * A VCF allele left-aligned and anchored as VCF normalisation writes it (vt normalize, bcftools norm: Tan A et al.,
- * Bioinformatics 2015;31:2202-4): a deletion or an insertion moved to its leftmost position on the genome, with the base
- * before it as anchor. ClinVar's alleles, gnomAD's and those of a normalised VCF are written so. Other alleles, or
- * without the reference there, as given.
- */
+/** A VCF allele left-aligned (leftAlign); other alleles, or without the reference there, as given. */
 function leftAligned(al: Allele, seqAt: ((x: number, y: number) => string) | null, v: VcfAllele): { al: Allele; vcf: VcfAllele } {
-  if (!seqAt || (al.kind !== 'del' && al.kind !== 'ins')) return { al, vcf: v };
-  const l = shift3prime(al, { strand: -1 } as TxModel, seqAt), anchor = l.pos0 >= 1 ? seqAt(l.pos0 - 1, l.pos0).toUpperCase() : '';
-  if (!/^[ACGT]$/.test(anchor)) return { al, vcf: v };
-  return { al: l, vcf: l.kind === 'del' ? { pos: l.pos0, ref: anchor + l.ref, alt: anchor } : { pos: l.pos0, ref: anchor, alt: anchor + l.alt } };
+  return (seqAt && leftAlign(al, seqAt)) || { al, vcf: v };
 }
 
 /**

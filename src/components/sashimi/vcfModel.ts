@@ -299,7 +299,19 @@ export const SCORES: { name: string; re: RegExp; max: number; cut: number | null
   { name: 'SIFT', re: /^sift(_score)?$/i, max: 1, cut: 0.05, higherWorse: false },
   { name: 'PolyPhen', re: /^polyphen(_score|_hvar_score)?$/i, max: 1, cut: 0.909 },
 ];
-const FREQS = /^(gnomad(_?[eg])?(_af)?|gnomade_af|gnomadg_af|af_gnomad|max_af|gnomad_af_popmax|af)$/i;
+/**
+ * An INFO value of one allele (`a`, 1-based ALT number): a list with one value per ALT (Number=A) read at the allele, one
+ * per allele with REF first (Number=R) at a + 1. The header's Number when it declares the key; else, a record of several
+ * ALTs whose list has exactly one value per ALT is read as Number=A. Any other value as written (Number=1, a flag…).
+ */
+export function infoOfAllele(r: VcfRecord, key: string, v: string, a: number, h?: VcfHeader | null): string {
+  if (!v.includes(',')) return v;
+  const n = h?.info.get(key)?.number, parts = v.split(',');
+  if (n === 'A') return parts[a - 1] ?? '';
+  if (n === 'R') return parts[a] ?? '';
+  if ((n == null || n === '.') && r.alts.length > 1 && parts.length === r.alts.length) return parts[a - 1];
+  return v;
+}
 const num = (s: string | undefined) => { if (s == null || s === '' || s === '.') return NaN; const m = /-?\d+(\.\d+)?(e-?\d+)?/i.exec(s); return m ? Number(m[0]) : NaN; };
 
 /** SpliceAI's INFO (ALLELE|SYMBOL|DS_AG|DS_AL|DS_DG|DS_DL|DP_AG|DP_AL|DP_DG|DP_DL): the largest delta score and where */
@@ -317,7 +329,11 @@ export function spliceAiOf(r: VcfRecord, al: Allele): { max: number; text: strin
   return best;
 }
 
-export function scoresOf(r: VcfRecord, al: Allele, c: TxConsequence | null): { scores: Score[]; freq: { name: string; value: number } | null } {
+/**
+ * The prediction scores a file gives an allele: from its annotation for the transcript (`c`), else its INFO read at the
+ * allele (infoOfAllele: a Number=A list gives each ALT its own value). `a` defaults to the ALT `al` is.
+ */
+export function scoresOf(r: VcfRecord, al: Allele, c: TxConsequence | null, h?: VcfHeader | null, a = Math.max(1, r.alts.indexOf(al.raw) + 1)): { scores: Score[] } {
   const scores: Score[] = [];
   const seen = new Set<string>();
   const take = (k: string, v: string, source: string) => {
@@ -331,16 +347,11 @@ export function scoresOf(r: VcfRecord, al: Allele, c: TxConsequence | null): { s
     }
   };
   for (const [k, v] of Object.entries(c?.fields ?? {})) take(k, v, 'annotation');
-  for (const [k, v] of Object.entries(r.info)) take(k, v, 'INFO');
+  // (a value of '|'-separated fields, SpliceAI's, is read per allele by its own reader below)
+  for (const [k, v] of Object.entries(r.info)) if (!v.includes('|')) take(k, infoOfAllele(r, k, v, a, h), 'INFO');
   const sa = spliceAiOf(r, al);
   if (sa && !seen.has('SpliceAI')) scores.push({ name: 'SpliceAI', value: sa.max, text: sa.text, max: 1, cut: 0.5, higherWorse: true, source: 'INFO' });
-  let freq: { name: string; value: number } | null = null;
-  for (const [k, v] of [...Object.entries(c?.fields ?? {}), ...Object.entries(r.info)]) {
-    if (!FREQS.test(k) || (k.toUpperCase() === 'AF' && c?.fields?.[k] == null)) continue;
-    const value = num(v);
-    if (Number.isFinite(value) && (!freq || /gnomad/i.test(k))) { freq = { name: k, value }; if (/gnomad/i.test(k)) break; }
-  }
-  return { scores, freq };
+  return { scores };
 }
 /** keys of population frequencies: gnomAD's (VEP gnomADe_AF / gnomADg_AF, gnomAD_AF, gnomad_exomes_AF, AF_popmax…), VEP's MAX_AF */
 export const POP_FREQ = /gnomad.*af|af.*gnomad|^max_af$|^af_(popmax|grpmax)$/i;
@@ -351,12 +362,15 @@ export const POP_FREQ = /gnomad.*af|af.*gnomad|^max_af$|^af_(popmax|grpmax)$/i;
  */
 const freqKeys = new WeakMap<VcfHeader, string[]>();
 export function popFreqOf(r: VcfRecord, a: number, c: { fields?: Record<string, string> } | null, h?: VcfHeader): number | null {
-  let best: number | null = null;
+  return popFreqDetail(r, a, c, h)?.value ?? null;
+}
+/** popFreqOf's frequency and the key it was read from (the variant panel names it) */
+export function popFreqDetail(r: VcfRecord, a: number, c: { fields?: Record<string, string> } | null, h?: VcfHeader): { value: number; key: string } | null {
+  let best: { value: number; key: string } | null = null;
   const take = (k: string, v: string, perAllele: boolean) => {
     if (!POP_FREQ.test(k) || /_(ac|an|nhomalt)$/i.test(k)) return;
-    const parts = v.split(',');
-    const x = Number(perAllele && parts.length > 1 ? parts[a - 1] : parts[0]);
-    if (Number.isFinite(x) && x >= 0 && x <= 1 && (best == null || x > best)) best = x;
+    const x = Number(perAllele ? infoOfAllele(r, k, v, a, h) : v.split(',')[0]);
+    if (Number.isFinite(x) && x >= 0 && x <= 1 && (best == null || x > best.value)) best = { value: x, key: k };
   };
   for (const [k, v] of Object.entries(c?.fields ?? {})) take(k, v.split('&')[0], false);
   if (h) {

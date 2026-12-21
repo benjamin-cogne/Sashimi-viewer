@@ -3,11 +3,16 @@
  * invented gene: (1) strand symmetry: an allele on a transcript and its mirror image on the mirrored transcript (the
  * other strand of the reverse-complemented genome) are the same event, so their c. name, p. name and consequence must
  * be identical whichever way the VCF anchors it; (2) the 3′ rule and dup on known cases; (3) the splice terms by
- * intronic position; (4) the genomic name (g.): the 3′ rule and dup on the + strand, whatever the transcript's strand.
+ * intronic position; (4) the genomic name (g.): the 3′ rule and dup on the + strand, whatever the transcript's strand;
+ * (5) a multi-allelic record's INFO read per allele (Number=A / R: CADD, REVEL, gnomAD AF) and its VAF; (6) one NMD rule
+ * for the variant panel and the ClinVar track (50 nt, 51–55 nt borderline); (7) the gnomAD key of an indel left-aligned.
  *   npx esbuild scripts/vcf-hgvs-check.ts --bundle --platform=node --format=esm --outfile=<tmp>/vcf-hgvs-check.mjs && node <tmp>/vcf-hgvs-check.mjs
  */
-import { computeConsequence, hgvsG, txSequence } from '../src/components/sashimi/vcfConsequence';
-import { alleleOf, alleleSpan, parseVcfRecord } from '../src/components/sashimi/vcfModel';
+import { computeConsequence, gnomadKeyOf, hgvsG, nmdTest, txSequence } from '../src/components/sashimi/vcfConsequence';
+import { alleleOf, alleleSpan, parseVcfHeader, parseVcfRecord, popFreqOf, scoresOf, vafOf } from '../src/components/sashimi/vcfModel';
+import { predictNmd } from '../src/components/sashimi/nmd';
+import type { ClinvarVariant } from '../src/components/sashimi/clinvar';
+import type { SvTranscript } from '../src/components/sashimi/svGenes';
 import { translateCodon, type TxModel } from '../src/components/sashimi/geometry';
 
 let pass = 0, fail = 0;
@@ -134,6 +139,79 @@ ok('alleles were named', named > 4000, named);
     ok(`g. substitution ${p}`, gname(p, p + 1, fwd[p] === 'A' ? 'C' : 'A') === `NC_TEST.1:g.${p + 1}${fwd[p]}>${fwd[p] === 'A' ? 'C' : 'A'}`);
   }
   ok('runs to test g. on', runs > 50, runs);
+}
+
+// ---- 5. a multi-allelic record: each ALT its own INFO values (Number=A, R), frequency and VAF ----
+{
+  const hdr = (n: string) => parseVcfHeader([`##INFO=<ID=CADD_PHRED,Number=${n},Type=Float,Description="CADD">`, `##INFO=<ID=gnomAD_AF,Number=${n},Type=Float,Description="AF">`,
+    `##INFO=<ID=REVEL,Number=${n},Type=Float,Description="REVEL">`, '#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS1']);
+  const r = parseVcfRecord('chr17\t43094464\t.\tT\tG,C\t50\tPASS\tCADD_PHRED=32.0,1.5;gnomAD_AF=0.25,0.00001;REVEL=0.9,0.05\tGT:AD\t1/2:2,10,30')!;
+  const rR = parseVcfRecord('chr17\t43094464\t.\tT\tG,C\t50\tPASS\tCADD_PHRED=0,32.0,1.5;gnomAD_AF=0.7,0.25,0.00001;REVEL=0,0.9,0.05\tGT:AD\t1/2:2,10,30')!;
+  const sc = (rec: typeof r, a: number, h?: ReturnType<typeof hdr>) => Object.fromEntries(scoresOf(rec, alleleOf(rec, a), null, h, a).scores.map(x => [x.name, x.value]));
+  for (const [label, rec, h] of [['Number=A', r, hdr('A')], ['no header', r, undefined], ['Number=R', rR, hdr('R')]] as const) {
+    const s1 = sc(rec, 1, h), s2 = sc(rec, 2, h);
+    ok(`multi-allelic ${label}: allele 1 CADD 32, REVEL 0.9`, s1.CADD === 32 && s1.REVEL === 0.9, s1);
+    ok(`multi-allelic ${label}: allele 2 CADD 1.5, REVEL 0.05`, s2.CADD === 1.5 && s2.REVEL === 0.05, s2);
+    ok(`multi-allelic ${label}: AF 0.25 and 1e-5`, popFreqOf(rec, 1, null, h) === 0.25 && popFreqOf(rec, 2, null, h) === 0.00001, [popFreqOf(rec, 1, null, h), popFreqOf(rec, 2, null, h)]);
+  }
+  ok('multi-allelic: scoresOf finds its allele from the Allele', sc(r, 2).CADD === 1.5 && scoresOf(r, alleleOf(r, 2), null).scores.find(x => x.name === 'CADD')?.value === 1.5);
+  ok('multi-allelic: VAF 10/42 and 30/42', Math.abs(vafOf(r, 0, 1)! - 10 / 42) < 1e-9 && Math.abs(vafOf(r, 0, 2)! - 30 / 42) < 1e-9, [vafOf(r, 0, 1), vafOf(r, 0, 2)]);
+  // a list whose length is not one per ALT, undeclared: not read per allele (no value of another allele)
+  const odd = parseVcfRecord('chr1\t100\t.\tA\tC,G\t50\tPASS\tREVEL=0.9,0.05,0.3')!;
+  ok('undeclared list of another length: not given to an allele', sc(odd, 2).REVEL === 0.9 || sc(odd, 2).REVEL === undefined, sc(odd, 2));
+}
+
+// ---- 6. NMD: the variant panel's test (nmdTest) and the ClinVar track's call (predictNmd) agree, stop by stop ----
+{
+  let borderline = 0, escape = 0, nmd = 0;
+  const run = (genome: string, tx: TxModel, ts: typeof tsPlus) => {
+    const coding: number[] = [];
+    for (const e of [...tx.exons].sort((x, y) => tx.strand * (x.start - y.start))) {
+      const ps: number[] = []; for (let p = e.start; p < e.end; p++) if (p >= tx.cdsStart! && p < tx.cdsEnd!) ps.push(p);
+      coding.push(...(tx.strand > 0 ? ps : ps.reverse()));
+    }
+    const sv = { id: tx.transcriptId, gene: 'G', strand: tx.strand, start: tx.start, end: tx.end, exons: tx.exons, cdsStart: tx.cdsStart, cdsEnd: tx.cdsEnd, status: 'mane' } as SvTranscript;
+    // a stop put in each codon past the first 150 nt (start-proximal stops: the panel's own rule) and not split by an intron
+    for (let k = 150; k + 3 <= coding.length - 3; k += 3) {
+      const c3 = coding.slice(k, k + 3), lo = Math.min(...c3);
+      if (Math.max(...c3) - lo !== 2) continue;
+      const alt = tx.strand > 0 ? 'TAA' : 'TTA', ref = genome.slice(lo, lo + 3);
+      if (ref === alt) continue;
+      const rec = parseVcfRecord(`chr1\t${lo + 1}\t.\t${ref}\t${alt}\t50\tPASS\t.`)!, al = alleleOf(rec, 1), span = alleleSpan(al, rec);
+      const c = computeConsequence(al, span, tx, ts);
+      if (!c.terms.includes('stop_gained')) continue;
+      const v = nmdTest(al, span, tx, ts, c, []).story.verdict, d = v.distanceToLastJunction;
+      const call = predictNmd({ conseq: 'nonsense', protein: c.hgvsp ?? null, start: span[0], end: span[1] } as unknown as ClinvarVariant, sv);
+      if (d == null || v.verdict === 'escape_last_exon') { ok(`last exon ${c.hgvsc}`, call.call === 'escape', [v.verdict, call]); escape++; continue; }
+      const want = d <= 50 ? 'escape' : d <= 55 ? 'borderline' : 'nmd';
+      const panel = v.verdict === 'escape_near_junction' ? 'escape' : v.verdict === 'nmd_borderline' ? 'borderline' : v.verdict === 'nmd' ? 'nmd' : v.verdict;
+      const track = call.call === 'escape' ? 'escape' : call.borderline ? 'borderline' : 'nmd';
+      ok(`NMD ${c.hgvsc} ${d} nt: panel ${want}`, panel === want, [v.verdict, v.headline]);
+      ok(`NMD ${c.hgvsc} ${d} nt: track ${want}`, track === want, call);
+      if (want === 'borderline') { borderline++; ok(`borderline said ${c.hgvsc}`, /borderline/.test(v.headline) && /borderline/.test(call.why), [v.headline, call.why]); }
+      else if (want === 'escape') escape++; else nmd++;
+    }
+  };
+  run(fwd, txPlus, tsPlus); run(rev, txMinus, tsMinus);
+  ok('NMD: borderline stops (51-55 nt) tested on both strands', borderline >= 2, borderline);
+  ok('NMD: escaping and degraded stops tested', escape > 10 && nmd > 10, [escape, nmd]);
+}
+
+// ---- 7. the gnomAD key: an indel left-aligned as gnomAD names it (chr17:43,097,341-43,097,360 of GRCh38, BRCA1) ----
+{
+  const off = 43097340, dna = 'AGGGTTAAAAAAATGTACTT';   // 1-based 43097346 T, then seven A (43097347-43097353)
+  const seqAt = (a: number, b: number) => { let t = ''; for (let p = a; p < b; p++) t += dna[p - off] ?? 'N'; return t; };
+  const key = (l: string, a = 1, s: typeof seqAt | null = seqAt) => gnomadKeyOf('chr17', parseVcfRecord(`${l}\t50\tPASS\t.`)!, a, s);
+  const k = key('chr17\t43097352\t.\tAA\tA');
+  ok('AA>A at the end of a 7-A run: keyed 17-43097346-TA-T', k.key === '17-43097346-TA-T' && k.exact && k.pos === 43097346 && k.ref === 'TA' && k.alt === 'T', k);
+  ok('A>AA in the run: keyed 17-43097346-T-TA', key('chr17\t43097353\t.\tA\tAA').key === '17-43097346-T-TA');
+  ok('multi-allelic AAAA>AAA,AAAAA: each left-aligned', key('chr17\t43097350\t.\tAAAA\tAAA,AAAAA', 1).key === '17-43097346-TA-T' && key('chr17\t43097350\t.\tAAAA\tAAA,AAAAA', 2).key === '17-43097346-T-TA');
+  ok('an SNV: as written, exact', key('chr17\t43097352\t.\tA\tG').key === '17-43097352-A-G' && key('chr17\t43097352\t.\tA\tG').exact);
+  const none = key('chr17\t43097352\t.\tAA\tA', 1, null);
+  ok('an indel without the reference: not exact (never said absent from gnomAD)', !none.exact && none.key === '17-43097352-AA-A', none);
+  // the run reaching past the reference read: the shift cannot finish, not exact
+  const cut = key('chr17\t43097352\t.\tAA\tA', 1, (a, b) => { let t = ''; for (let p = a; p < b; p++) t += p >= 43097348 ? dna[p - off] ?? 'N' : 'N'; return t; });
+  ok('an indel whose repeat runs out of the reference read: not exact', !cut.exact, cut);
 }
 
 console.log(`vcf-hgvs-check: ${pass} passed, ${fail} failed`);

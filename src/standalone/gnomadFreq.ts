@@ -121,6 +121,18 @@ export function gnomadExport(build: Assembly, chrom: string, start: number, end:
   if (!regions.length) return null;
   const freqs: Record<string, GnomadFreq> = {};
   for (const a of alleles) { const f = gnomadLookup(build, chrom, a.pos, a.ref, a.alt); if (f) freqs[alleleKey(chrom, a.pos, a.ref, a.alt)] = f; }
+  // an indel as the file writes it may stand elsewhere in its repeat than gnomAD's left-aligned one (the page asks for
+  // it left-aligned, gnomadKeyOf): gnomAD's indels of the same length change up to 500 bp to its left go too
+  const indels = new Map<number, number[]>();
+  for (const a of alleles) {
+    const [, p, r, x] = alleleKey(chrom, a.pos, a.ref, a.alt).split('-');
+    if (r.length !== x.length && (r.length === 1 || x.length === 1)) { const d = x.length - r.length; indels.set(d, [...(indels.get(d) ?? []), Number(p)]); }
+  }
+  if (indels.size) for (const [k, f] of cache) {
+    if (!k.startsWith(`${build}:${c}-`)) continue;
+    const [, p, r, x] = k.slice(build.length + 1).split('-'), at = Number(p);
+    if (indels.get(x.length - r.length)?.some(q => at <= q && at >= q - 500)) freqs[k.slice(build.length + 1)] = f;
+  }
   return { chrom: c, regions, freqs };
 }
 /** frequencies embedded in an exported page: put back in the cache, so that the page needs no network for them */

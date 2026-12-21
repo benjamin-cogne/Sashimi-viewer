@@ -4,7 +4,9 @@
  *
  * The rule (Nagy & Maquat, Trends Biochem Sci 1998; the PVS1 decision tree, Abou Tayoun et al., Hum Mutat 2018): a
  * premature stop codon more than 50 nt upstream of the last exon-exon junction triggers NMD; one in the last exon, or in
- * the last 50 nt of the penultimate exon, escapes it. A single-exon transcript has no junction: no NMD.
+ * the last 50 nt of the penultimate exon, escapes it. A single-exon transcript has no junction: no NMD. A stop 51 to 55 nt
+ * upstream is called NMD but flagged borderline (the 50–55-nt rule of the literature): ptcZone, the one rule the
+ * variant panel's NMD test (spliceModel.ts nmdVerdict) applies too.
  *
  * - nonsense: the stop is the variant's codon;
  * - frameshift: the new stop is `fsTerN` / `fs*N` codons on (N counts the first changed residue as 1), when the protein
@@ -27,10 +29,24 @@ export interface NmdCall {
   /** a position or an outcome assumed rather than computed (no sequence, no transcript, no stop position given) */
   assumed: boolean;
   why: string;
+  /** an NMD call whose stop lies 51–55 nt before the last exon junction (ptcZone 'borderline') */
+  borderline?: boolean;
 }
 
-/** The distance (nt) upstream of the last exon-exon junction within which a premature stop escapes NMD. */
+/** The distance (nt) upstream of the last exon-exon junction within which a premature stop escapes NMD (PVS1). */
 export const NMD_BOUNDARY_NT = 50;
+/** A stop called NMD this close (nt) to the last exon junction, or closer, is borderline (the 50–55-nt rule). */
+export const NMD_BORDERLINE_NT = 55;
+/**
+ * Where a premature stop stands for NMD, from `d`: the nt from its first base to the last exon-exon junction in the
+ * mRNA (positive upstream of it; 0 or less: in the last exon). 'escape' within NMD_BOUNDARY_NT, 'borderline' up to
+ * NMD_BORDERLINE_NT (NMD by the 50-nt rule, near its edge), 'nmd' beyond.
+ */
+export function ptcZone(d: number): 'escape' | 'borderline' | 'nmd' {
+  return d <= NMD_BOUNDARY_NT ? 'escape' : d <= NMD_BORDERLINE_NT ? 'borderline' : 'nmd';
+}
+/** the words of a borderline call */
+export const NMD_BORDERLINE_WORDS = `borderline (${NMD_BOUNDARY_NT + 1}–${NMD_BORDERLINE_NT} nt), NMD by the ${NMD_BOUNDARY_NT}-nt rule`;
 
 /** Exons in transcription order, with their start in transcript (mRNA) coordinates. */
 const layouts = new WeakMap<SvTranscript, { exons: (SvTranscript['exons'][number] & { m0: number; len: number })[]; length: number }>();
@@ -70,6 +86,13 @@ export function predictNmd(v: ClinvarVariant, tx: SvTranscript | null | undefine
   if (!last) return { call: 'nmd', assumed: true, why: `no exon structure for ${id}: NMD assumed` };
   if (lay.exons.length === 1) return { call: 'escape', assumed: false, why: `single-exon transcript (${id}): no exon junction, no NMD` };
   const lastEJ = last.m0, zone = lastEJ - NMD_BOUNDARY_NT;
+  /** a stop at mRNA offset m: the call by ptcZone */
+  const stopCall = (m: number, what: string): NmdCall => {
+    const z = ptcZone(lastEJ - m);
+    return z === 'escape' ? { call: 'escape', assumed: false, why: `${what} ${where(m)}: escapes NMD` }
+      : z === 'borderline' ? { call: 'nmd', assumed: false, borderline: true, why: `${what} ${where(m)}: ${NMD_BORDERLINE_WORDS}` }
+      : { call: 'nmd', assumed: false, why: `${what} ${where(m)}: NMD` };
+  };
   const cds0 = toMrna(lay, tx.strand, tx.strand > 0 ? tx.cdsStart : tx.cdsEnd - 1);
   const where = (m: number) => (m >= lastEJ ? 'in the last exon' : `${lastEJ - m} nt before the last exon junction`);
   // the variant's first base in transcription order
@@ -106,12 +129,11 @@ export function predictNmd(v: ClinvarVariant, tx: SvTranscript | null | undefine
     if (n != null) {
       const stop = codon + (n - 1) * 3;
       if (stop >= lay.length) return { call: 'escape', assumed: false, why: `frameshift reading past the transcript's end (stop ${n} codons on): no NMD` };
-      return stop >= zone ? { call: 'escape', assumed: false, why: `frameshift, new stop ${n} codons on, ${where(stop)}: escapes NMD` }
-        : { call: 'nmd', assumed: false, why: `frameshift, new stop ${n} codons on, ${where(stop)}: NMD` };
+      return stopCall(stop, `frameshift, new stop ${n} codons on,`);
     }
     return codon >= zone ? { call: 'escape', assumed: false, why: `frameshift ${where(codon)}: the new stop lies further on, escapes NMD` }
       : { call: 'nmd', assumed: true, why: `frameshift ${where(codon)}, new stop not given: NMD assumed` };
   }
   // nonsense (or a truncating change the protein HGVS shows as a stop)
-  return codon >= zone ? { call: 'escape', assumed: false, why: `stop ${where(codon)}: escapes NMD` } : { call: 'nmd', assumed: false, why: `stop ${where(codon)}: NMD` };
+  return stopCall(codon, 'stop');
 }

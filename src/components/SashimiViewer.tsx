@@ -33,7 +33,7 @@ import { deltaClass, mergedTranscripts, type SplicePrediction, type SpliceSite, 
 import { predictNmd } from './sashimi/nmd';
 import VcfVariantPanel, { type VcfSelection } from './sashimi/VcfVariantPanel';
 import { CONS, CONS_CATS, parseVcfHeader, parseVcfRecord, popFreqOf, scoresOf, vafOf, alleleKey, type GnomadFreq, alleleOf, alleleSpan, annotatedConsequences, filterPassed, sameTranscript, termText, zygosityOf, type ConsCat, type TxConsequence, type VcfHeader, type VcfRecord, type Allele } from './sashimi/vcfModel';
-import { aa3, computeConsequence, hgvsC, hgvsG, seqFromWindows, txSequence, txWindows, type TxSeq } from './sashimi/vcfConsequence';
+import { aa3, computeConsequence, gnomadKeyOf, hgvsC, hgvsG, seqFromWindows, txSequence, txWindows, type TxSeq } from './sashimi/vcfConsequence';
 import SvCartoon from './sashimi/SvCartoon';
 import { plainCopy } from './sashimi/SvNomenclatureBox';
 import { jointOf, jointReads, TEMPLATE_SPAN, type SvJoint } from './sashimi/svJoint';
@@ -2606,7 +2606,8 @@ export default function SashimiViewer({
       .catch(() => { if (!off) setVcfDomains({ id: tx.transcriptId, list: [] }); });
     return () => { off = true; };
   }, [vcfProtein, tx]); // eslint-disable-line react-hooks/exhaustive-deps
-  type VcfItem = { rec: VcfRecord; a: number; al: Allele; span: [number, number]; cons: TxConsequence & { aa: number | null }; freq: number | null };
+  /** `h`: its file's header; `g`: the allele as gnomAD names it (gnomadKeyOf: an indel left-aligned on the transcript's reference) */
+  type VcfItem = { rec: VcfRecord; a: number; al: Allele; span: [number, number]; cons: TxConsequence & { aa: number | null }; freq: number | null; h: VcfHeader; g: ReturnType<typeof gnomadKeyOf> };
   /** each file's alleles with their consequence on the transcript shown: the file's own for it, else computed */
   const vcfAnnMemo = useRef(new WeakMap<VcfRecord, { tx: string; by: { ann: TxConsequence[]; fromFile: TxConsequence | undefined; freq: number | null }[] }>());
   const vcfItems = useMemo(() => {
@@ -2632,7 +2633,7 @@ export default function SashimiViewer({
         })();
         const ann = m0.ann, fromFile = m0.fromFile;
         const cons = fromFile ? { ...fromFile, aa: computed?.aa ?? null } : computed ?? (ann[0] ? { ...ann[0], aa: null } : { transcript: '', terms: ['sequence_variant'], cat: 'other' as ConsCat, source: 'computed' as const, aa: null });
-        list.push({ rec, a, al, span, cons, freq: m0.freq });
+        list.push({ rec, a, al, span, cons, freq: m0.freq, h: d.header, g: gnomadKeyOf(currentChrom, rec, a, vcfTxSeq?.seqAt) });
       }
       out.set(f.file, list);
     }
@@ -2644,8 +2645,14 @@ export default function SashimiViewer({
     window.addEventListener('keydown', on);
     return () => window.removeEventListener('keydown', on);
   }, [vcfSel, vcfCartoon]);
-  /** an allele's population frequency: the file's, else the gnomAD API's (null: none known, or not in gnomAD) */
-  const apiFreqOf = (it: VcfItem): GnomadFreq | null | undefined => (it.freq != null ? undefined : gnomadApi.get(alleleKey(currentChrom, it.rec.pos, it.rec.ref, it.rec.alts[it.a - 1] ?? '')));
+  /**
+   * an allele's frequency from the gnomAD API when its file gives none (null: not in gnomAD; undefined: not read, or
+   * not known: an indel that could not be left-aligned is never said absent, gnomAD may hold it elsewhere in its repeat)
+   */
+  const gnomadOfKey = (g: { key: string; exact: boolean }): GnomadFreq | null | undefined => { const f = gnomadApi.get(g.key); return f === null && !g.exact ? undefined : f; };
+  const apiFreqOf = (it: VcfItem): GnomadFreq | null | undefined => (it.freq != null ? undefined : gnomadOfKey(it.g));
+  /** the allele open in the panel as gnomAD names it */
+  const vcfSelGnomad = vcfSel ? gnomadKeyOf(currentChrom, vcfSel.rec, vcfSel.a, vcfTxSeq?.seqAt) : null;
   const freqOfItem = (it: VcfItem): number | null => it.freq ?? apiFreqOf(it)?.af ?? null;
   // ---- CADD: the file's score (VEP's CADD_PHRED, the INFO's CADD…), else CADD 1.7's from UCSC (cadd.ts) ----
   const [caddApi, setCaddApi] = useState<Map<string, number | null>>(() => new Map());
@@ -2655,7 +2662,7 @@ export default function SashimiViewer({
   const fileCaddOf = (it: VcfItem): number | null => {
     let m = fileCaddMemo.current.get(it.rec);
     if (!m) fileCaddMemo.current.set(it.rec, m = new Map());
-    if (!m.has(it.a)) m.set(it.a, scoresOf(it.rec, it.al, it.cons.source === 'file' ? it.cons : null).scores.find(s => s.name === 'CADD')?.value ?? null);
+    if (!m.has(it.a)) m.set(it.a, scoresOf(it.rec, it.al, it.cons.source === 'file' ? it.cons : null, it.h, it.a).scores.find(s => s.name === 'CADD')?.value ?? null);
     return m.get(it.a)!;
   };
   /** an allele's CADD PHRED and where it comes from: the file, CADD 1.7 (UCSC), or none known (yet) */
@@ -2699,9 +2706,10 @@ export default function SashimiViewer({
       if (it.freq != null || it.span[1] < viewStart - 1000 || it.span[0] > viewEnd + 1000) continue;
       const alt = it.rec.alts[it.a - 1] ?? '';
       if (!/^[ACGTN]+$/i.test(alt) || !/^[ACGTN]+$/i.test(it.rec.ref)) continue;
-      const k = alleleKey(currentChrom, it.rec.pos, it.rec.ref, alt);
+      // asked as gnomAD names it (an indel left-aligned)
+      const { key: k, pos, ref, alt: galt } = it.g;
       if (gnomadApi.has(k) || seen.has(k)) continue;
-      seen.add(k); want.push({ pos: it.rec.pos, ref: it.rec.ref, alt });
+      seen.add(k); want.push({ pos, ref, alt: galt });
     }
     if (!want.length) return;
     const ctl = new AbortController();
@@ -8904,7 +8912,7 @@ export default function SashimiViewer({
     const stars = (n: number) => '★'.repeat(n) + '☆'.repeat(Math.max(0, 4 - n));
     const line = (v: ClinvarVariant) => `${v.sign} ${stars(v.stars)} · ${v.genes.join(', ') || '?'} · ${v.protein ?? ''}${v.protein && v.hgvs ? ' · ' : ''}${v.hgvs ?? `${currentChrom}:${(v.start + 1).toLocaleString('en-US')}`}${v.conseq ? ` · ${v.conseq}` : ''}`;
     const tip = (vs: ClinvarVariant[], side: Side) => `${vs.length === 1 ? '' : `${vs.length} ClinVar variants\n`}${vs.slice(0, 8).map(line).join('\n')}${vs.length > 8 ? `\n… and ${vs.length - 8} more` : ''}${
-      vs.length === 1 ? `\n${vs[0].conditions || 'condition not given'}\n${vs[0].review}${vs[0].origin ? ` · ${vs[0].origin}` : ''}${side === 'lofesc' ? `\npredicted to escape NMD: ${predictNmd(vs[0], clinvarNmdTx).why}` : ''}` : ''}\nclick: ${vs.length === 1 ? (vs[0].vcf ? 'its details (consequences, NMD test, splicing predictions)' : 'its ClinVar details (no exact allele)') : 'zoom in to them'}`;
+      vs.length === 1 ? `\n${vs[0].conditions || 'condition not given'}\n${vs[0].review}${vs[0].origin ? ` · ${vs[0].origin}` : ''}${side === 'lofesc' ? `\npredicted to escape NMD: ${predictNmd(vs[0], clinvarNmdTx).why}` : side === 'lof' && clinvarNmdTx && vs[0].end > clinvarNmdTx.start && vs[0].start < clinvarNmdTx.end && (!vs[0].genes.length || vs[0].genes.some(g => g.toUpperCase() === clinvarNmdTx.gene.toUpperCase())) ? (n => (n.borderline ? `\npredicted NMD, borderline: ${n.why}` : ''))(predictNmd(vs[0], clinvarNmdTx)) : ''}` : ''}\nclick: ${vs.length === 1 ? (vs[0].vcf ? 'its details (consequences, NMD test, splicing predictions)' : 'its ClinVar details (no exact allele)') : 'zoom in to them'}`;
     const act = (vs: ClinvarVariant[]) => (e: React.MouseEvent) => {
       e.stopPropagation();
       // one variant (or several at one place, the view already narrow): its details in the variant panel, the one with an allele first
@@ -10199,7 +10207,7 @@ export default function SashimiViewer({
               label={f.track.name || f.file} icon="depth" hint={`${f.format === 'bigwig' ? 'bigWig' : 'bedGraph'} · ${f.profile.label}`}
               title={`${f.file}: ${f.profile.label}, told from its values (${f.profile.why}). Scale, graph and height: click its track's grip.`} />)}
             {human && !!ds.getClinvar && <Pill on={showClinvar} onChange={setShowClinvar} label="ClinVar" icon="snp" hint="pathogenic and likely pathogenic, under 50 bp"
-              title="Track of ClinVar's pathogenic and likely pathogenic short variants (under 50 bp; UCSC's ClinVar track, via its API), drawn as in the SV browser: loss of function (nonsense, frameshift, splice donor / acceptor, start lost) above the line, in orange when predicted to escape NMD on the transcript shown (50–55-nt rule), missense below it (triangles), the others on it; filled: pathogenic, hollow: likely pathogenic. A mark gathers the variants within 3 px (its tooltip lists them; a click opens the variant's details in the side panel, or zooms in to several). Too many for a mark each (or past 1 Mb): a histogram alone, loss of function above the line, missense below (log heights; a bin's tooltip counts it, a click zooms in). Off by default." />}
+              title="Track of ClinVar's pathogenic and likely pathogenic short variants (under 50 bp; UCSC's ClinVar track, via its API), drawn as in the SV browser: loss of function (nonsense, frameshift, splice donor / acceptor, start lost) above the line, in orange when predicted to escape NMD on the transcript shown (a stop within 50 nt of the last exon junction, PVS1; 51–55 nt: NMD, borderline), missense below it (triangles), the others on it; filled: pathogenic, hollow: likely pathogenic. A mark gathers the variants within 3 px (its tooltip lists them; a click opens the variant's details in the side panel, or zooms in to several). Too many for a mark each (or past 1 Mb): a histogram alone, loss of function above the line, missense below (log heights; a bin's tooltip counts it, a click zooms in). Off by default." />}
             {human && !!ds.getClinvar && <Pill on={clinvarVus} onChange={setClinvarVus} disabled={!showClinvar} label="ClinVar VUS" icon="snp" hint="uncertain significance too, in grey"
               title="Show ClinVar's variants of uncertain significance too: grey, smaller, on a shorter stem, at the same place as the pathogenic ones of their kind (loss of function above the line, missense below). Conflicting, benign and likely benign classifications are not shown. Off by default." />}
             {human && (
@@ -11176,7 +11184,11 @@ export default function SashimiViewer({
           </div>
         )}
       </div>
-      {vcfSel && <VcfVariantPanel key={`${vcfSel.file}:${vcfSel.rec.chrom}:${vcfSel.rec.pos}:${vcfSel.a}:${vcfSel.sampleIdx}`} sel={vcfSel} ds={ds} tx={tx} ts={vcfTxSeq} chrom={currentChrom} build={build} apiFreq={gnomadApi.get(alleleKey(currentChrom, vcfSel.rec.pos, vcfSel.rec.ref, vcfSel.rec.alts[vcfSel.a - 1] ?? ''))}
+      {vcfSel && <VcfVariantPanel key={`${vcfSel.file}:${vcfSel.rec.chrom}:${vcfSel.rec.pos}:${vcfSel.a}:${vcfSel.sampleIdx}`} sel={vcfSel} ds={ds} tx={tx} ts={vcfTxSeq} chrom={currentChrom} build={build} apiFreq={(() => {
+            // as gnomAD names it (an indel left-aligned); a known variant asked as placed: a frequency found that way too
+            const f = gnomadOfKey(vcfSelGnomad!);
+            return f !== undefined ? f : gnomadApi.get(alleleKey(currentChrom, vcfSel.rec.pos, vcfSel.rec.ref, vcfSel.rec.alts[vcfSel.a - 1] ?? '')) ?? undefined;
+          })()} gnomad={vcfSelGnomad ?? undefined}
           apiCadd={caddApi.get(alleleKey(currentChrom, vcfSel.rec.pos, vcfSel.rec.ref, vcfSel.rec.alts[vcfSel.a - 1] ?? ''))}
           splice={(() => { const x = spliceStudies.find(y => spliceKey(y) === spliceKey({ chrom: vcfSel.rec.chrom, pos: vcfSel.rec.pos, ref: vcfSel.rec.ref, alt: vcfSel.rec.alts[vcfSel.a - 1] ?? '' })); return !x ? undefined : x.status === 'done' && x.result ? { status: 'done' as const, result: x.result } : x.status === 'error' ? { status: 'error' as const, error: x.error ?? 'failed' } : { status: 'loading' as const }; })()}
           onSplice={ds.getSplicePredictions && (build === 'GRCh38' || build === 'GRCh37') ? opts => {

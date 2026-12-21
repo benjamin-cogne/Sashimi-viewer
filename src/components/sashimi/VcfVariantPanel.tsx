@@ -16,7 +16,7 @@ import type { SpliceStory } from './spliceModel';
 import { clinvarUrl, type ClinvarVariant } from './clinvar';
 import type { KnownVariant } from './types';
 import {
-  CONS, ZYG_TEXT, alleleOf, alleleSpan, annotatedConsequences, clinvarOf, filterPassed, sameTranscript, sampleFields, scoresOf, termText, zygosityOf,
+  CONS, ZYG_TEXT, alleleOf, alleleSpan, annotatedConsequences, clinvarOf, filterPassed, popFreqDetail, sameTranscript, sampleFields, scoresOf, termText, vafOf, zygosityOf,
   type TxConsequence, type VcfHeader, type VcfRecord,
   alleleKey, SCORES, type GnomadFreq,
 } from './vcfModel';
@@ -83,7 +83,7 @@ function ClinvarNoAllele({ sel, chrom, onClose, onGo }: PanelProps) {
   );
 }
 
-function AllelePanel({ sel, ds, tx, ts, chrom, build, apiFreq, apiCadd, splice, onSplice, onClose, onCartoon, onGo, geneTranscripts }: {
+function AllelePanel({ sel, ds, tx, ts, chrom, build, apiFreq, gnomad, apiCadd, splice, onSplice, onClose, onCartoon, onGo, geneTranscripts }: {
   sel: VcfSelection; ds: SashimiDataSource; tx: TxModel | null; ts: TxSeq | null; chrom: string; build: string;
   /** the gene's transcripts as the viewer asks for them (its id and region: the same cached request), when it is the gene shown */
   geneTranscripts?: (geneName: string) => Promise<AllTranscripts> | null;
@@ -93,6 +93,11 @@ function AllelePanel({ sel, ds, tx, ts, chrom, build, apiFreq, apiCadd, splice, 
   onSplice?: (opts: { distance: number; masked: boolean }) => void;
   /** the allele's frequency from the gnomAD API when its file gives none (null: not in gnomAD; undefined: not read) */
   apiFreq?: GnomadFreq | null;
+  /**
+   * the allele's gnomAD key (gnomadKeyOf: an indel left-aligned); `exact` false: an indel not left-aligned, whose
+   * absence from gnomAD at that key proves nothing (apiFreq is then never null)
+   */
+  gnomad?: { key: string; exact: boolean };
   /** the allele's CADD PHRED from CADD 1.7 (UCSC's tracks) when its file gives none (null: CADD has none; undefined: not read) */
   apiCadd?: number | null;
   onClose: () => void;
@@ -158,10 +163,15 @@ function AllelePanel({ sel, ds, tx, ts, chrom, build, apiFreq, apiCadd, splice, 
   const cat = main ? CONS[main.c.cat] : CONS.other;
   const z = sampleIdx != null ? zygosityOf(rec, sampleIdx, a) : null;
   const fmt = sampleIdx != null ? sampleFields(rec, sampleIdx) : {};
+  // the VAF the min-VAF filter reads (vafOf: the allele's AD over the sum of AD, else its AF / VAF field)
   const ad = (fmt.AD ?? '').split(',').map(Number);
-  const refN = ad[0], altN = ad[a];
-  const vaf = Number.isFinite(refN) && Number.isFinite(altN) && refN + altN > 0 ? altN / (refN + altN) : null;
-  const { scores: fileScores, freq } = useMemo(() => scoresOf(rec, al, main?.c.source === 'file' ? main.c : annotated[0] ?? null), [rec, al, main, annotated]);
+  const altN = ad[a], adSum = ad.reduce((x, y) => x + (Number.isFinite(y) ? y : 0), 0);
+  const adVaf = Number.isFinite(altN) && adSum > 0;
+  const vaf = sampleIdx != null ? vafOf(rec, sampleIdx, a) : null;
+  // the file's scores and population frequency, read at the allele; the frequency the gnomAD AF filter reads (popFreqOf)
+  const fileAnn = main?.c.source === 'file' ? main.c : annotated[0] ?? null;
+  const { scores: fileScores } = useMemo(() => scoresOf(rec, al, fileAnn, header, a), [rec, al, fileAnn, header, a]);
+  const freq = useMemo(() => popFreqDetail(rec, a, fileAnn, header), [rec, a, fileAnn, header]);
   // CADD from CADD 1.7 (UCSC's tracks) when the file has none, as one of the scores
   const scores = apiCadd != null && !fileScores.some(s => s.name === 'CADD')
     ? [...fileScores, { name: 'CADD', value: apiCadd, text: apiCadd.toFixed(1), max: 40, cut: 20, higherWorse: true, source: 'CADD 1.7 (UCSC)' }] : fileScores;
@@ -190,7 +200,8 @@ function AllelePanel({ sel, ds, tx, ts, chrom, build, apiFreq, apiCadd, splice, 
   useEffect(() => { setNmd(null); setNmdTx(null); }, [rec, a]);
 
   const pass = filterPassed(rec);
-  const gnomadId = `${chrom.replace(/^chr/i, '')}-${rec.pos}-${rec.ref}-${rec.alts[a - 1]}`;
+  // the allele as gnomAD names it: minimal, an indel left-aligned (gnomadKeyOf); the viewer's key when it gives one
+  const gnomadId = gnomad?.key ?? alleleKey(chrom, rec.pos, rec.ref, rec.alts[a - 1] ?? '');
   const dataset = build === 'GRCh37' ? 'gnomad_r2_1' : 'gnomad_r4';
   const fieldDesc = (k: string, m: Map<string, { description: string }>) => m.get(k)?.description ?? '';
   return (
@@ -218,18 +229,18 @@ function AllelePanel({ sel, ds, tx, ts, chrom, build, apiFreq, apiCadd, splice, 
         <section>
           <H>Call · {sel.file}</H>
           <div className="grid grid-cols-4 gap-1.5">
-            {[['QUAL', rec.qual != null ? String(rec.qual) : '.'], ['FILTER', rec.filter], ['GT', fmt.GT ?? '·'], ['DP', fmt.DP ?? rec.info.DP ?? '·'], ['GQ', fmt.GQ ?? '·'], ['VAF', vaf != null ? `${Math.round(vaf * 100)} %` : fmt.VAF ?? fmt.AF ?? '·'], ['AD', fmt.AD ?? '·'], ['PS', fmt.PS ?? '·']].map(([k, v]) => (
+            {[['QUAL', rec.qual != null ? String(rec.qual) : '.'], ['FILTER', rec.filter], ['GT', fmt.GT ?? '·'], ['DP', fmt.DP ?? rec.info.DP ?? '·'], ['GQ', fmt.GQ ?? '·'], ['VAF', vaf != null ? `${Math.round(vaf * 100)} %` : '·'], ['AD', fmt.AD ?? '·'], ['PS', fmt.PS ?? '·']].map(([k, v]) => (
               <div key={k} className="rounded-md bg-slate-50 px-2 py-1" title={fieldDesc(k, header.format) || fieldDesc(k, header.info)}>
                 <div className="text-[10px] text-slate-500">{k}</div>
                 <div className={`font-semibold font-mono text-[12px] truncate ${k === 'FILTER' && !pass ? 'text-amber-700' : ''}`}>{v}</div>
               </div>
             ))}
           </div>
-          {vaf != null && (
-            <div className="flex items-center gap-2 mt-2">
-              <span className="text-[11px] text-slate-500 w-14">ref / alt</span>
+          {vaf != null && adVaf && (
+            <div className="flex items-center gap-2 mt-2" title={`AD ${fmt.AD}: this allele's ${altN} reads of ${adSum}${rec.alts.length > 1 ? ' (all alleles)' : ''}`}>
+              <span className="text-[11px] text-slate-500 w-14">alt / all</span>
               <div className="flex-1 flex h-2 rounded overflow-hidden bg-slate-200"><div style={{ width: `${(1 - vaf) * 100}%`, background: '#cbd5e1' }} /><div style={{ width: `${vaf * 100}%`, background: cat.color }} /></div>
-              <span className="font-mono text-[11px] w-16 text-right">{refN}/{altN}</span>
+              <span className="font-mono text-[11px] w-16 text-right">{altN}/{adSum}</span>
             </div>
           )}
           {rec.alts.length > 1 && <div className="mt-1 text-[11px] text-slate-500">multi-allelic: ALT {a} of {rec.alts.length} ({rec.alts.join(', ')})</div>}
@@ -276,7 +287,7 @@ function AllelePanel({ sel, ds, tx, ts, chrom, build, apiFreq, apiCadd, splice, 
           {nmd && 'error' in nmd && <div className="mt-2 text-red-600">{nmd.error}</div>}
           {nmd && 'test' in nmd && (() => {
             const { story, note, assumed } = nmd.test, v = story.verdict;
-            const tone = v.degraded ? 'border-red-200 bg-red-50 text-red-900' : v.verdict === 'no_ptc' ? 'border-emerald-200 bg-emerald-50 text-emerald-900' : 'border-amber-200 bg-amber-50 text-amber-900';
+            const tone = v.verdict === 'nmd_borderline' ? 'border-orange-300 bg-orange-50 text-orange-900' : v.degraded ? 'border-red-200 bg-red-50 text-red-900' : v.verdict === 'no_ptc' ? 'border-emerald-200 bg-emerald-50 text-emerald-900' : 'border-amber-200 bg-amber-50 text-amber-900';
             return (
               <div className="mt-2 space-y-2" data-vcf-nmd-result>
                 <div className={`rounded-lg border px-3 py-2 ${tone}`}>
@@ -294,7 +305,7 @@ function AllelePanel({ sel, ds, tx, ts, chrom, build, apiFreq, apiCadd, splice, 
               </div>
             );
           })()}
-          {!nmd && <div className="mt-1 text-[11px] text-slate-500">The transcript is built from the reference with this allele and translated: a premature stop is judged by the 50–55-nt rule (last exon, last junction, start-proximal); a canonical splice-site allele is tested as the skipping of its exon. Click a transcript above to test another.</div>}
+          {!nmd && <div className="mt-1 text-[11px] text-slate-500">The transcript is built from the reference with this allele and translated: a premature stop is judged by the 50-nt rule of PVS1 (last exon, within 50 nt of the last junction, start-proximal; 51–55 nt: NMD, borderline); a canonical splice-site allele is tested as the skipping of its exon. Click a transcript above to test another.</div>}
         </section>
 
         {(scores.length > 0 || freq || apiFreq !== undefined) && (
@@ -314,11 +325,11 @@ function AllelePanel({ sel, ds, tx, ts, chrom, build, apiFreq, apiCadd, splice, 
                   </div>
                 );
               })}
-              {freq && <div className="text-slate-700">{freq.name}: <b className="font-mono">{freq.value < 0.001 && freq.value > 0 ? freq.value.toExponential(1) : freq.value.toFixed(4)}</b></div>}
+              {freq && <div className="text-slate-700" data-vcf-freq title="The highest population frequency the file gives the allele: the one the gnomAD AF filter reads">{freq.key}: <b className="font-mono">{freq.value < 0.001 && freq.value > 0 ? freq.value.toExponential(1) : freq.value.toFixed(4)}</b></div>}
+              {!freq && gnomad && !gnomad.exact && apiFreq === undefined && <div className="text-slate-700" data-vcf-gnomad>gnomAD: not known <span className="text-slate-500">(an indel the page could not left-align, the reference around it not read: gnomAD may list it elsewhere in its repeat)</span></div>}
               {!freq && apiFreq !== undefined && (() => {
                 const fx = (x: number) => (x < 0.001 && x > 0 ? x.toExponential(1) : x.toFixed(4));
-                const id = alleleKey(rec.chrom, rec.pos, rec.ref, rec.alts[a - 1] ?? '');
-                const url = `https://gnomad.broadinstitute.org/variant/${id}?dataset=${build === 'GRCh37' ? 'gnomad_r2_1' : 'gnomad_r4'}`;
+                const url = `https://gnomad.broadinstitute.org/variant/${gnomadId}?dataset=${dataset}`;
                 return apiFreq ? (
                   <div className="text-slate-700" data-vcf-gnomad title={`From the gnomAD API (the file gives no frequency): ${apiFreq.version === 'v4.1' ? 'exomes and genomes joint' : 'exomes and genomes together'}`}>
                     gnomAD {apiFreq.version}: <b className="font-mono">{fx(apiFreq.af)}</b> <span className="text-slate-500">({apiFreq.ac.toLocaleString('en-US')} / {apiFreq.an.toLocaleString('en-US')}{apiFreq.hom ? `, ${apiFreq.hom} homozygous` : ''}{apiFreq.exomeAf != null ? ` · exomes ${fx(apiFreq.exomeAf)}` : ''}{apiFreq.genomeAf != null ? ` · genomes ${fx(apiFreq.genomeAf)}` : ''})</span>{' '}

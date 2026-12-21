@@ -179,7 +179,7 @@ index also opens a file at once. Its chip says how it is read, its samples and i
 - **More filters** in the *VCF* section: *min VAF* (sample tracks: the allele's AD count over the sum of AD, else its
   AF / VAF field; a call without them is kept) and the *gnomAD AF* cursor (all, ≤ 5 %, ≤ 1 %, ≤ 0.1 %, ≤ 0.01 %): the
   highest population frequency the file gives the allele (VEP `gnomADe_AF` / `gnomADg_AF` / `MAX_AF`, INFO keys such
-  as `gnomAD_AF` or `AF_popmax`); an allele without one (absent from gnomAD, or a file not annotated) is kept. Each
+  as `gnomAD_AF` or `AF_popmax`; a list with a value per ALT, `Number=A`, read at the allele); an allele without one (absent from gnomAD, or a file not annotated) is kept. Each
   track says how many alleles the filters leave out; sessions keep the settings.
 - **gnomAD API** (*VCF › gnomAD API*, on by default, GRCh38 and GRCh37): the alleles in view whose file gives no
   frequency are looked up in gnomAD through its API: v4.1 on GRCh38 (exomes and genomes joint: all samples), v2.1.1 on
@@ -189,8 +189,11 @@ index also opens a file at once. Its chip says how it is read, its samples and i
   stretches of at most 15 kb around them (a stretch too rich in variants split in two), the requests spaced to stay
   under the limit, the button counting the stretches read; only the stretches' coordinates are sent, never the alleles
   or the genotypes. What was read is kept for the page's life, and an HTML export carries it (the exported page needs
-  no network for it). Alleles are matched in their minimal representation (shared end bases trimmed), as gnomAD names
-  them; a symbolic allele (`<DEL>`) is not looked up.
+  no network for it). Alleles are matched as gnomAD names them: in their minimal representation (shared end bases
+  trimmed), a deletion or an insertion left-aligned on the reference (as `bcftools norm` writes it), so an indel a VCF
+  writes elsewhere in a repeat is still found; an indel the page cannot left-align (no reference read around it) is
+  never called *Not in gnomAD*. The panel's gnomAD link names the allele the same way. A symbolic allele (`<DEL>`) is
+  not looked up.
 - **Many alleles** (more than a disc each can hold, as on a whole gene of gnomAD): the track is a histogram alone, of
   4-px bins stacked by consequence class (log height, so that a dense exon does not flatten the rest): no disc and no
   name. A bin's tooltip counts its alleles by class (and the sample's heterozygous / homozygous ones) and names its
@@ -248,10 +251,12 @@ index also opens a file at once. Its chip says how it is read, its samples and i
     names and terms.
 - **The panel** (a click on a disc), docked on the right of the viewer (the plot narrows beside it, and it stays in
   view while the page scrolls), closed by × or Esc: the call (QUAL, FILTER, GT, DP,
-  GQ, VAF, AD as a bar, PS), the consequence on each transcript (the shown one, MANE Select and those the file
+  GQ, VAF, AD as a bar, PS; the VAF is the *min VAF* filter's: the allele's AD over the sum of AD, so the alleles of a
+  1/2 call add up to at most 100 %), the consequence on each transcript (the shown one, MANE Select and those the file
   annotates first, the others on demand; *VCF* or *calc.* says where each comes from), the scores and frequency the
-  file carries (REVEL, AlphaMissense, CADD, SpliceAI's largest delta and where, PrimateAI, BayesDel, SIFT, PolyPhen,
-  gnomAD AF, ClinVar's significance), every INFO and FORMAT field with the header's description, and links (gnomAD,
+  file carries (REVEL, AlphaMissense, CADD, SpliceAI's largest delta and where, PrimateAI, BayesDel, SIFT, PolyPhen;
+  the population frequency the *gnomAD AF* filter reads, with its key; ClinVar's significance; each read at the allele
+  when the INFO lists one value per ALT, `Number=A`, or per allele, `Number=R`), every INFO and FORMAT field with the header's description, and links (gnomAD,
   ClinVar for an rs id).
 - **Splicing predictions** (the panel's *Predict splicing*, GRCh38 / GRCh37): the variant's SpliceAI (Jaganathan
   K et al., Cell 2019) and Pangolin (Zeng T & Li YI, Genome Biol 2022) scores from SpliceAI-lookup (Broad Institute,
@@ -279,8 +284,9 @@ index also opens a file at once. Its chip says how it is read, its samples and i
   servers are for interactive use only (blocked past about 150 variants in 7 minutes from an address): nothing is
   asked but what is clicked, one variant at a time, and their refusal is shown as it comes.
 - **NMD test** on the transcript chosen (the one shown, or any row clicked): the transcript built with the allele and
-  translated, its premature stop judged by the 50–55-nt rule (in the last exon, within 55 nt of the last junction, or
-  within 150 nt of the start: escapes; else degraded), the protein change and the domains kept, lost or cut. A splice
+  translated, its premature stop judged by the 50-nt rule of PVS1 (Abou Tayoun AN et al., Hum Mutat 2018: in the last
+  exon, within 50 nt of the last junction, or within 150 nt of the start: escapes; else degraded; a stop 51–55 nt before
+  the last junction is called NMD but marked *borderline*, as the ClinVar track's tooltip marks it), the protein change and the domains kept, lost or cut. A splice
   donor or acceptor allele is tested as the skipping of its exon (assumed, and said so: in frame or not, the stop it
   makes). *Play it in the splicing cartoon* shows it: splicing, the mRNA, translation, the verdict.
 - Checked on BRCA1 (NM_007294.4, minus strand, GRCh38) with the reference from the UCSC API: c.2101A>T p.(Lys701\*) and
@@ -483,8 +489,9 @@ to the right (unlike IGV), with a red *antisense gene* warning. A page of DNA sa
 `r.X_X+1ins…` for a pseudo-exon), the reading frame, and each sample's share against the canonical alternative.
 Buttons: **Supporting reads** (the reads track on that arc's reads and mates, up to 300), **Hide arc** (still counted
 in percentages), **A− / A+** (label size) and **🎬 Cartoon** (experimental): pre-mRNA, mRNA and protein with
-UniProt/Pfam domains and the **NMD verdict** (a stop > 55 nt before the last exon junction is degraded; in the last
-exon, within 55 nt of the last junction, or within 150 nt of the start codon it escapes), as SVG/PNG.
+UniProt/Pfam domains and the **NMD verdict** (a stop > 50 nt before the last exon junction is degraded, *borderline*
+at 51–55 nt; in the last exon, within 50 nt of the last junction, or within 150 nt of the start codon it escapes), as
+SVG/PNG.
 
 **Click a fusion arc** (*GENEA exon 2 → GENEB exon 2*), a stem to another chromosome, or a dashed long-range arc whose two ends lie on exons of two
 genes on one strand (a read-through such as *GLE1 exon 12 → SPTAN1 exon 2*): the supporting reads per sample, the fusion
@@ -758,7 +765,8 @@ parental origin**, arbitrary within each set, and need not match the `0|1` order
 **ClinVar track** (*Tracks › ClinVar*; *+ VUS* adds the variants of uncertain significance; off by default, human builds). ClinVar's pathogenic and likely pathogenic
 short variants (under 50 bp; UCSC's ClinVar track through its API), drawn as the SV browser draws them: loss of
 function (nonsense, frameshift, splice donor / acceptor, start lost) above the line, in orange when predicted to
-escape NMD on the transcript shown (50–55-nt rule; red otherwise), missense below it (triangles), the others on it
+escape NMD on the transcript shown (within 50 nt of the last exon junction, PVS1; red otherwise, a stop 51–55 nt
+before it marked *borderline* in its tooltip), missense below it (triangles), the others on it
 (diamonds); filled: pathogenic, hollow: likely pathogenic. A mark gathers the variants within 3 px and says how many;
 its tooltip lists them (classification, review stars, gene, p. and c. names, consequence; for one variant its
 conditions, review status, origin and why it escapes NMD). A click on one variant (or on several at one place once

@@ -2,7 +2,7 @@
  * A VCF allele's consequence on one transcript, computed in the page when the file carries no annotation (or for the
  * transcripts it does not list), and its NMD test. Both stand on the splice model (spliceModel.ts): the transcript is
  * built and translated from the reference with the allele put in (buildIsoform), the proteins compared (proteinDiff),
- * the premature stop judged by the 50–55-nt rule (nmdVerdict); a canonical splice-site allele is tested as the skipping of
+ * the premature stop judged by the 50-nt rule, 51–55 nt borderline (nmdVerdict); a canonical splice-site allele is tested as the skipping of
  * its exon. The result is a SpliceStory, so that the splicing cartoon (SpliceCartoon.tsx) can play it.
  *
  * Terms are Sequence Ontology's, as Ensembl VEP names them (McLaren W et al., Genome Biol 2016); HGVS as the HGVS
@@ -16,7 +16,7 @@
 import { buildIsoform, domainStatus, nmdVerdict, pickDomains, proteinDiff, type Block, type Isoform, type NmdVerdict, type SpliceStory } from './spliceModel';
 import { cdnaPosition, translateCodon, type TxModel } from './geometry';
 import type { ProteinDomain } from './types';
-import { catOfTerm, worstTerm, type Allele, type TxConsequence } from './vcfModel';
+import { alleleKey, alleleOf, catOfTerm, worstTerm, type Allele, type TxConsequence, type VcfRecord } from './vcfModel';
 
 const AA3: Record<string, string> = { A: 'Ala', R: 'Arg', N: 'Asn', D: 'Asp', C: 'Cys', Q: 'Gln', E: 'Glu', G: 'Gly', H: 'His', I: 'Ile', L: 'Leu', K: 'Lys', M: 'Met', F: 'Phe', P: 'Pro', S: 'Ser', T: 'Thr', W: 'Trp', Y: 'Tyr', V: 'Val', U: 'Sec', O: 'Pyl', '*': 'Ter', X: 'Xaa' };
 export const aa3 = (c: string | undefined) => (c ? AA3[c] ?? 'Xaa' : '?');
@@ -43,6 +43,36 @@ export function shift3prime(al: Allele, tx: TxModel, seqAt: (start: number, end:
   if (plus) while (g(pos) && g(pos) === alt[0]) { alt = alt.slice(1) + alt[0]; pos++; }
   else while (g(pos - 1) && g(pos - 1) === alt[alt.length - 1]) { alt = alt[alt.length - 1] + alt.slice(0, -1); pos--; }
   return pos === al.pos0 ? al : { ...al, pos0: pos, alt };
+}
+
+/**
+ * A deletion or an insertion left-aligned and anchored as VCF normalisation writes it (vt normalize, bcftools norm: Tan A
+ * et al., Bioinformatics 2015;31:2202-4): moved to its leftmost position on the genome, the base before it as anchor.
+ * gnomAD's, ClinVar's and a normalised VCF's alleles are written so. null when the reference does not give the base
+ * where the shift stops (it may go further: not normalised), or for an allele of another kind.
+ */
+export function leftAlign(al: Allele, seqAt: (start: number, end: number) => string): { al: Allele; vcf: { pos: number; ref: string; alt: string } } | null {
+  if (al.kind !== 'del' && al.kind !== 'ins') return null;
+  const l = shift3prime(al, { strand: -1 } as TxModel, seqAt), anchor = l.pos0 >= 1 ? seqAt(l.pos0 - 1, l.pos0).toUpperCase() : '';
+  if (!/^[ACGT]$/.test(anchor)) return null;
+  return { al: l, vcf: l.kind === 'del' ? { pos: l.pos0, ref: anchor + l.ref, alt: anchor } : { pos: l.pos0, ref: anchor, alt: anchor + l.alt } };
+}
+
+/**
+ * The allele `a` of a record as gnomAD names it (alleleKey of its normalised form: an indel left-aligned, leftAlign), and
+ * the allele to ask gnomAD for. `exact` false: an indel the reference given could not left-align (none given, or it
+ * stops short); its key is that of the allele as written, which gnomAD may hold at another place of the repeat, so its
+ * absence there proves nothing.
+ */
+export function gnomadKeyOf(chrom: string, r: VcfRecord, a: number, seqAt: ((start: number, end: number) => string) | null | undefined):
+  { key: string; pos: number; ref: string; alt: string; exact: boolean } {
+  const alt = r.alts[a - 1] ?? '', al = alleleOf(r, a);
+  if (al.kind === 'del' || al.kind === 'ins') {
+    const l = seqAt ? leftAlign(al, seqAt) : null;
+    if (l) return { key: alleleKey(chrom, l.vcf.pos, l.vcf.ref, l.vcf.alt), ...l.vcf, exact: true };
+    return { key: alleleKey(chrom, r.pos, r.ref, alt), pos: r.pos, ref: r.ref, alt, exact: false };
+  }
+  return { key: alleleKey(chrom, r.pos, r.ref, alt), pos: r.pos, ref: r.ref, alt, exact: true };
 }
 
 const exonBlocks = (tx: TxModel): Block[] => tx.exons.map(e => ({ start: e.start, end: e.end, kind: 'exon' as const, rank: e.rank }));
@@ -338,7 +368,7 @@ const noPtc = (headline: string, text: string, fromStart: number | null): NmdVer
 
 /**
  * The NMD test of an allele on a transcript: the transcript is built with the allele (a frameshift's or a nonsense
- * allele's premature stop read from the sequence, then the 50–55-nt rule, the last exon, start-proximal stops); a
+ * allele's premature stop read from the sequence, then the 50-nt rule (51–55 nt borderline), the last exon, start-proximal stops); a
  * splice donor or acceptor allele is tested as the skipping of its exon (assumed: the commonest outcome, Abramowicz A &
  * Gos M, J Appl Genet 2018); an allele that leaves the frame and the stop is said so.
  */
