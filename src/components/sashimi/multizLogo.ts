@@ -34,8 +34,9 @@ export interface LogoColumn {
   /** share of the vertebrates aligned with a residue (or base): the stack's height is its information times this */
   weight: number;
   /**
-   * the residue (or base) most of the other vertebrates carry, when it is not the human one (MAJOR_MIN of them aligned
-   * at least, the human one rarer among them): a residue of the human lineage, absent from most vertebrates
+   * the residue (or base) most of the other vertebrates carry, when it is not the human one: more than half of the
+   * others aligned (MAJOR_MIN of them at least), a strict majority, not merely the commonest: a residue of the human
+   * lineage, absent from most vertebrates
    */
   major?: { ch: string; n: number; of: number; human: number };
   bySpecies: Record<string, SpeciesCell>;
@@ -45,7 +46,7 @@ const COMP: Record<string, string> = { A: 'T', C: 'G', G: 'C', T: 'A', N: 'N' };
 
 /** the other vertebrates aligned at a column for a majority to be told */
 export const MAJOR_MIN = 10;
-/** the residue most of the other vertebrates carry where it is not the human one (human left out of the counts) */
+/** the residue more than half of the other vertebrates aligned carry where it is not the human one (human left out of the counts) */
 function majorOf(count: Map<string, number>, human: string): LogoColumn['major'] {
   const others = new Map(count);
   others.set(human, (others.get(human) ?? 1) - 1);
@@ -53,7 +54,7 @@ function majorOf(count: Map<string, number>, human: string): LogoColumn['major']
   if (of < MAJOR_MIN) return undefined;
   const [ch, n] = [...others].sort((a, b) => b[1] - a[1])[0];
   const h = others.get(human) ?? 0;
-  return ch !== human && n > h ? { ch, n, of, human: h } : undefined;
+  return ch !== human && n * 2 > of ? { ch, n, of, human: h } : undefined;
 }
 
 /** information content of counts over an alphabet of size k (bits), with the small-sample correction */
@@ -231,19 +232,31 @@ export function keptDepth(cells: CladeCell[]): number {
 }
 
 /**
+ * A codon's own score in the region row: the share of the aligned vertebrates keeping the human residue (`keep`) times
+ * the share of those read there that are not a deletion (aligned / (aligned + deletions)): Capra & Singh's gap penalty,
+ * so that a codon deleted in many species is not scored as conserved. Species not aligned there are left out.
+ */
+export function regionOwn(c: LogoColumn): number {
+  const read = c.aligned + c.gaps;
+  return read ? c.keep * (c.aligned / read) : 0;
+}
+
+/**
  * A codon's conservation with its neighbourhood's, after Capra JA & Singh M (Bioinformatics 2007;23:1875-82: a residue's
  * score mixed with its window's, 3 residues a side, λ = 0.5): (1 − λ)·own + λ·mean of the codons within k on each side
- * that are read and aligned. own: the share of the aligned vertebrates keeping the human residue (`keep`), not their
- * Jensen-Shannon divergence. A residue in the middle of a stretch conserved all along scores higher than the same
- * residue alone. Codons only, found by their number (across introns); a codon without neighbours keeps its own score.
+ * that are read and aligned. own (regionOwn): the share of the aligned vertebrates keeping the human residue, with the
+ * gap penalty, not their Jensen-Shannon divergence. A residue in the middle of a stretch conserved all along scores
+ * higher than the same residue alone. Codons only, found by their number (across introns); a codon without neighbours
+ * keeps its own score.
  */
 export function regionScores(cols: LogoColumn[], k = 3, lambda = 0.5): Map<LogoColumn, number> {
   const byCodon = new Map<number, LogoColumn>(), out = new Map<LogoColumn, number>();
   for (const c of cols) if (c.kind === 'codon' && c.codon != null && c.aligned) byCodon.set(c.codon, c);
   for (const c of byCodon.values()) {
     let sum = 0, n = 0;
-    for (let d = -k; d <= k; d++) { const o = d ? byCodon.get(c.codon! + d) : undefined; if (o) { sum += o.keep; n++; } }
-    out.set(c, n ? (1 - lambda) * c.keep + lambda * (sum / n) : c.keep);
+    for (let d = -k; d <= k; d++) { const o = d ? byCodon.get(c.codon! + d) : undefined; if (o) { sum += regionOwn(o); n++; } }
+    const own = regionOwn(c);
+    out.set(c, n ? (1 - lambda) * own + lambda * (sum / n) : own);
   }
   return out;
 }

@@ -574,7 +574,8 @@ together), the 20 kept from them: the logo, the counts and the rows are theirs.
 - **Region and clades** (the **▸ depth and clades** button at the right of the track's title line, or its grip menu; off
   by default). Two readings, kept apart. **Region** (± 3 codons), a row of bars: each codon's conservation mixed with
   its neighbours', after Capra & Singh (Bioinformatics 2007;23:1875-82): half its own share of vertebrates keeping the
-  human residue, half the mean of the codons within 3 on each side (read and aligned, found by their number across
+  human residue (times the share of the species read there that carry no deletion, their gap penalty: a codon deleted in
+  7 of 18 vertebrates scores about 0.6 at most, not 1), half the mean of the codons within 3 on each side (read and aligned, found by their number across
   introns); the bar rises and darkens with it (the dashed line is half; its colour follows the cube of the score, most
   scores lying above 0.6). Tall and dark: a residue inside a stretch
   conserved all along; short and pale: conserved alone, or in a variable stretch. Then the conservation **between
@@ -588,8 +589,9 @@ together), the 20 kept from them: the logo, the counts and the rows are theirs.
   the region score, the codon's own, the depth and each clade's count. A click on a clade's name **unfolds it to its
   species** (folded by default; **▸ all species**, under the region, unfolds or folds them all at once), in the same code: a row each (nearest first), pale teal where it keeps the human residue
   (a dot for a synonymous codon), its own residue on amber or red, grey for a deletion, empty where not aligned.
-- **Human residues most vertebrates lack** are boxed in orange in the human row (counted in the title line): most of
-  the other vertebrates aligned there (10 at least) carry another residue, which the column's tooltip names with its
+- **Human residues most vertebrates lack** are boxed in orange in the human row (counted in the title line): more
+  than half of the other vertebrates aligned there (10 at least) carry another residue (a strict majority, not merely
+  the commonest one), which the column's tooltip names with its
   count. A residue of the human lineage: a variant restoring the vertebrates' residue is not to be read as
   conserved-damaging.
 - Hover a column: the human residue, how many of the vertebrates aligned keep it and how many of all, the others with

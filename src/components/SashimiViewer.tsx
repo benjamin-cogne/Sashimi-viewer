@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { serializePlotSvg } from './sashimi/svgExport';
 import { groupLinkedKeys, primaryAnalysis, type SampleLink } from './sashimi/sampleLinks';
-import { logoColumns, similarity, splitCodonNeeds, cladeCells, keptDepth, regionScores, type LogoColumn, type MultizLike } from './sashimi/multizLogo';
+import { logoColumns, similarity, splitCodonNeeds, cladeCells, keptDepth, regionScores, regionOwn, type LogoColumn, type MultizLike } from './sashimi/multizLogo';
 import { latestClass, VDB_CLASS } from '../standalone/variantDb';
 import { MULTIZ_MAX_BP, MULTIZ_SPECIES, MULTIZ_CLADES, CLADE_SHORT, cladeOf } from '../standalone/multiz';
 import type { ElsewhereLink, LibraryStrand, LibraryType, StructuralEvidence } from './sashimi/types';
@@ -8454,7 +8454,7 @@ export default function SashimiViewer({
         if (!mzClades.length) return '';
         const cc = mzCells?.get(c) ?? cladeCells(c, mzClades), d = keptDepth(cc);
         const rg = mzRegion?.get(c);
-        return `${rg != null ? `\nregion (± 3 codons): ${rg.toFixed(2)} (own ${c.keep.toFixed(2)})` : ''}\nkept down to: ${d ? mzClades[d - 1].name.toLowerCase() : 'not even the primates'}\n${mzClades.map((cl, i) => `${cl.name}: ${cc[i].aligned ? `${cc[i].kept} of ${cc[i].aligned}${cc[i].other ? ` (else ${cc[i].other})` : ''}${cc[i].gaps ? `, ${cc[i].gaps} deleted` : ''}` : 'not aligned'}`).join('\n')}`;
+        return `${rg != null ? `\nregion (± 3 codons): ${rg.toFixed(2)} (own ${regionOwn(c).toFixed(2)}${c.gaps ? `, deletions counted against it` : ''})` : ''}\nkept down to: ${d ? mzClades[d - 1].name.toLowerCase() : 'not even the primates'}\n${mzClades.map((cl, i) => `${cl.name}: ${cc[i].aligned ? `${cc[i].kept} of ${cc[i].aligned}${cc[i].other ? ` (else ${cc[i].other})` : ''}${cc[i].gaps ? `, ${cc[i].gaps} deleted` : ''}` : 'not aligned'}`).join('\n')}`;
       })()}`;
     };
     // the coding sequence only: outside it (introns, UTRs) a base's conservation is the conservation track's (phyloP,
@@ -8578,7 +8578,7 @@ export default function SashimiViewer({
             <tspan fill={INK.muted}>{'  ·  '}</tspan>
             {AA_CLASSES.map(c => <tspan key={c.name} fill={c.color} fontWeight={600} data-aa-class={c.name}>{`${c.name} `}<title>{`${c.name}: ${[...c.aa].join(' ')}`}</title></tspan>)}
           </>}
-          {nMajor > 0 && <tspan fill={MZ_DERIVED} fontWeight={600}>{`  ·  ▢ ${nMajor} human residue${nMajor > 1 ? 's' : ''} most vertebrates lack`}<title>A human residue (or base) boxed in orange: most of the other vertebrates aligned there carry another one (its tooltip names it).</title></tspan>}
+          {nMajor > 0 && <tspan fill={MZ_DERIVED} fontWeight={600}>{`  ·  ▢ ${nMajor} human residue${nMajor > 1 ? 's' : ''} most vertebrates lack`}<title>A human residue (or base) boxed in orange: more than half of the other vertebrates aligned there carry another one (its tooltip names it).</title></tspan>}
         </text>
         <g clipPath={`url(#${idPrefix}sashimi-clip-mz)`}>
           {/* the region's frame: its full height (a score of 1) in a light ground, half of it dashed */}
@@ -8598,7 +8598,7 @@ export default function SashimiViewer({
           const y = rowsTop + r * MZ_ROW + MZ_ROW - 3;
           if (row.kind === 'region') return <text key="nregion" x={PLOT_LEFT - 4} y={y + 2} textAnchor="end" fontSize={9} fontWeight={600} fill={INK.text} data-mz-region-label>
             <tspan x={PLOT_LEFT - 4} dy={-3}>Region</tspan><tspan x={PLOT_LEFT - 4} dy={10} fontSize={8.5} fontWeight={400} fill={INK.muted}>± 3 codons</tspan>
-            <title>{'Each codon\'s conservation mixed with its neighbours\': half its own share of vertebrates keeping the human residue, half the mean of the codons within 3 on each side (after Capra & Singh, Bioinformatics 2007;23:1875-82). The bar rises and darkens with it: tall and dark, a residue inside a stretch conserved all along; short and pale, conserved alone or in a variable stretch.'}</title></text>;
+            <title>{'Each codon\'s conservation mixed with its neighbours\': half its own share of vertebrates keeping the human residue (times the share of those read there without a deletion, Capra & Singh\'s gap penalty), half the mean of the codons within 3 on each side (after Capra & Singh, Bioinformatics 2007;23:1875-82). The bar rises and darkens with it: tall and dark, a residue inside a stretch conserved all along; short and pale, conserved alone or in a variable stretch.'}</title></text>;
           if (row.kind === 'pad') return null;
           // under the region: every clade unfolded to its species, or all folded, at once
           if (row.kind === 'all') { const all = mzClades.every(cl => mzOpen.includes(cl.name)); return (

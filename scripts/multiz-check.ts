@@ -5,7 +5,7 @@
  * Run: npx tsx scripts/multiz-check.ts
  */
 import { readFileSync } from 'node:fs';
-import { logoColumns, cdsBases, blosum62, similarity, splitCodonNeeds } from '../src/components/sashimi/multizLogo';
+import { logoColumns, cdsBases, blosum62, similarity, splitCodonNeeds, regionScores, regionOwn } from '../src/components/sashimi/multizLogo';
 import { parseMafBlock, readMafBlocks, MULTIZ_SELECTED, MULTIZ_SPECIES } from '../src/standalone/multiz';
 import type { TxModel } from '../src/components/sashimi/geometry';
 
@@ -44,9 +44,32 @@ const majors = codons.filter(c => c.major);
 ok('some human-specific residues in the stretch', majors.length > 0, majors.length);
 ok('a majority is never the human residue', majors.every(c => c.major!.ch !== c.human));
 ok('a majority outnumbers the human residue among the others', majors.every(c => c.major!.n > c.major!.human));
+ok('a majority is more than half of the others aligned (not merely the commonest)', majors.every(c => c.major!.n * 2 > c.major!.of), majors.filter(c => c.major!.n * 2 <= c.major!.of).map(c => [c.codon, c.major]));
+// every codon whose commonest other residue is not human but reaches half of the others or less is left unflagged
+const plural = codons.filter(c => { const o = c.letters.map(l => ({ ch: l.ch, n: l.n - (l.ch === c.human ? 1 : 0) })).sort((a, b) => b.n - a.n); return c.aligned - 1 >= 10 && o[0].ch !== c.human && o[0].n * 2 <= c.aligned - 1; });
+ok('a plurality short of a majority is not flagged', plural.length > 0 && plural.every(c => !c.major), plural.map(c => [c.codon, !!c.major]));
 ok('the others counted are the aligned minus human', cols.every(c => !c.major || c.major.of === c.aligned - 1));
 ok('p.356 (Gln, kept by most) is not flagged', !q356.major);
 console.log('  human-specific residues:', majors.map(c => `p.${c.human}${c.codon} (most: ${c.major!.ch} ${c.major!.n}/${c.major!.of})`).join(', '));
+
+// the region row: Capra & Singh's gap penalty (keep × share of the species read there with no deletion); a gapped codon
+// kept by every species aligned (as BRCA1 p.1052-1054: 11 aligned, 7 deleted, 3 not aligned) is not scored as conserved
+{
+  const sp = Array.from({ length: 20 }, (_, i) => `s${i}`);
+  // 7 codons on the + strand; codons 3-5 (the middle three) deleted in 7 species and missing in 3, kept by the 10 others
+  const human = 'ATGGCCGAGGAGGAGCTGAAA';
+  const rows: Record<string, string> = {};
+  sp.forEach((s, i) => { rows[s] = i < 7 ? 'ATGGCC---------CTGAAA' : i < 10 ? 'ATGGCC         CTGAAA' : human; });
+  const gtx = { strand: 1, exons: [{ start: 1000, end: 1021 }], cdsStart: 1000, cdsEnd: 1021 } as unknown as TxModel;
+  const g = logoColumns({ start: 1000, end: 1021, human, species: sp, rows }, gtx, 1000, 1021);
+  const c4 = g.find(c => c.codon === 4)!, c1 = g.find(c => c.codon === 1)!;
+  ok('gapped codon: 11 aligned, 7 deleted, 3 not aligned, all aligned keep it', c4.aligned === 11 && c4.gaps === 7 && c4.missing === 3 && c4.keep === 1, [c4.aligned, c4.gaps, c4.missing, c4.keep]);
+  ok('its own region score is 11/18', Math.abs(regionOwn(c4) - 11 / 18) < 1e-9, regionOwn(c4));
+  ok('an ungapped codon keeps its own share', regionOwn(c1) === 1, regionOwn(c1));
+  const rg = regionScores(g), v = rg.get(c4)!;
+  // own 11/18; neighbours 1..7 without 4: codons 1,2,6,7 at 1 and 3,5 at 11/18 → mean (4 + 22/18) / 6
+  ok('its region score about 0.61 + its neighbours, far below the 0.95 of the ungapped reading', Math.abs(v - (0.5 * 11 / 18 + 0.5 * (4 + 22 / 18) / 6)) < 1e-9 && v < 0.75, v);
+}
 
 // BLOSUM62: symmetric, its known values, and the similarity drawn from it
 const AA = 'ARNDCQEGHILKMFPSTWYV';
