@@ -1098,7 +1098,7 @@ function App() {
     const a = document.createElement('a'); a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
     setNotes([`Session saved as ${name} (${session.samples.length} sample${session.samples.length === 1 ? '' : 's'}, ${tabs.length} view${tabs.length === 1 ? '' : 's'}). Files are recorded by name: add them again when loading.`]);
-  }, [build, samples, fasta, annotations, opened, sessionName, runFolder, currentViews]);
+  }, [build, samples, fasta, annotations, opened, sessionName, runFolder, currentViews, links, knownVars]);
 
   // ---- Export: this page with the data of every view embedded, for a reader without the alignment files ----
   const exportHtml = useCallback(async (opts: ExportOptions) => {
@@ -1308,6 +1308,8 @@ function App() {
       progress('Writing the apps\' data…');
       const cnvPacked = await cgh.snapshot();
       const sv = svLastRef.current;
+      // the splicing runs as they are now (declared further down: read through their ref)
+      const sigRuns = sigRunsRef.current;
       if (sv || cnvPacked || sigRuns.length) payload.apps = { ...(sv ? { sv } : {}), ...(cnvPacked ? { cnvs: toBase64(cnvPacked) } : {}), ...(sigRuns.length ? { splicing: sigRuns } : {}) };
       progress('Writing the file…');
       const html = await buildExportHtml(payload);
@@ -1327,7 +1329,7 @@ function App() {
     }
     setExportProgress(null);
     setBusy(false);
-  }, [build, samples, fasta, annotations, sessionName, ds, currentViews]);
+  }, [build, samples, fasta, annotations, sessionName, ds, currentViews, links, knownVars]);
   const viewsWithReads = views.filter(v => (v.id === activeId ? viewerStateRef.current?.reads : stateOfTab(v).reads)).length;
 
   // ---- Every view on one SVG page: each tab is shown in turn, its plot serialised once loaded, then the current view comes back ----
@@ -1609,6 +1611,8 @@ function App() {
   /** bumped by the page's Clear: the page mounted afresh */
   const [sigKey, setSigKey] = useState(0);
   const [sigRuns, setSigRuns] = useState<SplicingRun[]>(() => (EMBEDDED?.apps?.splicing as SplicingRun[] | undefined) ?? []);
+  const sigRunsRef = useRef(sigRuns);
+  sigRunsRef.current = sigRuns;
   /** the same, for the export (a callback made once) */
   const svLastRef = useRef(svLast); svLastRef.current = svLast;
   /** the CNVs page's state, followed for the tiles' marks */
