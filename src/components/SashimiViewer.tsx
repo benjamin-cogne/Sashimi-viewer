@@ -30,7 +30,7 @@ import { CCRE_CLASSES, CCRE_CLASS, ccreTitle, type Ccre, type CcreClass } from '
 import { signalColumns, columnsExtent, signalRange, SIGNAL_COLORS, fmtSignal, type SignalColumns, type SignalGraph, type SignalScale } from './sashimi/signalTrack';
 import type { SignalInfo, SignalKind, SignalWindow } from '../standalone/signal';
 import { deltaClass, mergedTranscripts, type SplicePrediction, type SpliceSite, type SpliceTx } from './sashimi/spliceLookup';
-import { predictNmd } from './sashimi/nmd';
+import { classSourceText, clinvarClassOn, onGene, type ClinvarClass } from './sashimi/clinvarClass';
 import VcfVariantPanel, { type VcfSelection } from './sashimi/VcfVariantPanel';
 import { CONS, CONS_CATS, parseVcfHeader, parseVcfRecord, popFreqOf, scoresOf, vafOf, alleleKey, type GnomadFreq, alleleOf, alleleSpan, annotatedConsequences, filterPassed, sameTranscript, termText, zygosityOf, type ConsCat, type TxConsequence, type VcfHeader, type VcfRecord, type Allele } from './sashimi/vcfModel';
 import { aa3, computeConsequence, gnomadKeyOf, hgvsC, hgvsG, seqFromWindows, txSequence, txWindows, type TxSeq } from './sashimi/vcfConsequence';
@@ -5369,7 +5369,34 @@ export default function SashimiViewer({
    * drawn above the line, below for the missense ones, laid out by packNames (horizontal when they fit, else slanted;
    * pathogenic over likely pathogenic over uncertain, the selected one always named), the track as tall as its bands.
    */
-  const clinvarSides = useMemo(() => new WeakMap<ClinvarVariant, 'lof' | 'lofesc'>(), [clinvarNmdTx]); // eslint-disable-line react-hooks/exhaustive-deps
+  /**
+   * Each ClinVar variant's class and NMD call on the transcript shown (clinvarClassOn): from ClinVar's own words (its p.
+   * name, then its molecular consequence) at once, then, once the transcript's sequence is read, from its allele (the
+   * consequence computed on that transcript, the VCF tracks' engine), a few at a time between frames (a gene holds
+   * thousands); the layout is made again when they are all in.
+   */
+  const clinvarCls = useMemo(() => ({ quick: new WeakMap<ClinvarVariant, ClinvarClass>(), full: new WeakMap<ClinvarVariant, ClinvarClass>() }), [clinvarNmdTx, vcfTxSeq]); // eslint-disable-line react-hooks/exhaustive-deps
+  const [clinvarClsVer, setClinvarClsVer] = useState(0);
+  const clinvarClassOf = (v: ClinvarVariant): ClinvarClass => {
+    const known = clinvarCls.full.get(v) ?? clinvarCls.quick.get(v);
+    if (known) return known;
+    const k = clinvarClassOn(v, currentChrom, tx, clinvarNmdTx, null);
+    clinvarCls.quick.set(v, k);
+    return k;
+  };
+  useEffect(() => {
+    if (!showClinvar || !tx || !clinvarNmdTx || !vcfTxSeq) return;
+    const todo = clinvarView.list.filter(v => v.vcf && (clinvarVus || v.code !== 'VUS') && !clinvarCls.full.has(v) && onGene(v, clinvarNmdTx));
+    if (!todo.length) return;
+    let i = 0, timer = 0;
+    const step = () => {
+      const t0 = performance.now();
+      while (i < todo.length && performance.now() - t0 < 12) { const v = todo[i++]; clinvarCls.full.set(v, clinvarClassOn(v, currentChrom, tx, clinvarNmdTx, vcfTxSeq)); }
+      if (i < todo.length) timer = window.setTimeout(step, 0); else setClinvarClsVer(x => x + 1);
+    };
+    timer = window.setTimeout(step, 0);
+    return () => window.clearTimeout(timer);
+  }, [clinvarCls, clinvarView, clinvarVus, showClinvar]); // eslint-disable-line react-hooks/exhaustive-deps
   // laid out on the anchored scale (two views, as the base-wise tracks), kept while the view pans a quarter of its
   // width and through a zoom gesture: the marks, bins and names are only moved (panXf), not laid out again a frame
   const clinvarLayout = useMemo(() => {
@@ -5377,16 +5404,10 @@ export default function SashimiViewer({
     const all = clinvarView.list.filter(v => clinvarVus || v.code !== 'VUS');
     const list = all.filter(v => v.end > panRange[0] && v.start < panRange[1]);
     const PLOT_LEFT = panScale.plotLeft, plotRight = panScale.plotRight;
+    // the class and NMD call on the transcript shown (clinvarClassOf: once a variant and transcript, not at each frame)
     const sideOf = (v: ClinvarVariant): Side => {
-      if (v.effect === 'missense') return 'missense';
-      if (v.effect !== 'lof') return 'mid';
-      // the NMD call (the transcript's layout walked) once a variant and transcript, not at each frame
-      const known = clinvarSides.get(v);
-      if (known) return known;
-      const own = clinvarNmdTx && v.end > clinvarNmdTx.start && v.start < clinvarNmdTx.end && (!v.genes.length || v.genes.some(g => g.toUpperCase() === clinvarNmdTx.gene.toUpperCase()));
-      const side: Side = own && predictNmd(v, clinvarNmdTx).call === 'escape' ? 'lofesc' : 'lof';
-      clinvarSides.set(v, side);
-      return side;
+      const k = clinvarClassOf(v);
+      return k.effect === 'missense' ? 'missense' : k.effect !== 'lof' ? 'mid' : k.nmd?.call === 'escape' ? 'lofesc' : 'lof';
     };
     const placed = list.map(v => ({ v, x: panScale.x((v.start + v.end) / 2), side: sideOf(v) })).filter(p => p.x >= PLOT_LEFT && p.x <= plotRight);
     // too many variants for a mark each (as the VCF tracks decide it; two views laid out), or a window past 1 Mb: the histogram alone
@@ -5409,7 +5430,7 @@ export default function SashimiViewer({
     const up = pack(false), down = pack(true);
     const base = Math.round(CLINVAR_PANEL_H + 40 * (clinvarZf - 1) / 0.9), half = (base - 18) / 2 - 9;
     return { list, placed, sum, marks, sideOf, half, left: PLOT_LEFT, bandUp: up.band, bandDown: down.band, names: new Map([...up.byMark, ...down.byMark]), h: base + up.band + down.band + (protClinvar ? CLINVAR_BAR : 0) };
-  }, [clinvarView, clinvarVus, panScale, panRange, clinvarNmdTx, vcfSel?.clinvar?.id, clinvarZf, protClinvar, currentChrom, plotWidth, tx]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [clinvarView, clinvarVus, panScale, panRange, clinvarNmdTx, clinvarCls, clinvarClsVer, vcfSel?.clinvar?.id, clinvarZf, protClinvar, currentChrom, plotWidth, tx]); // eslint-disable-line react-hooks/exhaustive-deps
   /** the ClinVar marks built for a layout and a place (see renderClinvar) */
   const clinvarMarks = useRef<{ CL: typeof clinvarLayout; yOff: number; els: JSX.Element[] } | null>(null);
   const clinvarH = clinvarLayout.h;
@@ -8912,7 +8933,7 @@ export default function SashimiViewer({
     const stars = (n: number) => '★'.repeat(n) + '☆'.repeat(Math.max(0, 4 - n));
     const line = (v: ClinvarVariant) => `${v.sign} ${stars(v.stars)} · ${v.genes.join(', ') || '?'} · ${v.protein ?? ''}${v.protein && v.hgvs ? ' · ' : ''}${v.hgvs ?? `${currentChrom}:${(v.start + 1).toLocaleString('en-US')}`}${v.conseq ? ` · ${v.conseq}` : ''}`;
     const tip = (vs: ClinvarVariant[], side: Side) => `${vs.length === 1 ? '' : `${vs.length} ClinVar variants\n`}${vs.slice(0, 8).map(line).join('\n')}${vs.length > 8 ? `\n… and ${vs.length - 8} more` : ''}${
-      vs.length === 1 ? `\n${vs[0].conditions || 'condition not given'}\n${vs[0].review}${vs[0].origin ? ` · ${vs[0].origin}` : ''}${side === 'lofesc' ? `\npredicted to escape NMD: ${predictNmd(vs[0], clinvarNmdTx).why}` : side === 'lof' && clinvarNmdTx && vs[0].end > clinvarNmdTx.start && vs[0].start < clinvarNmdTx.end && (!vs[0].genes.length || vs[0].genes.some(g => g.toUpperCase() === clinvarNmdTx.gene.toUpperCase())) ? (n => (n.borderline ? `\npredicted NMD, borderline: ${n.why}` : ''))(predictNmd(vs[0], clinvarNmdTx)) : ''}` : ''}\nclick: ${vs.length === 1 ? (vs[0].vcf ? 'its details (consequences, NMD test, splicing predictions)' : 'its ClinVar details (no exact allele)') : 'zoom in to them'}`;
+      vs.length === 1 ? `\n${vs[0].conditions || 'condition not given'}\n${vs[0].review}${vs[0].origin ? ` · ${vs[0].origin}` : ''}${(k => `${(t => (t ? `\n${t}` : ''))(classSourceText(k, onGene(vs[0], clinvarNmdTx) ? clinvarNmdTx.id : null))}${k.nmd && side === 'lofesc' ? `\npredicted to escape NMD: ${k.nmd.why}` : k.nmd?.borderline ? `\npredicted NMD, borderline: ${k.nmd.why}` : ''}`)(clinvarClassOf(vs[0]))}` : ''}\nclick: ${vs.length === 1 ? (vs[0].vcf ? 'its details (consequences, NMD test, splicing predictions)' : 'its ClinVar details (no exact allele)') : 'zoom in to them'}`;
     const act = (vs: ClinvarVariant[]) => (e: React.MouseEvent) => {
       e.stopPropagation();
       // one variant (or several at one place, the view already narrow): its details in the variant panel, the one with an allele first
@@ -8973,7 +8994,7 @@ export default function SashimiViewer({
         const { x, side, vs, vus } = bin;
         const up = side === 'lof' || side === 'lofesc';
         // of uncertain significance: grey, a shorter stem (under the pathogenic ones), the same shape and side
-        const col = vus ? CLIN_VUS : side === 'mid' ? CLIN_COLOR[vs.some(v => v.effect === 'inframe') ? 'inframe' : 'other'] : CLIN_COLOR[side];
+        const col = vus ? CLIN_VUS : side === 'mid' ? CLIN_COLOR[vs.some(v => clinvarClassOf(v).effect === 'inframe') ? 'inframe' : 'other'] : CLIN_COLOR[side];
         const filled = !vus && vs.some(v => v.code === 'PG'), fill = vus ? '#e2e8f0' : filled ? col : '#ffffff', sw = filled ? 0.9 : vus ? 1 : 1.4, stroke = filled ? '#ffffff' : col;
         const stem = (vus ? Math.min(half - 12, (5 + 1.6 * Math.log2(vs.length)) * zf) : Math.min(half - 4 - 2 * zf, (12 + 2.4 * Math.log2(vs.length)) * zf)), r = (vus ? 2.8 : (vs.length > 1 ? 4.1 : 3.5) + (filled ? 0.3 : 0)) * zf;
         marks.push(

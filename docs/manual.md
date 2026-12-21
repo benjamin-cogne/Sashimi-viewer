@@ -768,7 +768,13 @@ short variants (under 50 bp; UCSC's ClinVar track through its API), drawn as the
 function (nonsense, frameshift, splice donor / acceptor, start lost) above the line, in orange when predicted to
 escape NMD on the transcript shown (within 50 nt of the last exon junction, PVS1; red otherwise, a stop 51–55 nt
 before it marked *borderline* in its tooltip), missense below it (triangles), the others on it
-(diamonds); filled: pathogenic, hollow: likely pathogenic. A mark gathers the variants within 3 px and says how many;
+(diamonds); filled: pathogenic, hollow: likely pathogenic. The class and the NMD call are decided on the transcript
+shown: a variant of its gene whose allele ClinVar gives takes the consequence computed on that transcript from the
+allele (as a VCF allele's, once the transcript's sequence is read; its premature stop read from the transcript built
+with it); otherwise ClinVar's p. name decides (a stop, a frameshift, p.Met1: loss of function; one residue for
+another: missense; an in-frame indel or a lost stop: in frame), and only without a telling p. name ClinVar's molecular
+consequence, which UCSC keeps for one transcript that may be another's. *Start lost* (no NMD) only for a variant on
+codon 1 (c.1 to c.3) of the transcript shown. The tooltip of one variant says which decided. A mark gathers the variants within 3 px and says how many;
 its tooltip lists them (classification, review stars, gene, p. and c. names, consequence; for one variant its
 conditions, review status, origin and why it escapes NMD). A click on one variant (or on several at one place once
 the view is 150 bp or less) opens it in the variant panel on the right, as a VCF variant: its ClinVar classification

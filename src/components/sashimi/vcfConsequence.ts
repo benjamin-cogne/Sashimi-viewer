@@ -48,6 +48,29 @@ export function shift3prime(al: Allele, tx: TxModel, seqAt: (start: number, end:
 }
 
 /**
+ * An insertion at an exon's edge where an intron starts (between the exon's last base and the donor's GT, or between
+ * the acceptor's AG and the exon's first base) goes into the mRNA: the intron's splice sites are not changed, so the
+ * inserted bases are spliced in with the exon (BRCA1 c.4986dup, c.4676dup: frameshifts). For the consequence and the
+ * transcript built with it, it is read inside the exon: a copy of the exon's bases next to it put before them (the
+ * same sequence), else the exon's edge base replaced by itself and the insertion. Its name keeps the 3′ position
+ * (hgvsC shifts the allele given). Other alleles are returned as they are.
+ */
+export function intoExon(al: Allele, tx: TxModel, seqAt: (start: number, end: number) => string): Allele {
+  if (al.kind !== 'ins') return al;
+  const s = al.pos0, n = al.alt.length;
+  // an exon edge with an intron on its other side (not the transcript's ends)
+  const ex = tx.exons.find(x => (s === x.end && s < tx.end) || (s === x.start && s > tx.start));
+  if (!ex) return al;
+  const atEnd = s === ex.end;
+  // a duplication of the exon's bases next to the edge: the copy before (+ strand side) them, strictly inside the exon
+  const [d0, d1] = atEnd ? [s - n, s] : [s, s + n];
+  if (d0 > ex.start && d1 < ex.end && seqAt(d0, d1).toUpperCase() === al.alt) return { ...al, pos0: atEnd ? d0 : d1 };
+  const edge = (atEnd ? seqAt(s - 1, s) : seqAt(s, s + 1)).toUpperCase();
+  if (!/^[ACGT]$/.test(edge)) return al;
+  return atEnd ? { pos0: s - 1, ref: edge, alt: edge + al.alt, kind: 'delins', raw: al.raw } : { pos0: s, ref: edge, alt: al.alt + edge, kind: 'delins', raw: al.raw };
+}
+
+/**
  * A deletion or an insertion left-aligned and anchored as VCF normalisation writes it (vt normalize, bcftools norm: Tan A
  * et al., Bioinformatics 2015;31:2202-4): moved to its leftmost position on the genome, the base before it as anchor.
  * gnomAD's, ClinVar's and a normalised VCF's alleles are written so. null when the reference does not give the base
@@ -250,9 +273,10 @@ function codingChange(C: string, M: string, mut: Isoform, al: Allele, tx: TxMode
   if (mut.stopIndex != null && M.length < C.length && C.length - M.length !== -net / 3 && C.slice(0, p) === M.slice(0, p)) {
     // a substitution: nonsense. An indel bringing a stop: the residues it replaces (those of the codons it touches)
     // or stands between, then what is read up to the stop (HGVS: p.(Lys2_Cys3insTer), p.(Ser4_Gln5delinsTer))
+    // (several bases changing a residue then bringing a stop, c.66_67delinsTT: p.(Leu22_Glu23delinsPheTer), as an indel's)
     const at = (i: number) => `${aa3(C[i])}${i + 1}`, read = aaRun(M.slice(p));
-    if (al.kind === 'snv' || al.kind === 'mnv') { if (p === M.length) return { term: 'stop_gained', hgvsp: `p.(${at(p)}*)` }; }
-    else if (al.kind === 'ins') return { term: 'stop_gained', hgvsp: p > 0 ? `p.(${at(p - 1)}_${at(p)}ins${read}Ter)` : `p.(${at(p)}*)` };
+    if ((al.kind === 'snv' || al.kind === 'mnv') && p === M.length) return { term: 'stop_gained', hgvsp: `p.(${at(p)}*)` };
+    if (al.kind === 'ins') return { term: 'stop_gained', hgvsp: p > 0 ? `p.(${at(p - 1)}_${at(p)}ins${read}Ter)` : `p.(${at(p)}*)` };
     else {
       const lastAa = Math.min(C.length - 1, Math.max(p, lastAa0));
       return { term: 'stop_gained', hgvsp: lastAa > p || read ? `p.(${at(p)}${lastAa > p ? `_${at(lastAa)}` : ''}delins${read}Ter)` : `p.(${at(p)}*)` };
@@ -310,7 +334,8 @@ export function computeConsequence(given: Allele, givenSpan: [number, number], t
   const base = { transcript: tx.transcriptId, gene: tx.geneName, source: 'computed' as const };
   // a deletion or an insertion in a repeat is one event wherever the VCF anchors it: it is read at its most 3′ position
   // on the transcript (the HGVS 3′ rule), so that its c. name, its p. name and its consequence say the same thing
-  const al = ts ? shift3prime(given, tx, ts.seqAt) : given;
+  // an insertion at an exon's edge read inside the exon (intoExon): its name stays that of the allele at its 3′ position
+  const named = ts ? shift3prime(given, tx, ts.seqAt) : given, al = ts ? intoExon(named, tx, ts.seqAt) : given;
   const [s, e]: [number, number] = al === given ? givenSpan : [al.pos0, al.pos0 + al.ref.length];
   const protLen = ts ? ts.canonical.protein.length : tx.cdsStart != null && tx.cdsEnd != null ? Math.round(tx.exons.reduce((t, x) => t + Math.max(0, Math.min(x.end, tx.cdsEnd!) - Math.max(x.start, tx.cdsStart!)), 0) / 3) - 1 : 0;
   if (e <= tx.start - 5000 || s >= tx.end + 5000) return { ...base, terms: ['intergenic_variant'], cat: 'other', aa: null };
@@ -353,7 +378,7 @@ export function computeConsequence(given: Allele, givenSpan: [number, number], t
   } else if (exonic) terms.push(cpos.kind === 'utr3' ? '3_prime_UTR_variant' : '5_prime_UTR_variant');
   else if (!terms.some(t => t === 'splice_donor_variant' || t === 'splice_acceptor_variant')) terms.push('intron_variant');
   const worst = worstTerm(terms);
-  return { ...base, terms: [worst, ...terms.filter(t => t !== worst)], cat: catOfTerm(worst), hgvsc: hgvsC(al, tx, ts?.seqAt), hgvsp, where: whereOf(tx, s),
+  return { ...base, terms: [worst, ...terms.filter(t => t !== worst)], cat: catOfTerm(worst), hgvsc: hgvsC(named, tx, ts?.seqAt), hgvsp, where: whereOf(tx, s),
     aa: tx.cdsStart != null ? aaOfLabel(cpos.bare, Math.max(1, protLen)) : null };
 }
 
@@ -393,7 +418,7 @@ export function nmdTest(al: Allele, span: [number, number], tx: TxModel, ts: TxS
     return { kind: 'skip', assumed: true, note: `exon ${site.exonRank}/${n} skipping assumed (${len} nt, ${len % 3 === 0 ? 'in frame' : 'out of frame'}): the commonest outcome of a lost canonical ${site.donor ? 'donor' : 'acceptor'}; cryptic sites or intron retention are not predicted`,
       story: { event: { kind: 'skip', text: `${label}: exon ${site.exonRank} skipping assumed`, affected: [site.exonRank], blocks, canonical: canonBlocks }, canonical, aberrant, verdict, diff, domains: domainStatus(pickDomains(features), diff) } };
   }
-  const aberrant = buildIsoform(canonBlocks, tx, withAllele(ts.seqAt, al));
+  const aberrant = buildIsoform(canonBlocks, tx, withAllele(ts.seqAt, intoExon(shift3prime(al, tx, ts.seqAt), tx, ts.seqAt)));
   const ptc = cons.terms.some(t => t === 'stop_gained' || t === 'frameshift_variant');
   let verdict: NmdVerdict;
   if (ptc) verdict = nmdVerdict({ ...aberrant, stopGenomic: null }, canonical);

@@ -27,7 +27,7 @@ export interface ClinvarVariant {
   /** a nucleotide HGVS, and a protein one when ClinVar gives it */
   hgvs: string | null; protein: string | null;
   len: number;
-  /** ClinVar's molecular consequence (the first one, as UCSC keeps it), and its class */
+  /** ClinVar's molecular consequence (the first one, as UCSC keeps it: maybe another transcript's), and the class from ClinVar's words (clinvarEffectWhy: its p. name first) */
   conseq: string; effect: ClinvarEffect;
   /** the allele as ClinVar's VCF writes it (UCSC's vcfDesc: chr17:43124016:CCAGATGGGACA>C), when given */
   vcf: { pos: number; ref: string; alt: string } | null;
@@ -36,21 +36,45 @@ export interface ClinvarVariant {
 }
 
 /**
- * The class of a molecular consequence, as UCSC's ClinVar track writes it (ClinVar VCF's MC, SO term with spaces):
- * UCSC's truncating set (nonsense, frameshift, splice donor / acceptor) and a lost start codon are loss of function;
- * missense; in-frame indels and a lost stop codon in frame; anything else (synonymous, intronic, UTR, non-coding) other.
- * Without a consequence, the protein HGVS decides (a stop or a frameshift: loss of function; one residue for another: missense).
+ * The class of a ClinVar variant from ClinVar's own words: its protein HGVS first (the p. name of its title, on
+ * ClinVar's preferred transcript: a start codon changed (p.Met1…), a frameshift or a stop is loss of function, a stop
+ * lost (ext) in frame, one residue for another (or as many for as many) missense, an in-frame indel in frame), then its
+ * molecular consequence (ClinVar VCF's MC as UCSC keeps it: the first one, which may be another transcript's, so it only
+ * decides when the p. name does not: no p. name, a synonymous or an unknown one): nonsense, frameshift, splice donor /
+ * acceptor and a lost start codon loss of function; missense; in-frame indels and a lost stop codon in frame; anything
+ * else (synonymous, intronic, UTR, non-coding) other. On the transcript shown, a variant naming its allele is classed
+ * by the consequence computed there instead (clinvarClass.ts).
  */
-export function clinvarEffect(conseq: string, protein: string | null): ClinvarEffect {
+export function clinvarEffectWhy(conseq: string, protein: string | null): { effect: ClinvarEffect; source: 'protein' | 'consequence' | 'none' } {
+  const fromP = proteinEffect(protein ?? '');
+  if (fromP) return { effect: fromP, source: 'protein' };
   const c = conseq.toLowerCase().replace(/_/g, ' ');
-  if (/nonsense|stop gained|frameshift|splice (donor|acceptor)|initiator codon|start lost/.test(c)) return 'lof';
-  if (/missense/.test(c)) return 'missense';
-  if (/inframe|in-frame|stop lost/.test(c)) return 'inframe';
-  if (c) return 'other';
-  const p = protein ?? '';
-  if (/(Ter|\*|X)\)?$|fs/.test(p)) return 'lof';
-  if (/^p\.\(?[A-Z][a-z]{2}\d+[A-Z][a-z]{2}\)?$/.test(p)) return 'missense';
-  return 'other';
+  if (/nonsense|stop gained|frameshift|splice (donor|acceptor)|initiator codon|start lost/.test(c)) return { effect: 'lof', source: 'consequence' };
+  if (/missense/.test(c)) return { effect: 'missense', source: 'consequence' };
+  if (/inframe|in-frame|stop lost/.test(c)) return { effect: 'inframe', source: 'consequence' };
+  return { effect: 'other', source: c ? 'consequence' : 'none' };
+}
+export const clinvarEffect = (conseq: string, protein: string | null): ClinvarEffect => clinvarEffectWhy(conseq, protein).effect;
+
+const AA = '(?:[A-Z][a-z]{2})';
+/** The class a protein HGVS says (p.Glu1817Ter, p.(Glu1817*), p.Lys711fs, p.Met1?, p.Cys1787_Gly1788delinsSerAsp), or null when it says none (synonymous, p.?, none). */
+function proteinEffect(p: string): ClinvarEffect | null {
+  const b = p.replace(/^p\.\(?|\)$/g, '');
+  if (!p.startsWith('p.') || !b || b === '?' || b === '=' || /=$/.test(b)) return null;
+  if (/^Met1(?!\d)/.test(b)) return 'lof';
+  if (/fs/.test(b)) return 'lof';
+  // a lost stop (p.Ter1864GlnextTer?, p.Ter1864Gln): in frame
+  if (/ext|^Ter\d/.test(b)) return 'inframe';
+  if (/(Ter|\*|X)$/.test(b)) return 'lof';
+  if (new RegExp(`^${AA}\\d+${AA}$`).test(b)) return 'missense';
+  const di = new RegExp(`^${AA}\\d+(?:_${AA}\\d+)?delins((?:${AA})+)$`).exec(b);
+  if (di) {
+    // as many residues for as many: missense (as Ensembl VEP and the consequence computed here call it)
+    const r = /^[A-Z][a-z]{2}(\d+)(?:_[A-Z][a-z]{2}(\d+))?/.exec(b)!, n = r[2] ? Number(r[2]) - Number(r[1]) + 1 : 1;
+    return di[1].length / 3 === n ? 'missense' : 'inframe';
+  }
+  if (/del|ins|dup/.test(b)) return 'inframe';
+  return null;
 }
 
 const KIND: Record<string, ClinvarKind> = { LOSS: 'loss', GAIN: 'gain', INV: 'inv', STRUCT: 'complex', SUBST: 'snv', INS: 'indel', SEQALT: 'other', SEQLEN: 'indel' };
