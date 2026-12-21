@@ -40,7 +40,8 @@ import { exportedCall, thresholdAt, type MethylWindow } from './methylation';
 import { fileKindOf, kindExtensions, type SampleKind } from './fileKinds';
 import { EMBEDDED_APP, EMBEDDED_VERSION, EmbeddedDataSource, buildExportHtml, embeddedSamples, encodeCoverageV2, encodeMethyl, encodeReadsV2, pageIsUnbuilt, readEmbedded, type EmbeddedExport, type EmbeddedView, type EncodedCoverage, type EncodedCoverageV2, type EncodedReadsV2, type EmbeddedPhase, type EncodedMethyl } from './embedded';
 import { isHumanBuild, humanBuild, type GenomeBuild, type Assembly } from './ensembl';
-import { VARIANT_DB_EXT, openVariantDb } from './variantDb';
+import { VARIANT_DB_EXT } from './variantDb';
+import { openVariantDb } from './variantDbClient';
 import { ANNOTATION_EXT, ANNOTATION_INDEX_EXT, loadAnnotation, type AnnotationFileInfo } from './annotation';
 import { scanNamesInWorker } from './annotationWorkerClient';
 import { assemblyOfHeader } from './assembly';
@@ -521,16 +522,29 @@ function App() {
   /** the variant database given (variantDb.ts): read, handed to the data source; the views ask for its variants again */
   const [variantDbSeq, setVariantDbSeq] = useState(0);
   const addVariantDb = useCallback(async (file: File) => {
+    // the read's progress, a line of the notes while it runs (put back if the notes were reset meanwhile)
+    const reading = `Reading ${file.name}…`;
+    let shown = -1;
+    const progress = (f: number) => {
+      const pc = Math.floor(f * 100);
+      if (pc === shown) return;
+      shown = pc;
+      setNotes(n => [...n.filter(x => !x.startsWith(reading)), `${reading} ${pc}%`]);
+    };
+    progress(0);
     try {
-      const db = await openVariantDb(file);
+      const db = await openVariantDb(file, progress);
       const c = db.counts;
       const note = `${file.name}: ${db.variants.length.toLocaleString('en-US')} variants (${Object.entries(c).map(([b, k]) => `${b} ${k!.toLocaleString('en-US')}`).join(', ')}), drawn as a variant track; those of the other build lifted over.`;
       // the variants whose stored bases the genome contradicts, counted in the same note as the windows read meet them
       const bad = (k: number) => ` ${k.toLocaleString('en-US')} of those shown so far store bases the genome does not hold there (wrong build or entry?): drawn on the genome's bases, ringed in red dashes.`;
       ds.setVariantDb(db, k => setNotes(n => n.map(x => (x.startsWith(note) ? note + bad(k) : x))));
       setVariantDbSeq(n => n + 1);
-      setNotes(n => [...n, note]);
-    } catch (e: any) { setError(`${file.name} not read: ${e?.message || e}`); }
+      setNotes(n => [...n.filter(x => !x.startsWith(reading)), note]);
+    } catch (e: any) {
+      setNotes(n => n.filter(x => !x.startsWith(reading)));
+      setError(`${file.name} not read: ${e?.message || e}`);
+    }
   }, [ds]);
   const addFiles = useCallback((list: FileList | File[] | PathedFile[], opts: { bedFromFolder?: boolean } = {}) => { void (async () => {
     const given = Array.from(list as ArrayLike<File | PathedFile>);

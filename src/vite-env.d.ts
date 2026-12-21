@@ -13,5 +13,5 @@ interface ImportMetaEnv {
 /** version from package.json, injected by the build */
 declare const __APP_VERSION__: string;
 
-// sql.js with its WebAssembly inlined (variantDb.ts): typed where it is used
+// sql.js with its WebAssembly inlined (variantDbRead.ts): typed where it is used
 declare module 'sql.js/dist/sql-wasm-inline.js';

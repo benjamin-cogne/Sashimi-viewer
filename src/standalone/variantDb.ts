@@ -1,7 +1,8 @@
 /**
  * A laboratory's variant database (SQLite: tables variant, gene_annotation, variant_history, variant_patient,
- * patient), dropped on the page and read here with sql.js (SQLite compiled to WebAssembly), whole, into memory: a few
- * thousand variants load in well under a second, and a window's variants are then a lookup. Nothing is sent anywhere.
+ * patient), dropped on the page and read with sql.js (SQLite compiled to WebAssembly) in a worker (variantDbClient.ts),
+ * whole, into memory: the page's thread stays free while it reads, and a window's variants are then a lookup. Nothing
+ * is sent anywhere.
  *
  * Coordinates are HGVS-style, 1-based inclusive (variant.start / end, `g.` name); each variant carries its assembly
  * (GRCh37 or GRCh38). The viewer asks on its build: variants of the other one are lifted over (Ensembl's assembly map,
@@ -11,6 +12,7 @@ import type { GenomeBuild } from './ensembl';
 import { liftSegments, liftRange } from './liftover';
 import { parseVcfHeader, parseVcfRecord, type VcfHeader, type VcfRecord } from '../components/sashimi/vcfModel';
 import { checkRef } from './variantResolve';
+import { chrOf } from './variantDbRead';
 
 export interface DbAnnotation { transcript: string; gene: string; hgnc: number | null; c: string; p: string; effect: string; coding: boolean }
 export interface DbHistory { created: string; updated: string; by: string; acmg: string; cls: number | null; note: string; hgnc: number | null }
@@ -33,11 +35,6 @@ export interface DbVariantHit { v: DbVariant; start: number; end: number; lifted
 
 /** the file names read as a variant database */
 export const VARIANT_DB_EXT = /\.(db|sqlite3?)$/i;
-
-const chrOf = (c: string) => (/^chr/i.test(c) ? `chr${c.slice(3)}` : `chr${c}`).replace(/^chrMT$/i, 'chrM');
-// text, whether the column holds TEXT or a BLOB of its bytes (a database may store the alleles so)
-const s = (x: unknown) => (x == null ? '' : x instanceof Uint8Array ? new TextDecoder().decode(x) : String(x));
-const n = (x: unknown) => (x == null || x === '' ? null : Number(x));
 
 export class VariantDb {
   readonly name: string;
@@ -101,44 +98,6 @@ export const latestClass = (v: DbVariant): number | null => {
   for (let i = v.history.length - 1; i >= 0; i--) if (v.history[i].cls != null) return v.history[i].cls;
   return null;
 };
-
-/** Reads the file: an error when it is not SQLite, or lacks the tables of a variant database. */
-export async function openVariantDb(file: Blob & { name: string }): Promise<VariantDb> {
-  // read whole, then copied into SQLite's memory: a larger file would take the tab
-  if (file.size > 200e6) throw new Error(`${file.name}: over 200 MB, not read (a variant database is read whole into memory)`);
-  const { default: initSqlJs } = await import('sql.js/dist/sql-wasm-inline.js') as unknown as { default: (o?: object) => Promise<SqlJs> };
-  const SQL = await initSqlJs();
-  const db = new SQL.Database(new Uint8Array(await file.arrayBuffer()));
-  try {
-    const tables = new Set((db.exec("select name from sqlite_master where type = 'table'")[0]?.values ?? []).map(r => String(r[0])));
-    for (const t of ['variant', 'gene_annotation', 'variant_history']) if (!tables.has(t)) throw new Error(`${file.name}: no table "${t}" (not a variant database)`);
-    const rows = (sql: string) => db.exec(sql)[0]?.values ?? [];
-    const cols = (t: string) => new Set(rows(`pragma table_info("${t}")`).map(r => String(r[1])));
-    const byId = new Map<number, DbVariant>();
-    for (const r of rows('select variant_id, assembly, chromosome, start, end, type, gNomen, deleted, inserted from variant')) {
-      const asm = /37|hg19/i.test(s(r[1])) ? 'GRCh37' : 'GRCh38';
-      byId.set(Number(r[0]), { id: Number(r[0]), assembly: asm, chrom: chrOf(s(r[2])), start: Number(r[3]), end: Number(r[4]), type: s(r[5]), g: s(r[6]), ref: s(r[7]), alt: s(r[8]), ann: [], history: [], patients: [] });
-    }
-    for (const r of rows('select variant_id, transcript, gene_symbol, hgnc_id, cNomen, pNomen, coding_effect, is_coding from gene_annotation')) {
-      byId.get(Number(r[0]))?.ann.push({ transcript: s(r[1]), gene: s(r[2]), hgnc: n(r[3]), c: s(r[4]), p: s(r[5]), effect: s(r[6]), coding: !!Number(r[7]) });
-    }
-    const hc = cols('variant_history');
-    for (const r of rows(`select variant_id, created, updated, updated_by, acmg, classification, note, ${hc.has('hgnc_id') ? 'hgnc_id' : 'null'} from variant_history order by coalesce(updated, created), id`)) {
-      byId.get(Number(r[0]))?.history.push({ created: s(r[1]), updated: s(r[2]), by: s(r[3]), acmg: s(r[4]), cls: n(r[5]), note: s(r[6]), hgnc: n(r[7]) });
-    }
-    if (tables.has('variant_patient')) {
-      const pc = cols('variant_patient'), fam = tables.has('patient');
-      const opt = (c: string) => (pc.has(c) ? `vp.${c}` : 'null');
-      for (const r of rows(`select vp.variant_id, vp.patient_id, ${fam ? 'p.family_id' : 'null'}, vp.comment, vp.phenotype, vp.hpo_ids, vp.rna_analysis, ${opt('created')}, ${opt('created_by')}, ${opt('hgnc_id')}
-          from variant_patient vp${fam ? ' left join patient p on p.patient_id = vp.patient_id' : ''}`)) {
-        byId.get(Number(r[0]))?.patients.push({ id: s(r[1]), family: s(r[2]), comment: s(r[3]), phenotype: s(r[4]), hpo: s(r[5]), rna: s(r[6]), created: s(r[7]), by: s(r[8]), hgnc: n(r[9]) });
-      }
-    }
-    return new VariantDb(file.name, [...byId.values()].filter(v => Number.isFinite(v.start) && Number.isFinite(v.end)));
-  } finally { db.close(); }
-}
-
-interface SqlJs { Database: new (data: Uint8Array) => { exec(sql: string): { columns: string[]; values: unknown[][] }[]; close(): void } }
 
 const VDB_HEADER_LINES = [
   '##fileformat=VCFv4.2',
