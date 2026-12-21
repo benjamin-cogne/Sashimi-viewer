@@ -16,7 +16,7 @@
 import { buildIsoform, domainStatus, nmdVerdict, pickDomains, proteinDiff, type Block, type Isoform, type NmdVerdict, type SpliceStory } from './spliceModel';
 import { cdnaPosition, translateCodon, type TxModel } from './geometry';
 import type { ProteinDomain } from './types';
-import { alleleKey, alleleOf, catOfTerm, worstTerm, type Allele, type TxConsequence, type VcfRecord } from './vcfModel';
+import { alleleKey, alleleOf, catOfTerm, svEvent, worstTerm, type Allele, type ConsCat, type TxConsequence, type VcfRecord } from './vcfModel';
 
 const AA3: Record<string, string> = { A: 'Ala', R: 'Arg', N: 'Asn', D: 'Asp', C: 'Cys', Q: 'Gln', E: 'Glu', G: 'Gly', H: 'His', I: 'Ile', L: 'Leu', K: 'Lys', M: 'Met', F: 'Phe', P: 'Pro', S: 'Ser', T: 'Thr', W: 'Trp', Y: 'Tyr', V: 'Val', U: 'Sec', O: 'Pyl', '*': 'Ter', X: 'Xaa' };
 export const aa3 = (c: string | undefined) => (c ? AA3[c] ?? 'Xaa' : '?');
@@ -339,6 +339,8 @@ export function computeConsequence(given: Allele, givenSpan: [number, number], t
   const [s, e]: [number, number] = al === given ? givenSpan : [al.pos0, al.pos0 + al.ref.length];
   const protLen = ts ? ts.canonical.protein.length : tx.cdsStart != null && tx.cdsEnd != null ? Math.round(tx.exons.reduce((t, x) => t + Math.max(0, Math.min(x.end, tx.cdsEnd!) - Math.max(x.start, tx.cdsStart!)), 0) / 3) - 1 : 0;
   if (e <= tx.start - 5000 || s >= tx.end + 5000) return { ...base, terms: ['intergenic_variant'], cat: 'other', aa: null };
+  const sv = svEvent(given, givenSpan);
+  if (sv) return { ...base, ...svConsequence(sv, tx, protLen) };
   if (al.kind === 'sv' || al.kind === 'other') {
     const exonic = tx.exons.some(x => ov(s, Math.max(e, s + 1), x.start, x.end));
     return { ...base, terms: [exonic ? 'feature_truncation' : 'intron_variant'], cat: 'other', where: whereOf(tx, s), aa: tx.cdsStart != null ? 1 : null };
@@ -380,6 +382,67 @@ export function computeConsequence(given: Allele, givenSpan: [number, number], t
   const worst = worstTerm(terms);
   return { ...base, terms: [worst, ...terms.filter(t => t !== worst)], cat: catOfTerm(worst), hgvsc: hgvsC(named, tx, ts?.seqAt), hgvsp, where: whereOf(tx, s),
     aa: tx.cdsStart != null ? aaOfLabel(cpos.bare, Math.max(1, protLen)) : null };
+}
+
+/**
+ * A symbolic structural allele (<DEL>, <DUP>, <INV>, <INS>) on a transcript, from the bases it changes (svEvent), in
+ * Ensembl VEP's terms for structural variants: a deletion of the whole transcript is transcript_ablation (loss of
+ * function), a duplication of it transcript_amplification; one over exons feature_truncation (deletion, inversion) or
+ * feature_elongation (duplication, insertion), the exons named. A deletion is also read for the protein: the start or
+ * the stop codon deleted (start_lost, stop_lost), else whole coding exons removed between two introns, in frame or not
+ * (the exon lengths: the breakpoints' exact bases do not matter there); a breakpoint inside an exon leaves the protein
+ * unpredicted.
+ */
+function svConsequence(sv: { kind: 'DEL' | 'DUP' | 'INV' | 'INS'; start: number; end: number }, tx: TxModel, protLen: number): Omit<ComputedConsequence, 'transcript' | 'gene' | 'source'> {
+  const { kind, start: a, end: b } = sv, n = tx.exons.length, coding = tx.cdsStart != null && tx.cdsEnd != null;
+  if (b <= tx.start || a >= tx.end) {
+    const down = (a >= tx.end) === (tx.strand > 0);
+    return { terms: [down ? 'downstream_gene_variant' : 'upstream_gene_variant'], cat: 'other', aa: coding ? (down ? protLen : 1) : null };
+  }
+  const point = kind === 'INS';
+  // an insertion between two bases of an exon (at its edge it is outside: intronic or flanking)
+  const hit = tx.exons.filter(x => (point ? a > x.start && a < x.end : ov(a, b, x.start, x.end)));
+  const whole = point ? [] : hit.filter(x => x.start >= a && x.end <= b), cut = hit.filter(x => !whole.includes(x));
+  const ranks = (xs: typeof hit) => { const r = xs.map(x => x.rank).sort((p, q) => p - q); return !r.length ? '' : r.length === 1 ? `exon ${r[0]}/${n}` : r[r.length - 1] - r[0] === r.length - 1 ? `exons ${r[0]}–${r[r.length - 1]}/${n}` : `exons ${r.join(', ')}/${n}`; };
+  const verb = kind === 'DEL' ? 'deleted' : kind === 'DUP' ? 'duplicated' : kind === 'INV' ? 'inverted' : 'inserted';
+  // the first residue the change reaches, in the transcript's direction (drawn there on the protein)
+  const aaAt = (): number | null => {
+    if (!coding) return null;
+    const cs = tx.cdsStart!, ce = tx.cdsEnd!;
+    const parts = tx.exons.map(x => [Math.max(x.start, cs, a), Math.min(x.end, ce, point ? a + 1 : b)] as const).filter(([p, q]) => p < q);
+    if (!parts.length) return a < cs === tx.strand > 0 ? 1 : protLen;
+    const g = tx.strand > 0 ? Math.min(...parts.map(p => p[0])) : Math.max(...parts.map(p => p[1])) - 1;
+    return aaOfLabel(cdnaPosition(g, tx).bare, Math.max(1, protLen));
+  };
+  if (!point && a <= tx.start && b >= tx.end) {
+    const all = `the whole transcript (${n} exon${n === 1 ? '' : 's'}) ${verb}`;
+    if (kind === 'DEL') return { terms: ['transcript_ablation'], cat: 'stop', where: all, aa: coding ? 1 : null };
+    if (kind === 'DUP') return { terms: ['transcript_amplification'], cat: 'other', where: all, aa: coding ? 1 : null };
+    return { terms: [coding ? 'coding_transcript_variant' : 'non_coding_transcript_variant'], cat: 'other', where: all, aa: coding ? 1 : null };
+  }
+  if (!hit.length) {
+    // in an intron, or past one end of the transcript with the other inside an intron
+    const inside = tx.exons.some(x => x.end <= a) && tx.exons.some(x => x.start >= b);
+    return { terms: [inside ? 'intron_variant' : tx.strand > 0 === a < tx.start ? 'upstream_gene_variant' : 'downstream_gene_variant'], cat: inside ? 'intron' : 'other', where: whereOf(tx, a), aa: aaAt() };
+  }
+  const where = point ? `inserted into ${ranks(cut)}` : [whole.length ? `${ranks(whole)} ${verb}` : '', cut.length ? `${ranks(cut)} cut (a breakpoint in it)` : ''].filter(Boolean).join(' · ');
+  if (kind === 'DUP' || kind === 'INS') return { terms: ['feature_elongation'], cat: 'other', where, aa: aaAt() };
+  if (kind === 'INV') return { terms: ['feature_truncation'], cat: 'other', where, aa: aaAt() };
+  // a deletion: the protein, where its exons say it
+  const terms = ['feature_truncation'];
+  let cat: ConsCat = 'other';
+  if (coding) {
+    const cs = tx.cdsStart!, ce = tx.cdsEnd!;
+    const startCodon: [number, number] = tx.strand > 0 ? [cs, cs + 3] : [ce - 3, ce], stopCodon: [number, number] = tx.strand > 0 ? [ce - 3, ce] : [cs, cs + 3];
+    if (ov(a, b, ...startCodon)) { terms.push('start_lost'); cat = 'stop'; }
+    else if (ov(a, b, ...stopCodon)) { terms.push('stop_lost'); cat = 'stop'; }
+    else if (!cut.length) {
+      const lost = whole.reduce((t, x) => t + Math.max(0, Math.min(x.end, ce) - Math.max(x.start, cs)), 0);
+      if (lost % 3) { terms.push('frameshift_variant'); cat = 'frameshift'; } else if (lost) { terms.push('inframe_deletion'); cat = 'inframe'; }
+    } else if (hit.some(x => ov(x.start, x.end, cs, ce))) terms.push('coding_sequence_variant');
+  }
+  const worst = worstTerm(terms);
+  return { terms: [worst, ...terms.filter(t => t !== worst)], cat, where, aa: aaAt() };
 }
 
 // ---- the NMD test ----

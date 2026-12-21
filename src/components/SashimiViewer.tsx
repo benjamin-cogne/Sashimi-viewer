@@ -33,7 +33,7 @@ import { signalBuildMismatch } from '../standalone/signal';
 import { deltaClass, mergedTranscripts, type SplicePrediction, type SpliceSite, type SpliceTx } from './sashimi/spliceLookup';
 import { classSourceText, clinvarClassOn, onGene, type ClinvarClass } from './sashimi/clinvarClass';
 import VcfVariantPanel, { type VcfSelection } from './sashimi/VcfVariantPanel';
-import { CONS, CONS_CATS, parseVcfHeader, parseVcfRecord, popFreqOf, scoresOf, vafOf, alleleKey, type GnomadFreq, alleleOf, alleleSpan, annotatedConsequences, filterPassed, sameTranscript, termText, zygosityOf, type ConsCat, type TxConsequence, type VcfHeader, type VcfRecord, type Allele } from './sashimi/vcfModel';
+import { CONS, CONS_CATS, parseVcfHeader, parseVcfRecord, popFreqOf, scoresOf, vafOf, alleleKey, type GnomadFreq, alleleOf, alleleSpan, svEvent, annotatedConsequences, filterPassed, sameTranscript, termText, zygosityOf, type ConsCat, type TxConsequence, type VcfHeader, type VcfRecord, type Allele } from './sashimi/vcfModel';
 import { aa3, computeConsequence, gnomadKeyOf, hgvsC, hgvsG, seqFromWindows, txSequence, txWindows, type TxSeq } from './sashimi/vcfConsequence';
 import SvCartoon from './sashimi/SvCartoon';
 import { plainCopy } from './sashimi/SvNomenclatureBox';
@@ -2609,6 +2609,14 @@ export default function SashimiViewer({
   }, [vcfProtein, tx]); // eslint-disable-line react-hooks/exhaustive-deps
   /** `h`: its file's header; `g`: the allele as gnomAD names it (gnomadKeyOf: an indel left-aligned on the transcript's reference) */
   type VcfItem = { rec: VcfRecord; a: number; al: Allele; span: [number, number]; cons: TxConsequence & { aa: number | null }; freq: number | null; h: VcfHeader; g: ReturnType<typeof gnomadKeyOf> };
+  /** a structural allele (<DEL> to its END), which has no c. name: its kind and length (DEL 110 kb); an insertion, its ALT */
+  const svName = (it: VcfItem) => { const ev = svEvent(it.al, it.span); return !ev ? '' : ev.kind === 'INS' ? it.al.raw : `${ev.kind} ${formatBp(ev.end - ev.start)}`; };
+  /** and where: the bases it changes, 1-based (chr17:43,030,001-43,140,000 <DEL>, 110 kb) */
+  const svWhere = (it: VcfItem) => {
+    const ev = svEvent(it.al, it.span);
+    return !ev ? null : ev.kind === 'INS' ? `${it.rec.chrom}:${ev.start.toLocaleString('en-US')}^${(ev.start + 1).toLocaleString('en-US')} ${it.al.raw}`
+      : `${it.rec.chrom}:${(ev.start + 1).toLocaleString('en-US')}-${ev.end.toLocaleString('en-US')} ${it.al.raw}, ${formatBp(ev.end - ev.start)}`;
+  };
   /** each file's alleles with their consequence on the transcript shown: the file's own for it, else computed */
   const vcfAnnMemo = useRef(new WeakMap<VcfRecord, { tx: string; by: { ann: TxConsequence[]; fromFile: TxConsequence | undefined; freq: number | null }[] }>());
   const vcfItems = useMemo(() => {
@@ -5469,7 +5477,11 @@ export default function SashimiViewer({
       && !(sIdx >= 0 && vcfMinVaf > 0 && (vafOf(it.rec, sIdx, it.a) ?? 1) * 100 < vcfMinVaf));
     const xOf = (it: VcfItem): number | null => {
       if (it.span[1] < viewStart || it.span[0] > viewEnd) return null;
-      return scale.x((it.span[0] + Math.max(it.span[0] + 1, it.span[1])) / 2);
+      const x = scale.x((it.span[0] + Math.max(it.span[0] + 1, it.span[1])) / 2);
+      // a long allele (a structural variant to its END) whose middle is out of view: its disc at the middle of the part
+      // in view, so that it stays when zoomed inside it (its bar shows the span: renderVcfTrack)
+      if (x >= PLOT_LEFT - 2 && x <= plotRight + 2) return x;
+      return scale.x((Math.max(it.span[0], viewStart) + Math.min(Math.max(it.span[0] + 1, it.span[1]), viewEnd)) / 2);
     };
     const placed = shown.map(it => ({ it, x: xOf(it) })).filter((p): p is { it: VcfItem; x: number } => p.x != null && p.x >= PLOT_LEFT - 2 && p.x <= plotRight + 2).sort((p, q) => p.x - q.x);
     const dense = placed.length > Math.max(80, plotWidth / 6);
@@ -5490,7 +5502,7 @@ export default function SashimiViewer({
     if (genome && !dense) {
       // a database variant: its c. name on the transcript shown, else the database's own; the higher classes named first
       const dbName = (it: VcfItem) => { const v = isDb ? ds.dbVariantOf?.(file, it.rec) : null; return v ? (v.ann.find(a => tx && a.gene === tx.geneName) ?? v.ann[0])?.c ?? '' : ''; };
-      const cands = placed.map(({ it, x }) => ({ x, text: it.cons.hgvsc?.replace(/^[^:]*:/, '') || dbName(it), prio: (isSel(it) ? 10 : 0) + (isDb ? dbClassOf(file, it.rec) ?? 0 : 0) }));
+      const cands = placed.map(({ it, x }) => ({ x, text: it.cons.hgvsc?.replace(/^[^:]*:/, '') || dbName(it) || svName(it), prio: (isSel(it) ? 10 : 0) + (isDb ? dbClassOf(file, it.rec) ?? 0 : 0) }));
       const pk = packNames(cands, PLOT_LEFT, plotRight);
       labels = pk.labels.map(l => ({ ...l, j: l.i })); band = pk.band;
     }
@@ -7876,6 +7888,21 @@ export default function SashimiViewer({
       const taken: Record<string, number[]> = { up: [], down: [] };
       for (const c of cands) if (taken[c.side].every(t => Math.abs(t - c.x) >= 26)) { taken[c.side].push(c.x); pNamed.set(c.j, c.name); }
     }
+    // alleles wider than a few pixels (structural variants to their END): a bar over their span in view; on the genome
+    // under the floor, overlapping ones in two lanes (the wider first in the upper one)
+    const spanPx = new Map<number, { l: number; r: number; lane: number }>();
+    if (!dense) {
+      const ends: number[] = [];
+      placed.map(({ it }, j) => {
+        const xa = scale.x(it.span[0]), xb = scale.x(it.span[1]);
+        return { j, l: Math.max(PLOT_LEFT, Math.min(xa, xb)), r: Math.min(plotRight, Math.max(xa, xb)) };
+      }).filter(b => b.r - b.l >= 4).sort((p, q) => (q.r - q.l) - (p.r - p.l)).forEach(b => {
+        let lane = ends.findIndex(e => e <= b.l);
+        if (lane < 0) { lane = Math.min(1, ends.length); }
+        ends[lane] = Math.max(ends[lane] ?? 0, b.r);
+        spanPx.set(b.j, { l: b.l, r: b.r, lane });
+      });
+    }
     if (!dense) placed.forEach(({ it, x }, j) => {
       level = levels[j];
       const c = CONS[it.cons.cat], z = sIdx >= 0 ? zygosityOf(it.rec, sIdx, it.a) : 'hom';
@@ -7887,12 +7914,19 @@ export default function SashimiViewer({
       // a database variant whose stored bases the genome contradicts (variantDb.ts: INFO DBREF): drawn on the genome's, ringed
       const dbRef = dbv ? it.rec.info.DBREF : undefined;
       const dbLine = dbv ? `\nvariant database: class ${dbCls || '–'} (${VDB_CLASS[dbCls ?? 0]?.name ?? dbCls}) · ${dbv.history.length} classification${dbv.history.length === 1 ? '' : 's'}${dbv.patients.length ? ` · ${dbv.patients.length} patient${dbv.patients.length === 1 ? '' : 's'}` : ''} · ${dbv.assembly} ${dbv.g}${dbRef ? `\n⚠ the database stores ${dbRef} there, the genome holds ${it.rec.info.GREF ?? '?'} (wrong build or entry?)` : ''}` : '';
-      const title = `${it.cons.hgvsp?.replace(/^[^:]*:/, '') ?? ''}${it.cons.hgvsp ? '  ' : ''}${it.cons.hgvsc ?? `${it.rec.chrom}:${it.rec.pos} ${it.rec.ref}>${it.rec.alts[it.a - 1]}`}\n${it.cons.terms.map(termText).join(', ')}${it.cons.where ? ` · ${it.cons.where}` : ''} (${it.cons.source === 'file' ? 'from the file' : 'computed'} on ${it.cons.transcript || 'no transcript'})${dbLine}\n` +
+      const title = `${it.cons.hgvsp?.replace(/^[^:]*:/, '') ?? ''}${it.cons.hgvsp ? '  ' : ''}${it.cons.hgvsc ?? svWhere(it) ?? `${it.rec.chrom}:${it.rec.pos} ${it.rec.ref}>${it.rec.alts[it.a - 1]}`}\n${it.cons.terms.map(termText).join(', ')}${it.cons.where ? ` · ${it.cons.where}` : ''} (${it.cons.source === 'file' ? 'from the file' : 'computed'} on ${it.cons.transcript || 'no transcript'})${dbLine}\n` +
         `${sIdx >= 0 ? `${sample}: ${z === 'het' ? 'heterozygous' : z === 'hom' ? 'homozygous' : 'hemizygous'} · ` : ''}QUAL ${it.rec.qual ?? '.'} · ${it.rec.filter}${it.rec.id && it.rec.id !== '.' ? ` · ${it.rec.id}` : ''}${(() => { const f = freqOfItem(it), api = apiFreqOf(it); return f != null ? ` · gnomAD AF ${f < 0.001 && f > 0 ? f.toExponential(1) : f.toFixed(4)}${api ? ` (API ${api.version})` : ''}` : api === null ? ' · not in gnomAD' : ''; })()}${(() => { const c = caddOfItem(it); return c ? ` · CADD ${c.value.toFixed(1)}${c.source === 'api' ? ' (CADD 1.7, UCSC)' : ''}` : ''; })()}\nclick for its details and the NMD test`;
       els.push(
         <g key={`${j}-${it.rec.pos}-${it.a}`} style={{ cursor: 'pointer' }} data-vcf-dot
           onClick={e => { e.stopPropagation(); setVcfSel({ file, header: (d as { header: VcfHeader }).header, rec: it.rec, a: it.a, sampleIdx: sIdx >= 0 ? sIdx : null }); }}>
           <title>{title}</title>
+          {(() => {
+            // its span (spanPx): on the genome under the floor; on the protein against the side it stands on
+            const sp = spanPx.get(j);
+            if (!sp) return null;
+            const hh = onBar ? 5 : 3, by = !onBar ? base + 1.5 + sp.lane * 4 : dn ? barBot : on ? barMid - 2.5 : barTop - 5;
+            return <rect x={sp.l} y={by} width={sp.r - sp.l} height={hh} rx={1} fill={c.color} fillOpacity={pass && z !== 'het' ? 0.8 : 0.4} stroke={c.color} strokeWidth={0.6} data-vcf-span />;
+          })()}
           {!on && <line x1={x} y1={b0} x2={x} y2={dn ? cy - r : cy + r} stroke="#94a3b8" strokeWidth={1.2} />}
           {sel && <circle cx={x} cy={cy} r={r + 4} fill={c.color} opacity={0.18} />}
           {dbCls != null ? (() => {

@@ -165,17 +165,56 @@ export function alleleOf(r: VcfRecord, a: number): Allele {
   const kind = !ref.length && alt.length ? 'ins' : ref.length && !alt.length ? 'del' : ref.length === 1 && alt.length === 1 ? 'snv' : ref.length === alt.length ? 'mnv' : 'delins';
   return { pos0, ref, alt, kind, raw };
 }
+/**
+ * The kind of a symbolic structural allele by its ALT (<DEL>, <DEL:ME:ALU>, <CN0>, <DUP:TANDEM>, <INV>, <INS:ME>);
+ * null for another (a breakend, <CNV>, <CN3>: no single change on the reference)
+ */
+export function svKind(raw: string): 'DEL' | 'DUP' | 'INV' | 'INS' | null {
+  const m = /^<(DEL|DUP|INV|INS|CN0)\b/i.exec(raw);
+  if (!m) return null;
+  const k = m[1].toUpperCase();
+  return k === 'CN0' ? 'DEL' : k as 'DEL' | 'DUP' | 'INV' | 'INS';
+}
 /** The reference span an allele covers [start, end) (an insertion: the point, start = end). */
 export const alleleSpan = (al: Allele, r: VcfRecord): [number, number] => {
-  if (al.kind === 'sv') { const end = Number(infoGet(r, 'END')); return [r.pos - 1, Number.isFinite(end) ? end : r.pos - 1 + r.ref.length]; }
+  if (al.kind === 'sv') {
+    const end = Number(infoGet(r, 'END'));
+    if (Number.isFinite(end) && end > r.pos - 1) return [r.pos - 1, end];
+    // no END: the allele's SVLEN (one value per ALT; negative for a deletion before VCF 4.4) after the padding base
+    const len = Math.abs(Number((infoGet(r, 'SVLEN') ?? '').split(',')[Math.max(0, r.alts.indexOf(al.raw))]));
+    const k = svKind(al.raw);
+    if (k && k !== 'INS' && Number.isFinite(len) && len > 0) return [r.pos - 1, r.pos + len];
+    return [r.pos - 1, r.pos - 1 + r.ref.length];
+  }
   return [al.pos0, al.pos0 + al.ref.length];
 };
+/**
+ * What a symbolic structural allele changes on the reference, 0-based half-open: the bases after its padding base (VCF:
+ * POS is the base before the event) up to END; an insertion, the point after POS (start = end). Null for another allele.
+ */
+export function svEvent(al: Allele, span: [number, number]): { kind: 'DEL' | 'DUP' | 'INV' | 'INS'; start: number; end: number } | null {
+  const kind = al.kind === 'sv' ? svKind(al.raw) : null;
+  if (!kind) return null;
+  const start = span[0] + 1;
+  return { kind, start, end: kind === 'INS' ? start : Math.max(start, span[1]) };
+}
+/** The reference a record reaches, 0-based exclusive: its REF, or a structural allele's END / SVLEN (what a window holding it must overlap). */
+export function recordReach(r: VcfRecord): number {
+  let e = r.pos - 1 + Math.max(1, r.ref.length);
+  if (!r.alts.some(x => x[0] === '<') && !(r.infoRaw ?? '').includes('END=')) return e;
+  for (let a = 1; a <= r.alts.length; a++) {
+    const al = alleleOf(r, a);
+    // a gVCF's reference block (<NON_REF>, <*>) is not drawn
+    if (al.kind === 'sv' && al.raw !== '<NON_REF>' && al.raw !== '<*>') e = Math.max(e, alleleSpan(al, r)[1]);
+  }
+  return e;
+}
 
 // ---- consequences: categories, Sequence Ontology terms and their severity (Ensembl VEP's order) ----
 
 export type ConsCat = 'stop' | 'frameshift' | 'splice' | 'missense' | 'inframe' | 'synonymous' | 'utr' | 'intron' | 'other';
 export const CONS_CATS: { k: ConsCat; label: string; color: string; bg: string; fg: string; hint: string }[] = [
-  { k: 'stop', label: 'stop / start', color: '#9f1239', bg: '#ffe4e6', fg: '#9f1239', hint: 'stop gained, stop lost, start lost' },
+  { k: 'stop', label: 'stop / start', color: '#9f1239', bg: '#ffe4e6', fg: '#9f1239', hint: 'stop gained, stop lost, start lost, transcript deleted (ablation)' },
   { k: 'frameshift', label: 'frameshift', color: '#dc2626', bg: '#fee2e2', fg: '#991b1b', hint: 'frameshift' },
   { k: 'splice', label: 'splice', color: '#7c3aed', bg: '#ede9fe', fg: '#5b21b6', hint: 'splice donor or acceptor (±1–2 bp), splice region (exon 1–3, intron 3–8 bp)' },
   { k: 'missense', label: 'missense', color: '#2563eb', bg: '#dbeafe', fg: '#1e40af', hint: 'missense, protein-altering' },
@@ -204,7 +243,7 @@ export const normTerm = (t: string) => ALIAS[t] ?? t;
 export const worstTerm = (terms: string[]) => terms.map(normTerm).sort((a, b) => rank(a) - rank(b))[0] ?? 'sequence_variant';
 export function catOfTerm(t: string): ConsCat {
   const n = normTerm(t);
-  if (n === 'stop_gained' || n === 'stop_lost' || n === 'start_lost') return 'stop';
+  if (n === 'stop_gained' || n === 'stop_lost' || n === 'start_lost' || n === 'transcript_ablation') return 'stop';
   if (n === 'frameshift_variant') return 'frameshift';
   if (/^splice_/.test(n)) return 'splice';
   if (n === 'missense_variant' || n === 'protein_altering_variant') return 'missense';

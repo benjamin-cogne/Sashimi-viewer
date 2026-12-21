@@ -244,6 +244,16 @@ index also opens a file at once. Its chip says how it is read, its samples and i
     `p.(Ser4_Gln5delinsTer)`; a deletion across an exon's edge `p.?`. The 3′ rule needs the bases around the allele:
     the whole transcript is read up to 300 kb; beyond, its exons ± 150 bp (a deep intronic indel of a longer gene is
     named where the VCF puts it). Non-coding transcripts read their bases too: their n. names follow the same rule.
+  - **Structural alleles** (`<DEL>`, `<DUP>`, `<INV>`, `<INS>`, `<CN0>`, with END, else SVLEN): the bases after POS
+    (the padding base) up to END. Drawn on the track as a **bar over their span** (under the floor, two lanes when they
+    overlap; on the protein, against its side), their disc at their middle, else at the middle of the part in view, so
+    that a deletion stays when zoomed inside it, named by kind and length (`DEL 110 kb`; the tooltip gives the bases).
+    Consequence in Ensembl VEP's terms for structural variants: the whole transcript deleted is *transcript ablation*
+    (loss of function, the stop / start colour), duplicated *transcript amplification*; over exons *feature truncation*
+    (deletion, inversion) or *feature elongation* (duplication, insertion), the exons named (*exons 10–11/23 deleted*,
+    *exon 6/23 cut* for a breakpoint inside it). A deletion is also read for the protein: its start or stop codon
+    deleted (*start lost*, *stop lost*), else whole coding exons removed between two introns, in frame or not by their
+    lengths; a breakpoint inside a coding exon leaves the protein unpredicted.
     Variants are drawn left-aligned, as the VCF, ClinVar and known variants all put them (see Known variants).
   - **Splice terms** (Ensembl's): donor / acceptor, the two intronic bases; donor region +3 to +6, its 5th base apart;
     polypyrimidine tract −3 to −17; splice region, the exon's 3 bases and the intron's 3 to 8.

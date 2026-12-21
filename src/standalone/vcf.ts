@@ -9,7 +9,7 @@ import { TabixIndexedFile } from '@gmod/tabix';
 import { readLines } from './annotationScan';
 import { handleOf, isRemote, readBytes, type SampleFile } from './remote';
 import { resolveContig } from '../components/sashimi/geometry';
-import { parseVcfHeader, parseVcfRecord, type VcfHeader, type VcfRecord } from '../components/sashimi/vcfModel';
+import { parseVcfHeader, parseVcfRecord, recordReach, type VcfHeader, type VcfRecord } from '../components/sashimi/vcfModel';
 import { encodeVcf, readVcfBlock, readVcfStream, type VcfBlock, type VcfStream } from './vcfColumnar';
 
 export const VCF_EXT = /\.vcf(\.gz|\.bgz)?$/i;
@@ -39,7 +39,7 @@ export class VcfFile {
   info!: VcfFileInfo;
   private tbx: TabixIndexedFile | null = null;
   /** a file read whole: its records as columnar blocks (vcfColumnar), each block's records parsed when first drawn */
-  private blocks: { chrom: string; block: VcfBlock; stream: VcfStream }[] | null = null;
+  private blocks: { chrom: string; block: VcfBlock; stream: VcfStream; /** the reference its records reach (a structural allele's END past the block's end) */ reach?: number }[] | null = null;
   private parsed = new Map<VcfBlock, Promise<VcfRecord[]>>();
   private names: string[] = [];
   /** the file and its index: of this computer or at URLs; their paths in the run folder when known (sessions) */
@@ -67,6 +67,9 @@ export class VcfFile {
     }
     const blob = remote ? new Blob([await readBytes(this.file, 0, this.file.size) as BlobPart]) : this.file;
     const head: string[] = [], pending = new Map<string, string[]>(), blocks: NonNullable<VcfFile['blocks']> = [], names: string[] = [];
+    // records reaching past their REF (a structural allele's END or SVLEN): kept by chromosome, so that a window inside
+    // a long deletion still finds its record, which starts before it
+    const long = new Map<string, { pos0: number; reach: number }[]>();
     let n = 0, chars = 0, lastReport = 0;
     const flush = async (chrom: string) => {
       const lines = pending.get(chrom);
@@ -86,10 +89,17 @@ export class VcfFile {
       if (!l) { pending.set(chrom, l = []); names.push(chrom); }
       l.push(line.replace(/\r$/, ''));
       n++;
+      // (a gVCF's reference blocks, <NON_REF> alone, are not drawn: left out)
+      if (/END=|SVLEN=/.test(line) && line.split('\t', 5)[4]?.split(',').some(x => x !== '<NON_REF>' && x !== '<*>' && x !== '*')) {
+        const r = parseVcfRecord(line.replace(/\r$/, ''));
+        const reach = r ? recordReach(r) : 0;
+        if (r && reach > r.pos - 1 + Math.max(1, r.ref.length)) { let k = long.get(chrom); if (!k) long.set(chrom, k = []); k.push({ pos0: r.pos - 1, reach }); }
+      }
       if (l.length >= VCF_CHUNK) await flush(chrom);
       if (onProgress && n - lastReport >= 50000) { lastReport = n; onProgress(n, gz ? null : Math.min(1, chars / Math.max(1, this.file.size))); }
     }
     for (const c of pending.keys()) await flush(c);
+    for (const b of blocks) for (const x of long.get(b.chrom) ?? []) if (x.pos0 >= b.block.start && x.pos0 < b.block.end && x.reach > (b.reach ?? b.block.end)) b.reach = x.reach;
     if (!n && !head.some(l => l.startsWith('#CHROM'))) throw new Error(`${this.file.name} is not a VCF: no #CHROM header line and no tab-separated record${this.file.size ? '' : ' (the file is empty)'}`);
     this.header = parseVcfHeader(head);
     this.blocks = blocks;
@@ -109,7 +119,7 @@ export class VcfFile {
     if (this.blocks) {
       const out: VcfRecord[] = [];
       for (const b of this.blocks) {
-        if (b.chrom !== name || b.block.end <= start || b.block.start >= end) continue;
+        if (b.chrom !== name || (b.reach ?? b.block.end) <= start || b.block.start >= end) continue;
         let p = this.parsed.get(b.block);
         if (!p) {
           p = readVcfBlock(b.stream, b.block).then(ls => ls.map(l => parseVcfRecord(l)).filter((r): r is VcfRecord => !!r));
@@ -118,7 +128,7 @@ export class VcfFile {
           if (this.parsed.size > 64) this.parsed.delete(this.parsed.keys().next().value!);
         }
         for (const r of await p) {
-          if (r.pos - 1 >= end || r.pos - 1 + Math.max(1, r.ref.length) <= start) continue;
+          if (r.pos - 1 >= end || recordReach(r) <= start) continue;
           out.push(r);
           if (out.length >= VCF_MAX_RECORDS) return { records: out.sort((a, b) => a.pos - b.pos), capped: true };
         }
