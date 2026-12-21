@@ -202,6 +202,12 @@ const yieldToUi = (): Promise<void> => {
   const s = (globalThis as { scheduler?: { yield?: () => Promise<void> } }).scheduler;
   return s?.yield ? s.yield() : new Promise<void>(r => { setTimeout(r, 0); });
 };
+/** a long loop's clock: `due` once ~30 ms of work went by since the last `yield` (a task of the page), so that the
+ * assembly of a large file's genes after its lines never holds the page for long */
+const pacer = (ms = 30) => {
+  let t = performance.now();
+  return { get due() { return performance.now() - t > ms; }, async yield() { await yieldToUi(); t = performance.now(); } };
+};
 
 /** the sequences of a GFF3's ##FASTA section are kept up to this many bases in all (a bacterium, a plasmid, a virus) */
 const EMBEDDED_FASTA_MAX = 200_000_000;
@@ -313,7 +319,9 @@ async function parseGff3(lines: Lines, info: AnnotationFileInfo, sequences?: Map
   /** features under a gene that are neither transcripts nor their parts (a TF binding site, a promoter): track only */
   const trackOnly = new Map<string, Feat>();
   const addTx = (geneKey: string, gene: Feat | null, tx: ATx) => { const g = genes.get(geneKey); if (g) g.txs.push(tx); else genes.set(geneKey, { gene, txs: [tx] }); };
+  const pace = pacer();
   for (const f of feats) {
+    if (pace.due) await pace.yield();
     if (!isTx(f) || isLeaf(f)) continue;
     const ks = childrenOf(f);
     const exonKids = ks.filter(k => EXON_TYPE.test(k.type)), partKids = ks.filter(k => PART_TYPE.test(k.type));
@@ -329,6 +337,7 @@ async function parseGff3(lines: Lines, info: AnnotationFileInfo, sequences?: Map
   // features that gave no transcript: those without a parent (a region of interest, a gene whose children are not
   // transcripts) are a model of one block; those under a gene (not its transcripts) show in the track only
   for (const f of feats) {
+    if (pace.due) await pace.yield();
     if (SKIP_LONE.test(f.type) || NOT_ENTITY.test(f.type) || isLeaf(f) || isTx(f)) continue;
     const name = geneNameOf(f.attrs, `${f.chrom}:${f.start + 1}-${f.end}`);
     const key = f.id ?? `${name}@${f.chrom}:${f.start}`;
@@ -347,6 +356,7 @@ async function parseGff3(lines: Lines, info: AnnotationFileInfo, sequences?: Map
   };
   const out: AGene[] = [];
   for (const [key, { gene, txs }] of genes) {
+    if (pace.due) await pace.yield();
     const name = gene ? geneNameOf(gene.attrs, key) : txs[0].name;
     // a gene, or a transcript with no gene above it, or a lone feature: the track shows its type and attributes
     const root = gene ?? byId.get(key) ?? null;
@@ -387,7 +397,9 @@ async function parseGtf(lines: Lines, info: AnnotationFileInfo): Promise<AGene[]
     else if (PART_TYPE.test(c[2]) || /^(UTR|five_prime_utr|three_prime_utr)$/i.test(c[2])) t.part.push(slim(f));
   }
   const byGene = new Map<string, ATx[]>();
+  const pace = pacer();
   for (const t of txRows.values()) {
+    if (pace.due) await pace.yield();
     const tid = t.id;
     const tx = txFrom(tid, t.attrs.get('transcript_name') ?? tid, t.chrom, t.strand, t.exon, t.part, t.span, biotypeAttr(t.attrs), isCanonical(t.attrs));
     if (!tx.exons.length) continue;
@@ -395,6 +407,7 @@ async function parseGtf(lines: Lines, info: AnnotationFileInfo): Promise<AGene[]
   }
   const out: AGene[] = [];
   for (const [gk, txs] of byGene) {
+    if (pace.due) await pace.yield();
     const gid = gk.slice(0, gk.lastIndexOf('\t')), key = `${gid}@${txs[0].chrom}`;
     const ga = geneAttrs.get(gk)?.attrs, ta = txRows.get(`${txs[0].id}\t${txs[0].chrom}`)?.attrs;
     const gf = geneAttrs.get(gk)?.f;
@@ -403,6 +416,7 @@ async function parseGtf(lines: Lines, info: AnnotationFileInfo): Promise<AGene[]
   }
   // genes without transcript rows: one exon over the gene
   for (const [gk, { attrs, f }] of geneAttrs) if (!byGene.has(gk)) {
+    if (pace.due) await pace.yield();
     const gid = gk.slice(0, gk.lastIndexOf('\t'));
     const name = attrs.get('gene_name') ?? gid;
     out.push(geneOf(`${gid}@${f.chrom}`, gid, name, [{ id: gid, name, chrom: f.chrom, strand: f.strand, exons: [[f.start, f.end]], cdsStart: null, cdsEnd: null, biotype: biotypeAttr(attrs) ?? 'gene', canonical: false }], undefined, extraOf(f)));
@@ -443,7 +457,9 @@ async function parse(format: AnnotationFormat, lines: Lines, info: AnnotationFil
   const genes = await (format === 'gtf' ? parseGtf(lines, info) : format === 'bed' ? parseBed(lines, info) : parseGff3(lines, info, sequences));
   const chroms = new Map<string, string>();
   const chrom = (c: string) => { let o = chroms.get(c); if (o == null) chroms.set(c, o = own(c)); return o; };
+  const pace = pacer();
   for (const g of genes) {
+    if (pace.due) await pace.yield();
     g.key = own(g.key); g.id = own(g.id); g.name = own(g.name); g.chrom = chrom(g.chrom); g.biotype = own(g.biotype);
     if (g.type) g.type = own(g.type);
     if (g.color) g.color = own(g.color);
@@ -494,10 +510,9 @@ interface GeneSource {
 /** A file read whole: every gene in memory. */
 class FileIndex implements GeneSource {
   private chroms: Map<string, Intervals<AGene>>;
-  private names = new Map<string, AGene[]>();
-  constructor(readonly info: AnnotationFileInfo, genes: AGene[], readonly sequences?: Map<string, string>) {
+  /** built by `index` (the names of a large file take a while: built between the page's tasks) */
+  private constructor(readonly info: AnnotationFileInfo, genes: AGene[], private names: Map<string, AGene[]>, readonly sequences?: Map<string, string>) {
     if (sequences?.size) info.embedded = [...sequences].map(([name, seq]) => ({ name, length: seq.length }));
-    for (const g of genes) if (!g.trackOnly) for (const k of keysOf(g)) { const l = this.names.get(k); if (l) l.push(g); else this.names.set(k, [g]); }
     this.chroms = byChrom(genes);
     const found = genes.filter(g => !g.trackOnly);
     info.genes = found.length; info.transcripts = found.reduce((n, g) => n + g.txs.length, 0); info.contigs = [...this.chroms.keys()];
@@ -505,6 +520,14 @@ class FileIndex implements GeneSource {
   async byName(q: string) { return this.names.get(q) ?? []; }
   async overlapping(chrom: string, start: number, end: number) { return this.chroms.get(chrom)?.overlapping(start, end) ?? []; }
   *nameEntries(): Iterable<[string, string]> { for (const [k, gs] of this.names) yield [k, gs[0].name]; }
+  static async index(info: AnnotationFileInfo, genes: AGene[], sequences?: Map<string, string>): Promise<FileIndex> {
+    const names = new Map<string, AGene[]>(), pace = pacer();
+    for (const g of genes) {
+      if (pace.due) await pace.yield();
+      if (!g.trackOnly) for (const k of keysOf(g)) { const l = names.get(k); if (l) l.push(g); else names.set(k, [g]); }
+    }
+    return new FileIndex(info, genes, names, sequences);
+  }
 }
 
 /** How a name index is built: in a worker (annotationWorkerClient.ts), or here. */
@@ -836,7 +859,7 @@ async function loadOne(a: AnnotationInput, scan: NameScanner, onChange: () => vo
     return src;
   }
   const sequences = new Map<string, string>();
-  return new FileIndex(info, await parse(format, readLines(file, gz), info, format === 'gff3' ? sequences : undefined), sequences);
+  return FileIndex.index(info, await parse(format, readLines(file, gz), info, format === 'gff3' ? sequences : undefined), sequences);
 }
 
 /**
