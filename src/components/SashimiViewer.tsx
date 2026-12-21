@@ -8548,6 +8548,8 @@ export default function SashimiViewer({
    * one darker; a highlighter behind each column, as strong as the share of species keeping the human residue. Under
    * the logo the human residues (numbered); under them, when asked, every species, its differences only.
    */
+  // each column's tooltip, written once (a zoom redraws the columns, not their words)
+  const mzTipCache = useMemo(() => new WeakMap<LogoColumn, string>(), [mzClades, mzCells, mzRegion, currentChrom]);
   /** the Multiz logo's columns and the species' rows, drawn on the anchored scale (panScale) with the track's top at 0 */
   const mzBody = useMemo(() => {
     if (!mzCols) return null;
@@ -8584,6 +8586,9 @@ export default function SashimiViewer({
     // the boxes of the human residues most vertebrates lack: their ground under every mark, their outline over it
     let depth = '', derivedBg = '', derivedLine = '';
     const cols: JSX.Element[] = [], tips: JSX.Element[] = [], logo: JSX.Element[] = [];
+    // the residues written on the species' cells: one <text> a row and size, a position a letter (each its own anchored
+    // chunk, drawn as a <text> a letter would be), not thousands of nodes rebuilt at each zoom
+    const cellText = new Map<string, { y: number; fs: number; xs: number[]; chs: string[] }>();
     let lastCodon: LogoColumn | null = null;
     // narrower than a pixel a codon (as CADD and phyloP do with their bases): one codon a pixel, the least conserved
     // there (the one a substitution shows in), so the drawing never holds more columns than the plot has pixels
@@ -8648,7 +8653,11 @@ export default function SashimiViewer({
           else { const sim = similarity(c.human, cell.ch, c.kind); fill = sim > 0 ? MZ_CONSERVATIVE : MZ_RADICAL; op = 0.85; ch = cell.ch; }
         }
         rect(fill, op, x, yy + 1, cw, MZ_ROW - 2);
-        if (ch && w >= 7) els.push(<text key={`ct${r}`} x={x + cw / 2} y={yy + MZ_ROW - 3} textAnchor="middle" fontSize={Math.min(10, w * 0.8)} fontWeight={700} fontFamily={MONO_F} fill="#fff">{ch}</text>);
+        if (ch && w >= 7) {
+          const fs = Math.min(10, w * 0.8), y = yy + MZ_ROW - 3, key = `${y}|${fs}`;
+          let t = cellText.get(key); if (!t) cellText.set(key, t = { y, fs, xs: [], chs: [] });
+          t.xs.push(x + cw / 2); t.chs.push(ch);
+        }
       });
       // the depth line: a step under the deepest clade keeping the human residue (its species too when unfolded), joined
       // to the previous codon's step (a pseudo-histogram: the lower, the deeper it is kept); over the primates when not even they keep it
@@ -8662,7 +8671,7 @@ export default function SashimiViewer({
       }
       if (els.length) cols.push(<g key={k} data-mz-col={`c${c.codon}`} data-mz-keep={c.keep.toFixed(3)}>{els}</g>);
       // a tooltip where a column can be pointed at
-      if (w >= 2) tips.push(<rect key={`t${k}`} x={x} y={logoTop} width={w} height={MZ_LOGO + MZ_HUMAN} fill="transparent" data-export="skip"><title>{tip(c)}</title></rect>);
+      if (w >= 2) { let t = mzTipCache.get(c); if (t == null) mzTipCache.set(c, t = tip(c)); tips.push(<rect key={`t${k}`} x={x} y={logoTop} width={w} height={MZ_LOGO + MZ_HUMAN} fill="transparent" data-export="skip"><title>{t}</title></rect>); }
     });
     return <>
       {derivedBg && <path d={derivedBg} fill={MZ_DERIVED_BG} />}
@@ -8672,10 +8681,11 @@ export default function SashimiViewer({
       {[...paths].map(([key, d]) => { const [fill, op] = key.split('|'); return <path key={key} d={d.join('')} fill={fill} opacity={+op} />; })}
       {derivedLine && <path d={derivedLine} fill="none" stroke={MZ_DERIVED} strokeWidth={1} data-mz-derived />}
       {cols}
+      {[...cellText].map(([key, t]) => <text key={`ct${key}`} x={t.xs.join(' ')} y={t.y} textAnchor="middle" fontSize={t.fs} fontWeight={700} fontFamily={MONO_F} fill="#fff">{t.chs.join('')}</text>)}
       {depth && <path d={depth} fill="none" stroke={INK.text} strokeWidth={2.2} strokeLinecap="square" data-mz-depth />}
       {tips}
     </>;
-  }, [mzCols, mzWin, mzRowList, mzClades, mzCells, mzRegion, mzCladeEnd, mzDepth, panScale, currentChrom]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [mzCols, mzWin, mzRowList, mzClades, mzCells, mzRegion, mzCladeEnd, mzDepth, panScale, currentChrom, mzTipCache]); // eslint-disable-line react-hooks/exhaustive-deps
   const renderMultiz = (yOff: number) => {
     const plotRight = PLOT_LEFT + plotWidth, tooWide = baseTooWide, logoTop = yOff + MZ_HEAD, base = logoTop + MZ_LOGO;
     const humanY = base + MZ_HUMAN - 3, rowsTop = base + MZ_HUMAN + 6;
