@@ -1,7 +1,8 @@
 import { defineConfig, type Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
 import { viteSingleFile } from 'vite-plugin-singlefile'
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
+import { gzipSync } from 'node:zlib'
 
 const pkg = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')) as { version: string }
 
@@ -17,10 +18,25 @@ const lazyInlineWorkers = (): Plugin => ({
   },
 });
 
+// The home page's pictures (src/assets/home/*.svg, ~500 kB of text) as one gzipped string, ~95 kB in the page once in
+// base64: they share their glyphs and markup, so they pack better together. src/standalone/homeFeatures.ts unpacks them.
+const homeShots = (): Plugin => {
+  const id = 'virtual:home-shots', dir = new URL('./src/assets/home/', import.meta.url);
+  return {
+    name: 'home-shots',
+    resolveId: x => (x === id ? `\0${id}` : undefined),
+    load(x) {
+      if (x !== `\0${id}`) return;
+      const svgs = readdirSync(dir).filter(f => f.endsWith('.svg')).sort().map(f => [f.slice(0, -4), readFileSync(new URL(f, dir), 'utf8')]);
+      return `export default ${JSON.stringify(gzipSync(JSON.stringify(Object.fromEntries(svgs)), { level: 9 }).toString('base64'))}`;
+    },
+  };
+};
+
 // Builds the viewer as ONE self-contained HTML file: dist/index.html, then copied by
 // scripts/finish.mjs to dist/sashimi-viewer.html and to ./sashimi-viewer.html (tracked in git).
 export default defineConfig({
-  plugins: [react(), viteSingleFile(), lazyInlineWorkers()],
+  plugins: [react(), viteSingleFile(), lazyInlineWorkers(), homeShots()],
   define: { __APP_VERSION__: JSON.stringify(pkg.version) },
   server: { port: 3000 },
   build: {

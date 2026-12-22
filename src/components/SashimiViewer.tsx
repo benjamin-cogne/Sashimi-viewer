@@ -7812,18 +7812,19 @@ export default function SashimiViewer({
     }
 
     const introns = intronsOf(tx);
+    const txLabel = `${tx.transcriptId}${plotWidth < 520 ? '' : ` · ${modelKindLabel(tx)} · ${tx.strand > 0 ? '+' : '−'} strand · ${tx.exons.length} exons${tx.cdsStart == null ? ' · non-coding' : ''}`}`;
     return (
       <g fontFamily={FONT}>
         <rect x={PLOT_LEFT} y={yOff} width={plotWidth} height={transcriptPanelH} fill="none" stroke={INK.grid} strokeWidth={1} rx={4} />
         <text x={PLOT_LEFT + 8} y={top + 14} fontSize={10}>
           <tspan fill={INK.text} fontWeight={700}>{tx.geneName}</tspan>
-          <tspan fill={INK.muted}>{'  '}{tx.transcriptId}{plotWidth < 520 ? '' : ` · ${modelKindLabel(tx)} · ${tx.strand > 0 ? '+' : '−'} strand · ${tx.exons.length} exons${tx.cdsStart == null ? ' · non-coding' : ''}`}</tspan>
+          <tspan fill={INK.muted}>{'  '}{txLabel}</tspan>
         </text>
         {reverse && (
           <text x={plotRight - 6} y={top + 14} textAnchor="end" fill={UNIQUE_COLOR} fontSize={9.5} fontWeight={700}>
             <title>{`${tx.geneName} is transcribed from the minus strand. The axis is reversed so that the transcript reads 5′→3′ from left to right: genomic positions decrease towards the right, which is the opposite of IGV and of the UCSC browser. Reference bases in the reads track are shown on both strands.`}</title>
-            {/* a narrow plot (a phone): the short form, so that it does not run over the gene's name */}
-            {plotWidth < 520 ? '⚠ − strand, axis reversed' : '⚠ antisense gene (− strand): axis reversed, 5′→3′ left to right, genomic positions decrease to the right'}
+            {/* a narrow plot (a phone, a side panel open): the short form, so that it does not run over the gene's name (~5.7 px a character, the sentence ~560 px) */}
+            {plotWidth < 520 || `${tx.geneName}  ${txLabel}`.length * 5.7 + 575 > plotWidth ? '⚠ − strand, axis reversed' : '⚠ antisense gene (− strand): axis reversed, 5′→3′ left to right, genomic positions decrease to the right'}
           </text>
         )}
         {!reverse && tx.strand < 0 && (

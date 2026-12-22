@@ -20,6 +20,7 @@ import { unreadableNote, FOLDER_MAX_FILES, fileInFolder, filesFromDrop, filesFro
 import { LocalDataSource, METHYL_MAX_BP, type LocalSample } from './localSource';
 import { DepthScanButton, type CnvScan } from './DepthScan';
 import { AppsMenu, APP_LOOK, type AppEntry } from './AppsMenu';
+import { HomePage } from './HomePage';
 import { FileGroups } from './FileGroups';
 import { Logo } from './Logo';
 import { PhoneApp, wantsPhone } from './PhoneApp';
@@ -94,6 +95,8 @@ const LINK_TEXT = LINK ? `${LINK.mark.chrom}:${LINK.mark.start.toLocaleString('e
 const EMBEDDED = readEmbedded();
 
 /** A region open in the viewer: the gene (1-based inclusive bounds) and, optionally, the window, the pinned locus and the reads track. */
+/** what the CNVs page reads and the viewer does not: a file dropped on the viewer goes there */
+const CNV_TABLE_EXT = /\.(txt|tsv|csv|cnr|xlsx?|zip)$/i;
 type Opened = { geneName: string; geneId?: string; chrom: string; start: number; end: number; view?: { start: number; end: number }; /** undefined: the window itself is pinned when there is one; null: nothing pinned */ mark?: { start: number; end: number } | null; reads?: boolean; /** a splicing signature's event drawn out (its two forms) */ isoforms?: IsoformFocus };
 /** A registered view (tab): its region, the last state the viewer reported for it, and the options it must start with when reopened. */
 interface ViewTab {
@@ -546,8 +549,14 @@ function App() {
       setError(`${file.name} not read: ${e?.message || e}`);
     }
   }, [ds]);
+  /** tables of CNV calls and array files among the files given: read by the CNVs page, which opens on them; the others returned */
+  const takeCnvTables = <T extends File | PathedFile>(list: T[]): T[] => {
+    const fileOf = (x: File | PathedFile) => (x instanceof File ? x : x.file), cnv = list.filter(x => CNV_TABLE_EXT.test(fileOf(x).name));
+    if (cnv.length) { cnvOpenRefPage.current(); void cgh.add(cnv.map(fileOf)); }
+    return cnv.length ? list.filter(x => !cnv.includes(x)) : list;
+  };
   const addFiles = useCallback((list: FileList | File[] | PathedFile[], opts: { bedFromFolder?: boolean } = {}) => { void (async () => {
-    const given = Array.from(list as ArrayLike<File | PathedFile>);
+    const given = takeCnvTables(Array.from(list as ArrayLike<File | PathedFile>));
     // signal files: bedGraph / bigWig by their names, a .bed (.gz) that is a bedGraph by its content; each with its index
     const fileOf = (x: File | PathedFile) => (x instanceof File ? x : x.file);
     const bedCandidates = given.filter(x => /\.bed(\.gz)?$/i.test(fileOf(x).name));
@@ -696,7 +705,8 @@ function App() {
   const onDropFiles = useCallback(async (dt: DataTransfer) => {
     setIntake('Reading what was dropped…');
     try {
-      const { folder, folderHandle, files, others, unreadable } = await filesFromDrop(dt);
+      const { folder, folderHandle, files, others: rest, unreadable } = await filesFromDrop(dt);
+      const others = takeCnvTables(rest), cnvTaken = others.length < rest.length;
       if (folder) addFolder(folder, folderHandle, files); else if (files.length) addFiles(files);
       if (unreadable.length) {
         const note = unreadableNote(folder ?? 'the drop', unreadable);
@@ -705,7 +715,7 @@ function App() {
       if (files.length >= FOLDER_MAX_FILES) setNotes(n => [...n, `Only the first ${FOLDER_MAX_FILES.toLocaleString('en-US')} alignment files of the drop were listed: drop the folder holding the BAMs themselves (or a run folder) to see them all.`]);
       const session = others.find(f => /\.json$/i.test(f.name));
       if (session) void loadSessionRef.current?.(session);
-      else if (!files.length && !folder && others.length) setNotes([`Nothing usable in the drop (${others.map(f => f.name).join(', ')}): expected BAM/CRAM files with their index, a FASTA, gene models (GFF3/GTF/BED), a VCF, a signal track (bedGraph, bigWig), a folder, or a session .json.`]);
+      else if (!files.length && !folder && others.length && !cnvTaken) setNotes([`Nothing usable in the drop (${others.map(f => f.name).join(', ')}): expected BAM/CRAM files with their index, a FASTA, gene models (GFF3/GTF/BED), a VCF, a signal track (bedGraph, bigWig), a folder, or a session .json.`]);
     } catch (e: any) { setError(`Could not read the drop: ${e.message}`); }
     finally { setIntake(null); }
   }, [addFolder, addFiles]);
@@ -1661,7 +1671,7 @@ function App() {
     const svAt = (op: 'del' | 'dup') => () => { if (!v) return; setSvInit({ text: `${v.chrom}:g.${v.start}_${v.end}${op}`, build: build as GenomeBuild, key: Date.now() }); setSvBrowser(true); };
     const patients = cghNow.files.flatMap(f => f.samples).length;
     const pl = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
-    return [
+    const apps: AppEntry[] = [
       { id: 'sv', section: 'dna', name: 'SV browser', ...APP_LOOK.sv, description: 'A rearrangement as HGVS or ISCN, drawn on its chromosome with its genes',
         badge: human ? undefined : { text: 'human only', tone: 'need' },
         data: svLast ? `Last search: ${svLast.text} (${svLast.build})` : undefined,
@@ -1693,6 +1703,8 @@ function App() {
         return entry;
       })(),
     ];
+    // the Splicing signature is not part of the release: listed only where it already holds scorings (a session, an exported page)
+    return apps.filter(x => x.id !== 'splicing' || sigRuns.length > 0);
   };
   /** the CNV screen: its panel only, opened from its tile in the Apps menu (under the Apps button) */
   const cnvScreen = build !== 'custom' ? (<DepthScanButton bare ask={scanAsk} ds={ds} samples={samples} build={build} chromOfView={() => viewerStateRef.current?.view.chrom ?? shown?.chrom ?? null} onResult={(r, last) => {
@@ -1895,7 +1907,7 @@ function App() {
           </div>
         </div>
         <input ref={folderInputRef} type="file" className="hidden" {...({ webkitdirectory: '', directory: '' } as any)} onChange={e => { if (e.target.files) onFolderInput(e.target.files); e.target.value = ''; }} />
-        <input ref={fileInputRef} type="file" multiple className="hidden" accept={['.bam', '.bai', '.cram', '.crai', ...kindExtensions(), '.fa', '.fasta', '.fna', '.gz', '.fai', '.gzi', '.gff', '.gff3', '.gtf', '.bed', '.vcf', '.bgz', '.tbi', '.csi', '.bedgraph', '.bdg', '.bg', '.bw', '.bigwig'].join(',')} onChange={e => { if (e.target.files) addFiles(e.target.files); e.target.value = ''; }} />
+        <input ref={fileInputRef} type="file" multiple className="hidden" accept={['.bam', '.bai', '.cram', '.crai', ...kindExtensions(), '.fa', '.fasta', '.fna', '.gz', '.fai', '.gzi', '.gff', '.gff3', '.gtf', '.bed', '.vcf', '.bgz', '.tbi', '.csi', '.bedgraph', '.bdg', '.bg', '.bw', '.bigwig', '.txt', '.tsv', '.csv', '.cnr', '.xls', '.xlsx', '.zip'].join(',')} onChange={e => { if (e.target.files) addFiles(e.target.files); e.target.value = ''; }} />
         {!panelHidden && (
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-5 pb-2.5">
             {(views.length > 1 || !!cnvTab || !!sigTab) && (
@@ -2055,26 +2067,8 @@ function App() {
         </div>
       )}
       {!opened ? (
-        <div className="m-6 p-10 border-2 border-dashed border-accent-300 rounded-2xl bg-white text-center">
-          <div className="text-xl font-semibold text-accent-700">Drop a run folder, BAM / CRAM files, or a session file anywhere on this page</div>
-          <div className="text-sm text-gray-600 mt-2 max-w-2xl mx-auto">
-            Add each alignment with its index (<code>.bam</code> + <code>.bai</code>, or <code>.cram</code> + <code>.crai</code>). The first file is the primary sample, the others are comparison samples; click a sample chip (or "make primary" on its track) to switch.
-            CRAM needs the reference: add an indexed FASTA (<code>.fa</code> + <code>.fai</code>, bgzipped with <code>.gzi</code>) or let the page fetch it from the UCSC API.
-            Then type a gene and press Open.
-          </div>
-          <div className="text-xs text-gray-500 mt-3 max-w-2xl mx-auto">
-            Everything stays on this computer: the page lists the files and reads the parts it draws. A browser dialog that speaks of "uploading" a folder is only asking whether this page may read it.
-          </div>
-          <div className="text-xs text-gray-500 mt-4">
-            {samples.length ? `${samples.length} sample${samples.length > 1 ? 's' : ''} ready` : 'No files yet'} · reads are decoded locally with the GMOD BAM/CRAM libraries
-          </div>
-          {!samples.length && isHumanBuild(build) && (
-            <div className="text-xs text-gray-500 mt-1" data-empty-apps>
-              No BAM at hand? Try the <button type="button" className="text-accent-700 hover:underline" onClick={() => setSvBrowser(true)}>SV browser</button> or
-              the <button type="button" className="text-accent-700 hover:underline" onClick={() => cnvOpenFromViewer(null)}>CNVs page</button>, both with examples.
-            </div>
-          )}
-        </div>
+        <HomePage ready={samples.length ? `${samples.length} sample${samples.length > 1 ? 's' : ''}` : null} onAddFiles={() => void chooseFiles()}
+          openApp={isHumanBuild(build) ? app => (app === 'sv' ? setSvBrowser(true) : cnvOpenFromViewer(null)) : null} />
       ) : (
         <div className="p-4">
           <div className="bg-white border border-slate-200 rounded-[11px] overflow-hidden shadow-[0_1px_2px_rgba(15,23,42,.06)]">

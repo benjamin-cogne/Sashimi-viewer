@@ -36,6 +36,12 @@ validation and references, are in [Methods and validation](algorithms.md).
    gene row then lists the genes of the window as it pans and zooms (*genes · none at chr… · 2 genes in view*, or *no
    gene in view*), drawn as neighbouring genes.
 
+**The home page.** Before a gene is opened, the page shows what it reads (hover a format for its extensions; the same
+list shows while files are held over the page) and what is new in the release: one thread per feature, from the release
+to its bubble. Click a bubble, or use the ← → keys, to see the feature with a picture of the viewer; *Full view* has all
+its points, *Open it* opens the SV browser or the CNVs page. **CNV tables** (`.txt`, `.tsv`, `.csv`, `.cnr`, `.xls`,
+`.xlsx`, `.zip`) dropped on the page, at any time, or picked with *Files…* open on the [CNVs page](#genomic-dna).
+
 **Files.** Coordinate-sorted and indexed (the index is matched by name). RNA-seq must come from a spliced aligner
 (STAR, HISAT2, `minimap2 -ax splice`, DRAGEN RNA): junctions are CIGAR `N` gaps. **CRAM needs its FASTA** (`.fa` +
 `.fai`, or `.fa.gz` + `.gzi`) in the same drop; without one, bases come from the UCSC/Ensembl APIs: the reference of
@@ -389,7 +395,7 @@ tooltips say what (the SV browser's last search, the patients loaded, the scans 
     import question asks its build and sex). A patient removed from the page is not added again, and its **Add**
     button adds it back. Once added, **Show** opens it.
   - The viewer's own bar and the *Apps* menu do not change.
-- **Splicing signature** (RNA, *beta*): *Open* (*Reopen* once scored) opens its page, full frame as the CNVs page;
+- **Splicing signature** (RNA, *beta*, listed only where scorings are already held): *Open* (*Reopen* once scored) opens its page, full frame as the CNVs page;
   its last scores in its tooltip; once something is scored, a **Signature** tab after the views reopens it (*case-like*
   when a tested sample scores P(case) ≥ 0.5). See [Splicing signature](#splicing-signature).
 
@@ -686,7 +692,7 @@ qualities, the quality cells, whether it is a common SNP, **Copy** chips (`chr1:
 
 ### Splicing signature
 
-*Apps › RNA › Splicing signature* (beta; GRCh38): a full page (its *← back* returns to the view; the **Signature** tab
+*Apps › RNA › Splicing signature* (beta, not part of the release: the menu lists it only where a session or an exported page already holds scorings; GRCh38): a full page (its *← back* returns to the view; the **Signature** tab
 in the Views row reopens it). **Validated splicing signatures** scored in the page's RNA-seq alignments, in three
 steps, each as its authors define it; **every signature ticked is scored in the same pass** (each event counted once:
 *MAP4K4* is in both RNU4-2 signatures). Research use: a biomarker under evaluation, not a

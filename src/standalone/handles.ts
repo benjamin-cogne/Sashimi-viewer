@@ -90,7 +90,7 @@ export async function pickFolder(): Promise<FSDirHandle> {
 export async function pickFiles(): Promise<{ file: File; handle: FSHandle }[]> {
   const handles: FSHandle[] = await (window as any).showOpenFilePicker({
     multiple: true,
-    types: [{ description: 'Alignments, indexes, reference, gene models, variants, signal tracks', accept: { 'application/octet-stream': ['.bam', '.bai', '.cram', '.crai', ...kindExtensions(), '.fa', '.fasta', '.fna', '.gz', '.bgz', '.fai', '.gzi', '.gff', '.gff3', '.gtf', '.bed', '.vcf', '.tbi', '.csi', '.bedgraph', '.bdg', '.bg', '.bw', '.bigwig'] } }],
+    types: [{ description: 'Alignments, indexes, reference, gene models, variants, signal tracks, CNV tables', accept: { 'application/octet-stream': ['.bam', '.bai', '.cram', '.crai', ...kindExtensions(), '.fa', '.fasta', '.fna', '.gz', '.bgz', '.fai', '.gzi', '.gff', '.gff3', '.gtf', '.bed', '.vcf', '.tbi', '.csi', '.bedgraph', '.bdg', '.bg', '.bw', '.bigwig', '.txt', '.tsv', '.csv', '.cnr', '.xls', '.xlsx', '.zip'] } }],
   });
   return Promise.all(handles.map(async h => ({ file: await h.getFile(), handle: h })));
 }

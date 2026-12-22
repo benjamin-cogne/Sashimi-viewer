@@ -13,5 +13,8 @@ interface ImportMetaEnv {
 /** version from package.json, injected by the build */
 declare const __APP_VERSION__: string;
 
+/** the home page's pictures, packed by the build (vite.config.ts): base64 of the gzipped JSON { name: SVG } */
+declare module 'virtual:home-shots' { const packed: string; export default packed }
+
 // sql.js with its WebAssembly inlined (variantDbRead.ts): typed where it is used
 declare module 'sql.js/dist/sql-wasm-inline.js';
