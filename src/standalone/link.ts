@@ -24,6 +24,8 @@
  *             pre-signed link) is percent-encoded so that its `&` and `=` stay in it.
  *   index     The index of each file, in the same order, when it is not beside it (x.bam.bai or x.bai).
  *   name      The sample name of each file, in the same order (else the file name).
+ *   config    A JSON configuration at a URL (config.ts): its genome, tracks and options. A `variant` or `locus` (a gene
+ *             symbol too) beside it says where to open in place of the configuration's own locus.
  *
  * Files may come with or without a locus. A link naming no file waits for the user's files, then opens
  * the view on the requested window. Files on the page's own server open by themselves; files on another
@@ -36,6 +38,8 @@ import type { GenomeBuild } from './ensembl';
 
 export interface LinkRequest {
   build: GenomeBuild;
+  /** the build was said (`build`, or a variant's accession), not the default */
+  buildSaid: boolean;
   /** Variants to draw (0-based half-open, as the viewer's known-variant layer expects). */
   variants: KnownVariant[];
   /** Window to open, 1-based inclusive. */
@@ -63,10 +67,16 @@ function readParams(hash: string, search: string): URLSearchParams {
   return p;
 }
 /** a fragment holding one of these is the link (else the query string is) */
-const LINK_KEYS = ['variant', 'variants', 'locus', 'region', 'pos', 'bam', 'cram', 'vcf', 'file'];
+const LINK_KEYS = ['variant', 'variants', 'locus', 'region', 'pos', 'bam', 'cram', 'vcf', 'file', 'config'];
 
 /** An alignment file named by a link: its URL as written (relative or absolute), its index and sample name when given. */
-export interface LinkFile { url: string; index?: string; name?: string }
+export interface LinkFile { url: string; index?: string; name?: string; /** what it is, when its URL has no extension to tell */ format?: 'bam' | 'cram' | 'vcf' }
+
+/** The configuration a link names (`config`), and the place to open typed beside it (`locus`: a gene symbol or coordinates). */
+export function parseConfigLink(hash: string, search: string): { url: string; locus?: string } | null {
+  const p = readParams(hash, search), url = p.get('config')?.trim();
+  return url ? { url, locus: p.get('locus')?.trim() || undefined } : null;
+}
 
 /** The files a link names (`bam`, `cram`, `vcf`, `file`, in their order; `index` and `name` matched by position). */
 export function parseLinkFiles(hash: string, search: string): LinkFile[] {
@@ -140,7 +150,8 @@ export function parseLink(hash: string, search: string): LinkRequest | null {
   if (!variants.length && !locus) return null;
 
   const buildParam = (p.get('build') || p.get('genome') || '').toUpperCase();
-  const build: GenomeBuild = /37|19/.test(buildParam) ? 'GRCh37' : /38/.test(buildParam) ? 'GRCh38' : (variants.find(v => v.build)?.build ?? 'GRCh38');
+  const said: GenomeBuild | undefined = /37|19/.test(buildParam) ? 'GRCh37' : /38/.test(buildParam) ? 'GRCh38' : variants.find(v => v.build)?.build ?? undefined;
+  const build: GenomeBuild = said ?? 'GRCh38';
   // The build warning of the tooltip is for notations that disagree with the page build
   for (const v of variants) if (v.build === build) v.build = null;
 
@@ -156,7 +167,7 @@ export function parseLink(hash: string, search: string): LinkRequest | null {
 
   const gene = (p.get('gene') || '').trim() || undefined;
   const reads = /^(1|true|yes|on)$/i.test(p.get('reads') || '');
-  return { build, variants, view, mark, pad, gene, reads };
+  return { build, buildSaid: !!said, variants, view, mark, pad, gene, reads };
 }
 
 /** One line describing the request, for the waiting notice. */

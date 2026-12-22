@@ -157,6 +157,7 @@ a bookmark to the run folder.
 [Full manual](docs/manual.md) ·
 [Methods and validation](docs/algorithms.md) ·
 [Deep links](docs/manual.md#variants-of-interest-and-deep-links) ·
+[JSON configuration](docs/config.md) ·
 [Deploying in a laboratory](docs/manual.md#deploying-in-a-clinical-laboratory) ·
 [Troubleshooting](docs/manual.md#troubleshooting) ·
 [Exported-page format](docs/embedded-format.md)

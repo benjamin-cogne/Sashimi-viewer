@@ -205,7 +205,7 @@ export async function probeUrl(url: string, signal?: AbortSignal): Promise<Remot
  * Why a request got no answer the page may read. The browser does not say (a refused CORS request and a server that is
  * down fail alike), but where the page and the file are tells which cause is possible, and so what to do.
  */
-function unreachable(url: string): string {
+export function unreachable(url: string): string {
   const fileOrigin = new URL(url).origin;
   const page = typeof location !== 'undefined' ? location : null;
   if (!page || !/^https?:$/.test(page.protocol))

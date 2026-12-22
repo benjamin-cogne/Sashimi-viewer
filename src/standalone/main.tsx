@@ -50,14 +50,15 @@ import { assemblyOfHeader } from './assembly';
 import { liftRange, liftSegments } from './liftover';
 import { parseCdna, parseExonQuery, parseLocus, toTxModel } from '../components/sashimi/geometry';
 import { attachVariantWorker } from './variantClient';
-import { findIndexUrl, isRemote, probeUrl, sameSource, sizeLabel, type SampleFile } from './remote';
+import { findIndexUrl, isRemote, probeUrl, sameSource, sizeLabel, unreachable, type RemoteSource, type SampleFile } from './remote';
+import { isConfig, parseConfig, type ViewerConfig } from './config';
 import type { KnownVariant, LibraryEvidence, LibraryStrand, LibraryType, SampleCoverage, StrandEvidence } from '../components/sashimi/types';
 import { breakpointsOf } from './alignments';
 import { safeFileName, serializePlotSvg, stackSvgs } from '../components/sashimi/svgExport';
 import { alignKnown as alignKnownIn, knownOfSaved, knownOfText as knownOfTextIn } from './knownText';
 import { isTranscriptHgvs } from './variantResolve';
 import { kindOfVcfAllele } from '../components/sashimi/knownVariants';
-import { describeLink, parseLink, parseLinkFiles, parseSvLink, parsePageLink, svLinkHref, type LinkFile } from './link';
+import { describeLink, parseConfigLink, parseLink, parseLinkFiles, parseSvLink, parsePageLink, svLinkHref, type LinkFile } from './link';
 import { cgh, useCgh } from '../components/sashimi/cnvStore';
 import { CghPageSlot } from '../components/sashimi/CnvPage';
 import { ClearButton, Icon, MenuItem, Popover, Segmented } from '../components/sashimi/controls';
@@ -88,6 +89,17 @@ const SV_LINK = parseSvLink(window.location.hash, window.location.search);
 const PAGE_LINK = parsePageLink(window.location.hash, window.location.search);
 /** alignment files named by the link (bam=, cram=, file=), opened from their URLs */
 const LINK_FILES = parseLinkFiles(window.location.hash, window.location.search);
+/** a configuration named by the link (config=): genome, tracks and options (config.ts) */
+const CONFIG_LINK = parseConfigLink(window.location.hash, window.location.search);
+/** the page's own server; none for a page opened from this computer */
+const pageOrigin = /^https?:$/.test(window.location.protocol) ? window.location.origin : null;
+/** a URL's origin, or itself when it is none */
+const originOf = (u: string) => { try { return new URL(u, window.location.href).origin; } catch { return u; } };
+/** the files on servers other than those trusted, and these servers */
+const strangers = (files: LinkFile[], trusted: (string | null)[]) => {
+  const of = (f: LinkFile) => [f.url, f.index].filter((u): u is string => !!u).map(originOf).filter(o => !trusted.includes(o));
+  return { hosts: [...new Set(files.flatMap(of))], foreign: files.filter(f => of(f).length) };
+};
 /** a link file as the user knows it: its name, else the last part of its path */
 const linkFileName = (f: LinkFile) => f.name || f.url.replace(/[?#].*$/, '').split('/').pop() || f.url;
 const LINK_TEXT = LINK ? `${LINK.mark.chrom}:${LINK.mark.start.toLocaleString('en-US')}${LINK.mark.end > LINK.mark.start ? `-${LINK.mark.end.toLocaleString('en-US')}` : ''}` : '';
@@ -439,13 +451,15 @@ function App() {
     return tabs.map(v => (v.id === id && st.gene.chrom ? { ...v, state: st, opened: openedOfState(st, v.opened), label: labelOf(openedOfState(st, v.opened), knownVarsRef.current) } : v));
   }, []);
   /** Opens a region in a new tab; the current view folds into its tab. The new viewer keeps the current options (a chosen transcript only for the same gene). */
+  /** the options a configuration asked for: what a view starts with when no other view hands it its own */
+  const startSettings = useRef<Partial<ViewerSettings> | undefined>(undefined);
   const openNew = useCallback((o: Opened) => {
     const id = tabSeq.current++;
-    const prev = viewerStateRef.current;
+    const prev = viewerStateRef.current, start = prev ? undefined : startSettings.current;
     // the options carried over; the splicing predictions only those of variants in the new view's gene (made for that view's region)
     const studies = prev?.spliceStudies?.filter(x => chromKeyOf(x.chrom) === chromKeyOf(o.chrom) && x.pos >= Math.min(o.start, o.view?.start ?? o.start) && x.pos <= Math.max(o.end, o.view?.end ?? o.end));
-    pendingSettingsRef.current = prev ? { ...prev, transcriptId: prev.gene.name === o.geneName ? prev.transcriptId : undefined, spliceStudies: studies?.length ? studies : undefined } : undefined;
-    setViews(tabs => [...snapshot(tabs), { id, label: labelOf(o, knownVarsRef.current), opened: o, state: null, asked: searchKey(o) }]);
+    pendingSettingsRef.current = prev ? { ...prev, transcriptId: prev.gene.name === o.geneName ? prev.transcriptId : undefined, spliceStudies: studies?.length ? studies : undefined } : start;
+    setViews(tabs => [...snapshot(tabs), { id, label: labelOf(o, knownVarsRef.current), opened: o, state: null, asked: searchKey(o), ...(start ? { settings: start } : {}) }]);
     setActiveId(id);
     setGene(o.mark ? fmtLocus(o.chrom, o.mark.start, o.mark.end) : o.geneName);
   }, [snapshot]);
@@ -600,18 +614,20 @@ function App() {
    * index is looked for beside the file (x.bam.bai, x.bai; x.cram.crai, x.crai). Each URL is checked (Range support,
    * CORS, size) before the sample is added; what fails is said, file by file.
    */
-  const addUrlItems = useCallback(async (all: LinkFile[]): Promise<{ added: number; msgs: string[]; failed: LinkFile[] }> => {
-    if (!all.length) return { added: 0, msgs: [], failed: [] };
+  const addUrlItems = useCallback(async (all: LinkFile[]): Promise<{ added: number; msgs: string[]; failed: LinkFile[]; /** the samples added, in the order given */ samples: LocalSample[] }> => {
+    if (!all.length) return { added: 0, msgs: [], failed: [], samples: [] };
     setIntake(`Checking ${all.length === 1 ? 'the URL' : `${all.length} URLs`}…`);
     // VCF files (variants): with their index beside them (x.vcf.gz.tbi, .csi) or after their URL; a plain or small one without
-    const isVcf = (u: string) => VCF_EXT.test(u.replace(/[?#].*$/, ''));
-    const vcfItems = all.filter(it => isVcf(it.url)), items = all.filter(it => !isVcf(it.url));
+    const isVcf = (it: LinkFile) => (it.format ? it.format === 'vcf' : VCF_EXT.test(it.url.replace(/[?#].*$/, '')));
+    /** a file whose URL has no extension (`/files/1234`), named after what it was said to be */
+    const named = (f: RemoteSource, it: LinkFile): RemoteSource => (it.format && !(it.format === 'vcf' ? VCF_EXT : ALIGN_EXT).test(f.name) ? { ...f, name: `${it.name || f.name}.${it.format}` } : f);
+    const vcfItems = all.filter(isVcf), items = all.filter(it => !isVcf(it));
     const vcfFailed: LinkFile[] = [], vcfMsgs: string[] = [];
     let vcfAdded = 0;
     if (vcfItems.length) {
       const pairs = await Promise.all(vcfItems.map(async it => {
         try {
-          const file = await probeUrl(it.url);
+          const file = named(await probeUrl(it.url), it);
           const gz = /\.(gz|bgz)$/i.test(file.name);
           const index = it.index ? await probeUrl(it.index) : gz ? await findIndexUrl(file, ['.tbi', '.csi'], /\.vcf\.(gz|bgz)$/i) : null;
           return { vcf: file as SampleFile, index: (index ?? undefined) as SampleFile | undefined };
@@ -623,12 +639,12 @@ function App() {
       vcfAdded = ok.length - notAdded.length; vcfMsgs.push(...notAdded);
       vcfItems.forEach((it, i) => { if (pairs[i] && notAdded.some(m => m.includes(pairs[i]!.vcf.name)) && !vcfFailed.includes(it)) vcfFailed.push(it); });
     }
-    if (!items.length) { setIntake(null); if (vcfMsgs.length) setNotes(n => [...n, ...vcfMsgs]); return { added: vcfAdded, msgs: vcfMsgs, failed: vcfFailed }; }
+    if (!items.length) { setIntake(null); if (vcfMsgs.length) setNotes(n => [...n, ...vcfMsgs]); return { added: vcfAdded, msgs: vcfMsgs, failed: vcfFailed, samples: [] }; }
     try {
       // checked side by side, added in the order given (the first is the primary sample)
       const results = await Promise.all(items.map(async (it): Promise<PairedSample | Error> => {
         try {
-          const file = await probeUrl(it.url);
+          const file = named(await probeUrl(it.url), it);
           const k = fileKindOf(file.name);
           const align = ALIGN_EXT.exec(file.name);
           if (!k && !align) throw new Error(`${file.name}: not a BAM or CRAM file${kindExtensions().length ? ` (nor ${kindExtensions().join(', ')})` : ''}`);
@@ -651,7 +667,7 @@ function App() {
       if (again) msgs.push(`${again === 1 ? 'One URL is' : `${again} URLs are`} already in the list`);
       msgs.push(...vcfMsgs);
       setNotes(n => [...msgs, ...n.filter(x => x.startsWith('Variants: '))]);
-      return { added: added.length + vcfAdded, msgs, failed: [...failed, ...vcfFailed] };
+      return { added: added.length + vcfAdded, msgs, failed: [...failed, ...vcfFailed], samples: added };
     } finally { setIntake(null); }
   }, [admit, addVcfs]);
   /** The lines of the "From URL…" box: a file URL, then its index URL when it is not beside the file. */
@@ -812,7 +828,9 @@ function App() {
       if (ds.knownVariants === list && out.some((v, i) => v !== list[i])) setKnown(out);
     });
   }, [alignKnown, ds, setKnown]);
-  useEffect(() => { if (LINK && !EMBEDDED) realignKnown(ds.knownVariants); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  // beside a configuration, once its build is set (applyConfig)
+  const realignRef = useRef(realignKnown); realignRef.current = realignKnown;
+  useEffect(() => { if (LINK && !CONFIG_LINK && !EMBEDDED) realignKnown(ds.knownVariants); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const addKnown = useCallback(async () => {
     const text = knownLocus.trim();
     if (!text) return;
@@ -987,23 +1005,20 @@ function App() {
   // A link opens the browser right away; files added afterwards become tracks
   const autoOpened = useRef(false);
   useEffect(() => {
-    if (LINK && !autoOpened.current) { autoOpened.current = true; openLink(); }
+    if (LINK && !CONFIG_LINK && !autoOpened.current) { autoOpened.current = true; openLink(); }
   }, [openLink]);
 
   /**
    * The files a link names: opened at once from the page's own server; from another server only once the user agrees,
    * since a link could otherwise show that server's data as theirs. The question names the servers.
    */
-  const [linkAsk, setLinkAsk] = useState<{ files: LinkFile[]; hosts: string[]; /** the files from those servers */ foreign: LinkFile[]; /** asked by a session file */ session?: boolean } | null>(null);
+  const [linkAsk, setLinkAsk] = useState<{ files: LinkFile[]; hosts: string[]; /** the files from those servers */ foreign: LinkFile[]; /** what asks, when not a link */ by?: 'session' | 'configuration'; /** told the answer; without it, the files are opened on a yes */ answer?: (open: boolean) => void } | null>(null);
   const linkFilesTaken = useRef(false);
   useEffect(() => {
-    if (EMBEDDED || !LINK_FILES.length || linkFilesTaken.current) return;
+    if (EMBEDDED || CONFIG_LINK || !LINK_FILES.length || linkFilesTaken.current) return;
     linkFilesTaken.current = true;
-    const here = /^https?:$/.test(location.protocol) ? location.origin : null;
-    const originOf = (u: string) => { try { return new URL(u, location.href).origin; } catch { return u; } };
-    const elsewhere = (f: LinkFile) => [f.url, f.index].filter((u): u is string => !!u).map(originOf).filter(o => o !== here);
-    const hosts = [...new Set(LINK_FILES.flatMap(elsewhere))];
-    if (hosts.length) setLinkAsk({ files: LINK_FILES, hosts, foreign: LINK_FILES.filter(f => elsewhere(f).length) });
+    const { hosts, foreign } = strangers(LINK_FILES, [pageOrigin]);
+    if (hosts.length) setLinkAsk({ files: LINK_FILES, hosts, foreign });
     else void addUrlItems(LINK_FILES);
   }, [addUrlItems]);
 
@@ -1045,8 +1060,8 @@ function App() {
         strands: splitsStrands(!!st?.strands, sampleTypes[sid], sampleStrands[sid]), minReadLength: st?.minReadLength || undefined });
     }
   }, [ds, samples, sampleTypes, sampleStrands]);
-  /** Opens the gene or locus typed in the search box, or `asked` (a known variant's locus from its list) */
-  const open = useCallback(async (asked?: string) => {
+  /** Opens the gene or locus typed in the search box, or `asked` (a known variant's locus from its list); `plain`: an interval is the window, not a stretch to point at */
+  const open = useCallback(async (asked?: string, plain = false) => {
     const q = (asked ?? gene).trim();
     const force = forceNewView.current;
     forceNewView.current = false;
@@ -1075,7 +1090,7 @@ function App() {
         // a whole contig typed by its name: its first megabase-or-two shown, nothing marked
         const whole = !point && !/:/.test(q) ? Math.min(locus.end, locus.start + GENELESS_MAX_BP - 1) : null;
         const view = whole ? { start: locus.start, end: whole } : { start: point ? Math.max(1, locus.start - 500) : locus.start, end: point ? locus.start + 500 : locus.end };
-        const mark = whole ? null : { start: locus.start, end: locus.end };
+        const mark = whole || (plain && !point) ? null : { start: locus.start, end: locus.end };
         if (best) openSearched({ geneName: best.gene_name, chrom: locus.chrom, start: best.start, end: best.end, view, mark }, force);
         // no gene there: the region itself, drawn without a gene model
         else openSearched({ geneName: fmtLocus(locus.chrom, view.start, view.end), chrom: locus.chrom, start: view.start, end: view.end, view, mark }, force);
@@ -1094,6 +1109,91 @@ function App() {
       if (latest()) { searching.current = null; setBusy(false); }
     }
   }, [gene, ds, openLink, openSearched, build, readAhead]);
+
+  const openRef = useRef(open); openRef.current = open;
+  const openLinkRef = useRef(openLink); openLinkRef.current = openLink;
+
+  /**
+   * Opens what a configuration describes: its build, then its files (those of servers other than `trusted` once the user
+   * agrees), then a view per locus with its options, and the known variants. What could not be opened is said at the end,
+   * the rest being shown. `more`: the files and the locus the link names beside the configuration.
+   */
+  const applyConfig = useCallback(async (cfg: ViewerConfig, name: string, trusted: (string | null)[], more: { files?: LinkFile[]; locus?: string; link?: boolean } = {}) => {
+    const problems: string[] = [];
+    buildChosen.current = true;
+    changeBuild(cfg.build);
+    const files = [...cfg.tracks, ...(more.files ?? [])];
+    const { hosts, foreign } = strangers(files, trusted);
+    const agreed = !hosts.length || await new Promise<boolean>(answer => setLinkAsk({ files, hosts, foreign, by: 'configuration', answer }));
+    const got = agreed ? await addUrlItems(files) : null;
+    if (got?.failed.length) problems.push(...got.msgs.filter(m => !m.startsWith('Variants: ')));
+    // the library the configuration says, as if chosen on the sample's badge
+    const added = got?.samples ?? [];
+    for (const t of cfg.tracks) {
+      const s = t.library || t.strand ? added.find(x => isRemote(x.file) && x.file.url === t.url) : undefined;
+      if (s) setSamples(prev => prev.map(x => (x.id !== s.id ? x : { ...x, lib: {
+        ...(t.library ? { type: t.library, source: 'user' as const, note: 'from the configuration' } : x.lib ?? { type: 'unknown' as const, source: 'none' as const, note: '' }),
+        strand: t.strand ? { call: t.strand, source: 'user' as const } : x.lib?.strand } })));
+    }
+    startSettings.current = { ...cfg.settings, ...(added.length ? { shownSamples: added.map(s => s.id) } : {}) };
+    setError(null);
+    // the variants are placed while the view opens (a transcript name asks a server)
+    const placing = Promise.all(cfg.knownVariants.map(k => knownOfTextIn({ ds, build: cfg.build, nextId: () => `user${nextKnownId.current++}` }, k.text, k.label)));
+    const takeKnown = async () => {
+      const got = await placing, ok = got.filter((v): v is KnownVariant => !('error' in v));
+      problems.push(...got.flatMap(v => ('error' in v ? [`known variant ${v.error}`] : [])));
+      if (ok.length) setKnown([...ds.knownVariants, ...ok]);
+      return ok;
+    };
+    const loci = more.locus ? [more.locus] : cfg.loci;
+    if (more.link && LINK) {
+      if (LINK.buildSaid && LINK.build !== cfg.build) problems.push(`the link's variant is on ${LINK.build} and the configuration on ${cfg.build}: not opened`);
+      else { realignRef.current(ds.knownVariants); await openLinkRef.current(); }
+      await takeKnown();
+    } else if (loci.length) {
+      const first = tabSeq.current;
+      for (const l of loci) await openRef.current(l, true);
+      // several places: the first one is shown, once the last one's tab is in place
+      if (tabSeq.current > first + 1) { await new Promise(done => setTimeout(done)); activateTab(first); }
+      await takeKnown();
+    } else {
+      const v = (await takeKnown())[0];
+      if (v) await openRef.current(`${v.chrom}:${v.start + 1}-${v.end}`);
+    }
+    if (cfg.ignored.length) setNotes(n => [...n, `${name}: not used here: ${cfg.ignored.join(', ')}.`]);
+    // said once, as an error
+    if (problems.length) { setNotes(n => n.filter(x => !problems.includes(x))); setError(e => [e, ...problems].filter(Boolean).join('\n')); }
+  }, [ds, addUrlItems, activateTab, setKnown]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // a link to a configuration: read, then opened
+  const configTaken = useRef(false);
+  useEffect(() => {
+    if (EMBEDDED || !CONFIG_LINK || configTaken.current) return;
+    configTaken.current = true;
+    void (async () => {
+      let url: string, name = CONFIG_LINK.url;
+      try {
+        try { url = new URL(CONFIG_LINK.url, pageOrigin ? location.href : undefined).toString(); } catch { throw new Error('this page is opened from a file on this computer, which cannot read a file beside it: put the viewer and the configuration on a web server, or give the configuration to Load session'); }
+        const file: LinkFile = { url };
+        name = linkFileName(file);
+        const { hosts, foreign } = strangers([file], [pageOrigin]);
+        if (hosts.length && !await new Promise<boolean>(answer => setLinkAsk({ files: [file], hosts, foreign, answer }))) return;
+        setIntake(`Reading ${name}…`);
+        const res = await fetch(url, { cache: 'no-cache' }).catch(() => { throw new Error(unreachable(url)); });
+        if (!res.ok) throw new Error(res.status === 404 ? 'not found (HTTP 404)' : res.status === 401 || res.status === 403 ? `access denied (HTTP ${res.status})` : `HTTP ${res.status}`);
+        const text = await res.text();
+        if (/^\s*</.test(text)) throw new Error('not found on the server (it answered with a web page, not the file)');
+        setIntake(null);
+        // a session saved by the viewer is opened as one
+        if (!isConfig(text) && /"app"\s*:\s*"sashimi-viewer"/.test(text)) { await loadSessionRef.current?.(new File([text], name)); return; }
+        // the server of the configuration was agreed to: its files need no second question
+        await applyConfig(parseConfig(text, res.url || url), name, [pageOrigin, ...hosts], { files: LINK_FILES, locus: LINK ? undefined : CONFIG_LINK.locus, link: true });
+      } catch (e: any) {
+        setIntake(null);
+        setError(`Could not open the configuration ${name}: ${String(e?.message ?? e).split('\n').length > 1 ? '\n' : ''}${e?.message ?? e}`);
+      }
+    })();
+  }, [applyConfig]);
 
   // Options the viewer starts with: a reopened tab's snapshot or a loaded session, else the live options of the
   // viewer being remounted (a sample added, the build changed)
@@ -1526,7 +1626,16 @@ function App() {
     setNotes([`Loading session ${file.name}…`]);
     setError(null);
     try {
-      const session = parseSession(await file.text());
+      const text = await file.text();
+      // a configuration (config.ts) given in place of a session: its files are asked for whatever their server, as a session's
+      if (isConfig(text)) {
+        const cfg = parseConfig(text, null);
+        if (views.length && !window.confirm(`Open the configuration ${file.name}? It replaces the ${views.length} open view${views.length > 1 ? 's' : ''} (Save session first to keep what is open).`)) { setNotes([]); return; }
+        clearViewer(); setNotes([]);
+        await applyConfig(cfg, file.name, []);
+        return;
+      }
+      const session = parseSession(text);
       // what is open is replaced: asked first when there is something to lose
       const lose = [views.length ? `the ${views.length} open view${views.length > 1 ? 's' : ''}` : '', session.knownVariants && knownVars.length ? `the ${knownVars.length} variant${knownVars.length > 1 ? 's' : ''} of interest` : ''].filter(Boolean);
       if (lose.length && !window.confirm(`Load the session ${file.name}? It replaces ${lose.join(' and ')} (Save session first to keep what is open).`)) { setNotes([]); return; }
@@ -1539,15 +1648,14 @@ function App() {
       // a session file's servers are asked first, whatever they are (a file of unknown origin must not reach a server unasked)
       if (remote.length) {
         const files: LinkFile[] = remote.map(m => ({ url: m.url!, ...(m.indexUrl ? { index: m.indexUrl } : {}) }));
-        const hosts = [...new Set(files.flatMap(f => [f.url, f.index]).filter((u): u is string => !!u).map(u => { try { return new URL(u, location.href).origin; } catch { return u; } }))];
-        setLinkAsk({ files, hosts, foreign: files, session: true });
+        setLinkAsk({ files, ...strangers(files, []), by: 'session' });
       }
       setPendingSession({ file: session, name: file.name });
       void reopenSession(session, true);
     } catch (e: any) {
-      setError(`Could not load the session ${file.name}: ${e.message}`);
+      setError(`Could not open ${file.name}: ${e.message}`);
     }
-  }, [build, ds, fasta, reopenSession, addUrls, views.length, knownVars.length]);
+  }, [build, ds, fasta, reopenSession, addUrls, views.length, knownVars.length, applyConfig]);
 
   // An exported page opens its views at once (its samples are embedded)
   const embeddedOpened = useRef(false);
@@ -2034,10 +2142,10 @@ function App() {
       {linkAsk && (
         <div className="mx-5 mt-2 px-3 py-2 text-xs rounded-lg border border-amber-200 bg-amber-50 text-amber-900 flex flex-wrap items-center gap-2" role="alert">
           <span className="flex-1 min-w-[240px]">
-            This {linkAsk.session ? 'session' : 'link'} asks to open {linkAsk.foreign.length === 1 ? 'a file' : `${linkAsk.foreign.length} files`} from {linkAsk.hosts.map((h, i) => <span key={h}>{i ? ', ' : ''}<b className="font-mono">{h}</b></span>)}: {linkAsk.foreign.map(linkFileName).join(', ')}{linkAsk.files.length > linkAsk.foreign.length ? `, with ${linkAsk.files.length - linkAsk.foreign.length === 1 ? 'one' : linkAsk.files.length - linkAsk.foreign.length} from this page's server` : ''}. Open {linkAsk.files.length === 1 ? 'it' : 'them'} only if you trust {linkAsk.hosts.length === 1 ? 'that server' : 'those servers'}.
+            This {linkAsk.by ?? 'link'} asks to open {linkAsk.foreign.length === 1 ? 'a file' : `${linkAsk.foreign.length} files`} from {linkAsk.hosts.map((h, i) => <span key={h}>{i ? ', ' : ''}<b className="font-mono">{h}</b></span>)}: {linkAsk.foreign.map(linkFileName).join(', ')}{linkAsk.files.length > linkAsk.foreign.length ? `, with ${linkAsk.files.length - linkAsk.foreign.length === 1 ? 'one' : linkAsk.files.length - linkAsk.foreign.length} from this page's server` : ''}. Open {linkAsk.files.length === 1 ? 'it' : 'them'} only if you trust {linkAsk.hosts.length === 1 ? 'that server' : 'those servers'}.
           </span>
-          <button onClick={() => { const f = linkAsk.files; setLinkAsk(null); void addUrlItems(f); }} className="px-2.5 h-7 rounded-md font-medium bg-accent-600 text-white hover:bg-accent-700">Open the files</button>
-          <button onClick={() => setLinkAsk(null)} className="px-2.5 h-7 rounded-md border border-amber-300 bg-white hover:bg-amber-100">Ignore</button>
+          <button onClick={() => { const { files, answer } = linkAsk; setLinkAsk(null); if (answer) answer(true); else void addUrlItems(files); }} className="px-2.5 h-7 rounded-md font-medium bg-accent-600 text-white hover:bg-accent-700">Open the files</button>
+          <button onClick={() => { linkAsk.answer?.(false); setLinkAsk(null); }} className="px-2.5 h-7 rounded-md border border-amber-300 bg-white hover:bg-amber-100">Ignore</button>
         </div>
       )}
       {(notes.length > 0 || error || (opened && !samples.length)) && (
@@ -2048,7 +2156,7 @@ function App() {
             </div>
           )}
           {notes.map((n, i) => <div key={i} className="text-gray-600">{n}</div>)}
-          {error && <div className="text-red-600">{error}</div>}
+          {error && <div className="text-red-600 whitespace-pre-line">{error}</div>}
         </div>
       )}
       {asmOther.length > 0 && (
@@ -2209,4 +2317,4 @@ function App() {
 }
 
 // a phone gets the phone app (a variant, its view); an exported page and a deep link keep the page they were made for
-ReactDOM.createRoot(document.getElementById('root')!).render(!EMBEDDED && !LINK && wantsPhone() ? <PhoneApp /> : <App />);
+ReactDOM.createRoot(document.getElementById('root')!).render(!EMBEDDED && !LINK && !CONFIG_LINK && wantsPhone() ? <PhoneApp /> : <App />);
