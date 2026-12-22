@@ -553,8 +553,10 @@ to 100 %: canonical, alternative 5′/3′ site, pseudo-exon (A + B)/2, skipping
 first stop, NMD likely unless last intron), and per sample the reads unspliced through each boundary, the canonical
 junction, the rMATS-style ratio and an IRFinder-style IR ratio. Retention and cryptic exons are easiest to see at
 genomic scale; *Equal introns* (off by default) compresses introns so exons and junctions dominate. *No introns* (off by default; one
-or the other), with the protein view or not and for non-coding transcripts too, removes them: each keeps one base's
-width, so that every position still has a place and the axis can be zoomed and panned; the flanks are compressed as
+or the other), with the protein view or not and for non-coding transcripts too, removes them: the exons touch, and
+a pointer on the ruler marks each exon junction (its tooltip: the two exons, the intron removed). What lies in an intron
+(a splice-site variant) stands at its junction; the arcs between neighbouring exons, without width, are not drawn, those
+skipping an exon are. A view inside an intron opens on the bases around its junction. The flanks are compressed as
 *Equal introns* compresses them.
 
 **Click an exon**: **ψ** (inclusion / (inclusion + skipping) junction reads) per sample, and the **depth-based

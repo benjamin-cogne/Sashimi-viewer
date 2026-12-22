@@ -8,7 +8,7 @@
  * run neither read nor a gap; the gaps are the runs; the tile read whole stands for its parts.
  *   npx esbuild scripts/displayed-bases-check.ts --bundle --platform=node --outfile=/tmp/db-check.cjs && node /tmp/db-check.cjs
  */
-import { LINEAR_AXIS, equalIntronAxis, displayedSegments, displayedBp, type TxModel } from '../src/components/sashimi/geometry';
+import { LINEAR_AXIS, equalIntronAxis, REMOVED_INTRON_V, displayedSegments, displayedBp, type TxModel } from '../src/components/sashimi/geometry';
 import { TileCache } from '../src/components/sashimi/browserTiles';
 
 let pass = 0, fail = 0;
@@ -27,13 +27,15 @@ async function main() {
   ok(JSON.stringify(displayedSegments(LINEAR_AXIS, 10, 500)) === '[[10,500]]', 'linear: the whole view');
   ok(displayedBp(LINEAR_AXIS, 10, 500) === 490, 'linear: the span');
   ok(displayedSegments(LINEAR_AXIS, 5, 5).length === 0, 'empty view');
-  // (2) No introns (the protein view): every intron 1 unit, the flanks compressed as Equal introns compresses them
-  const noIntrons = equalIntronAxis(tx, 1, 120);
+  // (2) No introns : the introns under a pixel at any zoom, the flanks compressed as Equal introns compresses them
+  const noIntrons = equalIntronAxis(tx, REMOVED_INTRON_V, 120);
   const segs = displayedSegments(noIntrons, 90_000, 120_000);
   ok(JSON.stringify(segs) === '[[100000,100100],[110100,110300],[110350,110450]]', `No introns: the exons only ${JSON.stringify(segs)}`);
   ok(displayedBp(noIntrons, 90_000, 120_000) === 400, 'No introns: 400 bases displayed over 30 kb');
   ok(JSON.stringify(displayedSegments(noIntrons, 100_050, 110_200)) === '[[100050,100100],[110100,110200]]', 'clipped to the view');
   ok(displayedBp(noIntrons, 100_200, 110_000) === 0, 'a view inside an intron displays nothing');
+  ok(noIntrons.toV(110_100) - noIntrons.toV(100_100) < 0.01, 'the exons touch');
+  for (const p of [99_000, 100_000, 100_099, 100_100, 103_000, 110_099, 110_100, 110_330, 110_449, 112_000]) ok(Math.abs(noIntrons.fromV(noIntrons.toV(p)) - p) < 0.01, `position ${p} keeps its place`);
   // (3) Equal introns at 120 units: the 10-kb intron compressed (left out), the 50-bp one expanded (kept, merged with its exons)
   const equal = equalIntronAxis(tx, 120);
   ok(JSON.stringify(displayedSegments(equal, 100_000, 110_450)) === '[[100000,100100],[110100,110450]]', `Equal introns: ${JSON.stringify(displayedSegments(equal, 100_000, 110_450))}`);

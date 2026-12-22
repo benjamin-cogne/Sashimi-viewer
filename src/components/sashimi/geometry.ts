@@ -121,13 +121,19 @@ export function defaultIntronV(tx: TxModel): number {
 }
 
 /**
+ * The width of an intron removed (No introns), in bases: far under a pixel at any zoom, so that the exons touch, but not
+ * null, so that the axis stays invertible (every position has a place, at the exon join).
+ */
+export const REMOVED_INTRON_V = 1e-3;
+
+/**
  * `flankWidth`: the width the flanks are compressed by (as if introns had it), when it is not the introns' own: an
- * axis whose introns are all but removed (1 unit each, the protein view) keeps flanks one can still pan into.
+ * axis whose introns are removed (REMOVED_INTRON_V) keeps flanks one can still pan into.
  */
 export function equalIntronAxis(tx: TxModel, intronWidth?: number | null, flankWidth?: number | null): VirtualAxis {
   const introns = intronsOf(tx);
   if (introns.length === 0) return LINEAR_AXIS;
-  const intronV = intronWidth && intronWidth > 0 ? Math.round(intronWidth) : defaultIntronV(tx);
+  const intronV = intronWidth && intronWidth > 0 ? (intronWidth < 1 ? intronWidth : Math.round(intronWidth)) : defaultIntronV(tx);
   const flankFactor = Math.min(1, (flankWidth && flankWidth > 0 ? flankWidth : intronV) / median(introns.map(i => i.end - i.start)));
 
   // Segments in genomic order; each maps [gStart, next.gStart) linearly with `factor`.

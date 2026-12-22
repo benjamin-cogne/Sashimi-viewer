@@ -13,7 +13,7 @@ import { Q_COLORS, binomialHalf, readEvidence, siteChecks, worstLevel, type QChe
 import { PHASE_HI, PHASE_LO, PHASE_MIN_DEPTH, sitePhase } from './sashimi/sitePhase';
 import { METHYL_BLOCK_BP, callClass, thresholdAt, type MethylWindow } from '../standalone/methylation';
 import {
-  LINEAR_AXIS, equalIntronAxis, defaultIntronV, displayedSegments, displayedBp, makeScale, panAnchor, makePanScale, panLayerHolds, toTxModel, intronsOf, canonicalContig,
+  LINEAR_AXIS, equalIntronAxis, REMOVED_INTRON_V, defaultIntronV, displayedSegments, displayedBp, makeScale, panAnchor, makePanScale, panLayerHolds, toTxModel, intronsOf, canonicalContig,
   buildCoveragePaths, depthAt, maxDepthIn, type CoveragePaths,
   parseCdna, cdnaGenomicRange, parseExonQuery, exonGenomicRange,
   classifyJunction, layerJunctions, junctionKey, arcGeom, arcYAtX, arcPathIn,
@@ -232,7 +232,7 @@ export interface ViewerSettings {
   vcfProtein?: boolean;
   /** the variant tracks drawn onto the protein ('clinvar', VCF track keys): dropped on the protein track (default: none, each its own track) */
   proteinTracks?: string[];
-  /** the introns removed altogether (one base wide each), with the protein view or not (default off); Equal introns gives way to it */
+  /** the introns removed altogether (the exons touch), with the protein view or not (default off); Equal introns gives way to it */
   noIntrons?: boolean;
   /** the variants studied with SpliceAI-lookup and their predictions (the Splicing predictions track) */
   spliceStudies?: SpliceStudy[];
@@ -1935,13 +1935,13 @@ export default function SashimiViewer({
   const dnaOnly = tracks.length > 0 && tracks.every(t => sampleTypes?.[t.sampleId] === 'dna');
   const reverse = tx?.strand === -1 && !dnaOnly;
   /**
-   * The x axis of a model: the genome, Equal introns, or No introns: the introns removed (one unit each, so that every base keeps a place of its own and the axis stays invertible; the
-   * flanks compressed as Equal introns compresses them). Every track (variants, reads, coverage, junctions) is drawn on
+   * The x axis of a model: the genome, Equal introns, or No introns: the introns removed
+   * (REMOVED_INTRON_V: the exons touch, and the axis stays invertible; the flanks compressed as Equal introns compresses them). Every track (variants, reads, coverage, junctions) is drawn on
    * it, so that zooming, panning and clicking work as on the genome.
    */
   const axisOf = useCallback((m: TxModel | null | undefined): VirtualAxis => {
     if (!m) return LINEAR_AXIS;
-    if (noIntronsAsked) return equalIntronAxis(m, 1, defaultIntronV(m));
+    if (noIntronsAsked) return equalIntronAxis(m, REMOVED_INTRON_V, defaultIntronV(m));
     return equalIntrons ? equalIntronAxis(m, intronWidth) : LINEAR_AXIS;
   }, [noIntronsAsked, equalIntrons, intronWidth]);
   const axis: VirtualAxis = useMemo(() => axisOf(tx), [axisOf, tx]);
@@ -1961,6 +1961,8 @@ export default function SashimiViewer({
    * their status says why (not "reading…"); null when some of the view is displayed at full scale (always on the genome)
    */
   const noIntrons = noIntronsAsked && !!axis.segments;
+  /** a junction the axis gives a width to: with the introns removed, one joining neighbouring exons has none (the ruler marks it), one skipping an exon does */
+  const hasWidth = (j: { start: number; end: number }) => !noIntrons || axis.toV(j.end) - axis.toV(j.start) > 0.5;
   const baseNoneShown = axis.segments && shownBp === 0 && viewEnd > viewStart
     ? `${noIntrons ? 'the introns are removed (No introns)' : 'the introns are compressed (Equal introns)'}: not read or drawn here; zoom onto an exon, or turn ${noIntrons ? 'No introns' : 'Equal introns'} off, to read them`
     : null;
@@ -2180,6 +2182,13 @@ export default function SashimiViewer({
     setViewStart(gs);
     setViewEnd(ge);
   }, [axis]);
+
+  // the introns removed, a view lying in one of them has no width left: it opens on the bases around the exon join
+  useEffect(() => {
+    if (!noIntrons) return;
+    const a = axis.toV(viewStart), b = axis.toV(viewEnd);
+    if (b - a < MIN_V_SPAN / 2) setViewFromV(a, b);
+  }, [noIntrons, axis, viewStart, viewEnd, setViewFromV]);
 
   const regionStr = useMemo(() => {
     const fmt = (n: number) => n.toLocaleString('en-US');
@@ -5919,7 +5928,7 @@ export default function SashimiViewer({
         if (ev && ev.shares.length && !longRangeOf(j)) return Math.max(...ev.shares.map(sh => sh.pct)) * 100 >= minUsagePct;
         return j.count >= minJunctionCount;
       };
-      const visible = track.junctions.filter(j => passes(j) && j.end > viewStart && j.start < viewEnd);
+      const visible = track.junctions.filter(j => passes(j) && hasWidth(j) && j.end > viewStart && j.start < viewEnd);
       const levels = layerJunctions(visible);
       const maxLevel = Math.max(1, ...levels.values());
       const readsBelow = readsTracks.get(track.sampleId);
@@ -6128,7 +6137,7 @@ export default function SashimiViewer({
       const antiDepth = (d: number) => (Math.min(d, yMax) / yMax) * (COVERAGE_H - 12);
       if (track.anti) {
         const anti = track.anti;
-        const list = anti.junctions.filter(j => j.count >= minJunctionCount && j.end > viewStart && j.start < viewEnd && !hiddenSet.has(`${currentChrom}:anti:${junctionKey(j)}`));
+        const list = anti.junctions.filter(j => j.count >= minJunctionCount && hasWidth(j) && j.end > viewStart && j.start < viewEnd && !hiddenSet.has(`${currentChrom}:anti:${junctionKey(j)}`));
         const aLevels = layerJunctions(list);
         const approx = track.sampled ? '≈' : '';
         for (const j of list) {
@@ -6885,7 +6894,7 @@ export default function SashimiViewer({
         items.push(tick(scale.x(t - 0.5), t.toLocaleString('en-US'), `t${t}`, 'middle', t));
       }
     } else if (tx) {
-      // Exon boundaries carry the coordinates; introns get a broken-axis mark.
+      // Exon boundaries carry the coordinates; introns get a broken-axis mark, or a pointer at the exon join once removed.
       let lastLabelX = -Infinity;
       const bounds: { pos: number; label: number }[] = [];
       for (const ex of tx.exons) bounds.push({ pos: ex.start, label: ex.start + 1 }, { pos: ex.end, label: ex.end });
@@ -6900,6 +6909,14 @@ export default function SashimiViewer({
       for (const intron of intronsOf(tx)) {
         const mx = scale.x((intron.start + intron.end) / 2);
         if (mx < PLOT_LEFT + 6 || mx > plotRight - 6) continue;
+        if (noIntrons) {
+          const [l, g] = [tx.exons.find(e => e.end === intron.start)!.rank, tx.exons.find(e => e.start === intron.end)!.rank].sort((a, b) => a - b);
+          items.push(
+            <path key={`join${intron.start}`} d={`M${mx - 4},${baseY - 6}h8l-4,6.5z`} fill={INK.select} data-exon-join={l}>
+              <title>{`Junction of exons ${l} and ${g} · intron removed: ${currentChrom}:${(intron.start + 1).toLocaleString('en-US')}-${intron.end.toLocaleString('en-US')} (${formatBp(intron.end - intron.start)})`}</title>
+            </path>);
+          continue;
+        }
         items.push(
           <g key={`brk${intron.start}`} stroke={INK.gridStrong} strokeWidth={1.2} fill="none">
             <path d={`M${mx - 4},${baseY + 3} l3,-6 M${mx + 1},${baseY + 3} l3,-6`} />
@@ -7851,6 +7868,8 @@ export default function SashimiViewer({
           return <text key={`il${i.start}`} x={mx} y={midY - 12} textAnchor="middle" fill={INK.faint} fontSize={8.5}>{formatBp(i.end - i.start)}</text>;
         })}
         {boxes}
+        {/* the introns removed, neighbouring exons touch: a hairline tells them apart */}
+        {noIntrons && introns.map(i => { const x = scale.x(i.start); return x > PLOT_LEFT && x < plotRight ? <line key={`jn${i.start}`} x1={x} y1={midY - exonH / 2} x2={x} y2={midY + exonH / 2} stroke={INK.bg} strokeWidth={1} pointerEvents="none" /> : null; })}
         {tx.exons.map(ex => {
           const inCds = tx.cdsStart != null && tx.cdsEnd != null && ex.end > tx.cdsStart && ex.start < tx.cdsEnd;
           // Centre the number on the coding part, so it never straddles the CDS/UTR step
@@ -10426,7 +10445,7 @@ export default function SashimiViewer({
                 after={intronWidth != null && <button type="button" onClick={() => setIntronWidth(null)} className="pr-1.5 text-[10.5px] text-accent-600 hover:underline" title="Back to the default width">auto</button>} />
             )}
             <Pill on={noIntronsAsked} onChange={toggleNoIntrons} hint="the exons side by side" disabled={!tx || intronsOf(tx).length === 0} label="No introns" icon="equal"
-              title="Remove the introns altogether: the exons side by side, for every track. Each intron keeps the width of one base, so that every position still has a place and can be zoomed in to; what lies in the introns gathers at the exon joins. Takes the place of Equal introns." />
+              title="Remove the introns altogether: the exons side by side, for every track. A mark on the ruler shows each exon junction; what lies in an intron (a variant) stands at its junction. Takes the place of Equal introns." />
             {/* what the samples bring (an alignment, a bedGraph sample) after the switches a view of annotations already shows */}
             {signalFiles.filter(isSigSample).map(f => <Pill key={f.file} on={!hiddenSignals.includes(f.file)} onChange={v => setHiddenSignals(p => (v ? p.filter(x => x !== f.file) : [...p, f.file]))}
               label={f.track.name || f.file} icon="depth" hint={`bedGraph sample · ${f.profile.label}`}
