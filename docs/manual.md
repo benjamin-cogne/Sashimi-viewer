@@ -232,8 +232,10 @@ index also opens a file at once. Its chip says how it is read, its samples and i
   counts its in-frame variants among the others), the other variants are on the protein itself (ClinVar's as diamonds, a VCF's
   synonymous, UTR and intronic alleles as small discs). Each allele's line runs from its lane to its residue, so
   the same variant in the patient, in ClinVar and among the variants of interest lines up.
-  - A lane is as tall as its marks and names, and absent when it has none on that side. A VCF's alleles carry their
-    p. names (the c. name for a splice variant) beside their disc, so that a sample takes one thin row a side when its
+  - **Labels**: on the genome, the three kinds of variant track name a variant by its HGVS **c.** name; on the protein by
+    its **p.** name, on the transcript shown, a predicted change in parentheses (`p.(Arg1699Gln)`). A variant whose p. name
+    is unknown (a splice or an intronic variant) keeps its c. name.
+  - A lane is as tall as its marks and names, and absent when it has none on that side. A VCF's names stand beside their disc, so that a sample takes one thin row a side when its
     alleles leave room, a band of names only when they are crowded; the known variants carry their diamond and name; a dense view becomes the
     same split histogram.
   - Each track keeps its title at the top of the panel, with its counts. *off the protein* in it (or in the Protein

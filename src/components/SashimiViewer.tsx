@@ -567,6 +567,14 @@ function stackLevels(xs: number[], r0: number): number[] {
   });
 }
 
+/**
+ * A variant's label on the protein: its p. name without its transcript, a predicted change in parentheses (HGVS), or null
+ * when it says nothing of the protein (none, p.?, p.=): the track then gives its c. name.
+ */
+const proteinLabel = (hgvsp: string | null | undefined): string | null => {
+  const p = (hgvsp ?? '').replace(/^[^:]*:/, '').replace(/^p\./, '').replace(/^\((.*)\)$/, '$1').replace(/Ter/g, '*');
+  return !p || /^[?=]/.test(p) ? null : `p.(${p})`;
+};
 /** a name drawn over the stems of other tracks (the protein track): a white edge around its letters */
 const NAME_HALO = { stroke: '#ffffff', strokeWidth: 3, strokeLinejoin: 'round', paintOrder: 'stroke' } as const;
 /** a mark's name in a tag beside it: right of it, or left where it would leave the plot */
@@ -5621,7 +5629,9 @@ export default function SashimiViewer({
     }
     const marks = [...bins.values()];
     // as a VCF allele: its c. name on the transcript shown from ClinVar's allele, else ClinVar's own c. name, else its p.
-    const nameOf = (v: ClinvarVariant) => (v.vcf ? alleleName(currentChrom, v.vcf) : null) || v.hgvs?.replace(/^[^:]*:/, '') || (v.protein ? v.protein.replace(/^p\.\(?|\)$/g, '') : '');
+    // on the protein: its p. name on the transcript shown when its consequence was computed there, else ClinVar's own
+    const pOf = (v: ClinvarVariant) => { const k = clinvarClassOf(v); return proteinLabel(k.source === 'allele' ? k.hgvsp : v.protein); };
+    const nameOf = (v: ClinvarVariant) => (protClinvar ? pOf(v) : null) || (v.vcf ? alleleName(currentChrom, v.vcf) : null) || v.hgvs?.replace(/^[^:]*:/, '') || (v.protein ? v.protein.replace(/^p\.\(?|\)$/g, '') : '');
     const prio = (v: ClinvarVariant) => (vcfSel?.clinvar?.id === v.id ? 3 : v.code === 'PG' ? 2 : v.code === 'LP' ? 1 : 0);
     const pack = (below: boolean) => {
       const ms = marks.filter(m => m.vs.length === 1 && (m.side === 'missense') === below);
@@ -5631,7 +5641,7 @@ export default function SashimiViewer({
     const up = pack(false), down = pack(true);
     const base = Math.round(CLINVAR_PANEL_H + 40 * (clinvarZf - 1) / 0.9), half = (base - 18) / 2 - 9;
     return { list, placed, sum, marks, sideOf, half, left: PLOT_LEFT, bandUp: up.band, bandDown: down.band, names: new Map([...up.byMark, ...down.byMark]), h: base + up.band + down.band };
-  }, [clinvarView, clinvarVus, panScale, panRange, clinvarNmdTx, clinvarCls, clinvarClsVer, vcfSel?.clinvar?.id, clinvarZf, currentChrom, plotWidth, tx]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [clinvarView, clinvarVus, panScale, panRange, clinvarNmdTx, clinvarCls, clinvarClsVer, vcfSel?.clinvar?.id, clinvarZf, currentChrom, plotWidth, tx, protClinvar]); // eslint-disable-line react-hooks/exhaustive-deps
   /** the ClinVar marks built for a layout and a place (see renderClinvar) */
   const clinvarMarks = useRef<{ CL: typeof clinvarLayout; at: string; els: JSX.Element[] } | null>(null);
   const clinvarH = clinvarLayout.h;
@@ -5693,8 +5703,8 @@ export default function SashimiViewer({
       // a database variant: its name on the transcript shown, else the database's own; the higher classes named first
       const dbAnn = (it: VcfItem) => { const v = isDb ? ds.dbVariantOf?.(file, it.rec) : null; return v ? v.ann.find(a => tx && a.gene === tx.geneName) ?? v.ann[0] : undefined; };
       const cName = (it: VcfItem) => it.cons.hgvsc?.replace(/^[^:]*:/, '') || dbAnn(it)?.c || svName(it);
-      // on the protein: its p. name, without its parentheses, else its c. name (a splice variant, no p. known)
-      const pName = (it: VcfItem) => { const p = (it.cons.hgvsp?.replace(/^[^:]*:/, '') || dbAnn(it)?.p || '').replace(/^p\.\(?|\)$/g, ''); return p && !/^[?=]/.test(p) ? p : cName(it); };
+      // on the protein: its p. name, else its c. name (a splice variant, no p. known)
+      const pName = (it: VcfItem) => proteinLabel(it.cons.hgvsp || dbAnn(it)?.p) ?? cName(it);
       const LOF_PRIO = 5;
       const named = (sd: 'up' | 'down') => {
         const idx = placed.map((_, j) => j).filter(j => sides[j] === sd);
@@ -5747,23 +5757,27 @@ export default function SashimiViewer({
   const knownProt = useMemo(() => {
     const K = knownLayout;
     if (!protKnown || !K || !tx) return null;
+    // each one's p. name on the transcript shown, else its name in its own track (its c. name, its label)
+    const pNames = new Map<KnownVariant, string>(), nameOf = (v: KnownVariant) => pNames.get(v) ?? K.nameOf(v);
     const sideOf = (v: KnownVariant): 'up' | 'down' | 'on' => {
       const rec = v.vcf && parseVcfRecord(`${v.chrom}\t${v.vcf.pos}\t.\t${v.vcf.ref}\t${v.vcf.alt}\t.\t.\t.`);
       if (!rec) return 'on';
-      const al = alleleOf(rec, 1), { cat } = computeConsequence(al, alleleSpan(al, rec), tx, vcfTxSeq);
+      const al = alleleOf(rec, 1), { cat, hgvsp } = computeConsequence(al, alleleSpan(al, rec), tx, vcfTxSeq), p = proteinLabel(hgvsp);
+      if (p) pNames.set(v, p);
       return VCF_LOF.has(cat) ? 'up' : cat === 'missense' || cat === 'inframe' ? 'down' : 'on';
     };
+    K.edgeRows.flat().forEach(sideOf);
     const sides = new Map(K.points.map(v => [v, sideOf(v)])), right = PLOT_LEFT + plotWidth;
     const ups = [...K.points.filter(v => sides.get(v) !== 'down'), ...K.spans], downs = K.points.filter(v => sides.get(v) === 'down');
     const xAt = (v: KnownVariant) => (isPointVariant(v) ? K.xOf(v) : Math.min(right, K.ext(v).r) + 2);
     const row = new Map<KnownVariant, number>(), tags = new Map<KnownVariant, MarkTag>();
     const rows = [ups, downs].map(list => {
-      const pk = packTags(list.map(v => ({ x: xAt(v), text: K.nameOf(v) })), K.D, PLOT_LEFT, right);
+      const pk = packTags(list.map(v => ({ x: xAt(v), text: nameOf(v) })), K.D, PLOT_LEFT, right);
       list.forEach((v, i) => { row.set(v, pk.at[i].row); tags.set(v, pk.at[i]); });
       return pk.rows;
     });
     const rowsUp = rows[0] * KNOWN_TAG_ROW;
-    return { sides, row, tags, rowsUp, upH: rowsUp + K.edgeRows.length * KNOWN_ROW_H + (rows[0] ? 6 : 0), dnH: rows[1] ? rows[1] * KNOWN_TAG_ROW + 6 : 0 };
+    return { sides, row, tags, nameOf, rowsUp, upH: rowsUp + K.edgeRows.length * KNOWN_ROW_H + (rows[0] ? 6 : 0), dnH: rows[1] ? rows[1] * KNOWN_TAG_ROW + 6 : 0 };
   }, [knownLayout, protKnown, tx, vcfTxSeq, plotWidth]); // eslint-disable-line react-hooks/exhaustive-deps
   /**
    * The protein track with variants on it: the titles, then one protein and on each side of it a lane per variant track,
@@ -9561,7 +9575,7 @@ export default function SashimiViewer({
           // `cy`: its tag's row; `my`: its diamond's, beside the tag, or on the protein when neither loss of function nor missense
           const cy = rowMid(v), side = P?.sides.get(v), my = side === 'on' && pl ? (pl.barTop + pl.barBot) / 2 : cy;
           const click = (e: React.MouseEvent) => { e.stopPropagation(); if (v.vcf) openKnown(v); else jumpToVariant(v); };
-          const tip = `${K.nameOf(v)}\n${knownTip(v)}${(() => { const c = v.vcf ? caddApi.get(alleleKey(currentChrom, v.vcf.pos, v.vcf.ref, v.vcf.alt)) : undefined; return c != null ? `\nCADD ${c.toFixed(1)} (CADD 1.7, UCSC)` : ''; })()}${(() => {
+          const tip = `${[...new Set([(P ?? K).nameOf(v), K.nameOf(v)])].join('  ')}\n${knownTip(v)}${(() => { const c = v.vcf ? caddApi.get(alleleKey(currentChrom, v.vcf.pos, v.vcf.ref, v.vcf.alt)) : undefined; return c != null ? `\nCADD ${c.toFixed(1)} (CADD 1.7, UCSC)` : ''; })()}${(() => {
             if (!v.vcf) return '';
             const g = gnomadApi.get(alleleKey(currentChrom, v.vcf.pos, v.vcf.ref, v.vcf.alt));
             return g === undefined ? '' : g ? `\ngnomAD ${g.version} AF ${g.af < 0.001 && g.af > 0 ? g.af.toExponential(1) : g.af.toFixed(4)} (${g.ac.toLocaleString('en-US')} / ${g.an.toLocaleString('en-US')}${g.hom ? `, ${g.hom} hom` : ''})` : `\nnot in gnomAD ${build === 'GRCh37' ? 'v2.1.1' : 'v4.1'}`;
@@ -9584,7 +9598,7 @@ export default function SashimiViewer({
             </g>
           );
         })}
-        {K.edgeRows.map((row, i) => row.map(v => knownMark(v, knownEdgeMid(i), false, true, K.nameOf(v))))}
+        {K.edgeRows.map((row, i) => row.map(v => knownMark(v, knownEdgeMid(i), false, true, (P ?? K).nameOf(v))))}
       </g>
     );
   };
