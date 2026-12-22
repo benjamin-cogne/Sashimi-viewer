@@ -21,7 +21,7 @@ import type { GenomeBuild } from './ensembl';
 const AROUND = 45;
 /** the tracks the phone opens with */
 const PHONE_SETTINGS: Partial<ViewerSettings> = {
-  clinvar: true, vcfProtein: true, proteinTracks: ['clinvar'], caddTrack: true, conservation: true, consScore: 'phastcons', multiz: true, commonSnps: false,
+  clinvar: true, vcfProtein: true, caddTrack: true, conservation: true, consScore: 'phastcons', multiz: true, commonSnps: false,
   // the variant asked for is named in the card and marked on the plot: no Known variants track repeating it
   knownVariants: false,
 };

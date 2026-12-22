@@ -224,22 +224,23 @@ index also opens a file at once. Its chip says how it is read, its samples and i
   place (with *No introns*, intronic ones gather at the exon joins).
 - **The Protein track moves as any track** (its grip): right under the sequence until moved, then wherever it was
   dropped, with the variant tracks drawn on it or not; any track can stand above or below it.
-- **Variants on the protein.** The ClinVar and VCF tracks stay tracks of their own, on the view's axis, until one is
-  put on the protein: **drag its grip onto the middle of the Protein track** (a dashed frame says *draw … on the protein*; dropped on
-  its upper or lower edge, the track is placed above or below it instead), or click
-  *onto the protein* in its title, or *Draw on the protein* in its grip menu (these two switch the protein view on if
-  it is off). The track is then drawn **across the protein**, under the Protein title line: the protein (its exons'
-  coding parts and its domains) along the track's middle, the **loss-of-function** variants standing above it
-  (ClinVar's LoF and NMD-escape marks; a VCF's stop / start, frameshift and splice alleles), the **missense** (and a
-  VCF's in-frame) hanging below it, the others on it (ClinVar's other variants as diamonds, a VCF's synonymous, UTR,
-  intronic alleles as small discs). The **Known variants** track (the variants of interest) goes onto the protein the
-  same way: its marks and names as in its own track, the protein drawn right under them, each mark's dashed line
-  reaching it (with ClinVar or a VCF track on the protein too, its marks stand first and their dashed lines cross that
-  track's protein: one protein for all) (*Known variants off the protein* in the Protein track's menu takes it back). Each track on the protein has its own copy of it, ClinVar first; a VCF's alleles
-  carry their p. names (up to 40 in view), and a dense view becomes the same split histogram, loss of function above,
-  missense below. *off the protein* in the title (or in the Protein track's grip menu) gives the track back its own place.
-  Sessions keep which tracks are on the protein; switching *Protein* off draws them by themselves again, and on again
-  puts them back.
+- **Variants on the protein.** Switching *Protein* on puts every variant track shown on it: **ClinVar**, each **VCF**
+  track and the **Known variants** (a track added later joins them). There is **one protein** (its exons' coding parts
+  and its domains) and, on each side of it, one lane per track, named in the left margin: ClinVar's against the protein,
+  then the VCF tracks', the known variants' the farthest. **Loss of function stands above** (ClinVar's LoF and
+  NMD-escape marks; a VCF's stop / start, frameshift and splice alleles), **missense and in-frame hang below** (ClinVar
+  counts its in-frame variants among the others), the other variants are on the protein itself (ClinVar's as diamonds, a VCF's
+  synonymous, UTR and intronic alleles as small discs). Each allele's line runs from its lane to its residue, so
+  the same variant in the patient, in ClinVar and among the variants of interest lines up.
+  - A lane is as tall as its marks and names, and absent when it has none on that side. A VCF's alleles carry their
+    p. names (the c. name for a splice variant) beside their disc, so that a sample takes one thin row a side when its
+    alleles leave room, a band of names only when they are crowded; the known variants carry their diamond and name; a dense view becomes the
+    same split histogram.
+  - Each track keeps its title at the top of the panel, with its counts. *off the protein* in it (or in the Protein
+    track's grip menu) gives the track back its own place; *onto the protein*, *Draw on the protein* in its grip menu, or
+    **dragging its grip onto the middle of the Protein track** (a dashed frame says *draw … on the protein*) puts it back.
+    Dropped on the Protein track's upper or lower edge, a track is placed above or below it instead.
+  - Sessions keep which tracks were taken off; switching *Protein* off and on again puts them all back.
 - **Consequences**: from the file's own annotation when it has one for the transcript (VEP `CSQ`, SnpEff `ANN`, their
   sub-fields read from the header), else computed in the page on MANE Select and every other transcript of the gene:
   the transcript is built from the reference with the allele and translated (the splicing cartoon's model), HGVS c.
@@ -853,8 +854,8 @@ and *retry*, never a count; when some could not, the count is a lower bound (*�
 followed by how many tiles were not read.
 *VUS* (beside the switch, off by default) adds the variants of uncertain significance: grey, smaller, on a shorter
 stem, at the place of their kind (conflicting, benign and likely benign classifications are never shown).
-Dragged by its grip onto the Protein track (*Show › Protein*), the ClinVar track is drawn above the protein (see
-*Variants on the protein* under the VCF tracks); *off the protein* in its title gives it its own place again. The
+With the protein shown (*Show › Protein*), the ClinVar track is drawn on it (see *Variants on the protein* under the
+VCF tracks); *off the protein* in its title gives it its own place again. The
 track moves among the others by its grip; sessions keep both. An exported page reads ClinVar online, as it does the
 common SNPs.
 
