@@ -1,0 +1,17 @@
+##fileformat=VCFv4.2
+##source=invented genotypes on published BRCA1 variants, for the example of docs/config.md
+##contig=<ID=chr17,length=83257441>
+##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">
+##FORMAT=<ID=AD,Number=R,Type=Integer,Description="Depths">
+##FORMAT=<ID=DP,Number=1,Type=Integer,Description="Depth">
+#CHROM	POS	ID	REF	ALT	QUAL	FILTER	INFO	FORMAT	Example
+chr17	43057062	.	T	TG	99	PASS	.	GT:AD:DP	0/1:15,14:29
+chr17	43063903	.	G	T	99	PASS	.	GT:AD:DP	0/1:16,15:31
+chr17	43063930	.	C	T	99	PASS	.	GT:AD:DP	0/1:17,16:33
+chr17	43071077	.	T	C	99	PASS	.	GT:AD:DP	0/1:18,17:35
+chr17	43091983	.	T	C	99	PASS	.	GT:AD:DP	0/1:15,18:33
+chr17	43092418	.	T	C	99	PASS	.	GT:AD:DP	0/1:16,14:30
+chr17	43092919	.	G	A	99	PASS	.	GT:AD:DP	1/1:0,37:37
+chr17	43094464	.	T	C	99	PASS	.	GT:AD:DP	0/1:18,16:34
+chr17	43106487	.	A	C	99	PASS	.	GT:AD:DP	0/1:15,17:32
+chr17	43124027	.	ACT	A	99	PASS	.	GT:AD:DP	0/1:16,18:34

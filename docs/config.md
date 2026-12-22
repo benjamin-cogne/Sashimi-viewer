@@ -26,6 +26,11 @@ https://ngs.lab/sashimi/sashimi-viewer.html#config=/runs/42/P1.json
 }
 ```
 
+**To try it**, download the repository: [`docs/example`](example) holds this configuration with simulated BRCA1 RNA-seq
+and variants. In the repository's folder, `npx http-server -p 8080` then
+`http://localhost:8080/sashimi-viewer.html#config=docs/example/config.json`. (`python3 -m http.server` does not answer
+Range requests, so BAM files do not open from it.)
+
 To show it inside another page, put the same address in a frame:
 `<iframe src="/sashimi/sashimi-viewer.html#config=/runs/42/P1.json" style="width:100%;height:900px;border:0"></iframe>`.
 
@@ -84,6 +89,9 @@ A place typed beside the configuration replaces its `locus`, so one file per pat
 
 The variant is read on the configuration's genome; one whose accession is of the other build is refused. The other
 parameters of the [deep links](manual.md#variants-of-interest-and-deep-links) (`pad`, `gene`, `bam`…) work beside it too.
+
+Changing what follows the `#` for another configuration, in a tab or a frame already open, loads the page again, so nothing
+of the patient before stays.
 
 A session saved by the viewer can be given as `config` as well. A configuration can also be opened by hand, with *Load
 session* or by dropping it on the page: its URLs then have to be whole (`https://…`).

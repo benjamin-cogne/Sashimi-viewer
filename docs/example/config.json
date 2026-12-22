@@ -1,0 +1,13 @@
+{
+  "genome": "hg38",
+  "locus": "BRCA1",
+  "tracks": [
+    { "name": "Patient", "type": "alignment", "format": "bam", "url": "patient.bam", "indexURL": "patient.bam.bai", "library": "rna" },
+    { "name": "Control", "type": "alignment", "format": "bam", "url": "control.bam", "indexURL": "control.bam.bai", "library": "rna" },
+    { "name": "Variants", "type": "variant", "format": "vcf", "url": "variants.vcf" }
+  ],
+  "sashimi": {
+    "introns": "equal",
+    "minJunctionReads": 5
+  }
+}

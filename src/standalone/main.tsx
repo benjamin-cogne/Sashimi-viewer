@@ -50,7 +50,7 @@ import { assemblyOfHeader } from './assembly';
 import { liftRange, liftSegments } from './liftover';
 import { parseCdna, parseExonQuery, parseLocus, toTxModel } from '../components/sashimi/geometry';
 import { attachVariantWorker } from './variantClient';
-import { findIndexUrl, isRemote, probeUrl, sameSource, sizeLabel, unreachable, type RemoteSource, type SampleFile } from './remote';
+import { findIndexUrl, isRemote, probeUrl, sameSource, sizeLabel, unreachable, urlFileName, type RemoteSource, type SampleFile } from './remote';
 import { isConfig, parseConfig, type ViewerConfig } from './config';
 import type { KnownVariant, LibraryEvidence, LibraryStrand, LibraryType, SampleCoverage, StrandEvidence } from '../components/sashimi/types';
 import { breakpointsOf } from './alignments';
@@ -93,6 +93,8 @@ const LINK_FILES = parseLinkFiles(window.location.hash, window.location.search);
 const CONFIG_LINK = parseConfigLink(window.location.hash, window.location.search);
 /** the page's own server; none for a page opened from this computer */
 const pageOrigin = /^https?:$/.test(window.location.protocol) ? window.location.origin : null;
+/** a file's whole URL, as its source keeps it (remote.ts) */
+const originalUrl = (u: string) => { try { return new URL(u, window.location.href).toString(); } catch { return u; } };
 /** a URL's origin, or itself when it is none */
 const originOf = (u: string) => { try { return new URL(u, window.location.href).origin; } catch { return u; } };
 /** the files on servers other than those trusted, and these servers */
@@ -627,7 +629,9 @@ function App() {
     if (vcfItems.length) {
       const pairs = await Promise.all(vcfItems.map(async it => {
         try {
-          const file = named(await probeUrl(it.url), it);
+          let file = named(await probeUrl(it.url), it);
+          // two files of one name (a caller writes variants.vcf.gz in each sample's folder) are told apart by their folder
+          if (vcfItems.some(o => o !== it && urlFileName(o.url) === urlFileName(it.url) && o.url !== it.url)) file = { ...file, name: `${new URL(file.url).pathname.split('/').slice(-2, -1)[0] || 'root'}/${file.name}` };
           const gz = /\.(gz|bgz)$/i.test(file.name);
           const index = it.index ? await probeUrl(it.index) : gz ? await findIndexUrl(file, ['.tbi', '.csi'], /\.vcf\.(gz|bgz)$/i) : null;
           return { vcf: file as SampleFile, index: (index ?? undefined) as SampleFile | undefined };
@@ -1128,7 +1132,8 @@ function App() {
     const got = agreed ? await addUrlItems(files) : null;
     if (got?.failed.length) problems.push(...got.msgs.filter(m => !m.startsWith('Variants: ')));
     // the library the configuration says, as if chosen on the sample's badge
-    const added = got?.samples ?? [];
+    // (files of an earlier configuration, already loaded, are its samples as well)
+    const added = files.map(f => (got ? samplesRef.current.find(x => isRemote(x.file) && x.file.url === originalUrl(f.url)) : undefined)).filter((x): x is LocalSample => !!x);
     for (const t of cfg.tracks) {
       const s = t.library || t.strand ? added.find(x => isRemote(x.file) && x.file.url === t.url) : undefined;
       if (s) setSamples(prev => prev.map(x => (x.id !== s.id ? x : { ...x, lib: {
@@ -1143,12 +1148,14 @@ function App() {
       const got = await placing, ok = got.filter((v): v is KnownVariant => !('error' in v));
       problems.push(...got.flatMap(v => ('error' in v ? [`known variant ${v.error}`] : [])));
       if (ok.length) setKnown([...ds.knownVariants, ...ok]);
+      // those of the link too are placed on the reference, now that the build is known and the list complete
+      if (more.link && LINK) realignRef.current(ds.knownVariants);
       return ok;
     };
     const loci = more.locus ? [more.locus] : cfg.loci;
     if (more.link && LINK) {
       if (LINK.buildSaid && LINK.build !== cfg.build) problems.push(`the link's variant is on ${LINK.build} and the configuration on ${cfg.build}: not opened`);
-      else { realignRef.current(ds.knownVariants); await openLinkRef.current(); }
+      else await openLinkRef.current();
       await takeKnown();
     } else if (loci.length) {
       const first = tabSeq.current;
@@ -1165,6 +1172,17 @@ function App() {
     if (problems.length) { setNotes(n => n.filter(x => !problems.includes(x))); setError(e => [e, ...problems].filter(Boolean).join('\n')); }
   }, [ds, addUrlItems, activateTab, setKnown]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // the address changed to another configuration without the page being loaded again (a tab or a frame a LIMS uses for one
+  // patient after the other changes only what follows the #): loaded again, or the patient before would stay on screen
+  useEffect(() => {
+    if (EMBEDDED) return;
+    const onHash = () => {
+      const next = parseConfigLink(window.location.hash, window.location.search);
+      if (next || (CONFIG_LINK && parseLink(window.location.hash, window.location.search))) window.location.reload();
+    };
+    window.addEventListener('hashchange', onHash);
+    return () => window.removeEventListener('hashchange', onHash);
+  }, []);
   // a link to a configuration: read, then opened
   const configTaken = useRef(false);
   useEffect(() => {
