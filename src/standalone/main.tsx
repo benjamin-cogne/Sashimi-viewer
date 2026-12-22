@@ -1122,7 +1122,7 @@ function App() {
    * agrees), then a view per locus with its options, and the known variants. What could not be opened is said at the end,
    * the rest being shown. `more`: the files and the locus the link names beside the configuration.
    */
-  const applyConfig = useCallback(async (cfg: ViewerConfig, name: string, trusted: (string | null)[], more: { files?: LinkFile[]; locus?: string; link?: boolean } = {}) => {
+  const applyConfig = useCallback(async (cfg: ViewerConfig, name: string, trusted: (string | null)[], more: { files?: LinkFile[]; locus?: string; link?: boolean; variants?: { text: string; label: string }[]; pad?: number } = {}) => {
     const problems: string[] = [];
     buildChosen.current = true;
     changeBuild(cfg.build);
@@ -1143,16 +1143,20 @@ function App() {
     startSettings.current = { ...cfg.settings, ...(added.length ? { shownSamples: added.map(s => s.id) } : {}) };
     setError(null);
     // the variants are placed while the view opens (a transcript name asks a server)
-    const placing = Promise.all(cfg.knownVariants.map(k => knownOfTextIn({ ds, build: cfg.build, nextId: () => `user${nextKnownId.current++}` }, k.text, k.label)));
+    const typed = more.variants ?? [];
+    const placing = Promise.all([...typed, ...cfg.knownVariants].map(k => knownOfTextIn({ ds, build: cfg.build, nextId: () => `user${nextKnownId.current++}` }, k.text, k.label)));
     const takeKnown = async () => {
       const got = await placing, ok = got.filter((v): v is KnownVariant => !('error' in v));
-      problems.push(...got.flatMap(v => ('error' in v ? [`known variant ${v.error}`] : [])));
+      problems.push(...got.flatMap((v, i) => ('error' in v ? [`${i < typed.length ? "the link's" : 'known'} variant ${v.error}`] : [])));
       if (ok.length) setKnown([...ds.knownVariants, ...ok]);
       // those of the link too are placed on the reference, now that the build is known and the list complete
       if (more.link && LINK) realignRef.current(ds.knownVariants);
       return ok;
     };
-    const loci = more.locus ? [more.locus] : cfg.loci;
+    // a variant of the link by its transcript name: the view opens on it once placed
+    const named = typed.length && !more.locus && !LINK ? (await placing).slice(0, typed.length).find((v): v is KnownVariant => !('error' in v)) : undefined;
+    const pad = more.pad ?? 0;
+    const loci = more.locus ? [more.locus] : named ? [`${named.chrom}:${Math.max(1, named.start + 1 - pad)}-${named.end + pad}`] : cfg.loci;
     if (more.link && LINK) {
       if (LINK.buildSaid && LINK.build !== cfg.build) problems.push(`the link's variant is on ${LINK.build} and the configuration on ${cfg.build}: not opened`);
       else await openLinkRef.current();
@@ -1205,7 +1209,7 @@ function App() {
         // a session saved by the viewer is opened as one
         if (!isConfig(text) && /"app"\s*:\s*"sashimi-viewer"/.test(text)) { await loadSessionRef.current?.(new File([text], name)); return; }
         // the server of the configuration was agreed to: its files need no second question
-        await applyConfig(parseConfig(text, res.url || url), name, [pageOrigin, ...hosts], { files: LINK_FILES, locus: LINK ? undefined : CONFIG_LINK.locus, link: true });
+        await applyConfig(parseConfig(text, res.url || url), name, [pageOrigin, ...hosts], { files: LINK_FILES, locus: LINK ? undefined : CONFIG_LINK.locus, link: true, variants: CONFIG_LINK.variants, pad: CONFIG_LINK.pad });
       } catch (e: any) {
         setIntake(null);
         setError(`Could not open the configuration ${name}: ${String(e?.message ?? e).split('\n').length > 1 ? '\n' : ''}${e?.message ?? e}`);

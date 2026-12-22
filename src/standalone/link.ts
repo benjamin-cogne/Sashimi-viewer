@@ -53,6 +53,7 @@ export interface LinkRequest {
 
 const DEFAULT_PAD = 100;
 const MAX_PAD = 5_000_000;
+const padOf = (p: URLSearchParams) => { const n = Number(p.get('pad')); return Number.isFinite(n) && n > 0 ? Math.min(MAX_PAD, Math.round(n)) : DEFAULT_PAD; };
 
 /**
  * The parameters of a fragment or query string. URLSearchParams reads `+` as a space (form encoding), which turned the
@@ -72,10 +73,17 @@ const LINK_KEYS = ['variant', 'variants', 'locus', 'region', 'pos', 'bam', 'cram
 /** An alignment file named by a link: its URL as written (relative or absolute), its index and sample name when given. */
 export interface LinkFile { url: string; index?: string; name?: string; /** what it is, when its URL has no extension to tell */ format?: 'bam' | 'cram' | 'vcf' }
 
-/** The configuration a link names (`config`), and the place to open typed beside it (`locus`: a gene symbol or coordinates). */
-export function parseConfigLink(hash: string, search: string): { url: string; locus?: string } | null {
+/**
+ * The configuration a link names (`config`), and what is typed beside it: the place to open (`locus`: a gene symbol or
+ * coordinates) and the variants parseLink cannot place alone (`NM_007294.4:c.5123C>A`), read once the genome is known.
+ */
+export function parseConfigLink(hash: string, search: string): { url: string; locus?: string; variants: { text: string; label: string }[]; pad: number } | null {
   const p = readParams(hash, search), url = p.get('config')?.trim();
-  return url ? { url, locus: p.get('locus')?.trim() || undefined } : null;
+  if (!url) return null;
+  const labels = (p.get('label') || '').split(',').map(s => s.trim());
+  const variants = (p.get('variant') || p.get('variants') || '').split(',').map((v, i) => ({ text: v.trim(), label: labels[i] ?? '' }))
+    .filter(v => v.text && !variantOf(v.text, 0, undefined, ''));
+  return { url, locus: p.get('locus')?.trim() || undefined, variants, pad: padOf(p) };
 }
 
 /** The files a link names (`bam`, `cram`, `vcf`, `file`, in their order; `index` and `name` matched by position). */
@@ -141,8 +149,7 @@ export function parseLink(hash: string, search: string): LinkRequest | null {
   const locusText = p.get('locus') || p.get('region') || p.get('pos') || '';
   if (!variantText && !locusText) return null;
 
-  const padRaw = Number(p.get('pad'));
-  const pad = Number.isFinite(padRaw) && padRaw > 0 ? Math.min(MAX_PAD, Math.round(padRaw)) : DEFAULT_PAD;
+  const pad = padOf(p);
   const labels = (p.get('label') || '').split(',').map(s => s.trim());
   const locus = locusText ? parseLocus(locusText) : null;
   const fallbackChrom = locus?.chrom ?? '';

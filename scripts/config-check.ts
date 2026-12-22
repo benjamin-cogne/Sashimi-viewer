@@ -45,8 +45,9 @@ ok('not JSON', (() => { try { parseConfig('{', BASE); return ''; } catch (e: any
 ok('a session is no configuration', [isConfig('{"app":"sashimi-viewer","genome":"hg38"}'), isConfig('{"genome":"hg38"}'), isConfig('[1]'), isConfig('x')], [false, true, false, false]);
 
 // the link
-ok('config link', parseConfigLink('#config=run42/P1.json', ''), { url: 'run42/P1.json' });
-ok('config link with a gene', parseConfigLink('', '?config=/a%20b.json&locus=BRCA1'), { url: '/a b.json', locus: 'BRCA1' });
+ok('config link', parseConfigLink('#config=run42/P1.json', ''), { url: 'run42/P1.json', variants: [], pad: 100 });
+ok('config link with a gene', parseConfigLink('', '?config=/a%20b.json&locus=BRCA1'), { url: '/a b.json', locus: 'BRCA1', variants: [], pad: 100 });
+ok('a transcript name beside it waits for the genome', parseConfigLink('#config=a.json&variant=chr17:g.43106487A>C,NM_007294.4:c.4986+5G>A&label=x,y&pad=50', ''), { url: 'a.json', variants: [{ text: 'NM_007294.4:c.4986+5G>A', label: 'y' }], pad: 50 });
 ok('a gene is no place of its own', parseLink('#config=a.json&locus=BRCA1', ''), null);
 ok('files beside it', parseLinkFiles('#config=a.json&bam=b.bam', '').map(f => f.url), ['b.bam']);
 ok('build said by an accession, or not', [parseLink('#variant=NC_000017.11:g.43094464G>A', '')?.buildSaid, parseLink('#variant=chr17:g.43094464G>A', '')?.buildSaid], [true, false]);

@@ -87,7 +87,8 @@ A place typed beside the configuration replaces its `locus`, so one file per pat
 …#config=/runs/42/P1.json&variant=chr17:g.43106487A>C&label=c.181T>G
 ```
 
-The variant is read on the configuration's genome; one whose accession is of the other build is refused. The other
+The variant is a genomic name (`g.`), `17-43106487-A-C`, or a transcript name (`NM_007294.4:c.181T>G`), read on the
+configuration's genome. One that cannot be placed is said, and one whose accession is of the other build is refused. The other
 parameters of the [deep links](manual.md#variants-of-interest-and-deep-links) (`pad`, `gene`, `bam`…) work beside it too.
 
 Changing what follows the `#` for another configuration, in a tab or a frame already open, loads the page again, so nothing
