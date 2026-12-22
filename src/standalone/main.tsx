@@ -41,7 +41,8 @@ import { exportedCall, thresholdAt, type MethylWindow } from './methylation';
 import { fileKindOf, kindExtensions, type SampleKind } from './fileKinds';
 import { EMBEDDED_APP, EMBEDDED_VERSION, EmbeddedDataSource, buildExportHtml, embeddedSamples, encodeCoverageV2, encodeMethyl, encodeReadsV2, pageIsUnbuilt, readEmbedded, type EmbeddedExport, type EmbeddedView, type EncodedCoverage, type EncodedCoverageV2, type EncodedReadsV2, type EmbeddedPhase, type EncodedMethyl } from './embedded';
 import { isHumanBuild, humanBuild, type GenomeBuild, type Assembly } from './ensembl';
-import { VARIANT_DB_EXT } from './variantDb';
+import { isVariantDb } from './variantDb';
+import { DEV_BUILD } from './devBuild';
 import { openVariantDb } from './variantDbClient';
 import { ANNOTATION_EXT, ANNOTATION_INDEX_EXT, loadAnnotation, type AnnotationFileInfo } from './annotation';
 import { scanNamesInWorker } from './annotationWorkerClient';
@@ -70,7 +71,7 @@ const VERSION = __APP_VERSION__;
 const REPORT_WARN = 'Check the HGVS nomenclature, the predicted transcript, amino-acid changes and the NMD verdict before anything from it goes into a clinical report.';
 /** the version as the badge and the footer show it: v1.4.1 */
 const VERSION_TAG = `v${VERSION}`;
-const DEV = import.meta.env.VITE_DEV_MODE === '1'
+const DEV = DEV_BUILD
   ? { branch: import.meta.env.VITE_DEV_BRANCH || 'dev', sha: (import.meta.env.VITE_DEV_SHA || '').slice(0, 7), date: import.meta.env.VITE_DEV_DATE || '', stable: import.meta.env.VITE_STABLE_URL || '../' }
   : null;
 if (DEV) {
@@ -566,7 +567,7 @@ function App() {
     const signalIndexes = given.filter(x => /\.(tbi|csi)$/i.test(fileOf(x).name) && signalNames.has(fileOf(x).name.replace(/\.(tbi|csi)$/i, '')));
     void addSignals(signalFiles.map(x => ({ file: fileOf(x), index: signalIndexes.map(fileOf).find(i => i.name.replace(/\.(tbi|csi)$/i, '') === fileOf(x).name) })));
     // a variant database (SQLite): read whole into memory, its variants drawn as a track of their own
-    const dbFiles = given.filter(x => VARIANT_DB_EXT.test(fileOf(x).name));
+    const dbFiles = given.filter(x => isVariantDb(fileOf(x).name));
     if (dbFiles.length) void addVariantDb(fileOf(dbFiles[dbFiles.length - 1]));
     const files = given.filter(x => !signalFiles.includes(x) && !signalIndexes.includes(x) && !dbFiles.includes(x));
     const { samples: paired, unmatched, fasta: fa, fastaMissing, annotations: annots, annotationIndexes } = pairFiles(files);
@@ -1703,8 +1704,8 @@ function App() {
         return entry;
       })(),
     ];
-    // the Splicing signature is not part of the release: listed only where it already holds scorings (a session, an exported page)
-    return apps.filter(x => x.id !== 'splicing' || sigRuns.length > 0);
+    // the Splicing signature is not part of the release: listed in the dev build, elsewhere only where it already holds scorings (a session, an exported page)
+    return apps.filter(x => DEV_BUILD || x.id !== 'splicing' || sigRuns.length > 0);
   };
   /** the CNV screen: its panel only, opened from its tile in the Apps menu (under the Apps button) */
   const cnvScreen = build !== 'custom' ? (<DepthScanButton bare ask={scanAsk} ds={ds} samples={samples} build={build} chromOfView={() => viewerStateRef.current?.view.chrom ?? shown?.chrom ?? null} onResult={(r, last) => {

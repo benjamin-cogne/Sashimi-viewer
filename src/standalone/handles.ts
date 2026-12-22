@@ -9,6 +9,7 @@
  * the folder in a later page load after one permission click. Firefox and Safari expose no
  * handles, so there the folder is dropped or picked again.
  */
+import { isVariantDb } from './variantDb';
 import { kindExtensions } from './fileKinds';
 
 /** Minimal typing of the WICG permission methods, which lib.dom does not declare. */
@@ -99,7 +100,7 @@ const KEEP = /\.(bam|bai|cram|crai|fa|fasta|fna|fai|gzi|gz|bgz|gff|gff3|gtf|bed|
 /** a file the viewer reads: alignments, indexes, reference, gene models, variants (VCF), and the files of registered kinds (asked each time: plugins register at load) */
 const keep = (name: string) => KEEP.test(name) || kindExtensions().some(x => name.toLowerCase().endsWith(x));
 /** a file dropped by itself (not found in a dropped folder, where a .db is often something else): a variant database too */
-const keepDropped = (name: string) => keep(name) || /\.(db|sqlite3?)$/i.test(name);
+const keepDropped = (name: string) => keep(name) || isVariantDb(name);
 /**
  * How deep a folder is walked and how many of its files are listed. Depth counts the folders under the one given: a
  * MinKNOW experiment holds its BAMs five levels down (sample / run / bam_pass / barcode01 / …bam), which a depth of 4
