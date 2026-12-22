@@ -876,7 +876,7 @@ const UNIQUE_COLOR = '#e34948';
 const INK = {
   bg: '#ffffff', text: '#1f2937', muted: '#5b6b7e', faint: '#8796a8',
   grid: '#e3e8ee', gridStrong: '#d1d5db', exon: '#1e2a3a', utr: '#94a3b8', intron: '#94a3b8',
-  geneBand: 'rgba(15, 118, 110, 0.035)', select: '#14857a',
+  select: '#14857a',
 };
 /** Opacity of a track's coverage fill. */
 const COVERAGE_ALPHA = 0.37;
@@ -10813,13 +10813,6 @@ export default function SashimiViewer({
           fontFamily={FONT}
         >
           <rect width={svgWidth} height={totalHeight} fill={INK.bg} />
-
-          {/* Gene band (not with DNA samples only: there the queried gene is one gene among the others) */}
-          {!dnaOnly && (() => {
-            const a = scale.x(currentGeneStart), b = scale.x(currentGeneEnd);
-            const left = Math.max(PLOT_LEFT, Math.min(a, b)), right = Math.min(plotRight, Math.max(a, b));
-            return right > left ? <rect x={left} y={RULER_H} width={right - left} height={legendY - RULER_H} fill={INK.geneBand} /> : null;
-          })()}
 
           {/* Locus asked for by coordinates */}
           {locusMark && chromKey(locusMark.chrom) === chromKey(currentChrom) && (() => {
