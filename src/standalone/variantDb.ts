@@ -8,7 +8,7 @@
  * (GRCh37 or GRCh38). The viewer asks on its build: variants of the other one are lifted over (Ensembl's assembly map,
  * liftover.ts) and keep their own names.
  */
-import { DEV_BUILD } from './devBuild';
+import { unreleased } from './devBuild';
 import type { GenomeBuild } from './ensembl';
 import { liftSegments, liftRange } from './liftover';
 import { parseVcfHeader, parseVcfRecord, type VcfHeader, type VcfRecord } from '../components/sashimi/vcfModel';
@@ -35,7 +35,7 @@ export interface DbVariant {
 export interface DbVariantHit { v: DbVariant; start: number; end: number; lifted: boolean; minus?: boolean }
 
 /** the file names read as a variant database */
-export const isVariantDb = (name: string) => DEV_BUILD && /\.(db|sqlite3?)$/i.test(name);
+export const isVariantDb = (name: string) => unreleased() && /\.(db|sqlite3?)$/i.test(name);
 
 export class VariantDb {
   readonly name: string;

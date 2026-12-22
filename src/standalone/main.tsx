@@ -42,7 +42,7 @@ import { fileKindOf, kindExtensions, type SampleKind } from './fileKinds';
 import { EMBEDDED_APP, EMBEDDED_VERSION, EmbeddedDataSource, buildExportHtml, embeddedSamples, encodeCoverageV2, encodeMethyl, encodeReadsV2, pageIsUnbuilt, readEmbedded, type EmbeddedExport, type EmbeddedView, type EncodedCoverage, type EncodedCoverageV2, type EncodedReadsV2, type EmbeddedPhase, type EncodedMethyl } from './embedded';
 import { isHumanBuild, humanBuild, type GenomeBuild, type Assembly } from './ensembl';
 import { isVariantDb } from './variantDb';
-import { DEV_BUILD } from './devBuild';
+import { DEV_BUILD, unreleased } from './devBuild';
 import { openVariantDb } from './variantDbClient';
 import { ANNOTATION_EXT, ANNOTATION_INDEX_EXT, loadAnnotation, type AnnotationFileInfo } from './annotation';
 import { scanNamesInWorker } from './annotationWorkerClient';
@@ -1704,8 +1704,8 @@ function App() {
         return entry;
       })(),
     ];
-    // the Splicing signature is not part of the release: listed in the dev build, elsewhere only where it already holds scorings (a session, an exported page)
-    return apps.filter(x => DEV_BUILD || x.id !== 'splicing' || sigRuns.length > 0);
+    // the Splicing signature is not part of the release: listed where unreleased features show, elsewhere only where it already holds scorings (a session, an exported page)
+    return apps.filter(x => unreleased() || x.id !== 'splicing' || sigRuns.length > 0);
   };
   /** the CNV screen: its panel only, opened from its tile in the Apps menu (under the Apps button) */
   const cnvScreen = build !== 'custom' ? (<DepthScanButton bare ask={scanAsk} ds={ds} samples={samples} build={build} chromOfView={() => viewerStateRef.current?.view.chrom ?? shown?.chrom ?? null} onResult={(r, last) => {

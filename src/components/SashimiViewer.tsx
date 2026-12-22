@@ -74,7 +74,7 @@ interface SashimiViewerProps {
   onNavigator?: (goTo: (locus: { chrom: string; start: number; end: number }, pad?: number) => void) => void;
   /** Receives a function moving the view to a place of the transcript shown, typed as in the search box (c.234, c.*30, exon 12, exons 3-5): null when it went there, else why not. */
   onInGeneNavigator?: (go: (query: string, opts?: { around?: number }) => Promise<string | null>) => void;
-  /** Receives the way for the host to move the view and change the protein's No introns without remounting the viewer (ViewControl), so that nothing is read again. */
+  /** Receives the way for the host to move the view and change No introns without remounting the viewer (ViewControl), so that nothing is read again. */
   onViewControl?: (control: ViewControl) => void;
   geneName: string;
   geneId?: string;
@@ -181,8 +181,8 @@ export interface IsoformFocus {
 export interface ViewControl {
   /** Shows a window of the chromosome in view (1-based inclusive) with a mark pinned (null: none), as initialView and initialMark open it. */
   show: (view: { start: number; end: number }, mark: { start: number; end: number } | null) => void;
-  /** Turns the protein's No introns on or off (initialSettings.proteinNoIntrons), the view kept on the same bases. */
-  proteinNoIntrons: (on: boolean) => void;
+  /** Turns No introns on or off (initialSettings.noIntrons), the view kept on the same bases. */
+  noIntrons: (on: boolean) => void;
 }
 
 export interface ViewerSettings {
@@ -232,8 +232,8 @@ export interface ViewerSettings {
   vcfProtein?: boolean;
   /** the variant tracks drawn onto the protein ('clinvar', VCF track keys): dropped on the protein track (default: none, each its own track) */
   proteinTracks?: string[];
-  /** protein view: the introns removed altogether (one base wide each) instead of drawn short (default off) */
-  proteinNoIntrons?: boolean;
+  /** the introns removed altogether (one base wide each), with the protein view or not (default off); Equal introns gives way to it */
+  noIntrons?: boolean;
   /** the variants studied with SpliceAI-lookup and their predictions (the Splicing predictions track) */
   spliceStudies?: SpliceStudy[];
   /** VCF consequence classes not drawn */
@@ -1721,7 +1721,7 @@ export default function SashimiViewer({
   const [snpMinAf, setSnpMinAf] = useState(init.snpMinAf ?? 0.01);
   /** the variants (VCF tracks, ClinVar track) drawn on the protein of the transcript shown (its domains under them) instead of the genome */
   const [vcfProtein, setVcfProtein] = useState(!!init.vcfProtein);
-  const [protNoIntrons, setProtNoIntrons] = useState(!!init.proteinNoIntrons);
+  const [noIntronsAsked, setNoIntronsAsked] = useState(!!init.noIntrons);
   const [protTracks, setProtTracks] = useState<string[]>(() => [...(init.proteinTracks ?? [])]);
   /** the variants studied with SpliceAI-lookup (a query never left loading by a session: it is asked again on a click) */
   const [spliceStudies, setSpliceStudies] = useState<SpliceStudy[]>(() => (init.spliceStudies ?? []).filter(x => x.status === 'done'));
@@ -1935,16 +1935,15 @@ export default function SashimiViewer({
   const dnaOnly = tracks.length > 0 && tracks.every(t => sampleTypes?.[t.sampleId] === 'dna');
   const reverse = tx?.strand === -1 && !dnaOnly;
   /**
-   * The x axis of a model: the genome, or Equal introns. The protein view keeps it, unless its No introns asks for the
-   * introns removed (one unit each, so that every base keeps a place of its own and the axis stays invertible; the
+   * The x axis of a model: the genome, Equal introns, or No introns: the introns removed (one unit each, so that every base keeps a place of its own and the axis stays invertible; the
    * flanks compressed as Equal introns compresses them). Every track (variants, reads, coverage, junctions) is drawn on
    * it, so that zooming, panning and clicking work as on the genome.
    */
   const axisOf = useCallback((m: TxModel | null | undefined): VirtualAxis => {
     if (!m) return LINEAR_AXIS;
-    if (vcfProtein && protNoIntrons && m.cdsStart != null && m.cdsEnd != null) return equalIntronAxis(m, 1, defaultIntronV(m));
+    if (noIntronsAsked) return equalIntronAxis(m, 1, defaultIntronV(m));
     return equalIntrons ? equalIntronAxis(m, intronWidth) : LINEAR_AXIS;
-  }, [vcfProtein, protNoIntrons, equalIntrons, intronWidth]);
+  }, [noIntronsAsked, equalIntrons, intronWidth]);
   const axis: VirtualAxis = useMemo(() => axisOf(tx), [axisOf, tx]);
   /**
    * The base-wise tracks (phyloP / phastCons, CADD, Multiz) are read and drawn over the bases the axis displays at full
@@ -1961,7 +1960,7 @@ export default function SashimiViewer({
    * The view lies wholly in a compressed intron or flank: the base-wise tracks have nothing to read or draw there, and
    * their status says why (not "reading…"); null when some of the view is displayed at full scale (always on the genome)
    */
-  const noIntrons = vcfProtein && protNoIntrons && tx?.cdsStart != null && tx?.cdsEnd != null;
+  const noIntrons = noIntronsAsked && !!axis.segments;
   const baseNoneShown = axis.segments && shownBp === 0 && viewEnd > viewStart
     ? `${noIntrons ? 'the introns are removed (No introns)' : 'the introns are compressed (Equal introns)'}: not read or drawn here; zoom onto an exon, or turn ${noIntrons ? 'No introns' : 'Equal introns'} off, to read them`
     : null;
@@ -4019,7 +4018,12 @@ export default function SashimiViewer({
 
   // Keeps the current genomic window: the same bases stay in view, only the axis changes.
   const toggleEqualIntrons = useCallback((on: boolean) => {
-    setEqualIntrons(on);
+    setEqualIntrons(on); if (on) setNoIntronsAsked(false);
+    setJunctionOffsets({});
+  }, []);
+  /** the introns removed: one or the other of the two */
+  const toggleNoIntrons = useCallback((on: boolean) => {
+    setNoIntronsAsked(on); if (on) setEqualIntrons(false);
     setJunctionOffsets({});
   }, []);
 
@@ -4225,8 +4229,8 @@ export default function SashimiViewer({
       setViewStart(Math.max(0, v.start - 1)); setViewEnd(Math.max(v.end, v.start));
       setLocusMark(mark ? { chrom: currentChrom, start: mark.start - 1, end: mark.end } : null);
     },
-    proteinNoIntrons: on => { setProtNoIntrons(on); setJunctionOffsets({}); },
-  }), [currentChrom]);
+    noIntrons: toggleNoIntrons,
+  }), [currentChrom, toggleNoIntrons]);
   useEffect(() => { onViewControl?.(viewControl); }, [viewControl, onViewControl]);
 
   const navigateToGene = useCallback(async () => {
@@ -4300,12 +4304,12 @@ export default function SashimiViewer({
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `sashimi_${currentGeneName}_${currentChrom}_${viewStart + 1}-${viewEnd}${equalIntrons ? '_equal-introns' : ''}.svg`;
+    a.download = `sashimi_${currentGeneName}_${currentChrom}_${viewStart + 1}-${viewEnd}${noIntrons ? '_no-introns' : equalIntrons ? '_equal-introns' : ''}.svg`;
     document.body.appendChild(a);
     a.click();
     a.remove();
     URL.revokeObjectURL(url);
-  }, [currentGeneName, currentChrom, viewStart, viewEnd, equalIntrons]);
+  }, [currentGeneName, currentChrom, viewStart, viewEnd, equalIntrons, noIntrons]);
 
   // ======================== Derived rendering data ========================
 
@@ -6909,7 +6913,7 @@ export default function SashimiViewer({
         {items}
         {liftover && renderLiftRow(labelled)}
         <text x={PLOT_LEFT} y={11} fill={INK.faint} fontSize={9} fontWeight={600} letterSpacing={0.4}>
-          {currentChrom.toUpperCase()}{liftover ? `  ·  ${liftover.from.toUpperCase()}` : ''}{/* a narrow plot (a phone): the chromosome alone, clear of the locus label */ plotWidth < 520 ? '' : <>{reverse ? '  ·  5′ → 3′ (reverse strand, axis flipped)' : ''}{axis.kind === 'equal-intron' ? '  ·  INTRONS DRAWN AT EQUAL WIDTH' : ''}</>}
+          {currentChrom.toUpperCase()}{liftover ? `  ·  ${liftover.from.toUpperCase()}` : ''}{/* a narrow plot (a phone): the chromosome alone, clear of the locus label */ plotWidth < 520 ? '' : <>{reverse ? '  ·  5′ → 3′ (reverse strand, axis flipped)' : ''}{axis.kind === 'equal-intron' ? noIntrons ? '  ·  INTRONS REMOVED' : '  ·  INTRONS DRAWN AT EQUAL WIDTH' : ''}</>}
         </text>
       </g>
     );
@@ -8411,7 +8415,7 @@ export default function SashimiViewer({
     return (
       <text x={PLOT_LEFT + 8} y={yOff + 11} fontSize={10} fontFamily={FONT}>
         <tspan fill={INK.text} fontWeight={700}>Protein</tspan>
-          <tspan fill={INK.muted}>{`  ${tx.transcriptId} · ${protLen.toLocaleString('en-US')} aa · each residue at its codon${protNoIntrons ? '; introns removed' : ''}${protClinvar || protKnown || protVcf.length ? ' · on it: loss of function above, missense and in-frame below, the others on it' : ' · numbers: the first residue of each exon'}${vcfDomains?.id === tx.transcriptId ? '' : ' · reading the domains…'}`}</tspan>
+          <tspan fill={INK.muted}>{`  ${tx.transcriptId} · ${protLen.toLocaleString('en-US')} aa · each residue at its codon${noIntronsAsked ? '; introns removed' : ''}${protClinvar || protKnown || protVcf.length ? ' · on it: loss of function above, missense and in-frame below, the others on it' : ' · numbers: the first residue of each exon'}${vcfDomains?.id === tx.transcriptId ? '' : ' · reading the domains…'}`}</tspan>
           {!protClinvar && !protKnown && !protVcf.length && (showClinvar || vcfKeys.length > 0 || knownPanelH > 0) && <tspan fill={INK.faint}>{"  ·  drag a ClinVar, Known variants or VCF track's grip here to draw it on the protein"}</tspan>}
       </text>
     );
@@ -10051,14 +10055,14 @@ export default function SashimiViewer({
       equalIntrons, intronWidth, allTranscripts: showAllTx, commonSnps: showSnps, clinvar: showClinvar || undefined, clinvarVus: clinvarVus || undefined, conservation: showCons || undefined, consScore: consScore === 'phastcons' ? 'phastcons' : undefined, multiz: showMultiz || undefined, multizRows: multizRows || undefined, caddTrack: showCadd || undefined, regulatory: showReg || undefined, snpMinAf, depthAxis, minMapq,
       reads: showReads, readsAll, readsSample: readsSampleId, collapseReads, minVafPct,
       minJunctionReads: minJunctionCount, minJunctionReadsSet: minReadsSet, minUsagePct, arcLabels: arcLabel, intronRetention: includeRetention,
-      viewMode, groups: groups.map(g => ({ name: g.name, sampleIds: [...g.sampleIds], color: g.color })), knownVariants: showKnown, hiddenJunctions: hiddenArcs, labelScales, hiddenTranscripts, hiddenAnnTracks: hiddenAnnTracks.length ? hiddenAnnTracks : undefined, hiddenSignals: hiddenSignals.length ? hiddenSignals : undefined, signalOpts: Object.keys(signalOpts).length ? signalOpts : undefined, expandedAnnTracks: expandedAnnTracks.length ? expandedAnnTracks : undefined, vcfProtein: vcfProtein || undefined, proteinNoIntrons: protNoIntrons || undefined, proteinTracks: protTracks.length ? protTracks : undefined, spliceStudies: spliceStudies.some(x => x.status === 'done') ? spliceStudies.filter(x => x.status === 'done') : undefined, vcfOff: vcfOff.length ? vcfOff : undefined, vcfMinVaf: vcfMinVaf || undefined, vcfMaxAf: vcfMaxAf ?? undefined, vcfMinCadd: vcfMinCadd ?? undefined, vcfGnomadApi: vcfGnomadApi ? undefined : false, vcfShown: vcfSeenList.length ? vcfShownKeys : undefined, vcfFiles: vcfSeenList.length ? vcfSeenList : undefined, consensusMode, longReadMinVafPct, coverageVariants, rnaVariants, methylation: showMethyl, methylIslands, coverage: showCoverage, pairs: showPairs, haplotypes, phaseSource, readsGroup, clippedBases: showClipped, insertedBases: showInserted, clipMarks: showClipMarks, coverageHeight: (coverageAuto ? manualCoverageH.current : coverageH) === COVERAGE_H_DEFAULT ? undefined : coverageAuto ? manualCoverageH.current : coverageH, coverageAuto: coverageAuto || undefined, readsWindow, secondary: showSecondary, strands: showStrands, readsColor: readsColor === 'none' ? undefined : readsColor, minReadLength: minReadLength ?? undefined, panelOrder: panelOrder.length ? panelOrder : undefined,
+      viewMode, groups: groups.map(g => ({ name: g.name, sampleIds: [...g.sampleIds], color: g.color })), knownVariants: showKnown, hiddenJunctions: hiddenArcs, labelScales, hiddenTranscripts, hiddenAnnTracks: hiddenAnnTracks.length ? hiddenAnnTracks : undefined, hiddenSignals: hiddenSignals.length ? hiddenSignals : undefined, signalOpts: Object.keys(signalOpts).length ? signalOpts : undefined, expandedAnnTracks: expandedAnnTracks.length ? expandedAnnTracks : undefined, vcfProtein: vcfProtein || undefined, noIntrons: noIntronsAsked || undefined, proteinTracks: protTracks.length ? protTracks : undefined, spliceStudies: spliceStudies.some(x => x.status === 'done') ? spliceStudies.filter(x => x.status === 'done') : undefined, vcfOff: vcfOff.length ? vcfOff : undefined, vcfMinVaf: vcfMinVaf || undefined, vcfMaxAf: vcfMaxAf ?? undefined, vcfMinCadd: vcfMinCadd ?? undefined, vcfGnomadApi: vcfGnomadApi ? undefined : false, vcfShown: vcfSeenList.length ? vcfShownKeys : undefined, vcfFiles: vcfSeenList.length ? vcfSeenList : undefined, consensusMode, longReadMinVafPct, coverageVariants, rnaVariants, methylation: showMethyl, methylIslands, coverage: showCoverage, pairs: showPairs, haplotypes, phaseSource, readsGroup, clippedBases: showClipped, insertedBases: showInserted, clipMarks: showClipMarks, coverageHeight: (coverageAuto ? manualCoverageH.current : coverageH) === COVERAGE_H_DEFAULT ? undefined : coverageAuto ? manualCoverageH.current : coverageH, coverageAuto: coverageAuto || undefined, readsWindow, secondary: showSecondary, strands: showStrands, readsColor: readsColor === 'none' ? undefined : readsColor, minReadLength: minReadLength ?? undefined, panelOrder: panelOrder.length ? panelOrder : undefined,
       transcriptId: transcript?.model_kind === 'chosen' ? transcript.transcript_id : undefined,
       shownSamples: shownKey ? shownKey.split(',').map(Number) : sampleId > 0 ? [] : undefined,   // none: no file yet
       gene: { name: currentGeneName, id: currentGeneId, chrom: currentChrom, start: currentGeneStart + 1, end: currentGeneEnd },
       view: { chrom: currentChrom, start: viewStart + 1, end: viewEnd },
       mark: locusMark ? { start: locusMark.start + 1, end: locusMark.end } : null,
     });
-  }, [protTracks, showMultiz, multizRows, consScore, equalIntrons, intronWidth, showAllTx, showSnps, showClinvar, clinvarVus, showCons, showCadd, showReg, snpMinAf, depthAxis, minMapq, showReads, readsAll, readsSampleId, collapseReads, minVafPct, minJunctionCount, minReadsSet, minUsagePct, arcLabel, includeRetention, viewMode, groups, showKnown, hiddenArcs, labelScales, hiddenTranscripts, hiddenAnnTracks, hiddenSignals, signalOpts, expandedAnnTracks, vcfProtein, protNoIntrons, spliceStudies, vcfOff, vcfMinVaf, vcfMaxAf, vcfMinCadd, vcfGnomadApi, vcfShownKeys, vcfSeenList, consensusMode, minIndelBp, longReadMinVafPct, coverageVariants, rnaVariants, showMethyl, methylIslands, showCoverage, showPairs, haplotypes, phaseSource, readsGroup, showClipped, showInserted, showClipMarks, coverageH, coverageAuto, readsWindow, showSecondary, showStrands, readsColor, minReadLength, panelOrder, transcript, currentGeneName, currentGeneId, currentChrom, currentGeneStart, currentGeneEnd, viewStart, viewEnd, locusMark, shownKey, sampleId]);
+  }, [protTracks, showMultiz, multizRows, consScore, equalIntrons, intronWidth, showAllTx, showSnps, showClinvar, clinvarVus, showCons, showCadd, showReg, snpMinAf, depthAxis, minMapq, showReads, readsAll, readsSampleId, collapseReads, minVafPct, minJunctionCount, minReadsSet, minUsagePct, arcLabel, includeRetention, viewMode, groups, showKnown, hiddenArcs, labelScales, hiddenTranscripts, hiddenAnnTracks, hiddenSignals, signalOpts, expandedAnnTracks, vcfProtein, noIntronsAsked, spliceStudies, vcfOff, vcfMinVaf, vcfMaxAf, vcfMinCadd, vcfGnomadApi, vcfShownKeys, vcfSeenList, consensusMode, minIndelBp, longReadMinVafPct, coverageVariants, rnaVariants, showMethyl, methylIslands, showCoverage, showPairs, haplotypes, phaseSource, readsGroup, showClipped, showInserted, showClipMarks, coverageH, coverageAuto, readsWindow, showSecondary, showStrands, readsColor, minReadLength, panelOrder, transcript, currentGeneName, currentGeneId, currentChrom, currentGeneStart, currentGeneEnd, viewStart, viewEnd, locusMark, shownKey, sampleId]);
 
   const t = {
     bg: 'bg-white', text: 'text-gray-900', muted: 'text-gray-500', border: 'border-gray-200',
@@ -10076,7 +10080,7 @@ export default function SashimiViewer({
     return {
       arcs: `${showUsage ? 'usage' : 'reads'} · min ${showUsage ? `${minUsagePct} %` : minJunctionCount}${showUsage && includeRetention ? ' · IR' : ''}`,
       structure: `min ${firstDna ? svMinReads(firstDna.sampleId) : minJunctionCount} reads${showClipMarks ? ' · marks' : ''}`,
-      show: list([alignView && !anyDna && showReads && 'Reads', alignView && anyRna && showStrands && 'Strands', alignView && anyRna && rnaVariants && !!ds.getVariantSites && `Variants ≥ ${minVafPct} %`, showAllTx && 'All transcripts', onProtein && `Protein${protNoIntrons ? ', no introns' : ''}`, equalIntrons && 'Equal introns']),
+      show: list([alignView && !anyDna && showReads && 'Reads', alignView && anyRna && showStrands && 'Strands', alignView && anyRna && rnaVariants && !!ds.getVariantSites && `Variants ≥ ${minVafPct} %`, showAllTx && 'All transcripts', onProtein && 'Protein', equalIntrons && 'Equal introns', noIntrons && 'No introns']),
       tracks: list([showSnps && 'dbSNP', showCons && 'phyloP', showMultiz && 'Multiz', showCadd && 'CADD', showReg && 'cCREs', shownSignals.some(f => !isSigSample(f)) && `${shownSignals.filter(f => !isSigSample(f)).length} signal${shownSignals.filter(f => !isSigSample(f)).length === 1 ? '' : 's'}`, showClinvar && (clinvarVus ? 'ClinVar + VUS' : 'ClinVar'), showClinvar && !vcfFiles.length && vcfProtein && 'on the protein', gtexTracks.length > 0 && `GTEx ${gtexTracks.length}`, knownOn && 'Known variants']),
       layers: [showCoverage && 'C', coverageVariants && 'V', showMethyl && !!ds.getMethylation && 'M', showReads && 'R'].filter(Boolean).join(' '),
       vcf: list([protVcf.length > 0 && 'on the protein', vcfOff.length > 0 && `${CONS_CATS.length - vcfOff.length}/${CONS_CATS.length} classes`, vcfMinVaf > 0 && `VAF ≥ ${vcfMinVaf} %`, vcfMaxAf != null && `AF ≤ ${vcfMaxAf * 100} %`, vcfMinCadd != null && `CADD ≥ ${vcfMinCadd}`, vcfMinDbClass > 0 && `class ≥ ${vcfMinDbClass}`, vcfDbPatients && 'with patients']),
@@ -10085,14 +10089,12 @@ export default function SashimiViewer({
     };
   })();
 
-  /** the protein view (Show): the transcript's coding axis, the protein track under the sequence; its introns short or removed */
+  /** the protein view (Show): the transcript's coding axis, the protein track under the sequence; its axis is the view's */
   const hasCds = !!tx && tx.cdsStart != null && tx.cdsEnd != null;
   const proteinControls = (
     <>
       <Pill on={vcfProtein} onChange={v => { setVcfProtein(v); setJunctionOffsets({}); }} label="Protein" icon="tx" hint="the coding axis, the protein under the sequence" disabled={!hasCds && !vcfProtein}
-        title="The protein view: the protein of the transcript as a track right under the DNA sequence, on the view's axis (the genome, or Equal introns; No introns removes the introns), each residue at its codon. Zoom and pan as on the genome. Drag a ClinVar or VCF track's grip onto the protein track to draw its variants across the protein: loss of function above it, missense below it." />
-      {vcfProtein && <Pill size="sm" on={protNoIntrons} onChange={v => { setProtNoIntrons(v); setJunctionOffsets({}); }} label="No introns" icon="equal" disabled={!onProtein}
-          title={`Protein view: remove the introns altogether (each keeps the width of one base, so that every position still has a place and can be zoomed in to) instead of drawing them at their length (or at one width with Equal introns). Intronic variants then gather at the exon joins.`} />}
+        title="The protein view: the protein of the transcript as a track right under the DNA sequence, on the view's axis (the genome, Equal introns or No introns), each residue at its codon. Zoom and pan as on the genome. Drag a ClinVar or VCF track's grip onto the protein track to draw its variants across the protein: loss of function above it, missense below it." />
     </>
   );
   /**
@@ -10423,6 +10425,8 @@ export default function SashimiViewer({
                 title={`Width given to every intron, in bp-equivalents (one exon base = one unit). Default ${defaultIntronV(tx)}: the median exon length of the model, kept between 80 and 300.`}
                 after={intronWidth != null && <button type="button" onClick={() => setIntronWidth(null)} className="pr-1.5 text-[10.5px] text-accent-600 hover:underline" title="Back to the default width">auto</button>} />
             )}
+            <Pill on={noIntronsAsked} onChange={toggleNoIntrons} hint="the exons side by side" disabled={!tx || intronsOf(tx).length === 0} label="No introns" icon="equal"
+              title="Remove the introns altogether: the exons side by side, for every track. Each intron keeps the width of one base, so that every position still has a place and can be zoomed in to; what lies in the introns gathers at the exon joins. Takes the place of Equal introns." />
             {/* what the samples bring (an alignment, a bedGraph sample) after the switches a view of annotations already shows */}
             {signalFiles.filter(isSigSample).map(f => <Pill key={f.file} on={!hiddenSignals.includes(f.file)} onChange={v => setHiddenSignals(p => (v ? p.filter(x => x !== f.file) : [...p, f.file]))}
               label={f.track.name || f.file} icon="depth" hint={`bedGraph sample · ${f.profile.label}`}

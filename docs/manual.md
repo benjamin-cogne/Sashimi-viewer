@@ -213,10 +213,8 @@ index also opens a file at once. Its chip says how it is read, its samples and i
   high-impact ones (stop, frameshift, splice donor / acceptor); a click zooms in to it. Zoomed in far enough, the discs
   come back.
 - **Protein view** (*Show › Protein*, or *onto the protein* in a variant track's title): the same view on the transcript's own
-  axis, not another picture. The axis stays the one chosen: the genome, or *Equal introns*; nothing is compressed
-  unless asked. *No introns* (beside *Protein*) removes the introns (each keeps one base's width, so that every
-  position still has a place and the axis can be zoomed and panned; the flanks compressed as *Equal introns*
-  compresses them). The **Protein** track, under the DNA
+  axis, not another picture. The axis stays the one chosen: the genome, *Equal introns* or *No introns*; nothing is
+  compressed unless asked. The **Protein** track, under the DNA
   sequence (right under it by default; its grip opens its menu but does not move it; another track can be dragged
   between the two, the known variants for instance), shows the protein of the transcript,
   each residue at its codon (so it is cut at the introns), its domains (InterPro / Pfam; a domain over several exons in
@@ -459,7 +457,7 @@ lines sit side by side when they fit, in the bar's order; a click on a pinned ch
 | **Depth** | *shared* (heights comparable) · *own* · *% max* (default: shapes comparable) · *height* · *Autoscale* |
 | **Arcs** (RNA) | *Reads \| Usage* labels · *min* reads (3) or *min* % (1 %) · *Retention* |
 | **Structure** (all DNA) | *min* reads for a structural hint: 3, or 20 on tracks deeper than 200× (*auto*) · *Read marks* |
-| **Show** | *All transcripts* · *Protein* + *No introns* · *Equal introns*, then what the samples bring: *Reads* · *Strands* · *Variants* + *min VAF* (RNA; on DNA the reads are a layer) and each bedGraph sample |
+| **Show** | *All transcripts* · *Protein* · *Equal introns* · *No introns*, then what the samples bring: *Reads* · *Strands* · *Variants* + *min VAF* (RNA; on DNA the reads are a layer) and each bedGraph sample |
 | **Tracks** | *dbSNP* + *AF ≥* · *phyloP 100 vert.* · *Multiz 20 vert.* · *CADD* · *Regulatory* (ENCODE cCREs, GRCh38) · one switch a signal file (bedGraph, bigWig) · *ClinVar* · *ClinVar VUS* · *GTEx tissues* (the tissues added named under it) · *Known variants* + *go to…* |
 | **Layers** (DNA) | **C** Coverage · **V** Variants · **M** Methylation · **R** Reads, for all DNA samples; *CpG islands only*; *min VAF* |
 | **VCF** | *Consequences* · *min VAF* · *gnomAD AF* · *CADD ≥* · *gnomAD API* |
@@ -554,7 +552,10 @@ to 100 %: canonical, alternative 5′/3′ site, pseudo-exon (A + B)/2, skipping
 **Click an IR pill**: the retained intron's HGVS (`NM_…:r.290_291ins290+1_291-1`), its effect on the protein (frame,
 first stop, NMD likely unless last intron), and per sample the reads unspliced through each boundary, the canonical
 junction, the rMATS-style ratio and an IRFinder-style IR ratio. Retention and cryptic exons are easiest to see at
-genomic scale; *Equal introns* (off by default) compresses introns so exons and junctions dominate.
+genomic scale; *Equal introns* (off by default) compresses introns so exons and junctions dominate. *No introns* (off by default; one
+or the other), with the protein view or not and for non-coding transcripts too, removes them: each keeps one base's
+width, so that every position still has a place and the axis can be zoomed and panned; the flanks are compressed as
+*Equal introns* compresses them.
 
 **Click an exon**: **ψ** (inclusion / (inclusion + skipping) junction reads) per sample, and the **depth-based
 usage** (median exon depth over the gene's other coding exons) against the other samples, with a robust z-score from
@@ -579,8 +580,8 @@ probability (0 to 1) that a base lies in a conserved element, smoothed over its 
 from 0 to 1.
 
 *Displayed bases.* The 50-kb limit of the base-wise tracks (phyloP / phastCons, CADD, Multiz) counts the bases the axis
-draws at full scale, not the view's genomic span: on the genome they are the same; with *Equal introns* or the protein
-view's *No introns*, the exons (and any intron or flank left uncompressed) only, so the coding exons of a large gene fit
+draws at full scale, not the view's genomic span: on the genome they are the same; with *Equal introns* or
+*No introns*, the exons (and any intron or flank left uncompressed) only, so the coding exons of a large gene fit
 though its introns do not. A compressed intron or flank is neither read nor drawn in these tracks (phyloP and CADD
 read a 10-kb tile over its exons only; Multiz reads only its 1-kb tiles holding some), and their *reading…* bands cover
 the exons still to come. Too wide, the status says *zoom in below 50 kb of displayed bases*; a view wholly inside a compressed intron

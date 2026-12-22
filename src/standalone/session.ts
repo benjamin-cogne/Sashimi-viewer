@@ -100,7 +100,7 @@ export function buildSession(args: {
     samples: state.shownSamples ? state.shownSamples.map(nameOf).filter((n): n is string => !!n) : undefined,
     knownVariants: state.knownVariants, hiddenJunctions: state.hiddenJunctions ?? [], labelScales: state.labelScales && Object.keys(state.labelScales).length ? state.labelScales : undefined, hiddenTranscripts: state.hiddenTranscripts?.length ? state.hiddenTranscripts : undefined, transcriptId: state.transcriptId,
     hiddenAnnTracks: state.hiddenAnnTracks?.length ? state.hiddenAnnTracks : undefined, hiddenSignals: state.hiddenSignals?.length ? state.hiddenSignals : undefined, signalOpts: state.signalOpts && Object.keys(state.signalOpts).length ? state.signalOpts : undefined, expandedAnnTracks: state.expandedAnnTracks?.length ? state.expandedAnnTracks : undefined,
-    vcfProtein: state.vcfProtein || undefined, proteinNoIntrons: state.proteinNoIntrons || undefined, proteinTracks: state.proteinTracks?.length ? state.proteinTracks : undefined, spliceStudies: state.spliceStudies?.length ? state.spliceStudies : undefined, vcfOff: state.vcfOff?.length ? state.vcfOff : undefined, vcfMinVaf: state.vcfMinVaf || undefined, vcfMaxAf: state.vcfMaxAf ?? undefined, vcfMinCadd: state.vcfMinCadd ?? undefined, vcfGnomadApi: state.vcfGnomadApi === false ? false : undefined, vcfShown: state.vcfShown, vcfFiles: state.vcfFiles,
+    vcfProtein: state.vcfProtein || undefined, noIntrons: state.noIntrons || undefined, proteinTracks: state.proteinTracks?.length ? state.proteinTracks : undefined, spliceStudies: state.spliceStudies?.length ? state.spliceStudies : undefined, vcfOff: state.vcfOff?.length ? state.vcfOff : undefined, vcfMinVaf: state.vcfMinVaf || undefined, vcfMaxAf: state.vcfMaxAf ?? undefined, vcfMinCadd: state.vcfMinCadd ?? undefined, vcfGnomadApi: state.vcfGnomadApi === false ? false : undefined, vcfShown: state.vcfShown, vcfFiles: state.vcfFiles,
     consensusMode: state.consensusMode, longReadMinVafPct: state.longReadMinVafPct, coverageVariants: state.coverageVariants, rnaVariants: state.rnaVariants, methylation: state.methylation, methylIslands: state.methylIslands, pairs: state.pairs, haplotypes: state.haplotypes, phaseSource: state.phaseSource, readsGroup: state.readsGroup, clippedBases: state.clippedBases, insertedBases: state.insertedBases, readsWindow: state.readsWindow, secondary: state.secondary, strands: state.strands, readsColor: state.readsColor, minReadLength: state.minReadLength,
     // the panel order names its samples by name (ids are the page's own, renumbered at each load)
     panelOrder: state.panelOrder?.length ? state.panelOrder.map(k => (k.startsWith('s:') ? `s:${nameOf(Number(k.slice(2))) ?? k.slice(2)}` : k)) : undefined,
@@ -177,7 +177,8 @@ export function parseSession(text: string): SessionFile {
     regulatory: v.regulatory === true ? true : undefined,
     clinvarVus: v.clinvarVus === true ? true : undefined,
     vcfProtein: v.vcfProtein === true ? true : undefined,
-    proteinNoIntrons: v.proteinNoIntrons === true ? true : undefined,
+    // its former name counted with the protein view only
+    noIntrons: v.noIntrons === true || (v.proteinNoIntrons === true && v.vcfProtein === true) ? true : undefined,
     proteinTracks: Array.isArray(v.proteinTracks) ? v.proteinTracks.filter((x: unknown): x is string => typeof x === 'string') : undefined,
     spliceStudies: Array.isArray(v.spliceStudies) ? v.spliceStudies.filter((x: any) => x && typeof x.chrom === 'string' && Number.isFinite(x.pos) && typeof x.ref === 'string' && typeof x.alt === 'string' && x.status === 'done' && x.result) : undefined,
     vcfOff: Array.isArray(v.vcfOff) ? v.vcfOff.filter((x: any) => typeof x === 'string') : undefined,

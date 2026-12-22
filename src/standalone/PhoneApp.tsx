@@ -135,7 +135,7 @@ export function PhoneApp() {
   };
   /** Hide introns: the axis without them, the view where it was */
   const toggleIntrons = () => {
-    control.current?.proteinNoIntrons(!noIntrons);
+    control.current?.noIntrons(!noIntrons);
     setNoIntrons(!noIntrons); setShown(s => (s ? { ...s, view: lastView.current ?? s.view } : s));
   };
   /** the viewer moved to a window of the place shown, its mark pinned again (Back to it, Whole gene) */
@@ -214,7 +214,7 @@ export function PhoneApp() {
               initialView={shown.view} initialMark={shown.mark}
               onStateChange={st => { if (st.view) lastView.current = { start: st.view.start, end: st.view.end }; setViewerTx(st.transcriptId ?? shown.gene.mane ?? shown.gene.transcript ?? null); }}
               onInGeneNavigator={go => { inGene.current = go; }} onViewControl={c => { control.current = c; }}
-              knownVariantsVersion={shown.key} initialSettings={{ ...PHONE_SETTINGS, proteinNoIntrons: noIntrons, ...(shown.gene.mane ? { transcriptId: shown.gene.transcript } : {}) }} />
+              knownVariantsVersion={shown.key} initialSettings={{ ...PHONE_SETTINGS, noIntrons, ...(shown.gene.mane ? { transcriptId: shown.gene.transcript } : {}) }} />
           </div>
           <p className="px-4 pt-2 text-center text-[11.5px] text-slate-400">Two fingers to zoom · one finger sideways to pan · type c.522 or exon 12 to go there</p>
         </main>
