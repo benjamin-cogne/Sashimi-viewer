@@ -448,7 +448,7 @@ blood…) can be linked as the conditions of one analysis, in the header, with o
   [Splicing signature](#splicing-signature)).
 - Sessions and exported pages keep the links and the condition names.
 
-The toolbar shows **one chip per category**, each naming what it has on (*Show · Variants ≥ 10 %*,
+The toolbar shows **one chip per category**, each naming what it has on (*Show · Equal introns*,
 *Tracks · dbSNP, ClinVar*, *Filters · MAPQ ≥ 10*). A click on a chip opens its **card** under it: switches with a
 one-line hint, its numbers and choices; a click outside or *Esc* closes it. The **pin** keeps a category open under
 the chips as **one compact line**: its name, its controls side by side as small pills (the hints of the card put away;
@@ -457,18 +457,18 @@ lines sit side by side when they fit, in the bar's order; a click on a pinned ch
 
 | Category | Controls |
 |---|---|
-| **Depth** | *shared* (heights comparable) · *own* · *% max* (default: shapes comparable) · *height* · *Autoscale* |
-| **Arcs** (RNA) | *Reads \| Usage* labels · *min* reads (3) or *min* % (1 %) · *Retention* |
-| **Structure** (all DNA) | *min* reads for a structural hint: 3, or 20 on tracks deeper than 200× (*auto*) · *Read marks* |
-| **Show** | *All transcripts* · *Protein* · *Equal introns* · *No introns*, then what the samples bring: *Reads* · *Strands* · *Variants* + *min VAF* (RNA; on DNA the reads are a layer) and each bedGraph sample |
+| **Show** | *All transcripts* · *Protein* · *Equal introns* · *No introns*, and each bedGraph sample |
 | **Tracks** | *dbSNP* + *AF ≥* · *phyloP 100 vert.* · *Multiz 20 vert.* · *CADD* · *Regulatory* (ENCODE cCREs, GRCh38) · one switch a signal file (bedGraph, bigWig) · *ClinVar* · *ClinVar VUS* · *GTEx tissues* (the tissues added named under it) · *Known variants* + *go to…* |
-| **Layers** (DNA) | **C** Coverage · **V** Variants · **M** Methylation · **R** Reads, for all DNA samples; *CpG islands only*; *min VAF* |
-| **VCF** | *Consequences* · *min VAF* · *gnomAD AF* · *CADD ≥* · *gnomAD API* |
+| **VCF** (a VCF is loaded) | *Consequences* · *min VAF* · *gnomAD AF* · *CADD ≥* · *gnomAD API* |
+| **RNA** (an RNA track is shown) | *Reads* · *Strands* · *Variants* + *min VAF* · the junction arcs: labels in *Reads \| % usage*, *min* reads (3) or *min* % (1 %), *Intron retention (IR)* |
+| **DNA** (a DNA track is shown) | The layers **C** Coverage · **V** Variants · **M** Methylation · **R** Reads, for all DNA samples; *CpG islands only*; *min VAF* · *structure · min* reads for a structural hint: 3, or 20 on tracks deeper than 200× (*auto*) · *Read marks* |
+| **Depth** | *shared* (heights comparable) · *own* · *% max* (default: shapes comparable) · *height* · *Autoscale* |
 | **Filters** | *Minimum MAPQ*, *Secondary alignments*, *Minimum read length* |
 
-The chips run Depth first, then Arcs / Structure, Show, Tracks, Layers, VCF, Filters. A chip never moves once shown: those that come later (Depth, Arcs, Layers, Filters when an alignment is added to a view of annotation tracks, VCF when a VCF is added) go after the chips already there, in that order among themselves; the pinned lines follow the chips' order. Each category has its colour (Arcs / Structure indigo, Show blue, Tracks green, Layers amber, VCF violet, Depth grey,
-Filters orange). With no sample track (a VCF or known variants alone), what only reads use is put away: *Arcs*,
-*Structure*, *Layers*, *Depth*, *Filters*, and *Reads*, *Strands* and *Variants* from *Show*. Arcs hidden by their ×
+The chips are always in this order: *Show* first, *Tracks* second, *Filters* last. A view without an alignment has *Show* and
+*Tracks* only (and *VCF* with a VCF); an RNA alignment adds *RNA*, *Depth* and *Filters*, a DNA one *DNA*, *Depth* and *Filters*, each in its
+place. With both, *Reads* and the least number of reads are one setting, found in either card. Each category has its colour
+(Show blue, Tracks green, VCF violet, RNA indigo, DNA amber, Depth grey, Filters orange). Arcs hidden by their ×
 (*n hidden · show*) and a picked structural event stay at the end of the bar, outside the cards. **Samples | Groups**
 (one track per sample, or one pooled track per group) is in **⋯ › Draw**, with RNA samples only; while the groups are
 drawn, a *Groups · n ×* chip in the header says so and goes back to the samples.
@@ -516,7 +516,7 @@ to the right (unlike IGV), with a red *antisense gene* warning. A page of DNA sa
 | Arc with a count | Spliced reads of a junction |
 | **Red dashed arc** | Junction of the primary sample absent from all comparison samples |
 | Purple arcs | Pseudo-exon (cryptic exon ≤ 500 bp) |
-| Teal **IR** pill | Intron retention (*Usage*) |
+| Teal **IR** pill | Intron retention (*% usage*) |
 | Dashed fuchsia arc | Long-range junction, one end outside the gene (read-through, fusion after a deletion); shown from its reads whatever *min* % |
 | Solid fuchsia arc | Fusion junction from split and clipped reads (inversion, duplication-type, deletion-type between genes), with its reading frame |
 | Fuchsia stem leaving by the top · `chr12 · ETV6 · 17` | Fusion junction with another chromosome (translocation): split reads leaving here, the partner gene and the reads at its tip; click for the frame and the cartoon |
@@ -547,9 +547,9 @@ rules apply to the fused transcript. Both partners' UniProt/Pfam domains are dra
 kept up to the junction, the 3′ one's carried when read in their frame. A junction in the 5′ partner's 5′ UTR uses the
 3′ partner's start codon (promoter swap). The fusion protein's own stability is not predicted.
 
-**% usage.** In *Usage*, an arc's label is its share of the reads competing at its intron, so one intron's labels sum
+**% usage.** In *% usage*, an arc's label is its share of the reads competing at its intron, so one intron's labels sum
 to 100 %: canonical, alternative 5′/3′ site, pseudo-exon (A + B)/2, skipping (2·S over the two introns), retention
-(R5 + R3)/2 with *Retention* on. Hidden and off-screen arcs still count; junctions touching no annotated site show
+(R5 + R3)/2 with *Intron retention* on. Hidden and off-screen arcs still count; junctions touching no annotated site show
 `n=…`. The Groups view always uses percentages, and with ≥ 2 groups adds each difference in points.
 
 **Click an IR pill**: the retained intron's HGVS (`NM_…:r.290_291ins290+1_291-1`), its effect on the protein (frame,
@@ -1932,7 +1932,7 @@ confirm findings with your validated pipeline before reporting.
 | A session finds no files | Moved files, or Firefox/Safari → drop the run folder or *Choose the folder* |
 | "not in this exported file" | Outside the exported window → re-export wider, or add the alignments |
 | "≈ 1 read in k" on counts | A page exported by an older version that sampled deep windows → re-export from the files |
-| No structural arcs | Fewer reads than the *Structure* minimum (3, or 20 on tracks deeper than 200×), or the sample taken as **RNA** → lower *min*, or click its badge |
+| No structural arcs | Fewer reads than the *structure* minimum of the *DNA* card (3, or 20 on tracks deeper than 200×), or the sample taken as **RNA** → lower *min*, or click its badge |
 | "This file is the development entry" | `index.html` opened from disk → open `sashimi-viewer.html` |
 
 **Loading the tracks.** Every track read by tiles (phyloP / phastCons, CADD, Multiz, regulatory elements, ClinVar,

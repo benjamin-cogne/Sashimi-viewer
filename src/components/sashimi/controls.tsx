@@ -468,29 +468,12 @@ export function CategoryBar({ pinned, onPinned, children, end, api }: {
   );
 }
 
-/**
- * Where each category chip first appeared on this page, so that the chips the user knows never move: chips that come
- * later (Depth, Arcs, Layers, Filters when an alignment is added to a view of annotation tracks) go after those already
- * shown. Chips that appear with no action of the user in between (a page opened with its samples, an alignment whose
- * type is known a moment after it is read) are one batch, kept in their usual order (`order`).
- */
-const chipsSeen: { k: string; order: number; batch: number; acts: number }[] = [];
-let userActs = 0;
-if (typeof window !== 'undefined') for (const e of ['pointerdown', 'keydown', 'drop', 'change']) window.addEventListener(e, () => { userActs++; }, true);
-function chipRank(k: string, order: number): number {
-  if (!chipsSeen.some(c => c.k === k)) {
-    const last = chipsSeen[chipsSeen.length - 1];
-    chipsSeen.push({ k, order, acts: userActs, batch: !last ? 0 : last.acts !== userActs ? last.batch + 1 : last.batch });
-  }
-  return [...chipsSeen].sort((a, b) => a.batch - b.batch || a.order - b.order).findIndex(c => c.k === k);
-}
-
+/** `order`: its place in the bar, always the same whatever the other categories shown */
 export function Category({ k, label, tone, summary, title, width = 300, order = 0, children }: {
   k: string; label: string; tone: SectionTone; summary: React.ReactNode; title?: string; width?: number; order?: number; children: React.ReactNode;
 }) {
   const bar = useContext(BarCtx)!;
   const t = TONES[tone];
-  const rank = chipRank(k, order);
   const pinned = bar.pinned.includes(k), open = bar.open === k && !pinned;
   const [folded, setFolded] = useState(false);
   const chip = useRef<HTMLButtonElement>(null), card = useRef<HTMLDivElement>(null);
@@ -534,7 +517,7 @@ export function Category({ k, label, tone, summary, title, width = 300, order = 
       <button ref={chip} type="button" aria-expanded={open || pinned} aria-label={label} data-category={k} title={title}
         onClick={() => { if (pinned) setFolded(f => !f); else { place(); bar.setOpen(open ? null : k); } }}
         className="inline-flex items-center gap-2 h-[32px] pl-2.5 pr-2 rounded-[9px] border text-[12.5px] font-semibold whitespace-nowrap transition-colors max-w-full"
-        style={{ order: rank, ...(open || pinned ? { background: t.bg, borderColor: t.ink, color: t.ink } : { background: '#fff', borderColor: '#e2e8f0', color: '#0f172a' }) }}>
+        style={{ order, ...(open || pinned ? { background: t.bg, borderColor: t.ink, color: t.ink } : { background: '#fff', borderColor: '#e2e8f0', color: '#0f172a' }) }}>
         <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ background: t.ink }} />
         {label}
         <span className="font-normal text-[11.5px] text-slate-500 truncate max-w-[230px]" data-category-summary>{summary}</span>
@@ -553,7 +536,7 @@ export function Category({ k, label, tone, summary, title, width = 300, order = 
         // the hints and notes of the popup card are put away
         <div role="group" aria-label={label} data-category-card={k} data-pinned
           className="max-w-full flex flex-wrap items-center gap-1.5 pl-2.5 pr-1 py-1 rounded-[10px] border [&_[data-row-hint]]:hidden [&_[data-card-row]]:w-auto [&_[data-card-body]>div]:p-0 [&_[data-card-body]>div]:m-0 [&_[data-card-body]>div]:border-0"
-          style={{ order: rank, background: t.bg, borderColor: t.border, boxShadow: `inset 3px 0 0 ${t.ink}` }}>
+          style={{ order, background: t.bg, borderColor: t.border, boxShadow: `inset 3px 0 0 ${t.ink}` }}>
           <span className="inline-flex items-center gap-1.5 mr-0.5 text-[10px] font-bold tracking-[.08em] uppercase select-none" style={{ color: t.ink }} title={title}>{label}</span>
           {!folded && <InCard.Provider value="inline"><div className="contents" data-card-body={k}>{children}</div></InCard.Provider>}
           {folded && <span className="text-[11px] text-slate-500 truncate max-w-[240px]">{summary}</span>}

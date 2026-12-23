@@ -5961,8 +5961,10 @@ export default function SashimiViewer({
   const anyDna = useMemo(() => displayTracks.some(t => isDnaTrack(t)), [displayTracks, isDnaTrack]);
   /** sample tracks are shown (alignments, GTEx): without them (a VCF, known variants alone) the read controls are put away */
   const alignView = displayTracks.length > 0;
+  /** the categories RNA and DNA took the place of, as an earlier version pinned them */
+  const CAT_WAS: Record<string, string> = { arcs: 'rna', structure: 'dna', layers: 'dna' };
   /** the toolbar categories pinned open under the bar (this browser's choice, kept across pages) */
-  const [pinnedCats, setPinnedCatsState] = useState<string[]>(() => { try { const v = JSON.parse(localStorage.getItem('sashimi.pinnedCategories') ?? '[]'); return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []; } catch { return []; } });
+  const [pinnedCats, setPinnedCatsState] = useState<string[]>(() => { try { const v = JSON.parse(localStorage.getItem('sashimi.pinnedCategories') ?? '[]'); return Array.isArray(v) ? [...new Set(v.filter((x): x is string => typeof x === 'string').map(x => CAT_WAS[x] ?? x))] : []; } catch { return []; } });
   const setPinnedCats = useCallback((p: string[]) => { setPinnedCatsState(p); try { localStorage.setItem('sashimi.pinnedCategories', JSON.stringify(p)); } catch { /* private mode */ } }, []);
   /**
    * Median target depth of each DNA track, measured once per gene on its first complete coverage and kept while the
@@ -10261,11 +10263,10 @@ export default function SashimiViewer({
     const firstDna = displayTracks.find(isDnaTrack);
     const knownOn = showKnown && primaryKnown.length > 0;
     return {
-      arcs: `${showUsage ? 'usage' : 'reads'} · min ${showUsage ? `${minUsagePct} %` : minJunctionCount}${showUsage && includeRetention ? ' · IR' : ''}`,
-      structure: `min ${firstDna ? svMinReads(firstDna.sampleId) : minJunctionCount} reads${showClipMarks ? ' · marks' : ''}`,
-      show: list([alignView && !anyDna && showReads && 'Reads', alignView && anyRna && showStrands && 'Strands', alignView && anyRna && rnaVariants && !!ds.getVariantSites && `Variants ≥ ${minVafPct} %`, showAllTx && 'All transcripts', onProtein && 'Protein', equalIntrons && 'Equal introns', noIntrons && 'No introns']),
+      show: list([showAllTx && 'All transcripts', onProtein && 'Protein', equalIntrons && 'Equal introns', noIntrons && 'No introns']),
+      rna: list([showReads && 'Reads', showStrands && 'Strands', rnaVariants && !!ds.getVariantSites && `Variants ≥ ${minVafPct} %`, `arcs ${showUsage ? `usage ≥ ${minUsagePct} %${includeRetention ? ' + IR' : ''}` : `≥ ${minJunctionCount} reads`}`]),
       tracks: list([showSnps && 'dbSNP', showCons && 'phyloP', showMultiz && 'Multiz', showCadd && 'CADD', showReg && 'cCREs', shownSignals.some(f => !isSigSample(f)) && `${shownSignals.filter(f => !isSigSample(f)).length} signal${shownSignals.filter(f => !isSigSample(f)).length === 1 ? '' : 's'}`, showClinvar && (clinvarVus ? 'ClinVar + VUS' : 'ClinVar'), showClinvar && !vcfFiles.length && vcfProtein && 'on the protein', gtexTracks.length > 0 && `GTEx ${gtexTracks.length}`, knownOn && 'Known variants']),
-      layers: [showCoverage && 'C', coverageVariants && 'V', showMethyl && !!ds.getMethylation && 'M', showReads && 'R'].filter(Boolean).join(' '),
+      dna: `${[showCoverage && 'C', coverageVariants && 'V', showMethyl && !!ds.getMethylation && 'M', showReads && 'R'].filter(Boolean).join(' ')} · min ${firstDna ? svMinReads(firstDna.sampleId) : minJunctionCount} reads${showClipMarks ? ' · marks' : ''}`,
       vcf: list([protVcf.length > 0 && 'on the protein', vcfOff.length > 0 && `${CONS_CATS.length - vcfOff.length}/${CONS_CATS.length} classes`, vcfMinVaf > 0 && `VAF ≥ ${vcfMinVaf} %`, vcfMaxAf != null && `AF ≤ ${vcfMaxAf * 100} %`, vcfMinCadd != null && `CADD ≥ ${vcfMinCadd}`, vcfMinDbClass > 0 && `class ≥ ${vcfMinDbClass}`, vcfDbPatients && 'with patients']),
       depth: `${depthAxis === 'relative' ? '% max' : depthAxis} · ${coverageAuto ? 'auto' : `${coverageH} px`}`,
       filters: list([minMapq > 0 ? `MAPQ ≥ ${mapqThreshold(minMapq)}` : 'MAPQ all', showSecondary && 'secondary', !!minReadLength && `≥ ${minReadLength} bp`]),
@@ -10298,7 +10299,7 @@ export default function SashimiViewer({
       : key.startsWith('sig:') ? 'show'
       : key.startsWith('vcf:') ? (vcfFiles.length ? 'vcf' : 'tracks')
       : key === 'tx' || key === 'alt' || key === 'seq' || key === 'prot' ? 'show'
-      : L ? (isDnaTrack(L.track) ? 'layers' : 'show') : null;
+      : L ? (isDnaTrack(L.track) ? 'dna' : 'rna') : null;
     return { hide, settings, sample: L && !L.track.gtex && !L.track.group ? L.track : null };
   };
   const moveTrack = (key: string, to: 'up' | 'down' | 'top' | 'bottom') => {
@@ -10333,7 +10334,7 @@ export default function SashimiViewer({
     return (
       <div data-track-menu role="menu" aria-label={`${name}: track menu`} className="pop-in fixed z-[96] bg-white border border-slate-200 rounded-[11px] p-1.5 shadow-[0_18px_40px_-12px_rgba(15,23,42,.28),0_2px_6px_rgba(15,23,42,.08)]" style={{ left, top: Math.max(8, top), width: W }}>
         <div className="px-2.5 pt-1 pb-1.5 text-[12px] font-bold text-slate-900 truncate" title={name}>{name}</div>
-        {settings && item('Settings', 'filter', () => catApi.current?.(settings), { hint: settings === 'tracks' ? 'Tracks' : settings === 'vcf' ? 'VCF' : settings === 'layers' ? 'Layers' : 'Show' })}
+        {settings && item('Settings', 'filter', () => catApi.current?.(settings), { hint: { tracks: 'Tracks', vcf: 'VCF', dna: 'DNA', rna: 'RNA', show: 'Show' }[settings] })}
         {sample && (() => {
           const l = linkOf(sample.sampleId);
           if (!l) return null;
@@ -10531,7 +10532,7 @@ export default function SashimiViewer({
           </div>
         </div>
 
-        {/* The toolbar: ARCS (or STRUCTURE on DNA), SHOW, LAYERS (DNA), DEPTH, and the read filters */}
+        {/* The toolbar: Show and Tracks for any view, VCF with variant files, then what the alignments bring: RNA, DNA, Depth, Filters */}
         <div className="px-5 pb-3"><CategoryBar pinned={pinnedCats} onPinned={setPinnedCats} api={catApi}
           end={<>{svPickedChip()}{anyRna && alignView && hiddenHere > 0 && (
                 <button onClick={() => setHiddenArcs(prev => prev.filter(k => !k.startsWith(`${currentChrom}:`)))}
@@ -10540,64 +10541,7 @@ export default function SashimiViewer({
                   <Icon name="eyeOff" size={14} />{hiddenHere} hidden · show
                 </button>
               )}</>}>
-          {alignView && (
-          <Category k="depth" label="Depth" tone="depth" order={-1} summary={catSummary.depth} title="Depth axis. Shared: one axis for all samples (heights comparable). Own: each sample scales to its own maximum, rounded to a round number. % max: each sample drawn as a percentage of its own maximum in view, axis 0–100 %, so profiles are comparable whatever their depth.">
-            <Segmented value={depthAxis} onChange={setDepthAxis} size="sm" label="Depth axis"
-              title="Depth axis. Shared: one axis for all samples (heights comparable). Own: each sample scales to its own maximum, rounded to a round number. % max: each sample drawn as a percentage of its own maximum in view, axis 0–100 %, so profiles are comparable whatever their depth."
-              options={[
-                { value: 'shared', label: 'shared', hint: 'One axis for all samples: heights comparable' },
-                { value: 'own', label: 'own', hint: 'Each sample on its own axis, up to a round number above its maximum' },
-                { value: 'relative', label: '% max', hint: 'Each sample as a percentage of its own maximum in view' },
-              ]} />
-            <Stepper label="height" unit="px" value={coverageH} onChange={setCoverageByHand} min={COVERAGE_H_MIN} max={COVERAGE_H_MAX} step={30} width={38} ariaLabel="Coverage height"
-              title={`Height of each track's coverage area (${COVERAGE_H_MIN}–${COVERAGE_H_MAX} px, ${COVERAGE_H_DEFAULT} by default): taller when the SV arcs take much of the track. Dragging a coverage's lower edge does the same.${coverageAuto ? ' Set by Autoscale now: a height set here turns it off.' : ''}`}
-              after={!coverageAuto && coverageH !== COVERAGE_H_DEFAULT ? <button type="button" className="pr-1.5 text-[10.5px] text-accent-600 hover:underline" title={`Back to ${COVERAGE_H_DEFAULT} px`} onClick={() => setCoverageByHand(COVERAGE_H_DEFAULT)}>reset</button> : undefined} />
-            <Pill on={coverageAuto} onChange={toggleCoverageAuto} label="Autoscale" size="sm"
-              title={`Autoscale: the coverage height follows the window, so that the sample tracks (arcs, coverage and their strips) fit in it with a margin (a tenth of the window), never taller than the default ${COVERAGE_H_DEFAULT} px; the gene model and the other annotations stay above them, the reads tracks below. It follows the window's size, the samples shown and the arcs in view, a moment after the view stops moving. When the tracks do not fit over ${COVERAGE_H_MIN} px, each sample's name goes inside its track (its reads and make-primary chips are then left out: untick Autoscale to get them back), then the arcs are lowered with the coverage. Changing the height by hand turns it off; unticking it brings back the height from before (${coverageAuto ? manualCoverageH.current : coverageH} px).`} />
-          </Category>
-          )}
-          {anyRna && alignView && (
-            <Category k="arcs" label="Arcs" tone="arcs" order={0} summary={catSummary.arcs} title="Junction arcs: what their pills say, and which are drawn">
-              <Segmented value={showUsage ? 'usage' : 'reads'} onChange={setArcLabel} disabled={viewMode === 'groups'} label="Arc labels"
-                title={viewMode === 'groups' ? 'The Groups view always shows % usage.' : 'What the arc pills show.'}
-                options={[
-                  { value: 'reads', label: 'Reads', icon: 'arc', hint: 'Spliced reads of each junction' },
-                  { value: 'usage', label: 'Usage', icon: 'pct', hint: 'Each arc labelled with its share of the reads competing at its intron, so the labels of one intron add up to 100 %: canonical C, alternative site n, pseudo-exon (A + B) / 2 on both arcs, exon skipping S, intron retention (R5 + R3) / 2 shown as IR pills on the baseline. A skipping arc shows 2·S over the totals of the two introns it spans (the rMATS value when nothing else competes). Tooltips also give each event against the canonical junction alone.' },
-                ]} />
-              {showUsage ? (
-                <>
-                  <Stepper label="min" unit="%" value={minUsagePct} onChange={setMinUsagePct} min={0} max={100} step={0.5} ariaLabel="Min %"
-                    title="Hide events whose usage is below this percentage (junctions without a usage value, touching no annotated splice site, follow Min reads instead). Hidden events still count in the denominators." />
-                  <Pill on={includeRetention} onChange={setIncludeRetention} label="Retention"
-                    title="Count intron retention in the usage percentages: IR pills on the intron baselines, (R5 + R3) / (R5 + R3 + 2·C) from the reads running unspliced through both boundaries, and retention in the canonical arc's denominator. Off: junction-only percentages, no IR pill." />
-                </>
-              ) : (
-                <Stepper label="min" unit="reads" value={minJunctionCount} onChange={v => setMinReads(Math.max(1, Math.round(v)))} min={1} ariaLabel="Min reads"
-                  title="Hide junctions supported by fewer spliced reads" />
-              )}
-              {anyDna && <Pill on={showClipMarks} onChange={v => setShowClipMarks(v)} label="Read marks" size="sm" hint="soft clips, inserted parts, other chromosomes"
-                title="On the DNA tracks, marks on the coverage baseline: soft-clip clusters (⇥ n: reads clipped by 20 bases or more at one place, a breakpoint candidate), insertions between two parts of a read (ins 1 kb n) and mates or split alignments on another chromosome (→ chr n). Off by default: they crowd the track; the arcs and the reads keep the evidence." />}
-            </Category>
-          )}
-          {!anyRna && (() => {
-            const first = displayTracks.find(isDnaTrack);
-            const deep = displayTracks.filter(tr => isDnaTrack(tr) && (svDepth.get(tr.sampleId) ?? 0) > SV_DEEP_X);
-            const autoNote = `Default ${MIN_READS_DEFAULT} reads, ${SV_DEEP_MIN_READS} on a track whose median depth over the covered coding exons is above ${SV_DEEP_X}× (measured once per gene)` +
-              (deep.length ? `: ${deep.map(tr => `${tr.sampleName} ${Math.round(svDepth.get(tr.sampleId)!)}×`).join(', ')}.` : '; no track is that deep here.');
-            return (
-              <Category k="structure" label="Structure" tone="arcs" order={0} summary={catSummary.structure} title="Structural hints over the DNA coverage">
-                <Stepper label="min" unit="reads" value={first ? svMinReads(first.sampleId) : minJunctionCount} onChange={v => setMinReads(Math.max(1, Math.round(v)))} min={1} ariaLabel="Min supporting reads"
-                  title={`Every shown sample is genomic DNA: no splice junctions, so the usage and retention controls are put away. This threshold is the number of reads a structural hint (deletion inside reads, split reads, soft-clip cluster, discordant pairs) needs to be drawn. ${autoNote} A number typed here applies to every track.`}
-                  after={!minReadsSet
-                    ? <span className="pr-1.5 text-[10.5px] text-slate-400" title={autoNote}>{deep.length ? `auto, >${SV_DEEP_X}×` : 'auto'}</span>
-                    : <button type="button" className="pr-1.5 text-[10.5px] text-accent-600 hover:underline" title={`Back to the default: ${autoNote}`}
-                        onClick={() => { setMinJunctionCount(MIN_READS_DEFAULT); setMinReadsSet(false); }}>auto</button>} />
-                <Pill on={showClipMarks} onChange={v => setShowClipMarks(v)} label="Read marks" size="sm" hint="soft clips, inserted parts, other chromosomes"
-                  title="Marks on the coverage baseline: soft-clip clusters (⇥ n: reads clipped by 20 bases or more at one place, a breakpoint candidate), insertions between two parts of a read (ins 1 kb n) and mates or split alignments on another chromosome (→ chr n). Off by default: they crowd the track; the arcs and the reads keep the evidence." />
-                              </Category>
-            );
-          })()}
-          <Category k="show" label="Show" tone="show" order={1} summary={catSummary.show} title="What the sample tracks and the gene model show">
+          <Category k="show" label="Show" tone="show" order={0} summary={catSummary.show} title="How the gene model and the axis are drawn, for every track">
             <Pill on={showAllTx} onChange={setShowAllTx} label="All transcripts" icon="tx" hint="every model of the gene under MANE"
               title="Show every transcript model of the gene under the MANE Select track: RefSeq models (NM_/NR_) from the UCSC API, Ensembl transcripts when the UCSC API is unreachable. Exons absent from the displayed model are amber." />
             {proteinControls}
@@ -10610,38 +10554,13 @@ export default function SashimiViewer({
             )}
             <Pill on={noIntronsAsked} onChange={toggleNoIntrons} hint="the exons side by side" disabled={!tx || intronsOf(tx).length === 0} label="No introns" icon="equal"
               title="Remove the introns altogether: the exons side by side, for every track. A mark on the ruler shows each exon junction; what lies in an intron (a variant) stands at its junction. Takes the place of Equal introns." />
-            {/* what the samples bring (an alignment, a bedGraph sample) after the switches a view of annotations already shows */}
+            {/* what a bedGraph sample brings after the switches a view of annotations already shows */}
             {signalFiles.filter(isSigSample).map(f => <Pill key={f.file} on={!hiddenSignals.includes(f.file)} onChange={v => setHiddenSignals(p => (v ? p.filter(x => x !== f.file) : [...p, f.file]))}
               label={f.track.name || f.file} icon="depth" hint={`bedGraph sample · ${f.profile.label}`}
               title={`${f.file}: a bedGraph sample, ${f.profile.label} (told from its values: ${f.profile.why}). Off hides its track. Scale, graph and height: click its track's grip.`} />)}
-            {!anyDna && alignView && (
-              <Pill on={showReads} onChange={setShowReads} label="Reads" icon="reads" hint="alignments under the coverage, IGV-style"
-                title={`Show the alignments of the primary sample (or of every sample) in a track below its coverage, IGV-style: base mismatches against the reference genome, insertions, deletions and splice gaps. Loads when the window is below ${formatBp(readsWindow)} (the reads window, set in the reads strip).`} />
-            )}
-            {anyRna && alignView && (() => {
-              const shownRna = tracks.filter(t => t.sampleId > 0 && !isDnaSample(t.sampleId));
-              const name = (sid: number) => tracks.find(t => t.sampleId === sid)?.sampleName ?? `#${sid}`;
-              const per = shownRna.map(t => `${name(t.sampleId)}: ${sampleStrands?.[t.sampleId] ?? 'orientation not known yet'}`).join('; ');
-              const none = !shownRna.some(t => sampleStrands?.[t.sampleId] === 'reverse' || sampleStrands?.[t.sampleId] === 'forward');
-              return (
-                <Pill on={showStrands} onChange={setShowStrands} label="Strands" icon="strands" hint="the gene's strand above, the other mirrored"
-                  title={`Split each stranded RNA sample by transcript strand: the reads of ${tx?.geneName ?? 'the gene'}'s strand above the baseline (coverage, arcs, usage, variant sites), the opposite strand mirrored under it on the same scale with its own arcs, and its reads tinted violet and grouped after the others. `
-                    + `The strand of a read comes from the library's orientation: reverse (dUTP: read 2 on the transcript's strand, read 1 opposite) or forward (read 1 or the single read on it), detected from the spliced reads of the gene's introns or set on the sample chip. An unstranded sample stays whole.\n${per}${none ? '\nNo shown sample is known to be stranded yet.' : ''}`} />
-              );
-            })()}
-            {anyRna && alignView && !!ds.getVariantSites && (
-              <>
-                <Pill on={rnaVariants} onChange={setRnaVariants} label="Variants" icon="star" hint="variant sites from a scan of the reads"
-                  title={`RNA tracks: the variant sites of the window, from a scan of every read (in the background, for views up to ${formatBp(VARIANTS_MAX_VIEW_BP)}; it follows the window), with the reads track open or not. Each site is a star above the track and an allele bar on the coverage (the alternate allele in its base colour over the reference share). Click one for its summary: supporting and reference reads by strand, allele fraction and allelic balance, qualities.`} />
-                {rnaVariants && !showReads && (
-                  <Stepper label="min VAF" unit="%" value={minVafPct} onChange={v => setMinVafPct(Math.round(v))} min={1} max={100} ariaLabel="Min VAF"
-                    title="Minimum alternate-allele fraction for a variant site to be shown (a star and an allele bar on an RNA track). Sites also need at least 3 alternate reads." />
-                )}
-              </>
-            )}
           </Category>
           {(human || primaryKnown.length > 0 || signalFiles.length > 0) && (
-            <Category k="tracks" label="Tracks" tone="tracks" order={2} width={320} summary={catSummary.tracks} title="Annotation tracks under the gene model: common variants, conservation, CADD, ClinVar, GTEx tissues, known variants">
+            <Category k="tracks" label="Tracks" tone="tracks" order={1} width={320} summary={catSummary.tracks} title="Annotation tracks under the gene model: common variants, conservation, CADD, ClinVar, GTEx tissues, known variants">
             {human && <Pill on={showSnps} onChange={setShowSnps} label="dbSNP" icon="snp" hint="common variants (dbSNP 155), by allele frequency"
               title="Track of common human variants under the transcript (dbSNP 155 common via the UCSC API, Ensembl variation as fallback): lollipop height follows the highest allele frequency across frequency projects, SNVs blue, indels amber. Variant sites called from the reads that match a common SNP get a blue ring." />}
             {showSnps && (
@@ -10732,38 +10651,8 @@ export default function SashimiViewer({
             )}
             </Category>
           )}
-          {anyDna && (
-              <Category k="layers" label="Layers" tone="layers" order={3} width={440} summary={catSummary.layers} title="Layers drawn under each DNA track, in this order: C coverage, V variants, M methylation, R reads. Each applies to every DNA sample; off, nothing is read for it and what it held is released (the coverage is kept, only hidden).">
-                {/* the layers under each DNA track, in the order they are drawn: C coverage, V variants, M methylation, R reads */}
-                <span role="group" aria-label="Layers" className="inline-flex items-center gap-0.5 rounded-[7px] bg-slate-50 border border-slate-200 p-[3px]">
-                  {([
-                    { key: 'C', name: 'Coverage', on: showCoverage, set: setShowCoverage, color: LAYER_COLORS.C, title: 'DNA tracks: the coverage histogram (and the structural arcs over it). On by default; off, a DNA track keeps its label band and the layers under it. RNA tracks always show their coverage (the sashimi plot is drawn on it).' },
-                    { key: 'V', name: 'Variants', on: coverageVariants, set: setCoverageVariants, color: LAYER_COLORS.V, title: `DNA tracks: a variants track under each coverage, from a scan of every read of the window (in the background, for views up to ${formatBp(VARIANTS_MAX_VIEW_BP)}; it follows the window). Each site is a bar as high as its alternate-allele fraction, with four quality cells under it: base quality (SNV) or homopolymer (indel), mapping quality, strand and read-position bias, green / amber / red. Hover a site for its values, click it for the distributions from the reads.` },
-                    ...(ds.getMethylation ? [{ key: 'M', name: 'Methylation', on: showMethyl, set: setShowMethyl, color: LAYER_COLORS.M, title: `Long-read DNA tracks (ONT, PacBio): CpG methylation from the base-modification tags (MM / ML) of the reads, at the CpG sites of the reference only. A panel under the coverage shows the 5mC fraction per haplotype (HP tags) with their difference and the allele-specific stretches; with the reads track open on ≤ ${formatBp(METHYL_READS_MAX_BP)}, each read's CpGs are coloured too. Counted in the background for views up to ${formatBp(METHYL_MAX_VIEW_BP)}; needs the reference sequence.` }] : []),
-                    { key: 'R', name: 'Reads', on: showReads, set: setShowReads, color: LAYER_COLORS.R, title: `Show the alignments of the primary sample (or of every sample) in a track below its coverage, IGV-style: base mismatches against the reference genome, insertions, deletions and splice gaps. Loads when the window is below ${formatBp(readsWindow)} (the reads window, set in the reads strip).` },
-                  ] as { key: string; name: string; on: boolean; set: (v: boolean) => void; color: string; title: string }[]).map(l => (
-                    <button key={l.key} type="button" data-layer={l.key} aria-pressed={l.on} aria-label={`${l.name} layer`} title={`${l.name} (${l.on ? 'on' : 'off'}): ${l.title}`}
-                      onClick={() => l.set(!l.on)}
-                      className="inline-flex items-center gap-1.5 h-[26px] px-2 rounded-[4px] text-[12px] font-medium transition-all"
-                      style={l.on ? { background: '#fff', color: '#0f172a', boxShadow: '0 1px 2px rgba(15,23,42,.12), 0 0 0 1px rgba(15,23,42,.04)' } : { color: '#64748b' }}>
-                      <span className="w-[18px] h-[18px] rounded-[5px] grid place-items-center text-[10.5px] font-bold"
-                        style={l.on ? { background: l.color, color: '#fff' } : { border: `1.5px solid ${l.color}`, color: l.color }}>{l.key}</span>
-                      {l.name}
-                    </button>
-                  ))}
-                </span>
-                {!!ds.getMethylation && showMethyl && (
-                  <Pill on={methylIslands} onChange={setMethylIslands} label="CpG islands only"
-                    title="Methylation panel restricted to the CpG islands of the reference (≥ 200 bp, GC ≥ 50 %, observed/expected CpG ≥ 0.6; Gardiner-Garden & Frommer 1987): only their CpGs are counted in the ribbon, the haplotype difference, the allele-specific stretches and the figures of the header; the rest of the panel stays empty. (With several samples, the mean difference of each island with the primary sample is shown in either mode.)" />
-                )}
-                {!showReads && coverageVariants && (
-                  <Stepper label="min VAF" unit="%" value={minVafPct} onChange={v => setMinVafPct(Math.round(v))} min={1} max={100} ariaLabel="Min VAF"
-                    title="Minimum alternate-allele fraction for a variant site to be shown (bar in the variants track of a DNA sample). Sites also need at least 3 alternate reads (every alternate base counts, whatever its quality; the BQ cell tells the share under 20). On a DNA track without a reads track the sites come from the variants chip next to the sample name." />
-                )}
-              </Category>
-          )}
           {vcfFiles.length > 0 && (
-            <Category k="vcf" label="VCF" tone="variants" order={4} width={340} summary={catSummary.vcf} title="The variant tracks (the VCF files' samples, ClinVar): where they are drawn; the VCF tracks' consequences and filters">
+            <Category k="vcf" label="VCF" tone="variants" order={2} width={340} summary={catSummary.vcf} title="The variant tracks (the VCF files' samples, ClinVar): where they are drawn; the VCF tracks' consequences and filters">
               {<>
               <Popover width={300} label="Consequences" title="Consequence classes drawn in the VCF tracks (on the transcript shown: from the file's VEP / SnpEff annotation when it has one, else computed)"
                 button={<span className="inline-flex items-center gap-1.5">Consequences <span className="text-[11px] text-slate-500">{CONS_CATS.length - vcfOff.length}/{CONS_CATS.length}</span></span>}>
@@ -10839,6 +10728,110 @@ export default function SashimiViewer({
               {gnomadStatus?.error && vcfGnomadApi && <span className="text-[11px] text-red-700" title={gnomadStatus.error}>gnomAD: not reached</span>}
               </>}
             </Category>
+          )}
+          {anyRna && alignView && (
+            <Category k="rna" label="RNA" tone="arcs" order={3} width={330} summary={catSummary.rna} title="The RNA-seq tracks: their reads, strands and variant sites, and the junction arcs (what their labels say, and which are drawn)">
+              <Pill on={showReads} onChange={setShowReads} label="Reads" icon="reads" hint="alignments under the coverage, IGV-style"
+                title={`Show the alignments of the primary sample (or of every sample) in a track below its coverage, IGV-style: base mismatches against the reference genome, insertions, deletions and splice gaps. Loads when the window is below ${formatBp(readsWindow)} (the reads window, set in the reads strip).`} />
+            {(() => {
+              const shownRna = tracks.filter(t => t.sampleId > 0 && !isDnaSample(t.sampleId));
+              const name = (sid: number) => tracks.find(t => t.sampleId === sid)?.sampleName ?? `#${sid}`;
+              const per = shownRna.map(t => `${name(t.sampleId)}: ${sampleStrands?.[t.sampleId] ?? 'orientation not known yet'}`).join('; ');
+              const none = !shownRna.some(t => sampleStrands?.[t.sampleId] === 'reverse' || sampleStrands?.[t.sampleId] === 'forward');
+              return (
+                <Pill on={showStrands} onChange={setShowStrands} label="Strands" icon="strands" hint="the gene's strand above, the other mirrored"
+                  title={`Split each stranded RNA sample by transcript strand: the reads of ${tx?.geneName ?? 'the gene'}'s strand above the baseline (coverage, arcs, usage, variant sites), the opposite strand mirrored under it on the same scale with its own arcs, and its reads tinted violet and grouped after the others. `
+                    + `The strand of a read comes from the library's orientation: reverse (dUTP: read 2 on the transcript's strand, read 1 opposite) or forward (read 1 or the single read on it), detected from the spliced reads of the gene's introns or set on the sample chip. An unstranded sample stays whole.\n${per}${none ? '\nNo shown sample is known to be stranded yet.' : ''}`} />
+              );
+            })()}
+            {!!ds.getVariantSites && (
+              <>
+                <Pill on={rnaVariants} onChange={setRnaVariants} label="Variants" icon="star" hint="variant sites from a scan of the reads"
+                  title={`RNA tracks: the variant sites of the window, from a scan of every read (in the background, for views up to ${formatBp(VARIANTS_MAX_VIEW_BP)}; it follows the window), with the reads track open or not. Each site is a star above the track and an allele bar on the coverage (the alternate allele in its base colour over the reference share). Click one for its summary: supporting and reference reads by strand, allele fraction and allelic balance, qualities.`} />
+                {rnaVariants && !showReads && (
+                  <Stepper label="min VAF" unit="%" value={minVafPct} onChange={v => setMinVafPct(Math.round(v))} min={1} max={100} ariaLabel="Min VAF"
+                    title="Minimum alternate-allele fraction for a variant site to be shown (a star and an allele bar on an RNA track). Sites also need at least 3 alternate reads." />
+                )}
+              </>
+            )}
+              <Segmented value={showUsage ? 'usage' : 'reads'} onChange={setArcLabel} disabled={viewMode === 'groups'} label="Arc labels" prefix="arcs"
+                title={viewMode === 'groups' ? 'The Groups view always shows % usage.' : 'What the arc pills show.'}
+                options={[
+                  { value: 'reads', label: 'Reads', icon: 'arc', hint: 'Spliced reads of each junction' },
+                  { value: 'usage', label: '% usage', hint: 'Each arc labelled with its share of the reads competing at its intron, so the labels of one intron add up to 100 %: canonical C, alternative site n, pseudo-exon (A + B) / 2 on both arcs, exon skipping S, intron retention (R5 + R3) / 2 shown as IR pills on the baseline. A skipping arc shows 2·S over the totals of the two introns it spans (the rMATS value when nothing else competes). Tooltips also give each event against the canonical junction alone.' },
+                ]} />
+              {showUsage ? (
+                <>
+                  <Stepper label="min" unit="%" value={minUsagePct} onChange={setMinUsagePct} min={0} max={100} step={0.5} ariaLabel="Min %"
+                    title="Hide events whose usage is below this percentage (junctions without a usage value, touching no annotated splice site, follow Min reads instead). Hidden events still count in the denominators." />
+                  <Pill on={includeRetention} onChange={setIncludeRetention} label="Intron retention (IR)"
+                    title="Count intron retention in the usage percentages: IR pills on the intron baselines, (R5 + R3) / (R5 + R3 + 2·C) from the reads running unspliced through both boundaries, and retention in the canonical arc's denominator. Off: junction-only percentages, no IR pill." />
+                </>
+              ) : (
+                <Stepper label="min" unit="reads" value={minJunctionCount} onChange={v => setMinReads(Math.max(1, Math.round(v)))} min={1} ariaLabel="Min reads"
+                  title="Hide junctions supported by fewer spliced reads" />
+              )}
+            </Category>
+          )}
+          {anyDna && (() => {
+            const first = displayTracks.find(isDnaTrack);
+            const deep = displayTracks.filter(tr => isDnaTrack(tr) && (svDepth.get(tr.sampleId) ?? 0) > SV_DEEP_X);
+            const autoNote = `Default ${MIN_READS_DEFAULT} reads, ${SV_DEEP_MIN_READS} on a track whose median depth over the covered coding exons is above ${SV_DEEP_X}× (measured once per gene)` +
+              (deep.length ? `: ${deep.map(tr => `${tr.sampleName} ${Math.round(svDepth.get(tr.sampleId)!)}×`).join(', ')}.` : '; no track is that deep here.');
+            return (
+              <Category k="dna" label="DNA" tone="layers" order={4} width={440} summary={catSummary.dna} title="The DNA tracks: the layers drawn under each, in this order, in this order: C coverage, V variants, M methylation, R reads. Each applies to every DNA sample; off, nothing is read for it and what it held is released (the coverage is kept, only hidden). Then the structural hints over the coverage.">
+                {/* the layers under each DNA track, in the order they are drawn: C coverage, V variants, M methylation, R reads */}
+                <span role="group" aria-label="Layers" className="inline-flex items-center gap-0.5 rounded-[7px] bg-slate-50 border border-slate-200 p-[3px]">
+                  {([
+                    { key: 'C', name: 'Coverage', on: showCoverage, set: setShowCoverage, color: LAYER_COLORS.C, title: 'DNA tracks: the coverage histogram (and the structural arcs over it). On by default; off, a DNA track keeps its label band and the layers under it. RNA tracks always show their coverage (the sashimi plot is drawn on it).' },
+                    { key: 'V', name: 'Variants', on: coverageVariants, set: setCoverageVariants, color: LAYER_COLORS.V, title: `DNA tracks: a variants track under each coverage, from a scan of every read of the window (in the background, for views up to ${formatBp(VARIANTS_MAX_VIEW_BP)}; it follows the window). Each site is a bar as high as its alternate-allele fraction, with four quality cells under it: base quality (SNV) or homopolymer (indel), mapping quality, strand and read-position bias, green / amber / red. Hover a site for its values, click it for the distributions from the reads.` },
+                    ...(ds.getMethylation ? [{ key: 'M', name: 'Methylation', on: showMethyl, set: setShowMethyl, color: LAYER_COLORS.M, title: `Long-read DNA tracks (ONT, PacBio): CpG methylation from the base-modification tags (MM / ML) of the reads, at the CpG sites of the reference only. A panel under the coverage shows the 5mC fraction per haplotype (HP tags) with their difference and the allele-specific stretches; with the reads track open on ≤ ${formatBp(METHYL_READS_MAX_BP)}, each read's CpGs are coloured too. Counted in the background for views up to ${formatBp(METHYL_MAX_VIEW_BP)}; needs the reference sequence.` }] : []),
+                    { key: 'R', name: 'Reads', on: showReads, set: setShowReads, color: LAYER_COLORS.R, title: `Show the alignments of the primary sample (or of every sample) in a track below its coverage, IGV-style: base mismatches against the reference genome, insertions, deletions and splice gaps. Loads when the window is below ${formatBp(readsWindow)} (the reads window, set in the reads strip).` },
+                  ] as { key: string; name: string; on: boolean; set: (v: boolean) => void; color: string; title: string }[]).map(l => (
+                    <button key={l.key} type="button" data-layer={l.key} aria-pressed={l.on} aria-label={`${l.name} layer`} title={`${l.name} (${l.on ? 'on' : 'off'}): ${l.title}`}
+                      onClick={() => l.set(!l.on)}
+                      className="inline-flex items-center gap-1.5 h-[26px] px-2 rounded-[4px] text-[12px] font-medium transition-all"
+                      style={l.on ? { background: '#fff', color: '#0f172a', boxShadow: '0 1px 2px rgba(15,23,42,.12), 0 0 0 1px rgba(15,23,42,.04)' } : { color: '#64748b' }}>
+                      <span className="w-[18px] h-[18px] rounded-[5px] grid place-items-center text-[10.5px] font-bold"
+                        style={l.on ? { background: l.color, color: '#fff' } : { border: `1.5px solid ${l.color}`, color: l.color }}>{l.key}</span>
+                      {l.name}
+                    </button>
+                  ))}
+                </span>
+                {!!ds.getMethylation && showMethyl && (
+                  <Pill on={methylIslands} onChange={setMethylIslands} label="CpG islands only"
+                    title="Methylation panel restricted to the CpG islands of the reference (≥ 200 bp, GC ≥ 50 %, observed/expected CpG ≥ 0.6; Gardiner-Garden & Frommer 1987): only their CpGs are counted in the ribbon, the haplotype difference, the allele-specific stretches and the figures of the header; the rest of the panel stays empty. (With several samples, the mean difference of each island with the primary sample is shown in either mode.)" />
+                )}
+                {!showReads && coverageVariants && (
+                  <Stepper label="min VAF" unit="%" value={minVafPct} onChange={v => setMinVafPct(Math.round(v))} min={1} max={100} ariaLabel="Min VAF"
+                    title="Minimum alternate-allele fraction for a variant site to be shown (bar in the variants track of a DNA sample). Sites also need at least 3 alternate reads (every alternate base counts, whatever its quality; the BQ cell tells the share under 20). On a DNA track without a reads track the sites come from the variants chip next to the sample name." />
+                )}
+                <Stepper label="structure · min" unit="reads" value={first ? svMinReads(first.sampleId) : minJunctionCount} onChange={v => setMinReads(Math.max(1, Math.round(v)))} min={1} ariaLabel="Min supporting reads"
+                  title={`The number of reads a structural hint (deletion inside reads, split reads, soft-clip cluster, discordant pairs) needs to be drawn. ${autoNote} A number typed here applies to every track${anyRna ? ', the junction arcs of the RNA tracks too' : ''}.`}
+                  after={!minReadsSet
+                    ? <span className="pr-1.5 text-[10.5px] text-slate-400" title={autoNote}>{deep.length ? `auto, >${SV_DEEP_X}×` : 'auto'}</span>
+                    : <button type="button" className="pr-1.5 text-[10.5px] text-accent-600 hover:underline" title={`Back to the default: ${autoNote}`}
+                        onClick={() => { setMinJunctionCount(MIN_READS_DEFAULT); setMinReadsSet(false); }}>auto</button>} />
+                <Pill on={showClipMarks} onChange={v => setShowClipMarks(v)} label="Read marks" size="sm" hint="soft clips, inserted parts, other chromosomes"
+                  title="Marks on the coverage baseline: soft-clip clusters (⇥ n: reads clipped by 20 bases or more at one place, a breakpoint candidate), insertions between two parts of a read (ins 1 kb n) and mates or split alignments on another chromosome (→ chr n). Off by default: they crowd the track; the arcs and the reads keep the evidence." />
+              </Category>
+            );
+          })()}
+          {alignView && (
+          <Category k="depth" label="Depth" tone="depth" order={5} summary={catSummary.depth} title="Depth axis. Shared: one axis for all samples (heights comparable). Own: each sample scales to its own maximum, rounded to a round number. % max: each sample drawn as a percentage of its own maximum in view, axis 0–100 %, so profiles are comparable whatever their depth.">
+            <Segmented value={depthAxis} onChange={setDepthAxis} size="sm" label="Depth axis"
+              title="Depth axis. Shared: one axis for all samples (heights comparable). Own: each sample scales to its own maximum, rounded to a round number. % max: each sample drawn as a percentage of its own maximum in view, axis 0–100 %, so profiles are comparable whatever their depth."
+              options={[
+                { value: 'shared', label: 'shared', hint: 'One axis for all samples: heights comparable' },
+                { value: 'own', label: 'own', hint: 'Each sample on its own axis, up to a round number above its maximum' },
+                { value: 'relative', label: '% max', hint: 'Each sample as a percentage of its own maximum in view' },
+              ]} />
+            <Stepper label="height" unit="px" value={coverageH} onChange={setCoverageByHand} min={COVERAGE_H_MIN} max={COVERAGE_H_MAX} step={30} width={38} ariaLabel="Coverage height"
+              title={`Height of each track's coverage area (${COVERAGE_H_MIN}–${COVERAGE_H_MAX} px, ${COVERAGE_H_DEFAULT} by default): taller when the SV arcs take much of the track. Dragging a coverage's lower edge does the same.${coverageAuto ? ' Set by Autoscale now: a height set here turns it off.' : ''}`}
+              after={!coverageAuto && coverageH !== COVERAGE_H_DEFAULT ? <button type="button" className="pr-1.5 text-[10.5px] text-accent-600 hover:underline" title={`Back to ${COVERAGE_H_DEFAULT} px`} onClick={() => setCoverageByHand(COVERAGE_H_DEFAULT)}>reset</button> : undefined} />
+            <Pill on={coverageAuto} onChange={toggleCoverageAuto} label="Autoscale" size="sm"
+              title={`Autoscale: the coverage height follows the window, so that the sample tracks (arcs, coverage and their strips) fit in it with a margin (a tenth of the window), never taller than the default ${COVERAGE_H_DEFAULT} px; the gene model and the other annotations stay above them, the reads tracks below. It follows the window's size, the samples shown and the arcs in view, a moment after the view stops moving. When the tracks do not fit over ${COVERAGE_H_MIN} px, each sample's name goes inside its track (its reads and make-primary chips are then left out: untick Autoscale to get them back), then the arcs are lowered with the coverage. Changing the height by hand turns it off; unticking it brings back the height from before (${coverageAuto ? manualCoverageH.current : coverageH} px).`} />
+          </Category>
           )}
           {alignView && <>
           <Category k="filters" label="Filters" tone="filters" order={6} width={340} summary={catSummary.filters} title="Which alignments are counted, in coverage, arcs and the reads track">
