@@ -6,6 +6,7 @@
  */
 import '../plugins';   // registered file kinds (fileKinds.ts), before anything asks which files it reads
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import ReactDOM from 'react-dom/client';
 import SvBrowserDialog from '../components/sashimi/SvBrowserDialog';
 import SplicingSignaturePage, { ClassifierIcon, runScores, type SplicingRun } from './SplicingSignaturePage';
@@ -13,7 +14,7 @@ import { SignaturePool } from './signatureWorkers';
 import type { A5ssEvent } from './spliceSignature';
 import { svLoadersFor } from './svLoaders';
 import RecorderHost, { type RecorderHandle } from '../components/recorder/RecorderHost';
-import SashimiViewer, { DEFAULT_VIEWER_SETTINGS, defaultGeneView, splitsStrands, type IsoformFocus, type ViewerSettings, type ViewerState } from '../components/SashimiViewer';
+import SashimiViewer, { DEFAULT_VIEWER_SETTINGS, defaultGeneView, splitsStrands, type IsoformFocus, type ViewControl, type ViewerSettings, type ViewerState } from '../components/SashimiViewer';
 import { readsWindowOf } from '../components/sashimi/datasource';
 import { buildSession, defaultSessionName, matchSession, parseSession, viewerSettingsOf, linksOf, type SessionFile } from './session';
 import { unreadableNote, FOLDER_MAX_FILES, fileInFolder, filesFromDrop, filesFromFolderInput, filesInFolder, hasFileSystemAccess, permitted, pickFiles, pickFolder, recallFolder, rememberFolder, type FSDirHandle, type PathedFile } from './handles';
@@ -51,7 +52,7 @@ import { liftRange, liftSegments } from './liftover';
 import { parseCdna, parseExonQuery, parseLocus, toTxModel } from '../components/sashimi/geometry';
 import { attachVariantWorker } from './variantClient';
 import { findIndexUrl, isRemote, probeUrl, sameSource, sizeLabel, unreachable, urlFileName, type RemoteSource, type SampleFile } from './remote';
-import { isConfig, parseConfig, type ViewerConfig } from './config';
+import { isConfig, parseConfig, type ConfigTrack, type ViewerConfig } from './config';
 import type { KnownVariant, LibraryEvidence, LibraryStrand, LibraryType, SampleCoverage, StrandEvidence } from '../components/sashimi/types';
 import { breakpointsOf } from './alignments';
 import { safeFileName, serializePlotSvg, stackSvgs } from '../components/sashimi/svgExport';
@@ -62,6 +63,7 @@ import { describeLink, parseConfigLink, parseLink, parseLinkFiles, parseSvLink, 
 import { cgh, useCgh } from '../components/sashimi/cnvStore';
 import { CghPageSlot } from '../components/sashimi/CnvPage';
 import { ClearButton, Icon, MenuItem, Popover, Segmented } from '../components/sashimi/controls';
+import { connectHost, HOSTED, HOST_TRUSTED, tellClick, tellHost, type HostCalls, type HostTrack } from './host';
 import ContactLink from '../components/ContactLink';
 import { GeneSuggest } from '../components/sashimi/GeneSuggest';
 import { rememberGene } from './geneSuggest';
@@ -105,6 +107,19 @@ const strangers = (files: LinkFile[], trusted: (string | null)[]) => {
 /** a link file as the user knows it: its name, else the last part of its path */
 const linkFileName = (f: LinkFile) => f.name || f.url.replace(/[?#].*$/, '').split('/').pop() || f.url;
 const LINK_TEXT = LINK ? `${LINK.mark.chrom}:${LINK.mark.start.toLocaleString('en-US')}${LINK.mark.end > LINK.mark.start ? `-${LINK.mark.end.toLocaleString('en-US')}` : ''}` : '';
+
+const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
+/** Waits for a plot other than `prev` that has finished loading, coverage and reads alike, in two consecutive polls (or gives up after 30 s). */
+async function settledPlot(prev: SVGSVGElement | null): Promise<SVGSVGElement | null> {
+  const quiet = (el: SVGSVGElement) => el.dataset.loading === '0' && !/loading…|updating…|loading reads/.test(el.textContent || '');
+  const t0 = Date.now();
+  for (let calm = 0; ;) {
+    const el = document.querySelector<SVGSVGElement>('svg[data-sashimi-plot]');
+    if (el && el !== prev && quiet(el)) { if (++calm >= 2) return el; } else calm = 0;
+    if (Date.now() - t0 > 30000) return el;
+    await sleep(200);
+  }
+}
 
 /** The data an exported page carries (null for the normal viewer). */
 const EMBEDDED = readEmbedded();
@@ -1117,6 +1132,23 @@ function App() {
   const openRef = useRef(open); openRef.current = open;
   const openLinkRef = useRef(openLink); openLinkRef.current = openLink;
 
+  /** the name a configuration gives each file of variants, whose track is named after its samples: the page that asked knows it by this one */
+  const vcfNames = useRef(new Map<string, string>());
+  /** Opens the files of a configuration, each sample with the library said for it. `samples`: theirs, in order, those already loaded included. */
+  const loadTracks = useCallback(async (files: ConfigTrack[]): Promise<{ samples: LocalSample[]; problems: string[] }> => {
+    for (const f of files) if (f.name) vcfNames.current.set(originalUrl(f.url), f.name);
+    const got = await addUrlItems(files);
+    const sampleOf = (f: ConfigTrack) => samplesRef.current.find(x => isRemote(x.file) && x.file.url === originalUrl(f.url));
+    // the library the configuration says, as if chosen on the sample's badge
+    for (const t of files) {
+      const s = t.library || t.strand ? sampleOf(t) : undefined;
+      if (s) setSamples(prev => prev.map(x => (x.id !== s.id ? x : { ...x, lib: {
+        ...(t.library ? { type: t.library, source: 'user' as const, note: 'from the configuration' } : x.lib ?? { type: 'unknown' as const, source: 'none' as const, note: '' }),
+        strand: t.strand ? { call: t.strand, source: 'user' as const } : x.lib?.strand } })));
+    }
+    return { samples: files.map(sampleOf).filter((x): x is LocalSample => !!x), problems: got.failed.length ? got.msgs.filter(m => !m.startsWith('Variants: ')) : [] };
+  }, [addUrlItems]);
+
   /**
    * Opens what a configuration describes: its build, then its files (those of servers other than `trusted` once the user
    * agrees), then a view per locus with its options, and the known variants. What could not be opened is said at the end,
@@ -1129,17 +1161,9 @@ function App() {
     const files = [...cfg.tracks, ...(more.files ?? [])];
     const { hosts, foreign } = strangers(files, trusted);
     const agreed = !hosts.length || await new Promise<boolean>(answer => setLinkAsk({ files, hosts, foreign, by: 'configuration', answer }));
-    const got = agreed ? await addUrlItems(files) : null;
-    if (got?.failed.length) problems.push(...got.msgs.filter(m => !m.startsWith('Variants: ')));
-    // the library the configuration says, as if chosen on the sample's badge
-    // (files of an earlier configuration, already loaded, are its samples as well)
-    const added = files.map(f => (got ? samplesRef.current.find(x => isRemote(x.file) && x.file.url === originalUrl(f.url)) : undefined)).filter((x): x is LocalSample => !!x);
-    for (const t of cfg.tracks) {
-      const s = t.library || t.strand ? added.find(x => isRemote(x.file) && x.file.url === t.url) : undefined;
-      if (s) setSamples(prev => prev.map(x => (x.id !== s.id ? x : { ...x, lib: {
-        ...(t.library ? { type: t.library, source: 'user' as const, note: 'from the configuration' } : x.lib ?? { type: 'unknown' as const, source: 'none' as const, note: '' }),
-        strand: t.strand ? { call: t.strand, source: 'user' as const } : x.lib?.strand } })));
-    }
+    const got = agreed ? await loadTracks(files) : null;
+    if (got) problems.push(...got.problems);
+    const added = got?.samples ?? [];
     startSettings.current = { ...cfg.settings, ...(added.length ? { shownSamples: added.map(s => s.id) } : {}) };
     setError(null);
     // the variants are placed while the view opens (a transcript name asks a server)
@@ -1174,7 +1198,101 @@ function App() {
     if (cfg.ignored.length) setNotes(n => [...n, `${name}: not used here: ${cfg.ignored.join(', ')}.`]);
     // said once, as an error
     if (problems.length) { setNotes(n => n.filter(x => !problems.includes(x))); setError(e => [e, ...problems].filter(Boolean).join('\n')); }
-  }, [ds, addUrlItems, activateTab, setKnown]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [ds, loadTracks, activateTab, setKnown]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // ---- the page around the viewer, when it drives it (host.ts, sashimi.js) ----
+  /** nothing is shown before that page has said what to open */
+  const [hostWait, setHostWait] = useState(HOST_TRUSTED);
+  const viewControl = useRef<ViewControl | null>(null);
+  const errorRef = useRef(error); errorRef.current = error;
+  /** what was set is drawn */
+  const drawn = () => new Promise<void>(r => setTimeout(r, 30));
+  /** the view shows these samples (a viewer mounted again says it has none until it has asked for them) */
+  const showing = async (ids: number[]) => {
+    for (let i = 0; i < 100 && viewsRef.current.length && !ids.every(id => viewerStateRef.current?.shownSamples?.includes(id) || !samplesRef.current.some(x => x.id === id)); i++) await sleep(20);
+  };
+  /** The view shown started again with other options, where it is; without a view, what the first one starts with. */
+  const restart = async (s: Partial<ViewerSettings>) => {
+    // rendered at once, after what the viewer had left to report: a late report would put its own options back
+    flushSync(() => {});
+    const st = viewerStateRef.current;
+    if (!st) { startSettings.current = { ...startSettings.current, ...s }; return; }
+    pendingSettingsRef.current = { ...st, ...s };
+    flushSync(() => { setViews(t => snapshot(t)); setSessionSeq(n => n + 1); });
+    await drawn();
+    await showing(s.shownSamples ?? st.shownSamples ?? []);
+  };
+  /** options or tracks written as a configuration writes them, read on the build shown */
+  const hostConfig = (part: { tracks?: unknown[]; sashimi?: unknown }, base: string | null) => {
+    if (build === 'custom') throw new Error('the viewer is on a custom genome');
+    try { return parseConfig(JSON.stringify({ genome: build, ...part }), base); } catch (e: any) { throw new Error(String(e?.message ?? e).replace(/^sashimi\./gm, '')); }
+  };
+  const hostTracks = (): HostTrack[] => [
+    ...samples.map((s): HostTrack => ({ id: `s${s.id}`, name: s.name, type: 'alignment', format: s.kind, url: isRemote(s.file) ? s.file.url : undefined, library: s.lib?.type === 'rna' || s.lib?.type === 'dna' ? s.lib.type : undefined })),
+    ...vcfInfo.map((v): HostTrack => ({ id: `v${v.name}`, name: (v.url && vcfNames.current.get(v.url)) || v.name, type: 'variant', format: 'vcf', url: v.url })),
+  ];
+  const hostCalls: HostCalls = {
+    open: async (text, base) => {
+      setHostWait(false);
+      let cfg: ViewerConfig;
+      try { cfg = parseConfig(text, base); } catch (e: any) { setError(`Could not open the configuration:\n${e?.message ?? e}`); throw e; }
+      // a page of this server chose these files: their servers need no question
+      await applyConfig(cfg, 'The configuration', [pageOrigin, ...strangers(cfg.tracks, []).hosts]);
+      await drawn();
+      await showing(startSettings.current?.shownSamples ?? []);
+      return { problems: errorRef.current ? errorRef.current.split('\n') : [], ignored: cfg.ignored };
+    },
+    search: async text => {
+      let q = text;
+      // a variant by its name: where it is
+      if (/:[cgmn]\./.test(q)) {
+        const v = await knownOfText(q, '');
+        if ('error' in v) { setError(v.error); return false; }
+        q = `${v.chrom}:${v.start + 1}-${v.end}`;
+      }
+      if (viewsRef.current.length && viewControl.current) { const err = await viewControl.current.goTo(q); await drawn(); return !err; }
+      await openRef.current(q, true);
+      await drawn();
+      await showing(startSettings.current?.shownSamples ?? []);
+      return viewsRef.current.length > 0;
+    },
+    zoom: async factor => { if (viewsRef.current.length) viewControl.current?.zoom(factor); await drawn(); },
+    load: async (list, base) => {
+      const cfg = hostConfig({ tracks: list }, base);
+      const shown = viewerStateRef.current?.shownSamples ?? startSettings.current?.shownSamples ?? [];
+      const got = await loadTracks(cfg.tracks);
+      const idOf = (url: string) => { const s = samplesRef.current.find(x => isRemote(x.file) && x.file.url === url), v = vcfRef.current.find(x => x.info.url === url); return s ? `s${s.id}` : v ? `v${v.info.name}` : null; };
+      await drawn();
+      await showing(shown);
+      const fresh = got.samples.map(s => s.id).filter(id => !shown.includes(id));
+      if (fresh.length) await restart({ shownSamples: [...shown, ...fresh] });
+      // each track asked for, by its address: one of a kind the viewer does not open has none here
+      const ids = list.map(t => { const u = (t as { url?: string })?.url; return u && cfg.tracks.some(c => c.url === new URL(u, base).toString()) ? idOf(new URL(u, base).toString()) : null; });
+      return { ids, problems: [...got.problems, ...cfg.ignored.filter(x => /^tracks\[\d+\]( |$)/.test(x))] };
+    },
+    remove: async id => { if (id[0] === 's') removeSample(Number(id.slice(1))); else removeVcf(id.slice(1)); await drawn(); },
+    options: async own => {
+      const cfg = hostConfig({ sashimi: own }, null);
+      if (cfg.ignored.length) throw new Error(`not an option of the viewer: ${cfg.ignored.map(x => x.replace(/^sashimi\./, '')).join(', ')}`);
+      if ((own as { knownVariants?: unknown }).knownVariants) {
+        const got = await Promise.all(cfg.knownVariants.map(k => knownOfText(k.text, k.label)));
+        const wrong = got.flatMap(v => ('error' in v ? [v.error] : []));
+        if (wrong.length) throw new Error(wrong.join('\n'));
+        setKnown(got as KnownVariant[]);
+      }
+      if (Object.keys(cfg.settings).length) await restart(cfg.settings);
+      await drawn();
+    },
+    svg: async () => {
+      if (!viewsRef.current.length) throw new Error('no view is open');
+      const el = await settledPlot(null);
+      if (!el) throw new Error('nothing is drawn yet');
+      return serializePlotSvg(el);
+    },
+  };
+  const hostCallsRef = useRef(hostCalls); hostCallsRef.current = hostCalls;
+  useEffect(() => connectHost(() => hostCallsRef.current), []);
+  useEffect(() => { if (HOST_TRUSTED) tellHost('tracks', hostTracks()); }, [samples, vcfInfo]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // the address changed to another configuration without the page being loaded again (a tab or a frame a LIMS uses for one
   // patient after the other changes only what follows the #): loaded again, or the patient before would stay on screen
@@ -1492,20 +1610,6 @@ function App() {
     if (!views.length) return;
     setBusy(true); setError(null);
     const original = activeIdRef.current;
-    const plotEl = () => document.querySelector<SVGSVGElement>('svg[data-sashimi-plot]');
-    const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
-    /** waits for a plot element other than `prev` that has finished loading, coverage and reads alike, in two consecutive polls (or gives up after 30 s) */
-    const quiet = (el: SVGSVGElement) => el.dataset.loading === '0' && !/loading…|updating…|loading reads/.test(el.textContent || '');
-    const settled = async (prev: SVGSVGElement | null) => {
-      const t0 = Date.now();
-      let calm = 0;
-      for (;;) {
-        const el = plotEl();
-        if (el && el !== prev && quiet(el)) { if (++calm >= 2) return el; } else calm = 0;
-        if (Date.now() - t0 > 30000) return el;
-        await sleep(200);
-      }
-    };
     const plots: { title: string; svg: string }[] = [];
     try {
       let prev: SVGSVGElement | null = null;
@@ -1514,7 +1618,7 @@ function App() {
         setNotes([`SVG of ${v.label} (${i + 1}/${views.length})…`]);
         setExportProgress({ title: 'Exporting SVG…', step: `${v.label}: showing the view and capturing its plot`, done: i, total: views.length + 1 });
         if (v.id !== activeIdRef.current) { activateTab(v.id); await sleep(50); }
-        const el = await settled(v.id === original && i === 0 ? null : prev);
+        const el = await settledPlot(v.id === original && i === 0 ? null : prev);
         if (!el) { setError(`No plot for ${v.label}`); continue; }
         prev = el;
         const st = v.id === activeIdRef.current ? viewerStateRef.current : v.state;
@@ -1902,6 +2006,8 @@ function App() {
   );
   const brandNote = 'Files are read in your browser and never uploaded. Gene models (RefSeq, UCSC API) and reference bases come from the network unless you add a FASTA.';
 
+  if (HOSTED && !HOST_TRUSTED) return <p className="p-6 text-sm text-red-700" role="alert">This viewer is driven only by a page of its own server ({window.location.origin}): put both on the same one, or frame it with #config=… instead.</p>;
+  if (hostWait) return <p className="p-6 text-sm text-gray-500">Opening the viewer…</p>;
   return (
     <div className="min-h-screen bg-page text-gray-900" onDragOver={e => e.preventDefault()} onDrop={onDrop}>
       {DEV && !devHidden && (
@@ -2206,7 +2312,8 @@ function App() {
           <SashimiViewer key={viewerKey} geneName={shown!.geneName} geneId={shown!.geneId} chrom={shown!.chrom} geneStart={shown!.start} geneEnd={shown!.end}
             sampleId={samples[0]?.id ?? 0} sampleName={samples[0]?.name ?? ''} runId={0} darkMode={false} onClose={() => { if (activeId != null) closeTab(activeId); }} embedded closable={!EMBEDDED && views.length === 1} dataSource={ds}
             onNavigator={onNavigator} allowPrimarySwitch onPrimaryChange={makePrimary} initialView={shown!.view} initialMark={shown!.mark} isoformFocus={shown!.isoforms} initialReads={shown!.reads} sampleNames={sampleNames} knownVariantsVersion={knownSeq.current} onAddKnown={addKnownAllele} sampleTypes={sampleTypes} onLibraryEvidence={onLibraryEvidence} sampleStrands={sampleStrands} onStrandEvidence={onStrandEvidence} liftover={liftover} build={build}
-            links={links} initialSettings={viewerInit} onStateChange={s => { viewerStateRef.current = s; pendingSettingsRef.current = undefined; }} />
+            links={links} initialSettings={viewerInit} onViewControl={c => { viewControl.current = c; }} onPick={HOST_TRUSTED ? tellClick : undefined}
+            onStateChange={s => { viewerStateRef.current = s; pendingSettingsRef.current = undefined; if (HOST_TRUSTED && s.gene.chrom) tellHost('locus', { chr: s.view.chrom, start: s.view.start - 1, end: s.view.end, gene: s.gene.name }); }} />
           </div>
         </div>
       )}
@@ -2339,4 +2446,4 @@ function App() {
 }
 
 // a phone gets the phone app (a variant, its view); an exported page and a deep link keep the page they were made for
-ReactDOM.createRoot(document.getElementById('root')!).render(!EMBEDDED && !LINK && !CONFIG_LINK && wantsPhone() ? <PhoneApp /> : <App />);
+ReactDOM.createRoot(document.getElementById('root')!).render(!EMBEDDED && !LINK && !CONFIG_LINK && !HOSTED && wantsPhone() ? <PhoneApp /> : <App />);

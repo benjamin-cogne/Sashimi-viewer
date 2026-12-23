@@ -26,13 +26,15 @@ https://ngs.lab/sashimi/sashimi-viewer.html#config=/runs/42/P1.json
 }
 ```
 
-**To try it**, download the repository: [`docs/example`](example) holds this configuration with simulated BRCA1 RNA-seq
-and variants. In the repository's folder, `npx http-server -p 8080` then
-`http://localhost:8080/sashimi-viewer.html#config=docs/example/config.json`. (`python3 -m http.server` does not answer
-Range requests, so BAM files do not open from it.)
+There are three ways to use it: a **link** (above), a **frame** in a page
+(`<iframe src="/sashimi/sashimi-viewer.html#config=/runs/42/P1.json" style="width:100%;height:900px;border:0"></iframe>`), or
+[**JavaScript**](#in-a-web-page-with-javascript), as igv.js is used, when the page also has to drive the viewer.
 
-To show it inside another page, put the same address in a frame:
-`<iframe src="/sashimi/sashimi-viewer.html#config=/runs/42/P1.json" style="width:100%;height:900px;border:0"></iframe>`.
+**To try them**, download the repository: [`docs/example`](example) holds this configuration with simulated BRCA1 RNA-seq
+and variants. In the repository's folder, `npx http-server -p 8080` then
+`http://localhost:8080/sashimi-viewer.html#config=docs/example/config.json` for the link, and
+`http://localhost:8080/docs/example/page.html` for the JavaScript. (`python3 -m http.server` does not answer Range requests, so
+BAM files do not open from it.)
 
 ## The configuration
 
@@ -96,6 +98,64 @@ of the patient before stays.
 
 A session saved by the viewer can be given as `config` as well. A configuration can also be opened by hand, with *Load
 session* or by dropping it on the page: its URLs then have to be whole (`https://…`).
+
+## In a web page, with JavaScript
+
+`sashimi.js`, beside `sashimi-viewer.html` in the repository, gives a page the calls of igv.js. Put both files in one folder of
+the page's server.
+
+```html
+<div id="viewer"></div>
+<script src="/sashimi/sashimi.js"></script>
+<script>
+  sashimi.createBrowser(document.getElementById('viewer'), {
+    genome: 'hg38',
+    locus: 'BRCA1',
+    tracks: [{ name: 'Patient', url: '/runs/42/P1.bam', library: 'rna' }]
+  }).then(browser => {
+    browser.on('locuschange', frames => console.log(frames[0].locus));
+    browser.search('NM_007294.4:c.5123C>A');
+  });
+</script>
+```
+
+`createBrowser(element, configuration, settings)` takes the configuration described above, or the address of its JSON file.
+**Relative addresses start from the page**, as in igv.js (from the JSON file when its address is given). `settings` is optional:
+`height` (`800`, `'70vh'`; else the element's own height, else 800 pixels) and `viewer`, the address of `sashimi-viewer.html` when
+it is not beside `sashimi.js`.
+
+It resolves to the browser once the files and the view are open. A configuration that is wrong rejects with every error; the
+viewer stays in the page, showing them, as `error.browser`. **A file that cannot be read does not reject**: the others open, and
+`browser.problems` lists what is missing. Check it when a missing file matters. `browser.ignored` lists what was not used.
+
+| Call | |
+|---|---|
+| `browser.search(text)` | Goes to a gene, a place, `c.123`, `exon 12` or a variant's name (`NM_…:c.`, `chr17:g.`); resolves to `false` when it is not found, the view staying where it is |
+| `browser.goto(chr, start, end)`, `zoomIn()`, `zoomOut()` | |
+| `browser.currentLoci()` | `["chr17:43,044,295-43,125,364"]` |
+| `browser.loadTrack(track)`, `loadTrackList(tracks)` | Resolves to the track, or tracks; rejects with the reason when one cannot be read |
+| `browser.removeTrack(track)`, `removeTrackByName(name)` | |
+| `browser.tracks`, `findTracks('name', 'Patient')` | Each track: `id`, `name`, `type` (`"alignment"`, `"variant"`), `format`, `url`, `library` |
+| `browser.setOptions(options)` | Changes the options listed under `sashimi` above; `knownVariants` replaces the variants marked |
+| `browser.toSVG()` | Resolves to the plot, as the text of an SVG file |
+| `browser.on(event, listener)`, `off(event, listener)` | |
+| `sashimi.removeBrowser(browser)`, `removeAllBrowsers()`, `getAllBrowsers()` | |
+
+| Event | Given to the listener |
+|---|---|
+| `locuschange` | A list of one place: `chr`, `start` (0-based, as in igv.js), `end`, `gene`, `locus` (the text shown, 1-based) |
+| `trackclick` | A variant (VCF, ClinVar, known) or a junction clicked: the track, the lines to show (`[{ name, value }]`), and the details: `type`, `chr`, then `pos`, `ref`, `alt` for a variant or `start`, `end` (the intron, 0-based) and `reads` per sample for a junction |
+| `trackremoved`, `trackorderchanged` | The track removed; the names in their new order |
+
+**What differs from igv.js:**
+
+- Every call answers with a promise, `removeTrack` and `toSVG` included, because the viewer runs in a frame. Calls are run one after
+  the other, in the order made.
+- What a `trackclick` listener returns is not used: the viewer's own panel opens too.
+- One place is shown at a time. The views the user opens are tabs; the calls act on the one in front.
+- The page has to be **on the viewer's own server** (same protocol, host and port). The viewer does not answer to another
+  site's page, which could otherwise open files with the user's login. Files on other servers then open without a question,
+  since a page of the viewer's own server chose them.
 
 ## The server
 

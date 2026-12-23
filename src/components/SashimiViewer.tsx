@@ -76,6 +76,8 @@ interface SashimiViewerProps {
   onInGeneNavigator?: (go: (query: string, opts?: { around?: number }) => Promise<string | null>) => void;
   /** Receives the way for the host to move the view and change No introns without remounting the viewer (ViewControl), so that nothing is read again. */
   onViewControl?: (control: ViewControl) => void;
+  /** Told of each variant, junction or structural arc clicked. */
+  onPick?: (picked: Picked) => void;
   geneName: string;
   geneId?: string;
   chrom: string;
@@ -183,7 +185,16 @@ export interface ViewControl {
   show: (view: { start: number; end: number }, mark: { start: number; end: number } | null) => void;
   /** Turns No introns on or off (initialSettings.noIntrons), the view kept on the same bases. */
   noIntrons: (on: boolean) => void;
+  /** Goes to what the view's own search box takes (a gene, coordinates, c.234, exon 12), a place outside the gene in view opening the gene there: null when it went there, else why not. */
+  goTo: (query: string) => Promise<string | null>;
+  /** Shows `factor` times the width shown, around its middle. */
+  zoom: (factor: number) => void;
 }
+
+/** What was clicked in the plot and opened a panel (onPick). Positions of a variant are the VCF's; an intron's are 0-based, half-open. */
+export type Picked =
+  | { type: 'variant'; source: 'vcf' | 'clinvar' | 'known'; file?: string; sample?: string; chr: string; pos: number; ref: string; alt: string; label?: string; id?: string }
+  | { type: 'junction' | 'structural'; chr: string; start: number; end: number; gene?: string; antisense?: boolean; /** spliced reads of each sample shown */ reads: { sample: string; count: number }[] };
 
 export interface ViewerSettings {
   equalIntrons: boolean; allTranscripts: boolean; commonSnps: boolean; snpMinAf: number;
@@ -1585,7 +1596,7 @@ function renderFrameGlyph(cx: number, cy: number, f: FrameInfo, key: string): JS
 
 export default function SashimiViewer({
   geneName, geneId, chrom, geneStart, geneEnd, sampleId, sampleName, runId, onClose, embedded, closable, onSnapshot,
-  dataSource, links: linksProp, toolbarExtra, onNavigator, onInGeneNavigator, onViewControl, hideSamplePicker, allowPrimarySwitch, onPrimaryChange, initialView, initialMark, initialReads, sampleNames, knownVariantsVersion, onAddKnown, isoformFocus, sampleTypes, sampleStrands, onStrandEvidence, onLibraryEvidence, initialSettings, onStateChange, svHints = true, liftover = null, build = 'GRCh38', bare = false, compact = false, idPrefix = '',
+  dataSource, links: linksProp, toolbarExtra, onNavigator, onInGeneNavigator, onViewControl, onPick, hideSamplePicker, allowPrimarySwitch, onPrimaryChange, initialView, initialMark, initialReads, sampleNames, knownVariantsVersion, onAddKnown, isoformFocus, sampleTypes, sampleStrands, onStrandEvidence, onLibraryEvidence, initialSettings, onStateChange, svHints = true, liftover = null, build = 'GRCh38', bare = false, compact = false, idPrefix = '',
 }: SashimiViewerProps) {
   // the plot's margins: the depth axis and the track labels on the left, the tracks' remove buttons on the right; on a phone the grips only
   const PLOT_LEFT = compact ? 30 : PLOT_LEFT_FULL, PLOT_RIGHT_PAD = compact ? 6 : PLOT_RIGHT_PAD_FULL;
@@ -4187,26 +4198,28 @@ export default function SashimiViewer({
   /**
    * Shows a locus (1-based inclusive): a position gets a 1 kb window, a range is shown as typed plus `pad` on each side
    * (capped to the zoom limit). On another chromosome the gene at the locus (coding first, then the largest overlap)
-   * becomes the queried gene; without one the window opens alone, in genomic (sense) orientation.
+   * becomes the queried gene; without one the window opens alone, in genomic (sense) orientation. `follow`: so does it
+   * elsewhere on the same chromosome, outside the queried gene (a host asks for a place, not for a place seen from a gene).
    */
-  const goToLocus = useCallback(async (locus: { chrom: string; start: number; end: number }, pad = 0, around = 500) => {
+  const goToLocus = useCallback(async (locus: { chrom: string; start: number; end: number }, pad = 0, around = 500, follow = false) => {
     const point = locus.start === locus.end;
     let s = point ? Math.max(0, locus.start - 1 - around) : Math.max(0, locus.start - 1 - pad), e = point ? locus.start + around : locus.end + pad;
     if (e - s > MAX_VIEW_BP) { const c = (s + e) / 2; s = Math.max(0, Math.round(c - MAX_VIEW_BP / 2)); e = s + MAX_VIEW_BP; }
     let ax = axis;
-    if (chromKey(locus.chrom) !== chromKey(currentChrom)) {
-      // Another chromosome: the gene at the locus (coding first, then the largest overlap) becomes the queried gene
+    if (chromKey(locus.chrom) !== chromKey(currentChrom) || (follow && (locus.end <= currentGeneStart || locus.start > currentGeneEnd))) {
+      // Another chromosome (or gene): the gene at the locus (coding first, then the largest overlap) becomes the queried gene
       const genes = await ds.getRegionGenes(locus.chrom, locus.start, locus.end).catch(() => [] as GeneModel[]);
       const ov = (g: GeneModel) => Math.min(g.end, locus.end) - Math.max(g.start, locus.start);
       const best = [...genes].sort((a, b) => Number(b.biotype === 'protein_coding') - Number(a.biotype === 'protein_coding') || ov(b) - ov(a))[0];
-      setCurrentChrom(locus.chrom);
-      setCurrentGeneId(undefined);
+      // the chromosome with its gene and its window, once they are known: never the new one with the old window
+      const move = () => { setCurrentChrom(locus.chrom); setCurrentGeneId(undefined); };
       let opened = false;
       if (best) {
         try {
           hintRef.current = { chrom: locus.chrom, start: best.start, end: best.end };
           const txData = await ds.getTranscript(best.gene_name, undefined, hintRef.current);
           const model = toTxModel(txData);
+          move();
           setCurrentGeneName(txData.gene_name);
           setCurrentGeneStart(model.start); setCurrentGeneEnd(model.end);
           setTranscript(txData); setTranscriptMissing(false);
@@ -4216,6 +4229,7 @@ export default function SashimiViewer({
       }
       if (!opened) {
         hintRef.current = undefined;
+        move();
         setCurrentGeneName(`${locus.chrom}:${locus.start.toLocaleString('en-US')}`);
         setCurrentGeneStart(s); setCurrentGeneEnd(e);
         setTranscript(null); setTranscriptMissing(ds.contigs?.() ? 'no gene model at this locus' : 'no RefSeq gene at this locus');
@@ -4226,7 +4240,7 @@ export default function SashimiViewer({
     setViewFromV(ax.toV(s), ax.toV(e), ax);
     setJunctionOffsets({});
     setReloadTrigger(n => n + 1);
-  }, [axis, currentChrom, equalIntrons, intronWidth, setViewFromV]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [axis, currentChrom, currentGeneStart, currentGeneEnd, equalIntrons, intronWidth, setViewFromV]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => { onNavigator?.((l, pad) => { void goToLocus(l, pad).catch(e => setSearchError(String((e as Error)?.message || e))); }); }, [goToLocus, onNavigator]);
 
@@ -4256,37 +4270,16 @@ export default function SashimiViewer({
     return null;
   }, [goToLocus]);
   useEffect(() => { onInGeneNavigator?.(goInGene); }, [goInGene, onInGeneNavigator]);
-  // the window and the mark set as the initial state sets them (initialView, initialMark), and No introns as its pill does
-  const viewControl = useMemo<ViewControl>(() => ({
-    show: (v, mark) => {
-      setViewStart(Math.max(0, v.start - 1)); setViewEnd(Math.max(v.end, v.start));
-      setLocusMark(mark ? { chrom: currentChrom, start: mark.start - 1, end: mark.end } : null);
-    },
-    noIntrons: toggleNoIntrons,
-  }), [currentChrom, toggleNoIntrons]);
-  useEffect(() => { onViewControl?.(viewControl); }, [viewControl, onViewControl]);
-
-  const navigateToGene = useCallback(async () => {
-    const query = geneSearch.trim();
-    if (!query) return;
-    setGeneSearchLoading(true);
-    setSearchError(null);
+  /** Goes to a gene, coordinates, or a place of the model in view: null once there, else why not (the view then stays). */
+  const goToQuery = useCallback(async (text: string, follow = false): Promise<string | null> => {
+    const query = text.trim();
+    if (!query) return null;
     try {
       const locus = parseLocus(query, ds.contigs?.());
-      if (locus) {
-        await goToLocus(locus);
-        setGeneSearch('');
-        setGeneSearchLoading(false);
-        return;
-      }
+      if (locus) { await goToLocus(locus, 0, undefined, follow); return null; }
       // a place of the model in view (goInGene): neither can be confused with a gene symbol or with chr:pos, which is
       // why they are tried here and not before parseLocus
-      if (parseCdna(query) || parseExonQuery(query)) {
-        const err = await goInGene(query);
-        if (err) setSearchError(err); else setGeneSearch('');
-        setGeneSearchLoading(false);
-        return;
-      }
+      if (parseCdna(query) || parseExonQuery(query)) return await goInGene(query);
 
       const isEnsg = query.toUpperCase().startsWith('ENSG');
       const txData = await ds.getTranscript(query, isEnsg ? query : undefined, undefined, { onLocus: l => readAheadRef.current(l) });
@@ -4304,15 +4297,33 @@ export default function SashimiViewer({
       setViewStart(s); setViewEnd(e);
       setJunctionOffsets({});
       setReloadTrigger(n => n + 1);
-      setGeneSearch('');
+      return null;
     } catch (e: any) {
-      // not found: keep the current view, say why
       const m = String(e?.message || e || 'not found').replace(/^Error:\s*/, '');
       // a network failure says nothing about the term: say what could not be reached and what still works
-      setSearchError(/failed to fetch|networkerror|load failed/i.test(m) ? `"${query}": the gene lookup could not be reached (network). A position works without it: chr17:43044295-43125483` : m);
+      return /failed to fetch|networkerror|load failed/i.test(m) ? `"${query}": the gene lookup could not be reached (network). A position works without it: chr17:43044295-43125483` : m;
     }
+  }, [equalIntrons, intronWidth, defaultView, goToLocus, goInGene]); // eslint-disable-line react-hooks/exhaustive-deps
+  const navigateToGene = useCallback(async () => {
+    if (!geneSearch.trim()) return;
+    setGeneSearchLoading(true);
+    setSearchError(null);
+    const err = await goToQuery(geneSearch);
+    if (err) setSearchError(err); else setGeneSearch('');
     setGeneSearchLoading(false);
-  }, [geneSearch, equalIntrons, intronWidth, defaultView, goToLocus, goInGene]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [geneSearch, goToQuery]);
+
+  // the window and the mark set as the initial state sets them (initialView, initialMark), and No introns as its pill does
+  const viewControl = useMemo<ViewControl>(() => ({
+    show: (v, mark) => {
+      setViewStart(Math.max(0, v.start - 1)); setViewEnd(Math.max(v.end, v.start));
+      setLocusMark(mark ? { chrom: currentChrom, start: mark.start - 1, end: mark.end } : null);
+    },
+    noIntrons: toggleNoIntrons,
+    goTo: async q => { const err = await goToQuery(q, true); setSearchError(err); return err; },
+    zoom: zoomBy,
+  }), [currentChrom, toggleNoIntrons, goToQuery, zoomBy]);
+  useEffect(() => { onViewControl?.(viewControl); }, [viewControl, onViewControl]);
 
   /** Centres the view on a known variant; on another chromosome the gene at the variant is opened first (the window alone, sense orientation, when there is none). */
   const jumpToVariant = useCallback((v: KnownVariant) => {
@@ -10222,6 +10233,20 @@ export default function SashimiViewer({
     setShowReads(true);
   }, [currentChrom]);
   /** Back to the primary sample alone. */
+  // what was clicked, told to the host: the variant panel and the junction popover each have one state, whatever the track
+  useEffect(() => {
+    if (!vcfSel || !onPick) return;
+    const { rec, a, sampleIdx, header } = vcfSel;
+    onPick({ type: 'variant', source: vcfSel.clinvar ? 'clinvar' : vcfSel.known ? 'known' : 'vcf', ...(vcfSel.clinvar || vcfSel.known ? {} : { file: vcfSel.file, sample: sampleIdx != null ? header.samples[sampleIdx] : undefined }),
+      chr: currentChrom, pos: rec.pos, ref: rec.ref, alt: rec.alts[a - 1] ?? '', label: vcfSel.known?.label, id: vcfSel.clinvar ? String(vcfSel.clinvar.id) : undefined });
+  }, [vcfSel]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!onPick || (popover?.kind !== 'junction' && popover?.kind !== 'anti' && popover?.kind !== 'structural')) return;
+    const { j, kind } = popover, same = (x: JunctionArc) => x.start === j.start && x.end === j.end;
+    const reads = kind === 'junction' ? tracksRef.current.map(t => ({ sample: sampleNames?.[t.sampleId] ?? t.sampleName, count: t.junctions.find(same)?.count ?? 0 })) : [];
+    onPick({ type: kind === 'structural' ? 'structural' : 'junction', chr: currentChrom, start: j.start, end: j.end, gene: currentGeneName, ...(kind === 'anti' ? { antisense: true } : {}), reads });
+  }, [popover]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const showPrimaryOnly = useCallback(() => {
     for (const tr of tracksRef.current.slice(1)) removeTrack(tr.sampleId);
   }, [removeTrack]);

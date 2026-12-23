@@ -1738,7 +1738,8 @@ https://ngs.lab/sashimi-viewer.html#variant=chr17:g.43094464G>A&bam=run42/P1.bam
 ```
 
 **A JSON configuration** (`#config=/runs/42/P1.json`) says more than a link can: the genome, the files with their names, the
-place and the viewer's options, in igv.js's words. See [Opening the viewer on a JSON configuration](config.md).
+place and the viewer's options, in igv.js's words. A page can
+also drive the viewer from JavaScript, as it would igv.js. See [Opening the viewer on a JSON configuration](config.md).
 
 Template: `href="…/#variant={{ hg38_g_hgvs | urlencode }}&label={{ c_hgvs | urlencode }}&pad=100"`. A GRCh37
 laboratory sends the hg19 accession or `build=GRCh37`; deep-intronic variants need a larger `pad` or a `locus`.

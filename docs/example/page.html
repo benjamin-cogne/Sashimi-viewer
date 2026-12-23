@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sashimi viewer in a page</title>
+<style>
+  body { font: 14px/1.5 system-ui, sans-serif; margin: 16px; color: #1c2733 }
+  button { font: inherit; padding: 4px 10px; margin: 0 4px 6px 0; cursor: pointer }
+  #clicked { white-space: pre-line; background: #f3f6f8; padding: 8px 12px; min-height: 1.5em }
+</style>
+<h1>A page that drives the viewer</h1>
+<p>
+  <button data-go="BRCA1">BRCA1</button>
+  <button data-go="NM_007294.4:c.5123C>A">c.5123C&gt;A</button>
+  <button data-go="exon 12">exon 12</button>
+  <button id="out">Zoom out</button>
+  <button id="control">Add the control</button>
+  <button id="introns">No introns</button>
+</p>
+<p>Shown: <b id="place">…</b></p>
+<div id="viewer"></div>
+<p>Last variant or junction clicked:</p>
+<div id="clicked">none yet</div>
+
+<script src="../../sashimi.js"></script>
+<script>
+  const $ = id => document.getElementById(id);
+  sashimi.createBrowser($('viewer'), {
+    genome: 'hg38',
+    locus: 'BRCA1',
+    tracks: [
+      { name: 'Patient', url: 'patient.bam', indexURL: 'patient.bam.bai', library: 'rna' },
+      { name: 'Variants', url: 'variants.vcf' }
+    ],
+    sashimi: { introns: 'equal', minJunctionReads: 5 }
+  }, { height: 760 }).then(browser => {
+    $('place').textContent = browser.currentLoci()[0];
+    browser.on('locuschange', frames => { $('place').textContent = `${frames[0].gene}, ${frames[0].locus}`; });
+    browser.on('trackclick', (track, lines) => { $('clicked').textContent = lines.map(l => `${l.name}: ${l.value}`).join('\n'); });
+
+    for (const b of document.querySelectorAll('[data-go]')) b.onclick = () => browser.search(b.dataset.go);
+    $('out').onclick = () => browser.zoomOut();
+    $('introns').onclick = () => browser.setOptions({ introns: 'none' });
+    $('control').onclick = async () => {
+      if (browser.findTracks('name', 'Control').length) await browser.removeTrackByName('Control');
+      else await browser.loadTrack({ name: 'Control', url: 'control.bam', library: 'rna' });
+      $('control').textContent = browser.findTracks('name', 'Control').length ? 'Remove the control' : 'Add the control';
+    };
+  }).catch(error => { $('place').textContent = error.message; });
+</script>
+</html>
