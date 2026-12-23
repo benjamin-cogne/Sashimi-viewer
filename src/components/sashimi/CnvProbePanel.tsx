@@ -314,7 +314,7 @@ export function CghProbePanel({ c, at, chromLen, segs, calls, onCall, getBands, 
         {callTip && c && <CghTip x={callTip.x} y={callTip.y} w={w} title={`${c.sample} · ${c.fromProbes ? 'probe call (from probes)' : 'call'}`} lines={callLines(s, c)} />}
         {hover && <div className="absolute pointer-events-none rounded-full border-2 border-slate-900" style={{ left: hover.x - 4, top: hover.y - 4, width: 8, height: 8 }} />}
       </div>
-      {bands && w > 0 && <Ideogram bands={bands} chrom={chrom} len={len} w={w} from={from} to={to} onGo={(a, b) => go(a, b)} />}
+      {bands && w > 0 && <Ideogram bands={bands} chrom={chrom} len={len} w={w} from={from} to={to} onGo={(a, b) => go(a, b)} call={c} />}
       </div>
     </div>
   );
@@ -334,8 +334,9 @@ function useBands(get: ((chrom: string) => Promise<Cytoband[]>) | undefined, chr
 
 const IY = 11, IH = 12;
 /** the ideogram under the plot, drawn as the SV browser's (stains, centromere triangles, band names where they fit), the
- * window boxed; a click centres the window there, a drag moves it */
-function Ideogram({ bands, chrom, len, w, from, to, onGo }: { bands: Cytoband[]; chrom: string; len: number; w: number; from: number; to: number; onGo: (a: number, b: number) => void }) {
+ * window boxed in grey and, in the call window, the call itself inside it in its colour, a mark above it (the window,
+ * with its margins, is not the call); a click centres the window there, a drag moves it */
+function Ideogram({ bands, chrom, len, w, from, to, onGo, call }: { bands: Cytoband[]; chrom: string; len: number; w: number; from: number; to: number; onGo: (a: number, b: number) => void; call?: CghCnv }) {
   const PW = w - L - R, ix = (bp: number) => L + (bp / len) * PW, span = to - from;
   const drag = useRef<{ x: number; from: number } | null>(null);
   const bpAt = (e: React.PointerEvent) => ((e.clientX - e.currentTarget.getBoundingClientRect().left - L) / PW) * len;
@@ -351,7 +352,7 @@ function Ideogram({ bands, chrom, len, w, from, to, onGo }: { bands: Cytoband[];
       }}
       onPointerMove={e => { const d = drag.current; if (!d || !(e.buttons & 1)) return; const sh = ((e.clientX - d.x) / PW) * len; onGo(d.from + sh, d.from + sh + span); }}
       onPointerUp={() => { drag.current = null; }}>
-      <title>{`${chrom}: cytogenetic bands (UCSC), the window boxed. Click or drag to move it.`}</title>
+      <title>{`${chrom}: cytogenetic bands (UCSC), the window boxed in grey${call ? ', the call in it (red: loss, blue: gain)' : ''}. Click or drag to move it.`}</title>
       <defs><clipPath id={clip}><rect x={L} y={IY} width={PW} height={IH} rx={IH / 2} /></clipPath></defs>
       <text x={L - 4} y={IY + IH - 2} fontSize={9} textAnchor="end" fill="#64748b">{chrom.replace(/^chr/, '')}</text>
       <g clipPath={`url(#${clip})`}>
@@ -363,7 +364,12 @@ function Ideogram({ bands, chrom, len, w, from, to, onGo }: { bands: Cytoband[];
       <rect x={L} y={IY} width={PW} height={IH} rx={IH / 2} fill="none" stroke="#94a3b8" strokeWidth={0.8} />
       {cen.length > 0 && <text x={ix((cen[0].start + cen[cen.length - 1].end) / 2)} y={IY - 2} fontSize={8} textAnchor="middle" fill="#be123c">cen</text>}
       {bands.filter(x => x.stain !== 'acen' && ix(x.end) - ix(x.start) > x.name.length * 4.6 + 6).map(x => <text key={`n${x.name}${x.start}`} x={(ix(x.start) + ix(x.end)) / 2} y={IY - 2} fontSize={8} textAnchor="middle" fill="#94a3b8">{x.name}</text>)}
-      <rect x={a} y={IY - 1.5} width={b - a} height={IH + 3} fill="rgba(37, 99, 235, 0.12)" stroke="#2563eb" strokeWidth={1.5} rx={2} data-cgh-ideo-window />
+      <rect x={a} y={IY - 1.5} width={b - a} height={IH + 3} fill="rgba(51, 65, 85, 0.10)" stroke="#334155" strokeWidth={1.2} rx={2} data-cgh-ideo-window><title>The window shown (the call and its margins)</title></rect>
+      {call && (() => { const ca = ix(call.start), cb = Math.max(ca + 2, ix(call.end)), col = call.kind === 'loss' ? '#dc2626' : '#2563eb', m = (ca + cb) / 2; return <g data-cgh-ideo-call>
+        <title>{`The call: ${chrom}:${call.start.toLocaleString('en-US')}-${call.end.toLocaleString('en-US')} (${call.kind})`}</title>
+        <rect x={ca} y={IY + 1} width={cb - ca} height={IH - 2} fill={col} />
+        <path d={`M${m - 3.5},${IY - 7} L${m + 3.5},${IY - 7} L${m},${IY - 2} Z`} fill={col} />
+      </g>; })()}
     </svg>
   );
 }

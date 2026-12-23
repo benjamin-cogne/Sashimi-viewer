@@ -18,7 +18,7 @@ import { CGH_EXAMPLES, WGS_EXAMPLE, loadExamples } from './cnvExamples';
 import { PILL_TONES } from '../../standalone/FileGroups';
 import { cgh, useCgh, SORT_DESC_FIRST, type CnvSortKey, displayed, entriesOf, compared, trioOf, CGH_TECHS, type CghTech, type CghEntry, probeOptsOf, passes, classOf, noteOf, isAnalysed, analysedBy, activeGroups, groupsOf, refMismatch, largestFirst, CGH_ACCEPT, CGH_FILES_TEXT, CGH_MIN_PROBES_DEFAULT, CGH_MAX_ANNOTATED, SERIES_OPS, type SeriesOp, type CghState } from './cnvStore';
 import { CompareBar, cmpInk, VERDICT } from './CnvCompare';
-import { fmtBp as fmt, sizeText, CGH_CLASSES, classColor, cnvHubUrl, copyText, exportCghFile, type CghCnv, type CghFile, type CghSample, type CghSex } from './cnvIntervals';
+import { fmtBp as fmt, sizeText, SEX_MARK, CGH_CLASSES, classColor, cnvHubUrl, copyText, exportCghFile, type CghCnv, type CghFile, type CghSample, type CghSex } from './cnvIntervals';
 import { annotate, retry, viewOf, CGH_SOURCES, type CghSource, bandOfCall, PANEL_SOURCE, PANELAPP_MAX_GENES, DGV_COVER, type DgvRelation } from './cnvAnnotate';
 import { LEVEL_RANK, LEVEL_STYLE, type CnvGene, type GeneView, type Level, type RegionHit } from './cnvScore';
 import { type SvGeneLoaders } from './SvGenomeBrowser';
@@ -134,7 +134,6 @@ export function CghProbeDialog() {
   return s.pending ? <ProbeQuestion p={s.pending} init={s.filter.minProbes} initKb={s.filter.minKb} loaded={s.files} /> : null;
 }
 /** the patient's sex: changes the priority of X-linked recessive genes and the copies drawn for chrX / chrY */
-const SEX_MARK: Record<CghSex, string> = { male: '♂', female: '♀' };
 function SexSelect({ value, onChange, title }: { value: CghSex | null; onChange: (v: CghSex | null) => void; title?: string }) {
   return <select value={value ?? ''} onChange={e => onChange((e.target.value || null) as CghSex | null)} aria-label="Sex of the patient"
     title={title ?? "The patient's sex: a male's chrX loss is hemizygous (a green X-linked recessive gene is then HIGH), and his chrX / chrY are drawn with one copy"}

@@ -1433,7 +1433,8 @@ than 1,000 px; the layout is kept in the browser. A male's X and Y lie near −1
 opens it in the panel, always horizontal and drawn as the call's probe panel is (the same code: every probe as a dot, the
 moving median of 3 / 7 / 15 probes (3 by default, one setting for every probe plot), the probe-call segments, ⊖ ⊕ ← →, slider, drag, Ctrl / ⌘ + wheel), with the call bars above
 the plot and the chromosome's **ideogram** under it (the SV browser's bands and colours, band names where they fit, the
-centromere marked *cen*, the window boxed: a click or a drag on it moves the window; the call's probe panel has one too);
+centromere marked *cen*, the window boxed: a click or a drag on it moves the window; the call's probe panel has one too,
+the window boxed in grey and the call itself drawn inside it in its colour, red loss, blue gain, marked by a triangle);
 ← → beside the name for the neighbours, *whole genome* back; a click on a call bar opens the call as its row
 does. Hovering gives a probe's name, position and log ratio, or a call's characteristics. A patient
 without a probe file (an interval table, a BED, a VCF, the examples) gets a short panel instead: its listed calls as
@@ -1454,7 +1455,7 @@ counts; the overlaps in its tooltip): *in both parents*, *from the mother*, *fro
 neither (the bar counts them). A **duo** (one parent chosen, the other left on —): a call not in that parent reads
 *not in the mother (father not tested)*, or the other way round, never *de novo?*. The **Whole genome** panel opens on the compared patients: **each one's own whole
 genome, as its tab shows it** (every probe / bin, its legend, *horizontal* or *vertical*), one under the other in a
-frame of its colour, its role, name, kind and noise (DLRS or bin noise) above it; **grouped** sums each patient up in
+frame of its colour, its role, sex as declared (♀ / ♂), name, kind and noise (DLRS or bin noise) above it; **grouped** sums each patient up in
 one strip (*vertical*: a column side by side in each chromosome), each pixel the mean log ratio of its probes / bins
 there, its calls as bars. A chromosome clicked in any of them opens in all of them on **one shared window** (drag,
 Ctrl / ⌘ + wheel and the buttons move them all). A **call clicked in the table** opens the **call window** (the genome

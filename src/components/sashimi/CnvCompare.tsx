@@ -15,7 +15,7 @@ import type { SvGeneLoaders } from './SvGenomeBrowser';
 import { Info } from './CnvInfo';
 import { SERIES_OVERLAP, type TrioVerdict } from './cnvSeries';
 import { isScan, pageCalls } from './cnvProbeOnly';
-import type { CghCnv, CghFile } from './cnvIntervals';
+import { SEX_MARK, type CghCnv, type CghFile } from './cnvIntervals';
 import { chromLength } from '../../standalone/assembly';
 import type { GenomeBuild } from '../../standalone/ensembl';
 
@@ -97,7 +97,7 @@ export function CmpHead({ e }: { e: Entry }) {
   return <span className="inline-flex flex-wrap items-center gap-x-2 gap-y-0.5">
     <span className="w-3 h-3 rounded-sm shrink-0" style={{ background: cmpColor(shown, e.x.key) }} aria-hidden="true" />
     {r && <span className="px-1.5 rounded bg-slate-800 text-white text-[11px] font-bold uppercase tracking-wide">{ROLE_WORD[r]}</span>}
-    <span className="font-bold text-[14px]" style={{ color: cmpInk(shown, e.x.key) }} data-cgh-compare-name>{e.x.name}</span>
+    <span className="font-bold text-[14px]" style={{ color: cmpInk(shown, e.x.key) }} data-cgh-compare-name>{e.x.name}{s.sex[e.x.key] && <span className="ml-1 text-slate-600 font-semibold" title={`${s.sex[e.x.key]} (as declared)`} data-cgh-compare-sex>{SEX_MARK[s.sex[e.x.key]]}</span>}</span>
     <span className="text-slate-500">{kindOf(e.f)}{pageCalls(e.f) ? ' · calls detected by this page' : ''}</span>
     {n && <span className="tabular-nums text-slate-500" title="The noise of the patient's log ratios: compare profiles of a like noise">{n}</span>}
     {!!un?.n && <span className={`px-1.5 rounded border ${un.trio ? 'border-amber-300 bg-amber-50 text-amber-900' : 'border-slate-200 bg-white text-slate-700'}`}>{un.n} {un.word}</span>}
@@ -118,7 +118,7 @@ export function CnvCompare({ open, onToggle, onShow, loadersFor }: { open: boole
   const roleOf = (k: string) => (s.cmp.trio ? CMP_ROLES.find(r => s.cmp.roles[r] === k) : undefined);
   /** a grouped strip's label, two short lines: the role and the name, then the kind and the noise */
   const stripHead = (e: Entry) => { const r = roleOf(e.x.key), n = noiseOf(e); return <>
-    <span className="font-bold text-[13px]" style={{ color: cmpInk(shown, e.x.key) }} title={e.x.name}>{r && <span className="mr-1 px-1 rounded bg-slate-800 text-white text-[11px] font-bold uppercase align-[2px]">{ROLE_WORD[r]}</span>}{e.x.name}</span>
+    <span className="font-bold text-[13px]" style={{ color: cmpInk(shown, e.x.key) }} title={e.x.name}>{r && <span className="mr-1 px-1 rounded bg-slate-800 text-white text-[11px] font-bold uppercase align-[2px]">{ROLE_WORD[r]}</span>}{s.sex[e.x.key] && <span className="mr-1 text-slate-600" title={`${s.sex[e.x.key]} (as declared)`} data-cgh-compare-sex>{SEX_MARK[s.sex[e.x.key]]}</span>}{e.x.name}</span>
     <span className="text-slate-500 text-[11px]">{kindOf(e.f)}{n ? ` · ${n}` : ''}</span></>; };
   const sum = grouped && !chrom && shown.length > 0;
   return (

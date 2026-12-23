@@ -20,6 +20,8 @@ export const fmtBp = (n: number) => Math.round(n).toLocaleString('en-US');
 export const sizeText = (kb: number) => (kb >= 1000 ? `${(kb / 1000).toFixed(2)} Mb` : kb >= 1 ? `${kb.toFixed(kb >= 100 ? 0 : 1)} kb` : `${Math.round(kb * 1000)} bp`);
 export type CghKind = 'loss' | 'gain';
 export type CghSex = 'male' | 'female';
+/** a sex as the tabs and the Compare heads show it */
+export const SEX_MARK: Record<CghSex, string> = { male: '♂', female: '♀' };
 /** a sex as a header line may write it (Gender / Sex: Male, F, Femme…) */
 const sexOf = (v: string | null | undefined): CghSex | null => (!v ? null : /^\s*(m|male|homme|masculin)\b/i.test(v) ? 'male' : /^\s*(f|female|femme|f[ée]minin)\b/i.test(v) ? 'female' : null);
 export interface CghCnv {
