@@ -8,6 +8,7 @@
  * (remote.ts) is recorded by its URL too, and is opened again from it without being asked for.
  */
 import type { SampleLink } from '../components/sashimi/sampleLinks';
+import type { DnaTrackSettings } from '../components/sashimi/trackSettings';
 import type { ViewerSettings, ViewerState } from '../components/SashimiViewer';
 import type { Assembly } from './ensembl';
 import type { LibraryEvidence, StrandEvidence } from '../components/sashimi/types';
@@ -26,7 +27,7 @@ export interface SessionGene {
   mark: { start: number; end: number } | null;
 }
 /** Viewer options with samples referred to by name (ids are per page load). */
-export type SessionViewer = Omit<ViewerSettings, 'groups' | 'readsSample' | 'shownSamples' | 'links'> & { groups: { name: string; samples: string[]; color?: string }[]; readsSample: string | null; /** the samples shown as tracks, by name, in order */ samples?: string[] };
+export type SessionViewer = Omit<ViewerSettings, 'groups' | 'readsSample' | 'shownSamples' | 'links' | 'dna'> & { dna?: Omit<DnaTrackSettings, 'readsSample'> & { readsSample: string | null }; groups: { name: string; samples: string[]; color?: string }[]; readsSample: string | null; /** the samples shown as tracks, by name, in order */ samples?: string[] };
 export interface SessionFile {
   app: typeof SESSION_APP;
   version: number;
@@ -94,6 +95,7 @@ export function buildSession(args: {
     equalIntrons: state.equalIntrons, intronWidth: state.intronWidth ?? null, allTranscripts: state.allTranscripts, commonSnps: state.commonSnps, clinvar: state.clinvar || undefined, clinvarVus: state.clinvarVus || undefined, conservation: state.conservation || undefined, consScore: state.consScore, multiz: state.multiz || undefined, multizRows: state.multizRows || undefined, caddTrack: state.caddTrack || undefined, regulatory: state.regulatory || undefined, snpMinAf: state.snpMinAf,
     depthAxis: state.depthAxis, minMapq: state.minMapq,
     reads: state.reads, readsAll: state.readsAll, readsSample: nameOf(state.readsSample), collapseReads: state.collapseReads, minVafPct: state.minVafPct,
+    dna: state.dna ? { ...state.dna, readsSample: nameOf(state.dna.readsSample) } : undefined,
     minJunctionReads: state.minJunctionReads, minJunctionReadsSet: state.minJunctionReadsSet, minUsagePct: state.minUsagePct, arcLabels: state.arcLabels, intronRetention: state.intronRetention,
     viewMode: state.viewMode,
     groups: state.groups.map(g => ({ name: g.name, samples: g.sampleIds.map(nameOf).filter((n): n is string => !!n), color: g.color })),
@@ -158,6 +160,10 @@ export function parseSession(text: string): SessionFile {
     // sessions saved before the MAPQ threshold had "uniqueOnly" (NH:1, or MAPQ ≥ 30 without NH): MAPQ ≥ 30 keeps the same reads with the usual aligners (STAR 255, HISAT2 60 for NH:1)
     minMapq: typeof v.minMapq === 'number' && Number.isFinite(v.minMapq) ? Math.max(0, v.minMapq) : v.uniqueOnly === true ? 30 : 0,
     readsSample: typeof v.readsSample === 'string' ? v.readsSample : null,
+    dna: v.dna && typeof v.dna === 'object' ? {
+      reads: v.dna.reads === true, readsAll: v.dna.readsAll === true, readsSample: typeof v.dna.readsSample === 'string' ? v.dna.readsSample : null,
+      minVafPct: Number.isFinite(v.dna.minVafPct) ? v.dna.minVafPct : 10, minReads: Number.isFinite(v.dna.minReads) ? v.dna.minReads : 3, minReadsSet: v.dna.minReadsSet === true,
+    } : undefined,
     samples: Array.isArray(v.samples) ? v.samples.filter((x: any) => typeof x === 'string') : undefined,
     hiddenJunctions: Array.isArray(v.hiddenJunctions) ? v.hiddenJunctions.filter((x: any) => typeof x === 'string') : [],
     labelScales: v.labelScales && typeof v.labelScales === 'object' ? Object.fromEntries(Object.entries(v.labelScales).filter(([, n]) => typeof n === 'number' && Number.isFinite(n) && n > 0)) as Record<string, number> : undefined,
@@ -228,12 +234,13 @@ export function viewerSettingsOf(session: SessionFile | { viewer: SessionViewer 
   if (!v) return undefined;
   const idOf = (name: string) => samples.find(s => s.name === name)?.id;
   // links are the session's (linksOf), not a view's: a view saved with some (briefly, in 1.4) leaves them
-  const { groups, readsSample, samples: shown, links: _links, ...rest } = v as SessionViewer & { links?: unknown };
+  const { groups, readsSample, dna, samples: shown, links: _links, ...rest } = v as SessionViewer & { links?: unknown };
   // none of the view's samples loaded: the view starts as a new one does rather than empty
   const shownIds = shown?.map(idOf).filter((id): id is number => id != null);
   return {
     ...rest,
     readsSample: readsSample ? idOf(readsSample) ?? null : null,
+    ...(dna ? { dna: { ...dna, readsSample: dna.readsSample ? idOf(dna.readsSample) ?? null : null } } : {}),
     ...(shown && shownIds && (shownIds.length || !shown.length) ? { shownSamples: shownIds } : {}),
     groups: groups.map(g => ({ name: g.name, sampleIds: g.samples.map(idOf).filter((id): id is number => id != null), color: g.color })),
     ...(v.panelOrder ? { panelOrder: v.panelOrder.map(k => (k.startsWith('s:') ? (idOf(k.slice(2)) != null ? `s:${idOf(k.slice(2))}` : null) : k)).filter((k): k is string => !!k) } : {}),

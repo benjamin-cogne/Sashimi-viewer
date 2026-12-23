@@ -65,7 +65,7 @@ export const FEATURES: HomeFeature[] = [
     start: 'Click a variant → Predict splicing.', note: 'BRCA1 c.4986+6T>C: scores returned by SpliceAI-lookup on 21 Dec 2026.' },
   { group: 'Tracks', label: 'Conservation & CADD', icon: 'M4 20v-6M8 20V6M12 20V10M16 20V4M20 20v-8', shots: [{ svg: 'conservation' }],
     title: 'Each base: how conserved, how deleterious', lede: 'phyloP or phastCons (100 vertebrates) and CADD 1.7, base by base.',
-    points: ['Each base as tall as its conservation score', 'CADD: the three substitutions of each base', 'Up to 50 kb of displayed bases (exons only with No introns)', 'Smooth while panning and zooming'],
+    points: ['Each base as tall as its conservation score', 'CADD: the three substitutions of each base', 'Up to 50 kb of displayed bases (exons only without introns)', 'Smooth while panning and zooming'],
     start: 'Tracks → phyloP 100 vert. / CADD.' },
   { group: 'Tracks', label: 'Multiz logo', icon: 'M4 19 8 5l4 14M5.5 14h5M20 8a4 4 0 1 0 0 7v-3h-2.5', shots: [{ svg: 'multiz' }],
     title: 'Amino-acid conservation across vertebrates', lede: 'Human and 20 species of the UCSC 100-way alignment, as a logo, codon by codon.',

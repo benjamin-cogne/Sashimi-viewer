@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
+import { dnaSettingsOf, MIN_READS_DEFAULT, type DnaTrackSettings, type TrackKind } from './sashimi/trackSettings';
 import { serializePlotSvg } from './sashimi/svgExport';
 import { groupLinkedKeys, primaryAnalysis, type SampleLink } from './sashimi/sampleLinks';
 import { logoColumns, similarity, splitCodonNeeds, cladeCells, keptDepth, regionScores, regionOwn, type LogoColumn, type MultizLike } from './sashimi/multizLogo';
@@ -210,8 +211,10 @@ export interface ViewerSettings {
   minMapq: number;
   reads: boolean; readsAll: boolean; readsSample: number | null; collapseReads: boolean; minVafPct: number;
   minJunctionReads: number; minUsagePct: number; arcLabels: 'reads' | 'usage'; intronRetention: boolean;
-  /** Min reads was typed by the user and applies as it is everywhere; absent or false = the default, which on a deep DNA track (> 200×) asks 20 reads of structural evidence */
+  /** no longer written: Min reads, then shared by RNA and DNA, was typed by the user (dnaSettingsOf reads it) */
   minJunctionReadsSet?: boolean;
+  /** the DNA tracks' own reads, min VAF and least reads; absent = the RNA tracks' values (a state saved before they were separate) */
+  dna?: DnaTrackSettings;
   viewMode: 'samples' | 'groups'; groups: { name: string; sampleIds: number[]; /** CSS colour chosen by the user; absent = palette */ color?: string }[];
   knownVariants: boolean;
   /** arcs the user hid by clicking them, as "chrom:start-end" (0-based half-open); they still count in the percentages */
@@ -228,7 +231,7 @@ export interface ViewerSettings {
   signalOpts?: Record<string, { scale?: SignalScale; graph?: SignalGraph; height?: number }>;
   /** annotation files (by name) whose track shows every transcript on its own row; absent = folded (one row per gene) */
   expandedAnnTracks?: string[];
-  /** the protein view (Show › Protein): the view on the transcript's coding axis, the protein track under the sequence (default off) */
+  /** the protein view (Gene view › Protein): the view on the transcript's coding axis, the protein track under the sequence (default off) */
   vcfProtein?: boolean;
   /** the variant tracks taken off the protein ('clinvar', 'known', VCF track keys), each its own track (default: none, all of them drawn on it) */
   proteinOff?: string[];
@@ -361,6 +364,8 @@ export interface SashimiSnapshotContext {
     /** minimum MAPQ of the alignments counted (0 = all); minMapq, kept for consumers of older snapshots, is minMapq > 0 */
     minMapq: number; uniqueOnly: boolean;
     reads: boolean; readsSample?: string; collapsed: boolean; minJunctionReads: number; minVafPct: number;
+    /** the DNA tracks' own */
+    dna?: { minReads: number; minVafPct: number };
     /** minimum allele frequency of the common-SNP track, null when the track is off */
     commonSnpsMinAf?: number | null;
     /** aggregate view: one pooled track per sample group instead of one track per sample */
@@ -813,7 +818,6 @@ const COVERAGE_MARGIN_READS = 2_000_000;
  * user has not typed a number the reads a structural hint needs rise from MIN_READS_DEFAULT to SV_DEEP_MIN_READS on a
  * DNA track whose median depth over the model's coding exons is above SV_DEEP_X.
  */
-const MIN_READS_DEFAULT = 3;
 const SV_DEEP_X = 200;
 const SV_DEEP_MIN_READS = 20;
 
@@ -1689,21 +1693,28 @@ export default function SashimiViewer({
   const [minMapq, setMinMapq] = useState(init.minMapq ?? 0);
   const [showSecondary, setShowSecondary] = useState(init.secondary ?? false);
   const [showStrands, setShowStrands] = useState(init.strands ?? false);
+  /** reads an RNA track's junction arc needs; the DNA tracks' structural hints have theirs (dnaMinReads) */
   const [minJunctionCount, setMinJunctionCount] = useState(init.minJunctionReads ?? MIN_READS_DEFAULT);
-  /** the user typed Min reads: it applies as it is, deep DNA tracks included (sessions from before the flag: a value other than the default) */
-  const [minReadsSet, setMinReadsSet] = useState(init.minJunctionReadsSet ?? (init.minJunctionReads != null && init.minJunctionReads !== MIN_READS_DEFAULT));
-  const setMinReads = useCallback((v: number) => { setMinJunctionCount(v); setMinReadsSet(true); }, []);
   /** In % usage mode, events below this usage are hidden (junctions without a share fall back to Min reads). */
   const [minUsagePct, setMinUsagePct] = useState(init.minUsagePct ?? 1);
   /** Count intron retention in the usage percentages (IR pills, and retention in the canonical arc's denominator). */
   const [includeRetention, setIncludeRetention] = useState(init.intronRetention ?? true);
-  const [showReads, setShowReads] = useState(init.reads ?? !!initialReads);
-  const showReadsRef = useRef(showReads);
-  showReadsRef.current = showReads;
-  const [readsSampleId, setReadsSampleId] = useState<number | null>(init.readsSample ?? null);
-  const [readsAll, setReadsAll] = useState(init.readsAll ?? false); // one reads track under every sample (primary only by default)
+  // Reads, min VAF and the least reads: a set for the RNA tracks, one for the DNA tracks
+  const [initDna] = useState(() => dnaSettingsOf({ ...init, reads: init.reads ?? !!initialReads }));
+  /** the reads tracks of each kind: shown or not, whose (null: the kind's first track), or under every one of them */
+  const [readsOf, setReadsOf] = useState<Record<TrackKind, { on: boolean; sample: number | null; all: boolean }>>(() => ({
+    rna: { on: init.reads ?? !!initialReads, sample: init.readsSample ?? null, all: init.readsAll ?? false },
+    dna: { on: initDna.reads, sample: initDna.readsSample, all: initDna.readsAll },
+  }));
+  const showReadsRef = useRef(false);
+  showReadsRef.current = readsOf.rna.on || readsOf.dna.on;
+  const setReads = useCallback((kind: TrackKind, patch: Partial<{ on: boolean; sample: number | null; all: boolean }>) => setReadsOf(p => ({ ...p, [kind]: { ...p[kind], ...patch } })), []);
   const [collapseReads, setCollapseReads] = useState(init.collapseReads ?? false);
-  const [minVafPct, setMinVafPct] = useState(init.minVafPct ?? 10); // variant sites need at least this alternate-allele fraction
+  /** variant sites need at least this alternate-allele fraction, % */
+  const [minVafPct, setMinVafPct] = useState<Record<TrackKind, number>>(() => ({ rna: init.minVafPct ?? 10, dna: initDna.minVafPct }));
+  const setMinVaf = useCallback((kind: TrackKind, v: number) => setMinVafPct(p => ({ ...p, [kind]: Math.round(v) })), []);
+  /** reads a DNA track's structural hint needs; `set`: typed by the user, it applies as it is, deep tracks included */
+  const [dnaMinReads, setDnaMinReads] = useState({ n: initDna.minReads, set: !!initDna.minReadsSet });
   // long reads (ONT, PacBio): their sequencing errors would paint every read with mismatches and small indels
   const [consensusMode, setConsensusMode] = useState(init.consensusMode ?? true);
   const [showPairs, setShowPairs] = useState(init.pairs ?? true);
@@ -1809,7 +1820,7 @@ export default function SashimiViewer({
   type ReadsEntry = { sampleId: number; fetched: FetchWindow; mode: 'reads' | 'collapsed'; /** collapsed with the strands split, the gene's (ReadsOptions.strands) */ strands?: 'plus' | 'minus'; haplotypes: 2 | 'any'; phaseSource: 'auto' | 'reads'; minSupport: number; minVaf: number; minIndel: number; longVaf: number; data: ReadsResponse; /** the reads carry their CpG calls */ methyl?: boolean; /** the reads carry their haplotype from read-based phasing (`ph`) */ phased?: boolean; /** only the reads supporting this arc (supportKey) */ support?: string; /** only the reads this long (raw reads) */ minLen?: number };
   /** "Show supporting reads" of an arc's panel: the reads tracks hold only the reads supporting it (and their mates) */
   /** `side`: a junction of the gene's strand (sense) or of the opposite one (anti), on the stranded samples (supportFor) */
-  const [readsSupport, setReadsSupport] = useState<{ arc: ArcSupport; label: string; side?: 'sense' | 'anti' } | null>(null);
+  const [readsSupport, setReadsSupport] = useState<{ arc: ArcSupport; label: string; side?: 'sense' | 'anti'; /** of these tracks only: a splice junction's, the RNA ones */ only?: TrackKind } | null>(null);
   const supportKey = readsSupport ? `${readsSupport.arc.kind}:${readsSupport.arc.pairKind ?? ''}:${readsSupport.arc.start}-${readsSupport.arc.end}:${readsSupport.arc.tol}:${readsSupport.side ?? ''}${readsSupport.arc.allele ? `:${readsSupport.arc.allele.kind}${readsSupport.arc.allele.length}${readsSupport.arc.allele.alt}` : ''}` : undefined;
   // Per sample, so that "all samples" keeps one reads track under each coverage track
   const [readsData, setReadsData] = useState<Record<number, ReadsEntry>>({});
@@ -1955,11 +1966,11 @@ export default function SashimiViewer({
    * drawn on (the gene's for an arc above the baseline, the other for one below), as its count; every read elsewhere.
    */
   const supportFor = useCallback((sid: number): { arc: ArcSupport; key: string } | undefined => {
-    if (!readsSupport || !supportKey) return undefined;
+    if (!readsSupport || !supportKey || (readsSupport.only && (sampleTypes?.[sid] === 'dna' ? 'dna' : 'rna') !== readsSupport.only)) return undefined;
     const sense = readsSupport.side ? senseOf(sid) : null;
     const strand = !sense ? undefined : readsSupport.side === 'sense' ? sense : sense === 'plus' ? 'minus' : 'plus';
     return { arc: strand ? { ...readsSupport.arc, strand } : readsSupport.arc, key: `${supportKey}:${strand ?? ''}` };
-  }, [readsSupport, supportKey, senseOf]);
+  }, [readsSupport, supportKey, senseOf, sampleTypes]);
   const tracks = useMemo(() => rawTracks.map(t => {
     const pick = senseOf(t.sampleId);
     if (!pick || !t.strands) return t;
@@ -1999,7 +2010,7 @@ export default function SashimiViewer({
   /** a junction the axis gives a width to: with the introns removed, one joining neighbouring exons has none (the ruler marks it), one skipping an exon does */
   const hasWidth = (j: { start: number; end: number }) => !noIntrons || axis.toV(j.end) - axis.toV(j.start) > 0.5;
   const baseNoneShown = axis.segments && shownBp === 0 && viewEnd > viewStart
-    ? `${noIntrons ? 'the introns are removed (No introns)' : 'the introns are compressed (Equal introns)'}: not read or drawn here; zoom onto an exon, or turn ${noIntrons ? 'No introns' : 'Equal introns'} off, to read them`
+    ? `${noIntrons ? 'the introns are removed (Introns: none)' : 'the introns are compressed (Introns: equal)'}: not read or drawn here; zoom onto an exon, or set Introns to real, to read them`
     : null;
   /**
    * The narrowest base displayed in view, in px (each run of displayedSegments at its own scale): the letter level of
@@ -3189,6 +3200,10 @@ export default function SashimiViewer({
   onLibraryEvidenceRef.current = onLibraryEvidence;
   /** DNA samples: no splicing, so no arcs, pills, usage or retention on their tracks. */
   const isDnaSample = useCallback((sid: number) => sampleTypes?.[sid] === 'dna', [sampleTypes]);
+  const kindOf = useCallback((sid: number): TrackKind => (isDnaSample(sid) ? 'dna' : 'rna'), [isDnaSample]);
+  /** a sample's Min VAF as a fraction, and the least reads of its collapsed groups: its kind's */
+  const minVafOf = useCallback((sid: number) => Math.min(1, Math.max(0, minVafPct[kindOf(sid)] / 100)), [minVafPct, kindOf]);
+  const minGroupReadsOf = useCallback((sid: number) => (isDnaSample(sid) ? dnaMinReads.n : minJunctionCount), [isDnaSample, dnaMinReads.n, minJunctionCount]);
   /**
    * Structural evidence is asked for with the coverage of every sample not known to be RNA. A sample whose type is still
    * unknown (no aligner in the header) is often recognised as DNA only from the reads of that first coverage: asked for
@@ -3377,8 +3392,12 @@ export default function SashimiViewer({
     }
   }, [rawTracks, tx, isDnaSample]);
 
-  // ---- Reads track loading (primary sample by default, or every sample; only below the visibility window) ----
-  const effectiveReadsSampleId = tracks.some(t => t.sampleId === readsSampleId) ? readsSampleId : (tracks[0]?.sampleId ?? null);
+  // ---- Reads track loading (each kind's first track by default, or all of them; only below the visibility window) ----
+  /** the sample whose reads a kind shows when not all of them: the one picked while it is a track, else its first track */
+  const readsPick = useMemo((): Record<TrackKind, number | null> => {
+    const of = (kind: TrackKind) => { const ts = tracks.filter(t => kindOf(t.sampleId) === kind); return (ts.find(t => t.sampleId === readsOf[kind].sample) ?? ts[0])?.sampleId ?? null; };
+    return { rna: of('rna'), dna: of('dna') };
+  }, [tracks, kindOf, readsOf]);
   // ---- Sample groups ----
   const addGroup = useCallback(() => setGroups(prev => [...prev, { id: groupIdSeq.current++, name: `Group ${prev.length + 1}`, sampleIds: [] }]), []);
   const renameGroup = useCallback((id: number, name: string) => setGroups(prev => prev.map(g => g.id === id ? { ...g, name } : g)), []);
@@ -3431,15 +3450,32 @@ export default function SashimiViewer({
   /** The reads shown carry haplotags (HP): the file was phased by a tool (WhatsHap, LongPhase, HiPhase, DRAGEN) */
   const anyHaplotagged = useMemo(() => Object.values(readsData).some(e => (e?.data.haplotags?.tagged ?? 0) > 0), [readsData]);
   /** Samples whose reads are shown, in track order. */
-  const readsSampleIds = useMemo(() => !showReads ? [] : readsAll ? tracks.map(t => t.sampleId) : effectiveReadsSampleId == null ? [] : [effectiveReadsSampleId],
-    [showReads, readsAll, tracks, effectiveReadsSampleId]);
+  const readsSampleKey = tracks.map(t => t.sampleId).filter(sid => { const k = kindOf(sid); return readsOf[k].on && (readsOf[k].all || readsPick[k] === sid); }).join(',');
+  const readsSampleIds = useMemo(() => (readsSampleKey ? readsSampleKey.split(',').map(Number) : []), [readsSampleKey]);
+  const showReads = readsSampleIds.length > 0;
+  /** The reads track of one sample shown alone among its kind, or hidden when it is the one shown. */
+  const toggleReadsOf = useCallback((sid: number) => {
+    const k = kindOf(sid);
+    setReadsOf(p => ({ ...p, [k]: p[k].on && !p[k].all && readsPick[k] === sid ? { ...p[k], on: false } : { on: true, all: false, sample: sid } }));
+  }, [kindOf, readsPick]);
+  // a sample told DNA or RNA after its reads were opened (from its own reads, or by hand) keeps them: the switch follows it
+  const kindsSeen = useRef(new Map<number, TrackKind>());
+  useEffect(() => {
+    for (const { sampleId: sid } of tracks) {
+      const now = kindOf(sid), was = kindsSeen.current.get(sid);
+      kindsSeen.current.set(sid, now);
+      if (!was || was === now) continue;
+      const left = tracks.some(t => kindOf(t.sampleId) === was);
+      setReadsOf(p => (p[was].on && !p[was].all && (p[was].sample === sid || (p[was].sample == null && !left))
+        ? { ...p, [now]: { on: true, all: false, sample: sid }, [was]: { on: false, all: false, sample: null } } : p));
+    }
+  }, [tracks, kindOf]);
   useEffect(() => {
     if (!readsSampleIds.length) return;
     const v = viewRef.current;
     const span = v.end - v.start;
     if (span > readsWindow) return;
     const mode = collapseReads ? 'collapsed' : 'reads';
-    const minVaf = Math.min(1, Math.max(0, minVafPct / 100));
     // Collapsed groups are computed for the exact window (counts are per window); raw reads get a pan margin
     const margin = collapseReads ? 0 : Math.floor(span * 0.25);
     const want: FetchWindow = { chrom: v.chrom, start: Math.max(0, v.start - margin), end: v.end + margin, minMapq: v.minMapq, secondary: v.secondary, minLen: v.minLen };
@@ -3468,7 +3504,7 @@ export default function SashimiViewer({
     const lenFor = minReadLength ?? undefined;
     const stale = readsSampleIds.filter(sid => {
       const cur = readsData[sid];
-      return !(cur && cur.mode === mode && cur.strands === strandsFor(sid) && cur.support === (mode === 'reads' ? supportFor(sid)?.key : undefined) && cur.minLen === lenFor && cur.minVaf === minVaf && cur.minIndel === minIndelBp && cur.longVaf === longReadMinVafPct && (mode === 'reads' || (cur.minSupport === minJunctionCount && cur.haplotypes === haplotypes && cur.phaseSource === phaseSource)) && covers(cur.fetched, v) && !thin(cur)
+      return !(cur && cur.mode === mode && cur.strands === strandsFor(sid) && cur.support === (mode === 'reads' ? supportFor(sid)?.key : undefined) && cur.minLen === lenFor && cur.minVaf === minVafOf(sid) && cur.minIndel === minIndelBp && cur.longVaf === longReadMinVafPct && (mode === 'reads' || (cur.minSupport === minGroupReadsOf(sid) && cur.haplotypes === haplotypes && cur.phaseSource === phaseSource)) && covers(cur.fetched, v) && !thin(cur)
         && !(wantMethyl(sid) && !cur.methyl) && !(wantPhase && !cur.phased));
     });
     if (!stale.length) return;
@@ -3482,8 +3518,8 @@ export default function SashimiViewer({
         setReadsLoading(p => ({ ...p, [sid]: true }));
         setReadsError(p => ({ ...p, [sid]: undefined }));
         const sup = mode === 'reads' ? supportFor(sid) : undefined, support = sup?.arc;
-        ds.getReads(sid, want.chrom, want.start, want.end, want.minMapq, support ? READS_SUPPORT_MAX : READS_MAX, mode, minJunctionCount, minVaf, { longReadMinIndel: minIndelBp, longReadMinVaf: longReadMinVafPct / 100, haplotypes, phaseSource, methylation: wantMethyl(sid), phase: wantPhase, secondary: want.secondary, support, minReadLength: lenFor, strands: strandsFor(sid), signal: ctl.signal })
-          .then(data => { if (readsSeq.current.get(sid) === seq) setReadsData(p => ({ ...p, [sid]: { sampleId: sid, fetched: want, mode, strands: strandsFor(sid), haplotypes, phaseSource, minSupport: minJunctionCount, minVaf, minIndel: minIndelBp, longVaf: longReadMinVafPct, data, methyl: wantMethyl(sid), phased: wantPhase, support: sup?.key, minLen: lenFor } })); })
+        ds.getReads(sid, want.chrom, want.start, want.end, want.minMapq, support ? READS_SUPPORT_MAX : READS_MAX, mode, minGroupReadsOf(sid), minVafOf(sid), { longReadMinIndel: minIndelBp, longReadMinVaf: longReadMinVafPct / 100, haplotypes, phaseSource, methylation: wantMethyl(sid), phase: wantPhase, secondary: want.secondary, support, minReadLength: lenFor, strands: strandsFor(sid), signal: ctl.signal })
+          .then(data => { if (readsSeq.current.get(sid) === seq) setReadsData(p => ({ ...p, [sid]: { sampleId: sid, fetched: want, mode, strands: strandsFor(sid), haplotypes, phaseSource, minSupport: minGroupReadsOf(sid), minVaf: minVafOf(sid), minIndel: minIndelBp, longVaf: longReadMinVafPct, data, methyl: wantMethyl(sid), phased: wantPhase, support: sup?.key, minLen: lenFor } })); })
           .catch((err: any) => { if (readsSeq.current.get(sid) === seq && !isAbort(err)) setReadsError(p => ({ ...p, [sid]: err.message })); })
           .finally(() => {
             if (readsAbort.current.get(sid) === ctl) readsAbort.current.delete(sid);
@@ -3492,7 +3528,7 @@ export default function SashimiViewer({
       }
     }, 250);
     return () => clearTimeout(timer);
-  }, [readsSampleIds, viewStart, viewEnd, currentChrom, minMapq, readsData, collapseReads, haplotypes, phaseSource, minJunctionCount, minVafPct, minIndelBp, longReadMinVafPct, showMethyl, supportKey, supportFor, readsWindow, readsGroup, showSecondary, senseOf, minReadLength]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [readsSampleIds, viewStart, viewEnd, currentChrom, minMapq, readsData, collapseReads, haplotypes, phaseSource, minGroupReadsOf, minVafOf, minIndelBp, longReadMinVafPct, showMethyl, supportKey, supportFor, readsWindow, readsGroup, showSecondary, senseOf, minReadLength]); // eslint-disable-line react-hooks/exhaustive-deps
   // a filter on the supporting reads of an arc belongs to its chromosome
   useEffect(() => { setReadsSupport(null); }, [currentChrom]);
 
@@ -3597,7 +3633,7 @@ export default function SashimiViewer({
    * counts kept in the worker released) and the reads of the reads track. They are read again when switched back on;
    * until then the page holds and redraws nothing for them, so it stays as light as before they were asked for.
    */
-  const variantsWereOn = useRef(false), rnaVariantsWereOn = useRef(false), readsWereOn = useRef(false);
+  const variantsWereOn = useRef(false), rnaVariantsWereOn = useRef(false), readsWereOn = useRef({ rna: false, dna: false });
   /** the variants of the DNA (or RNA) tracks let go; the worker's counts too once neither kind wants them */
   const dropVariants = (dna: boolean, other: boolean) => {
     const sids = new Set([...Object.keys(dnaSites).map(Number), ...dnaSitesAbort.current.keys()]);
@@ -3617,16 +3653,15 @@ export default function SashimiViewer({
     dropVariants(false, coverageVariants);
   }, [rnaVariants]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
-    if (showReads) { readsWereOn.current = true; return; }
-    if (!readsWereOn.current) return;
-    readsWereOn.current = false;
-    for (const c of readsAbort.current.values()) c.abort();
-    readsAbort.current.clear();
-    for (const [sid, n] of readsSeq.current) readsSeq.current.set(sid, n + 1);   // an answer still on its way is dropped
-    setReadsData({});
-    ds.release?.('records');   // and the decoded records the libraries kept for the next pan
-    setReadsLoading({});
-  }, [showReads]); // eslint-disable-line react-hooks/exhaustive-deps
+    const was = readsWereOn.current, off = (['rna', 'dna'] as const).filter(k => was[k] && !readsOf[k].on);
+    readsWereOn.current = { rna: readsOf.rna.on, dna: readsOf.dna.on };
+    if (!off.length) return;
+    const gone = (sid: number) => off.includes(kindOf(sid)), without = <T,>(p: Record<number, T>) => Object.fromEntries(Object.entries(p).filter(([sid]) => !gone(Number(sid)))) as Record<number, T>;
+    for (const [sid, c] of [...readsAbort.current]) if (gone(sid)) { c.abort(); readsAbort.current.delete(sid); }
+    for (const [sid, n] of readsSeq.current) if (gone(sid)) readsSeq.current.set(sid, n + 1);   // an answer still on its way is dropped
+    setReadsData(without); setReadsLoading(without);
+    if (!readsOf.rna.on && !readsOf.dna.on) ds.release?.('records');   // and the decoded records the libraries kept for the next pan
+  }, [readsOf.rna.on, readsOf.dna.on]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /**
    * Scans the reads of one or more ranges of the current chromosome for a sample (tile by tile, sampled only where a tile is deeper than the scan's budget, whatever
@@ -3636,7 +3671,7 @@ export default function SashimiViewer({
   const scanVariants = useCallback((sid: number, ranges: { start: number; end: number }[], extend: boolean) => {
     if (!ds.getVariantSites || !ranges.length) return;
     const v = viewRef.current;
-    const minVaf = Math.min(1, Math.max(0, minVafPct / 100));
+    const minVaf = minVafOf(sid);
     dnaSitesAbort.current.get(sid)?.abort();
     const ctl = new AbortController();
     dnaSitesAbort.current.set(sid, ctl);
@@ -3677,7 +3712,7 @@ export default function SashimiViewer({
       })
       .catch((err: any) => { if (live() && err?.name !== 'AbortError') setDnaSites(p => ({ ...p, [sid]: { fetched: { chrom: v.chrom, start: v.start, end: v.end, minMapq: v.minMapq, secondary: v.secondary, minLen: v.minLen }, minVaf, minIndel: minIndelBp, longVaf: longReadMinVafPct, sites: [], total: 0, error: err?.message || String(err) } })); })
       .finally(() => { if (live()) { setDnaSitesLoading(p => ({ ...p, [sid]: false })); if (dnaSitesAbort.current.get(sid) === ctl) dnaSitesAbort.current.delete(sid); } });
-  }, [minVafPct, minIndelBp, longReadMinVafPct]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [minVafOf, minIndelBp, longReadMinVafPct]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // the sites of a sample no longer shown are forgotten (its scan stopped), so a sample added later under the same id starts clean
   useEffect(() => {
@@ -4050,13 +4085,8 @@ export default function SashimiViewer({
   }, [currentGeneStart, currentGeneEnd, axis, defaultView]);
 
   // Keeps the current genomic window: the same bases stay in view, only the axis changes.
-  const toggleEqualIntrons = useCallback((on: boolean) => {
-    setEqualIntrons(on); if (on) setNoIntronsAsked(false);
-    setJunctionOffsets({});
-  }, []);
-  /** the introns removed: one or the other of the two */
-  const toggleNoIntrons = useCallback((on: boolean) => {
-    setNoIntronsAsked(on); if (on) setEqualIntrons(false);
+  const setIntrons = useCallback((v: 'real' | 'equal' | 'none') => {
+    setEqualIntrons(v === 'equal'); setNoIntronsAsked(v === 'none');
     setJunctionOffsets({});
   }, []);
 
@@ -4262,8 +4292,8 @@ export default function SashimiViewer({
       setViewStart(Math.max(0, v.start - 1)); setViewEnd(Math.max(v.end, v.start));
       setLocusMark(mark ? { chrom: currentChrom, start: mark.start - 1, end: mark.end } : null);
     },
-    noIntrons: toggleNoIntrons,
-  }), [currentChrom, toggleNoIntrons]);
+    noIntrons: (on: boolean) => setIntrons(on ? 'none' : 'real'),
+  }), [currentChrom, setIntrons]);
   useEffect(() => { onViewControl?.(viewControl); }, [viewControl, onViewControl]);
 
   const navigateToGene = useCallback(async () => {
@@ -4517,7 +4547,7 @@ export default function SashimiViewer({
     const name = tracks.find(t => t.sampleId === sid)?.sampleName ?? '';
     const clipId = `${idPrefix}sashimi-clip-reads-${sid}`;
     const frame = (h: number) => <rect x={PLOT_LEFT} y={yOff} width={plotWidth} height={h} fill="none" stroke={INK.grid} strokeWidth={1} rx={4} />;
-    const filtered = !!readsSupport && !collapseReads;
+    const filtered = !!supportFor(sid) && !collapseReads;
     const header = (text: string, color = INK.muted) => (
       <text x={PLOT_LEFT + 8} y={yOff + 14} fontSize={10}>
         <tspan fill={INK.text} fontWeight={700}>{collapseReads ? (haplotypes === 'any' ? 'Consensus reads' : 'Haplotypes') : filtered ? 'Supporting reads' : 'Reads'}</tspan>
@@ -4541,8 +4571,8 @@ export default function SashimiViewer({
     // keeps its reads on screen while the new answer comes, but its variant sites are not the window's: none go to the coverage.
     const fresh = rest ? rest.fresh : !!entry && covers(entry.fetched, { chrom: currentChrom, start: vLo, end: vHi, minMapq, secondary: showSecondary, minLen: minReadLength ?? 0 }) &&
       entry.support === (mode === 'reads' ? supportFor(sid)?.key : undefined) && entry.minLen === (minReadLength ?? undefined) &&
-      entry.minVaf === Math.min(1, Math.max(0, minVafPct / 100)) && entry.minIndel === minIndelBp && entry.longVaf === longReadMinVafPct &&
-      (mode === 'reads' || (entry.minSupport === minJunctionCount && entry.haplotypes === haplotypes && entry.phaseSource === phaseSource && entry.strands === (senseOf(sid) ?? undefined)));
+      entry.minVaf === minVafOf(sid) && entry.minIndel === minIndelBp && entry.longVaf === longReadMinVafPct &&
+      (mode === 'reads' || (entry.minSupport === minGroupReadsOf(sid) && entry.haplotypes === haplotypes && entry.phaseSource === phaseSource && entry.strands === (senseOf(sid) ?? undefined)));
 
     const ref = current.reference;
     // Strands shown on a stranded sample: a read's strand under the library's orientation, the opposite strand's reads
@@ -4556,7 +4586,7 @@ export default function SashimiViewer({
     let sites: VariantSite[] = rest ? rest.sites : fresh ? (current.sites || []).filter(st => st.pos >= vLo && st.pos < vHi) : [];
     if (antiOf && fresh && mode === 'reads' && !rest) {
       const senseReads = current.reads.filter(r => !antiOf(r)), antiReads = current.reads.filter(antiOf);
-      const long = !!current.long_reads, minVaf = Math.min(1, Math.max(0, (long ? longReadMinVafPct : minVafPct) / 100));
+      const long = !!current.long_reads, minVaf = long ? Math.min(1, Math.max(0, longReadMinVafPct / 100)) : minVafOf(sid);
       sites = callSites(senseReads, vLo, vHi, ref?.seq ?? null, ref?.start ?? 0, 3, minVaf, 20, long ? minIndelBp : 1);
       if (sites.length) {
         const altOf = new Map(callSites(antiReads, vLo, vHi, ref?.seq ?? null, ref?.start ?? 0, 1, 0, 20, long ? minIndelBp : 1).map(x => [`${x.pos}\t${x.kind}\t${x.alt}`, x]));
@@ -4881,7 +4911,7 @@ export default function SashimiViewer({
           const chainTxt = g.chain.map(([js, je]) => junctionContext({ start: js, end: je, count: g.n }).info.label).join('; ');
           const title = (g.kind === 'consensus' ? `${g.id}: consensus of ${g.n.toLocaleString('en-US')} reads (${(g.frac * 100).toFixed(1)} %)${g.absorbed ? `, ${g.absorbed.toLocaleString('en-US')} absorbed as compatible` : ''}`
             : g.kind === 'ambiguous' ? `${g.n.toLocaleString('en-US')} reads compatible with ${[...(g.compatible || [])].sort((a, b) => hNum(a) - hNum(b)).join(', ')} (not informative between them)`
-            : `${g.n.toLocaleString('en-US')} reads in ${g.patterns} pattern${g.patterns === 1 ? '' : 's'} below ${minJunctionCount} reads`) +
+            : `${g.n.toLocaleString('en-US')} reads in ${g.patterns} pattern${g.patterns === 1 ? '' : 's'} below ${minGroupReadsOf(sid)} reads`) +
             (chainTxt ? `\nsplicing: ${chainTxt}` : '\nsplicing: none (unspliced)') +
             (alleleTxt.length ? `\nalleles: ${alleleTxt.join(', ')}` : '');
           return <g key={g.id}><title>{title}</title>{parts}</g>;
@@ -4889,7 +4919,7 @@ export default function SashimiViewer({
         if (!groups.length) rows.push(<text key="none" x={PLOT_LEFT + 8} y={bodyTop + 14} fill={INK.muted} fontSize={10}>no reads in this window</text>);
         const nCons = groups.filter(g => g.kind === 'consensus').length;
         const info = `${current.total.toLocaleString('en-US')} reads → ${nCons} consensus group${nCons === 1 ? '' : 's'}` +
-          (current.shown < current.total ? ` (from ${current.shown.toLocaleString('en-US')} sampled reads)` : '') + ` · min ${minJunctionCount} reads` + commonInfo;
+          (current.shown < current.total ? ` (from ${current.shown.toLocaleString('en-US')} sampled reads)` : '') + ` · min ${minGroupReadsOf(sid)} reads` + commonInfo;
         return { rows, bodyHeight, info };
       }
       return null;
@@ -5413,7 +5443,7 @@ export default function SashimiViewer({
     setSnapshotState('busy');
     try {
       const png = await svgToPng(svgRef.current, 2);
-      const readsName = readsAll ? 'all samples' : tracks.find(t => t.sampleId === effectiveReadsSampleId)?.sampleName;
+      const readsName = tracks.filter(t => readsSampleIds.includes(t.sampleId)).map(t => t.sampleName).join(', ');
       const context: SashimiSnapshotContext = {
         viewer: 'sashimi',
         gene: currentGeneName,
@@ -5424,7 +5454,7 @@ export default function SashimiViewer({
         options: {
           equalIntrons, allTranscripts: showAllTx, depthAxis, sharedY: depthAxis === 'shared', minMapq, uniqueOnly: minMapq > 0,
           reads: showReads, readsSample: showReads ? readsName : undefined, collapsed: showReads && collapseReads,
-          minJunctionReads: minJunctionCount, minVafPct, commonSnpsMinAf: showSnps ? snpMinAf : null,
+          minJunctionReads: minJunctionCount, minVafPct: minVafPct.rna, dna: anyDna ? { minReads: dnaMinReads.n, minVafPct: minVafPct.dna } : undefined, commonSnpsMinAf: showSnps ? snpMinAf : null,
           aggregate: viewMode === 'groups', arcLabels: showUsage ? 'usage' : 'reads', intronRetention: showUsage ? includeRetention : undefined,
         },
         groups: groups.length ? groups.map(g => ({ name: g.name, samples: g.sampleIds.map(id => runSamples.find(x => x.id === id)?.name ?? String(id)) })) : undefined,
@@ -5439,7 +5469,7 @@ export default function SashimiViewer({
       setSnapshotState('error');
     }
     setTimeout(() => setSnapshotState('idle'), 2500);
-  }, [onSnapshot, snapshotState, tracks, effectiveReadsSampleId, readsAll, readsSampleIds, currentGeneName, tx, currentChrom, viewStart, viewEnd, sampleName,
+  }, [onSnapshot, snapshotState, tracks, readsSampleIds, dnaMinReads, currentGeneName, tx, currentChrom, viewStart, viewEnd, sampleName,
     equalIntrons, showAllTx, depthAxis, minMapq, showReads, collapseReads, minJunctionCount, minVafPct, readsTracks, showSnps, snpMinAf, displayTracks, showKnown, primaryKnownHere, viewMode, groups, runSamples]);
 
   /** width of a pill: its text and the coloured deltas after it */
@@ -5987,8 +6017,8 @@ export default function SashimiViewer({
     return out;
   }, [displayTracks, isDnaTrack, tx, currentChrom, currentGeneStart, currentGeneEnd]);
   /** Reads a structural hint of this DNA track needs: Min reads as typed, or by default 3, and 20 on a track deeper than 200×. */
-  const svMinReads = useCallback((sid: number) => (!minReadsSet && (svDepth.get(sid) ?? 0) > SV_DEEP_X ? SV_DEEP_MIN_READS : minJunctionCount),
-    [minReadsSet, svDepth, minJunctionCount]);
+  const svMinReads = useCallback((sid: number) => (!dnaMinReads.set && (svDepth.get(sid) ?? 0) > SV_DEEP_X ? SV_DEEP_MIN_READS : dnaMinReads.n),
+    [dnaMinReads, svDepth]);
 
   /**
    * A DNA track whose variants were asked for keeps them in step with the window: when the window moves or widens,
@@ -6000,7 +6030,6 @@ export default function SashimiViewer({
     if ((!coverageVariants && !rnaVariants) || !ds.getVariantSites) return;
     const v = viewRef.current;
     if (v.end - v.start > VARIANTS_MAX_VIEW_BP) return;
-    const minVaf = Math.min(1, Math.max(0, minVafPct / 100));
     const jobs: { sid: number; ranges: { start: number; end: number }[]; extend: boolean }[] = [];
     for (const t of tracks) {
       const sid = t.sampleId;
@@ -6010,7 +6039,7 @@ export default function SashimiViewer({
       if (!e || (e.error && !covers(e.fetched, v))) { jobs.push({ sid, ranges: [{ start: v.start, end: v.end }], extend: false }); continue; }
       if (!e.full || e.error) continue;
       const f = e.fetched;
-      const same = f.chrom === v.chrom && f.minMapq === v.minMapq && !!f.secondary === !!v.secondary && (f.minLen ?? 0) === (v.minLen ?? 0) && e.minIndel === minIndelBp && e.longVaf === longReadMinVafPct && e.minVaf <= minVaf;
+      const same = f.chrom === v.chrom && f.minMapq === v.minMapq && !!f.secondary === !!v.secondary && (f.minLen ?? 0) === (v.minLen ?? 0) && e.minIndel === minIndelBp && e.longVaf === longReadMinVafPct && e.minVaf <= minVafOf(sid);
       if (!same || v.end <= f.start || v.start >= f.end || scannedTooFar(f, v)) { jobs.push({ sid, ranges: [{ start: v.start, end: v.end }], extend: false }); continue; }
       const ranges: { start: number; end: number }[] = [];
       if (v.start < f.start) ranges.push({ start: v.start, end: f.start });
@@ -6020,7 +6049,7 @@ export default function SashimiViewer({
     if (!jobs.length) return;
     const timer = setTimeout(() => { for (const j of jobs) scanVariants(j.sid, j.ranges, j.extend); }, 300);
     return () => clearTimeout(timer);
-  }, [tracks, viewStart, viewEnd, currentChrom, minMapq, showSecondary, minReadLength, minVafPct, minIndelBp, longReadMinVafPct, dnaSites, dnaSitesLoading, coverageVariants, rnaVariants, isDnaSample, scanVariants]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [tracks, viewStart, viewEnd, currentChrom, minMapq, showSecondary, minReadLength, minVafOf, minIndelBp, longReadMinVafPct, dnaSites, dnaSitesLoading, coverageVariants, rnaVariants, isDnaSample, scanVariants]); // eslint-disable-line react-hooks/exhaustive-deps
   /**
    * Every annotation panel's height in one key: the layout below is laid out again whenever one changes (the ClinVar
    * track switched on, the protein view switched, a VCF track's height). Its dependencies used to name a few panels'
@@ -6060,7 +6089,7 @@ export default function SashimiViewer({
       // a scan that no longer covers the window draws nothing, so the bars and the chip never disagree
       const chipSites = (): VariantSite[] => {
         const e = dnaSites[track.sampleId];
-        const minVaf = Math.min(1, Math.max(0, minVafPct / 100));
+        const minVaf = minVafOf(track.sampleId);
         if (!e || !e.full || e.error || e.fetched.chrom !== currentChrom || e.fetched.minMapq !== minMapq || !!e.fetched.secondary !== showSecondary || (e.fetched.minLen ?? 0) !== (minReadLength ?? 0) || e.minIndel !== minIndelBp || e.longVaf !== longReadMinVafPct || e.minVaf > minVaf) return [];
         const covers = e.fetched.start <= viewStart && e.fetched.end >= viewEnd;
         if (!covers && !dnaSitesLoading[track.sampleId]) return [];
@@ -7269,7 +7298,7 @@ export default function SashimiViewer({
       phaseFront.push(...qMarks);
       phaseInfo = ` · haplotags: ${counts.h1} H1 · ${counts.h2} H2 · ${counts.both} both${counts.check ? ` · ${counts.check} to check` : ''}${counts.neither ? ` · ${counts.neither} neither` : ''}${counts.thin + counts.flagged + counts.none ? ` · ${counts.thin + counts.flagged + counts.none} not phased` : ''}`;
     }
-    const minVaf = Math.min(1, Math.max(0, minVafPct / 100));
+    const minVaf = minVafOf(sid);
     const subRt = readsTracks.get(sid);
     const status = subRt?.subset ? { text: `${marks.length.toLocaleString('en-US')} site${marks.length === 1 ? '' : 's'} among the supporting reads (${readsSupport?.label ?? 'filtered reads'}), each with its fraction of them`, color: INK.muted }
       : span > VARIANTS_MAX_VIEW_BP && !(e && e.fetched.start <= viewStart && e.fetched.end >= viewEnd)
@@ -7776,9 +7805,9 @@ export default function SashimiViewer({
             const active = readsSampleIds.includes(track.sampleId);
             return (
               <g data-export="skip" transform={`translate(${labelW + 4}, 0)`} style={{ cursor: 'pointer' }}
-                onClick={e => { e.stopPropagation(); if (active && !readsAll) setShowReads(false); else { setReadsAll(false); setReadsSampleId(track.sampleId); setShowReads(true); } }}
+                onClick={e => { e.stopPropagation(); toggleReadsOf(track.sampleId); }}
                 onMouseDown={e => e.stopPropagation()}>
-                <title>{active ? (readsAll ? `Show only ${track.sampleName} reads` : 'Hide the reads track') : `Show ${track.sampleName} reads under this track`}</title>
+                <title>{active ? (readsOf[kindOf(track.sampleId)].all ? `Show only ${track.sampleName} reads` : 'Hide the reads track') : `Show ${track.sampleName} reads under this track`}</title>
                 <rect x={0} y={0} width={44} height={14} rx={7} fill={active ? color : INK.bg} stroke={active ? color : INK.faint} strokeWidth={0.8} />
                 <text x={22} y={10} textAnchor="middle" fill={active ? '#fff' : INK.muted} fontSize={8.5} fontWeight={600}>{active ? 'reads ✓' : 'reads'}</text>
               </g>
@@ -8473,7 +8502,7 @@ export default function SashimiViewer({
       <tspan fill="#0c625b" fontWeight={600} textDecoration="underline" style={{ cursor: 'pointer' }} data-prot-link={key}
         onClick={e => { e.stopPropagation(); setOnProtein(key, !on); }}>
         {on ? 'off the protein' : 'onto the protein'}
-        <title>{on ? 'Draw this track by itself again, on the axis of the view' : "Draw these variants onto the protein track (Show › Protein, switched on if off): at their residues, their p. names; or drag the track's grip onto the protein track"}</title>
+        <title>{on ? 'Draw this track by itself again, on the axis of the view' : "Draw these variants onto the protein track (Gene view › Protein, switched on if off): at their residues, their p. names; or drag the track's grip onto the protein track"}</title>
       </tspan>
     );
   };
@@ -10180,6 +10209,8 @@ export default function SashimiViewer({
     };
     for (let k = 0; k < Math.min(SHOW_ALL_PARALLEL, todo.length); k++) void worker();
   }, [loadCoverage]);
+  const displayTracksRef = useRef(displayTracks);
+  displayTracksRef.current = displayTracks;
   /** Every sample of `list` shown as a track removed (the primary too): an empty plot, or one without the matching samples. */
   const hideAllSamples = useCallback((list: { id: number }[]) => {
     const ids = new Set(list.map(s => s.id));
@@ -10190,12 +10221,12 @@ export default function SashimiViewer({
    * reads (not collapsed), shown if they were not. Tolerances: long-read junctions counted within JUNCTION_SNAP_BP
    * (junctionSnap.ts); structural events merge breakpoints within 5 % of their length, 20–100 bp, after 5 bp rounding.
    */
-  const showSupporting = useCallback((p: { kind: 'junction' | 'anti'; j: JunctionArc } | { kind: 'structural'; j: JunctionArc; sv: SvKind } | { kind: 'retention'; start: number; end: number; fromExon: number; toExon: number }) => {
+  const showSupporting = useCallback((p: { kind: 'junction' | 'anti'; j: JunctionArc } | { kind: 'structural'; j: JunctionArc; sv: SvKind; sampleId?: number } | { kind: 'retention'; start: number; end: number; fromExon: number; toExon: number }) => {
     if (p.kind === 'retention') {
       const pos = `${currentChrom}:${(p.start + 1).toLocaleString('en-US')}-${p.end.toLocaleString('en-US')}`;
-      setReadsSupport({ arc: { kind: 'retention', start: p.start, end: p.end, tol: 0 }, label: `the reads unspliced through the intron ${pos} (exon ${p.fromExon} → ${p.toExon})`, side: 'sense' });
+      setReadsSupport({ arc: { kind: 'retention', start: p.start, end: p.end, tol: 0 }, label: `the reads unspliced through the intron ${pos} (exon ${p.fromExon} → ${p.toExon})`, side: 'sense', only: 'rna' });
       setCollapseReads(false);
-      setShowReads(true);
+      setReads('rna', { on: true });
       return;
     }
     const { j } = p;
@@ -10211,18 +10242,20 @@ export default function SashimiViewer({
       arc = { kind: p.sv, start: j.start, end: j.end, pairKind, tol: Math.min(100, Math.max(20, Math.round(0.05 * (j.end - j.start)))) + 5 };
       label = p.sv === 'discordant' ? `the ${pairKind ? `${pairKind}-type ` : ''}discordant pairs ${pos}` : `the ${p.sv === 'split' ? 'split-read' : p.sv} arc ${pos}`;
     }
-    setReadsSupport({ arc, label, side });
+    // a structural arc: the reads of the kind of track it was clicked on
+    const kind = p.kind !== 'structural' ? 'rna' : p.sampleId != null && displayTracksRef.current.some(t => t.sampleId === p.sampleId && isDnaTrack(t)) ? 'dna' : 'rna';
+    setReadsSupport({ arc, label, side, only: p.kind === 'structural' ? undefined : 'rna' });
     setCollapseReads(false);
-    setShowReads(true);
-  }, [currentChrom]);
+    setReads(kind, { on: true });
+  }, [currentChrom, isDnaTrack, setReads]);
   /** "Show supporting reads" of a variant's panel: the reads tracks hold only the reads carrying its alternate allele (readFilter.ts). */
-  const showVariantSupport = useCallback((st: VariantSite) => {
+  const showVariantSupport = useCallback((st: VariantSite, sid: number) => {
     const end = st.kind === 'del' ? st.pos + st.length : st.pos + 1;
     setReadsSupport({ arc: { kind: 'variant', start: st.pos, end, tol: 0, allele: { kind: st.kind, alt: st.alt, length: st.length } },
       label: `the variant ${currentChrom}:${(st.pos + 1).toLocaleString('en-US')} ${siteShort(st)}` });
     setCollapseReads(false);
-    setShowReads(true);
-  }, [currentChrom]);
+    setReads(kindOf(sid), { on: true });
+  }, [currentChrom, kindOf, setReads]);
   /** Back to the primary sample alone. */
   const showPrimaryOnly = useCallback(() => {
     for (const tr of tracksRef.current.slice(1)) removeTrack(tr.sampleId);
@@ -10238,8 +10271,9 @@ export default function SashimiViewer({
   useEffect(() => {
     onStateChangeRef.current?.({
       equalIntrons, intronWidth, allTranscripts: showAllTx, commonSnps: showSnps, clinvar: showClinvar || undefined, clinvarVus: clinvarVus || undefined, conservation: showCons || undefined, consScore: consScore === 'phastcons' ? 'phastcons' : undefined, multiz: showMultiz || undefined, multizRows: multizRows || undefined, caddTrack: showCadd || undefined, regulatory: showReg || undefined, snpMinAf, depthAxis, minMapq,
-      reads: showReads, readsAll, readsSample: readsSampleId, collapseReads, minVafPct,
-      minJunctionReads: minJunctionCount, minJunctionReadsSet: minReadsSet, minUsagePct, arcLabels: arcLabel, intronRetention: includeRetention,
+      reads: readsOf.rna.on, readsAll: readsOf.rna.all, readsSample: readsOf.rna.sample, collapseReads, minVafPct: minVafPct.rna,
+      dna: { reads: readsOf.dna.on, readsAll: readsOf.dna.all, readsSample: readsOf.dna.sample, minVafPct: minVafPct.dna, minReads: dnaMinReads.n, minReadsSet: dnaMinReads.set },
+      minJunctionReads: minJunctionCount, minUsagePct, arcLabels: arcLabel, intronRetention: includeRetention,
       viewMode, groups: groups.map(g => ({ name: g.name, sampleIds: [...g.sampleIds], color: g.color })), knownVariants: showKnown, hiddenJunctions: hiddenArcs, labelScales, hiddenTranscripts, hiddenAnnTracks: hiddenAnnTracks.length ? hiddenAnnTracks : undefined, hiddenSignals: hiddenSignals.length ? hiddenSignals : undefined, signalOpts: Object.keys(signalOpts).length ? signalOpts : undefined, expandedAnnTracks: expandedAnnTracks.length ? expandedAnnTracks : undefined, vcfProtein: vcfProtein || undefined, noIntrons: noIntronsAsked || undefined, proteinOff: protOff.length ? protOff : undefined, spliceStudies: spliceStudies.some(x => x.status === 'done') ? spliceStudies.filter(x => x.status === 'done') : undefined, vcfOff: vcfOff.length ? vcfOff : undefined, vcfMinVaf: vcfMinVaf || undefined, vcfMaxAf: vcfMaxAf ?? undefined, vcfMinCadd: vcfMinCadd ?? undefined, vcfGnomadApi: vcfGnomadApi ? undefined : false, vcfShown: vcfSeenList.length ? vcfShownKeys : undefined, vcfFiles: vcfSeenList.length ? vcfSeenList : undefined, consensusMode, longReadMinVafPct, coverageVariants, rnaVariants, methylation: showMethyl, methylIslands, coverage: showCoverage, pairs: showPairs, haplotypes, phaseSource, readsGroup, clippedBases: showClipped, insertedBases: showInserted, clipMarks: showClipMarks, coverageHeight: (coverageAuto ? manualCoverageH.current : coverageH) === COVERAGE_H_DEFAULT ? undefined : coverageAuto ? manualCoverageH.current : coverageH, coverageAuto: coverageAuto || undefined, readsWindow, secondary: showSecondary, strands: showStrands, readsColor: readsColor === 'none' ? undefined : readsColor, minReadLength: minReadLength ?? undefined, panelOrder: panelOrder.length ? panelOrder : undefined,
       transcriptId: transcript?.model_kind === 'chosen' ? transcript.transcript_id : undefined,
       shownSamples: shownKey ? shownKey.split(',').map(Number) : sampleId > 0 ? [] : undefined,   // none: no file yet
@@ -10247,7 +10281,7 @@ export default function SashimiViewer({
       view: { chrom: currentChrom, start: viewStart + 1, end: viewEnd },
       mark: locusMark ? { start: locusMark.start + 1, end: locusMark.end } : null,
     });
-  }, [protOff, showMultiz, multizRows, consScore, equalIntrons, intronWidth, showAllTx, showSnps, showClinvar, clinvarVus, showCons, showCadd, showReg, snpMinAf, depthAxis, minMapq, showReads, readsAll, readsSampleId, collapseReads, minVafPct, minJunctionCount, minReadsSet, minUsagePct, arcLabel, includeRetention, viewMode, groups, showKnown, hiddenArcs, labelScales, hiddenTranscripts, hiddenAnnTracks, hiddenSignals, signalOpts, expandedAnnTracks, vcfProtein, noIntronsAsked, spliceStudies, vcfOff, vcfMinVaf, vcfMaxAf, vcfMinCadd, vcfGnomadApi, vcfShownKeys, vcfSeenList, consensusMode, minIndelBp, longReadMinVafPct, coverageVariants, rnaVariants, showMethyl, methylIslands, showCoverage, showPairs, haplotypes, phaseSource, readsGroup, showClipped, showInserted, showClipMarks, coverageH, coverageAuto, readsWindow, showSecondary, showStrands, readsColor, minReadLength, panelOrder, transcript, currentGeneName, currentGeneId, currentChrom, currentGeneStart, currentGeneEnd, viewStart, viewEnd, locusMark, shownKey, sampleId]);
+  }, [protOff, showMultiz, multizRows, consScore, equalIntrons, intronWidth, showAllTx, showSnps, showClinvar, clinvarVus, showCons, showCadd, showReg, snpMinAf, depthAxis, minMapq, readsOf, collapseReads, minVafPct, minJunctionCount, dnaMinReads, minUsagePct, arcLabel, includeRetention, viewMode, groups, showKnown, hiddenArcs, labelScales, hiddenTranscripts, hiddenAnnTracks, hiddenSignals, signalOpts, expandedAnnTracks, vcfProtein, noIntronsAsked, spliceStudies, vcfOff, vcfMinVaf, vcfMaxAf, vcfMinCadd, vcfGnomadApi, vcfShownKeys, vcfSeenList, consensusMode, minIndelBp, longReadMinVafPct, coverageVariants, rnaVariants, showMethyl, methylIslands, showCoverage, showPairs, haplotypes, phaseSource, readsGroup, showClipped, showInserted, showClipMarks, coverageH, coverageAuto, readsWindow, showSecondary, showStrands, readsColor, minReadLength, panelOrder, transcript, currentGeneName, currentGeneId, currentChrom, currentGeneStart, currentGeneEnd, viewStart, viewEnd, locusMark, shownKey, sampleId]);
 
   const t = {
     bg: 'bg-white', text: 'text-gray-900', muted: 'text-gray-500', border: 'border-gray-200',
@@ -10257,28 +10291,30 @@ export default function SashimiViewer({
   /** The pickers of the title row (samples, GTEx tissues): one list under a search box. */
   const pickerList = 'max-h-56 overflow-y-auto';
 
+  /** the kinds of track whose reads are shown */
+  const readsKinds = (['rna', 'dna'] as const).filter(k => readsSampleIds.some(sid => kindOf(sid) === k));
   /** what each toolbar category has on, in a few words: the text of its chip */
   const catSummary = (() => {
     const list = (xs: (string | false | null | undefined)[]) => xs.filter(Boolean).join(', '); // nothing on: the chip says nothing (no 'none')
     const firstDna = displayTracks.find(isDnaTrack);
     const knownOn = showKnown && primaryKnown.length > 0;
     return {
-      show: list([showAllTx && 'All transcripts', onProtein && 'Protein', equalIntrons && 'Equal introns', noIntrons && 'No introns']),
-      rna: list([showReads && 'Reads', showStrands && 'Strands', rnaVariants && !!ds.getVariantSites && `Variants ≥ ${minVafPct} %`, `arcs ${showUsage ? `usage ≥ ${minUsagePct} %${includeRetention ? ' + IR' : ''}` : `≥ ${minJunctionCount} reads`}`]),
+      show: list([showAllTx && 'All transcripts', onProtein && 'Protein', equalIntrons && 'equal introns', noIntrons && 'no introns']),
+      rna: list([readsOf.rna.on && 'Reads', showStrands && 'Strands', rnaVariants && !!ds.getVariantSites && `Variants ≥ ${minVafPct.rna} %`, `arcs ${showUsage ? `usage ≥ ${minUsagePct} %${includeRetention ? ' + IR' : ''}` : `≥ ${minJunctionCount} reads`}`]),
       tracks: list([showSnps && 'dbSNP', showCons && 'phyloP', showMultiz && 'Multiz', showCadd && 'CADD', showReg && 'cCREs', shownSignals.some(f => !isSigSample(f)) && `${shownSignals.filter(f => !isSigSample(f)).length} signal${shownSignals.filter(f => !isSigSample(f)).length === 1 ? '' : 's'}`, showClinvar && (clinvarVus ? 'ClinVar + VUS' : 'ClinVar'), showClinvar && !vcfFiles.length && vcfProtein && 'on the protein', gtexTracks.length > 0 && `GTEx ${gtexTracks.length}`, knownOn && 'Known variants']),
-      dna: `${[showCoverage && 'C', coverageVariants && 'V', showMethyl && !!ds.getMethylation && 'M', showReads && 'R'].filter(Boolean).join(' ')} · min ${firstDna ? svMinReads(firstDna.sampleId) : minJunctionCount} reads${showClipMarks ? ' · marks' : ''}`,
+      dna: `${[showCoverage && 'C', coverageVariants && 'V', showMethyl && !!ds.getMethylation && 'M', readsOf.dna.on && 'R'].filter(Boolean).join(' ')} · min ${firstDna ? svMinReads(firstDna.sampleId) : dnaMinReads.n} reads${showClipMarks ? ' · marks' : ''}`,
       vcf: list([protVcf.length > 0 && 'on the protein', vcfOff.length > 0 && `${CONS_CATS.length - vcfOff.length}/${CONS_CATS.length} classes`, vcfMinVaf > 0 && `VAF ≥ ${vcfMinVaf} %`, vcfMaxAf != null && `AF ≤ ${vcfMaxAf * 100} %`, vcfMinCadd != null && `CADD ≥ ${vcfMinCadd}`, vcfMinDbClass > 0 && `class ≥ ${vcfMinDbClass}`, vcfDbPatients && 'with patients']),
       depth: `${depthAxis === 'relative' ? '% max' : depthAxis} · ${coverageAuto ? 'auto' : `${coverageH} px`}`,
       filters: list([minMapq > 0 ? `MAPQ ≥ ${mapqThreshold(minMapq)}` : 'MAPQ all', showSecondary && 'secondary', !!minReadLength && `≥ ${minReadLength} bp`]),
     };
   })();
 
-  /** the protein view (Show): the transcript's coding axis, the protein track under the sequence; its axis is the view's */
+  /** the protein view (Gene view): the transcript's coding axis, the protein track under the sequence; its axis is the view's */
   const hasCds = !!tx && tx.cdsStart != null && tx.cdsEnd != null;
   const proteinControls = (
     <>
-      <Pill on={vcfProtein} onChange={switchProtein} label="Protein" icon="tx" hint="the coding axis, the protein under the sequence" disabled={!hasCds && !vcfProtein}
-        title="The protein view: the protein of the transcript as a track right under the DNA sequence, on the view's axis (the genome, Equal introns or No introns), each residue at its codon. Zoom and pan as on the genome. The ClinVar, VCF and Known variants tracks shown are drawn on it: loss of function above, missense below. A track is taken off, or put back, by the link in its title." />
+      <Pill on={vcfProtein} onChange={switchProtein} label="Protein" icon="tx" hint="under the DNA sequence, with its domains" disabled={!hasCds && !vcfProtein}
+        title="The protein view: the protein of the transcript as a track right under the DNA sequence, on the view's axis (introns real, equal or none), each residue at its codon. Zoom and pan as on the genome. The ClinVar, VCF and Known variants tracks shown are drawn on it: loss of function above, missense below. A track is taken off, or put back, by the link in its title." />
     </>
   );
   /**
@@ -10334,15 +10370,15 @@ export default function SashimiViewer({
     return (
       <div data-track-menu role="menu" aria-label={`${name}: track menu`} className="pop-in fixed z-[96] bg-white border border-slate-200 rounded-[11px] p-1.5 shadow-[0_18px_40px_-12px_rgba(15,23,42,.28),0_2px_6px_rgba(15,23,42,.08)]" style={{ left, top: Math.max(8, top), width: W }}>
         <div className="px-2.5 pt-1 pb-1.5 text-[12px] font-bold text-slate-900 truncate" title={name}>{name}</div>
-        {settings && item('Settings', 'filter', () => catApi.current?.(settings), { hint: { tracks: 'Tracks', vcf: 'VCF', dna: 'DNA', rna: 'RNA', show: 'Show' }[settings] })}
+        {settings && item('Settings', 'filter', () => catApi.current?.(settings), { hint: { tracks: 'Annotations', vcf: 'VCF', dna: 'DNA', rna: 'RNA', show: 'Gene view' }[settings] })}
         {sample && (() => {
           const l = linkOf(sample.sampleId);
           if (!l) return null;
           const ref = l.sampleIds[0] === sample.sampleId, refName = tracks.find(t => t.sampleId === l.sampleIds[0])?.sampleName ?? '';
           return <div className="px-2.5 pb-1 text-[11px] leading-snug text-slate-500" data-link-info>⛓ {ref ? `Reference condition, ${l.sampleIds.length} linked samples` : `Condition of ${refName}'s analysis`} · linked, renamed or unlinked in the header's sample list</div>;
         })()}
-        {sample && !isDnaTrack(sample) && item(showReads && (readsAll || effectiveReadsSampleId === sample.sampleId) ? 'Hide its reads' : 'Show its reads', 'reads', () => {
-          if (showReads && (readsAll || effectiveReadsSampleId === sample.sampleId)) setShowReads(false); else { setReadsAll(false); setReadsSampleId(sample.sampleId); setShowReads(true); }
+        {sample && !isDnaTrack(sample) && item(readsSampleIds.includes(sample.sampleId) && !readsOf.rna.all ? 'Hide its reads' : 'Show its reads', 'reads', () => {
+          toggleReadsOf(sample.sampleId);
         })}
         {sp.key === 'prot' && protClinvar && item('ClinVar off the protein', 'tx', () => setOnProtein('clinvar', false))}
         {sp.key === 'prot' && protKnown && item('Known variants off the protein', 'tx', () => setOnProtein('known', false))}
@@ -10541,26 +10577,29 @@ export default function SashimiViewer({
                   <Icon name="eyeOff" size={14} />{hiddenHere} hidden · show
                 </button>
               )}</>}>
-          <Category k="show" label="Show" tone="show" order={0} summary={catSummary.show} title="How the gene model and the axis are drawn, for every track">
+          <Category k="show" label="Gene view" tone="show" order={0} summary={catSummary.show} title="How the gene model and the axis are drawn, for every track">
             <Pill on={showAllTx} onChange={setShowAllTx} label="All transcripts" icon="tx" hint="every model of the gene under MANE"
               title="Show every transcript model of the gene under the MANE Select track: RefSeq models (NM_/NR_) from the UCSC API, Ensembl transcripts when the UCSC API is unreachable. Exons absent from the displayed model are amber." />
             {proteinControls}
-            <Pill on={equalIntrons} onChange={toggleEqualIntrons} hint="every intron at one width" disabled={!tx || intronsOf(tx).length === 0} label="Equal introns" icon="equal"
-              title="Draw every intron at the same width so exons and junctions dominate the plot. Intronic signal (retention, cryptic exons) is compressed; switch off to inspect it." />
+            <Segmented value={noIntronsAsked ? 'none' : equalIntrons ? 'equal' : 'real'} onChange={setIntrons} disabled={!tx || intronsOf(tx).length === 0} label="Introns" prefix="Introns"
+              title="How wide the introns are drawn, for every track. Real: the genome's scale. Equal: every intron at one width. None: the exons side by side."
+              options={[
+                { value: 'real', label: 'real', hint: "The genome's scale: the view for intron retention and cryptic exons" },
+                { value: 'equal', label: 'equal', hint: 'Every intron at the same width, so that exons and junctions dominate the plot. Intronic signal (retention, cryptic exons) is compressed: go back to real to inspect it' },
+                { value: 'none', label: 'none', hint: 'The introns removed: the exons side by side. A mark on the ruler shows each exon junction; what lies in an intron (a variant) stands at its junction' },
+              ]} />
             {equalIntrons && tx && intronsOf(tx).length > 0 && (
-              <Stepper label="intron" unit="bp" value={intronWidth ?? defaultIntronV(tx)} onChange={v => setIntronWidth(Math.round(v))} min={10} max={20000} step={10} width={46} ariaLabel="Intron width"
+              <Stepper label="width" unit="bp" value={intronWidth ?? defaultIntronV(tx)} onChange={v => setIntronWidth(Math.round(v))} min={10} max={20000} step={10} width={46} ariaLabel="Intron width"
                 title={`Width given to every intron, in bp-equivalents (one exon base = one unit). Default ${defaultIntronV(tx)}: the median exon length of the model, kept between 80 and 300.`}
                 after={intronWidth != null && <button type="button" onClick={() => setIntronWidth(null)} className="pr-1.5 text-[10.5px] text-accent-600 hover:underline" title="Back to the default width">auto</button>} />
             )}
-            <Pill on={noIntronsAsked} onChange={toggleNoIntrons} hint="the exons side by side" disabled={!tx || intronsOf(tx).length === 0} label="No introns" icon="equal"
-              title="Remove the introns altogether: the exons side by side, for every track. A mark on the ruler shows each exon junction; what lies in an intron (a variant) stands at its junction. Takes the place of Equal introns." />
             {/* what a bedGraph sample brings after the switches a view of annotations already shows */}
             {signalFiles.filter(isSigSample).map(f => <Pill key={f.file} on={!hiddenSignals.includes(f.file)} onChange={v => setHiddenSignals(p => (v ? p.filter(x => x !== f.file) : [...p, f.file]))}
               label={f.track.name || f.file} icon="depth" hint={`bedGraph sample · ${f.profile.label}`}
               title={`${f.file}: a bedGraph sample, ${f.profile.label} (told from its values: ${f.profile.why}). Off hides its track. Scale, graph and height: click its track's grip.`} />)}
           </Category>
           {(human || primaryKnown.length > 0 || signalFiles.length > 0) && (
-            <Category k="tracks" label="Tracks" tone="tracks" order={1} width={320} summary={catSummary.tracks} title="Annotation tracks under the gene model: common variants, conservation, CADD, ClinVar, GTEx tissues, known variants">
+            <Category k="tracks" label="Annotations" tone="tracks" order={1} width={320} summary={catSummary.tracks} title="Annotation tracks under the gene model: common variants, conservation, CADD, ClinVar, GTEx tissues, known variants">
             {human && <Pill on={showSnps} onChange={setShowSnps} label="dbSNP" icon="snp" hint="common variants (dbSNP 155), by allele frequency"
               title="Track of common human variants under the transcript (dbSNP 155 common via the UCSC API, Ensembl variation as fallback): lollipop height follows the highest allele frequency across frequency projects, SNVs blue, indels amber. Variant sites called from the reads that match a common SNP get a blue ring." />}
             {showSnps && (
@@ -10731,8 +10770,8 @@ export default function SashimiViewer({
           )}
           {anyRna && alignView && (
             <Category k="rna" label="RNA" tone="arcs" order={3} width={330} summary={catSummary.rna} title="The RNA-seq tracks: their reads, strands and variant sites, and the junction arcs (what their labels say, and which are drawn)">
-              <Pill on={showReads} onChange={setShowReads} label="Reads" icon="reads" hint="alignments under the coverage, IGV-style"
-                title={`Show the alignments of the primary sample (or of every sample) in a track below its coverage, IGV-style: base mismatches against the reference genome, insertions, deletions and splice gaps. Loads when the window is below ${formatBp(readsWindow)} (the reads window, set in the reads strip).`} />
+              <Pill on={readsOf.rna.on} onChange={on => setReads('rna', { on })} label="Reads" icon="reads" hint="alignments under the coverage, IGV-style"
+                title={`Show the alignments of the first RNA sample (or of the one picked in the reads strip, or of all) in a track below its coverage, IGV-style: base mismatches against the reference genome, insertions, deletions and splice gaps. Loads when the window is below ${formatBp(readsWindow)} (the reads window, set in the reads strip).`} />
             {(() => {
               const shownRna = tracks.filter(t => t.sampleId > 0 && !isDnaSample(t.sampleId));
               const name = (sid: number) => tracks.find(t => t.sampleId === sid)?.sampleName ?? `#${sid}`;
@@ -10748,8 +10787,8 @@ export default function SashimiViewer({
               <>
                 <Pill on={rnaVariants} onChange={setRnaVariants} label="Variants" icon="star" hint="variant sites from a scan of the reads"
                   title={`RNA tracks: the variant sites of the window, from a scan of every read (in the background, for views up to ${formatBp(VARIANTS_MAX_VIEW_BP)}; it follows the window), with the reads track open or not. Each site is a star above the track and an allele bar on the coverage (the alternate allele in its base colour over the reference share). Click one for its summary: supporting and reference reads by strand, allele fraction and allelic balance, qualities.`} />
-                {rnaVariants && !showReads && (
-                  <Stepper label="min VAF" unit="%" value={minVafPct} onChange={v => setMinVafPct(Math.round(v))} min={1} max={100} ariaLabel="Min VAF"
+                {rnaVariants && !readsOf.rna.on && (
+                  <Stepper label="min VAF" unit="%" value={minVafPct.rna} onChange={v => setMinVaf('rna', v)} min={1} max={100} ariaLabel="Min VAF"
                     title="Minimum alternate-allele fraction for a variant site to be shown (a star and an allele bar on an RNA track). Sites also need at least 3 alternate reads." />
                 )}
               </>
@@ -10768,7 +10807,7 @@ export default function SashimiViewer({
                     title="Count intron retention in the usage percentages: IR pills on the intron baselines, (R5 + R3) / (R5 + R3 + 2·C) from the reads running unspliced through both boundaries, and retention in the canonical arc's denominator. Off: junction-only percentages, no IR pill." />
                 </>
               ) : (
-                <Stepper label="min" unit="reads" value={minJunctionCount} onChange={v => setMinReads(Math.max(1, Math.round(v)))} min={1} ariaLabel="Min reads"
+                <Stepper label="min" unit="reads" value={minJunctionCount} onChange={v => setMinJunctionCount(Math.max(1, Math.round(v)))} min={1} ariaLabel="Min reads"
                   title="Hide junctions supported by fewer spliced reads" />
               )}
             </Category>
@@ -10779,14 +10818,14 @@ export default function SashimiViewer({
             const autoNote = `Default ${MIN_READS_DEFAULT} reads, ${SV_DEEP_MIN_READS} on a track whose median depth over the covered coding exons is above ${SV_DEEP_X}× (measured once per gene)` +
               (deep.length ? `: ${deep.map(tr => `${tr.sampleName} ${Math.round(svDepth.get(tr.sampleId)!)}×`).join(', ')}.` : '; no track is that deep here.');
             return (
-              <Category k="dna" label="DNA" tone="layers" order={4} width={440} summary={catSummary.dna} title="The DNA tracks: the layers drawn under each, in this order, in this order: C coverage, V variants, M methylation, R reads. Each applies to every DNA sample; off, nothing is read for it and what it held is released (the coverage is kept, only hidden). Then the structural hints over the coverage.">
+              <Category k="dna" label="DNA" tone="layers" order={4} width={440} summary={catSummary.dna} title="The DNA tracks: the layers drawn under each, in this order: C coverage, V variants, M methylation, R reads. Each applies to every DNA sample; off, nothing is read for it and what it held is released (the coverage is kept, only hidden). Then the structural hints over the coverage.">
                 {/* the layers under each DNA track, in the order they are drawn: C coverage, V variants, M methylation, R reads */}
                 <span role="group" aria-label="Layers" className="inline-flex items-center gap-0.5 rounded-[7px] bg-slate-50 border border-slate-200 p-[3px]">
                   {([
                     { key: 'C', name: 'Coverage', on: showCoverage, set: setShowCoverage, color: LAYER_COLORS.C, title: 'DNA tracks: the coverage histogram (and the structural arcs over it). On by default; off, a DNA track keeps its label band and the layers under it. RNA tracks always show their coverage (the sashimi plot is drawn on it).' },
                     { key: 'V', name: 'Variants', on: coverageVariants, set: setCoverageVariants, color: LAYER_COLORS.V, title: `DNA tracks: a variants track under each coverage, from a scan of every read of the window (in the background, for views up to ${formatBp(VARIANTS_MAX_VIEW_BP)}; it follows the window). Each site is a bar as high as its alternate-allele fraction, with four quality cells under it: base quality (SNV) or homopolymer (indel), mapping quality, strand and read-position bias, green / amber / red. Hover a site for its values, click it for the distributions from the reads.` },
                     ...(ds.getMethylation ? [{ key: 'M', name: 'Methylation', on: showMethyl, set: setShowMethyl, color: LAYER_COLORS.M, title: `Long-read DNA tracks (ONT, PacBio): CpG methylation from the base-modification tags (MM / ML) of the reads, at the CpG sites of the reference only. A panel under the coverage shows the 5mC fraction per haplotype (HP tags) with their difference and the allele-specific stretches; with the reads track open on ≤ ${formatBp(METHYL_READS_MAX_BP)}, each read's CpGs are coloured too. Counted in the background for views up to ${formatBp(METHYL_MAX_VIEW_BP)}; needs the reference sequence.` }] : []),
-                    { key: 'R', name: 'Reads', on: showReads, set: setShowReads, color: LAYER_COLORS.R, title: `Show the alignments of the primary sample (or of every sample) in a track below its coverage, IGV-style: base mismatches against the reference genome, insertions, deletions and splice gaps. Loads when the window is below ${formatBp(readsWindow)} (the reads window, set in the reads strip).` },
+                    { key: 'R', name: 'Reads', on: readsOf.dna.on, set: on => setReads('dna', { on }), color: LAYER_COLORS.R, title: `Show the alignments of the first DNA sample (or of the one picked in the reads strip, or of all) in a track below its coverage, IGV-style: base mismatches against the reference genome, insertions, deletions and splice gaps. Loads when the window is below ${formatBp(readsWindow)} (the reads window, set in the reads strip).` },
                   ] as { key: string; name: string; on: boolean; set: (v: boolean) => void; color: string; title: string }[]).map(l => (
                     <button key={l.key} type="button" data-layer={l.key} aria-pressed={l.on} aria-label={`${l.name} layer`} title={`${l.name} (${l.on ? 'on' : 'off'}): ${l.title}`}
                       onClick={() => l.set(!l.on)}
@@ -10802,16 +10841,16 @@ export default function SashimiViewer({
                   <Pill on={methylIslands} onChange={setMethylIslands} label="CpG islands only"
                     title="Methylation panel restricted to the CpG islands of the reference (≥ 200 bp, GC ≥ 50 %, observed/expected CpG ≥ 0.6; Gardiner-Garden & Frommer 1987): only their CpGs are counted in the ribbon, the haplotype difference, the allele-specific stretches and the figures of the header; the rest of the panel stays empty. (With several samples, the mean difference of each island with the primary sample is shown in either mode.)" />
                 )}
-                {!showReads && coverageVariants && (
-                  <Stepper label="min VAF" unit="%" value={minVafPct} onChange={v => setMinVafPct(Math.round(v))} min={1} max={100} ariaLabel="Min VAF"
+                {!readsOf.dna.on && coverageVariants && (
+                  <Stepper label="min VAF" unit="%" value={minVafPct.dna} onChange={v => setMinVaf('dna', v)} min={1} max={100} ariaLabel="Min VAF"
                     title="Minimum alternate-allele fraction for a variant site to be shown (bar in the variants track of a DNA sample). Sites also need at least 3 alternate reads (every alternate base counts, whatever its quality; the BQ cell tells the share under 20). On a DNA track without a reads track the sites come from the variants chip next to the sample name." />
                 )}
-                <Stepper label="structure · min" unit="reads" value={first ? svMinReads(first.sampleId) : minJunctionCount} onChange={v => setMinReads(Math.max(1, Math.round(v)))} min={1} ariaLabel="Min supporting reads"
-                  title={`The number of reads a structural hint (deletion inside reads, split reads, soft-clip cluster, discordant pairs) needs to be drawn. ${autoNote} A number typed here applies to every track${anyRna ? ', the junction arcs of the RNA tracks too' : ''}.`}
-                  after={!minReadsSet
+                <Stepper label="structure · min" unit="reads" value={first ? svMinReads(first.sampleId) : dnaMinReads.n} onChange={v => setDnaMinReads({ n: Math.max(1, Math.round(v)), set: true })} min={1} ariaLabel="Min supporting reads"
+                  title={`The number of reads a structural hint (deletion inside reads, split reads, soft-clip cluster, discordant pairs) needs to be drawn. ${autoNote} A number typed here applies to every DNA track; the junction arcs of the RNA tracks have their own.`}
+                  after={!dnaMinReads.set
                     ? <span className="pr-1.5 text-[10.5px] text-slate-400" title={autoNote}>{deep.length ? `auto, >${SV_DEEP_X}×` : 'auto'}</span>
                     : <button type="button" className="pr-1.5 text-[10.5px] text-accent-600 hover:underline" title={`Back to the default: ${autoNote}`}
-                        onClick={() => { setMinJunctionCount(MIN_READS_DEFAULT); setMinReadsSet(false); }}>auto</button>} />
+                        onClick={() => setDnaMinReads({ n: MIN_READS_DEFAULT, set: false })}>auto</button>} />
                 <Pill on={showClipMarks} onChange={v => setShowClipMarks(v)} label="Read marks" size="sm" hint="soft clips, inserted parts, other chromosomes"
                   title="Marks on the coverage baseline: soft-clip clusters (⇥ n: reads clipped by 20 bases or more at one place, a breakpoint candidate), insertions between two parts of a read (ins 1 kb n) and mates or split alignments on another chromosome (→ chr n). Off by default: they crowd the track; the arcs and the reads keep the evidence." />
               </Category>
@@ -10868,19 +10907,19 @@ export default function SashimiViewer({
         {showReads && (
           <div className="mx-4 mb-3 flex flex-wrap items-center gap-x-2 gap-y-2 rounded-xl border border-accent-100 bg-accent-50/60 px-3 py-2" role="group" aria-label="Reads track options">
             <span className="inline-flex items-center gap-1.5 pr-1 text-[12.5px] font-semibold text-accent-700"><Icon name="reads" size={15} />Reads</span>
-            {tracks.length > 1 && (() => {
-              // whose reads: one button, the list of the shown samples in their track colours, and all of them
-              const colorOf = colorOfSample;
-              return (
-                <PickButton prefix="reads of" label="Reads of" value={readsAll ? 'all' : String(effectiveReadsSampleId ?? '')}
-                  onChange={v => { if (v === 'all') setReadsAll(true); else { setReadsAll(false); setReadsSampleId(parseInt(v)); } }}
-                  title="Whose reads the track shows: one sample, in its track colour, or all of them"
+            {readsKinds.map(kind => {
+              // whose reads: a button a kind, its samples shown in their track colours, and all of them
+              const list = tracks.filter(tr => kindOf(tr.sampleId) === kind), name = kind.toUpperCase();
+              return list.length > 1 && (
+                <PickButton key={kind} prefix={`${name} reads of`} label={`${name} reads of`} value={readsOf[kind].all ? 'all' : String(readsPick[kind] ?? '')}
+                  onChange={v => setReads(kind, v === 'all' ? { all: true } : { all: false, sample: parseInt(v) })}
+                  title={`Whose reads the ${name} reads track shows: one sample, in its track colour, or all of them`}
                   options={[
-                    ...tracks.map(tr => ({ value: String(tr.sampleId), label: tr.sampleName, dot: colorOf(tr.sampleId) })),
-                    { value: 'all', label: `all ${tracks.length} samples`, dot: tracks.map(tr => colorOf(tr.sampleId)), divider: true, hint: 'One reads track under each coverage track (each sample is decoded separately, so it takes longer)' },
+                    ...list.map(tr => ({ value: String(tr.sampleId), label: tr.sampleName, dot: colorOfSample(tr.sampleId) })),
+                    { value: 'all', label: `all ${list.length} ${name} samples`, dot: list.map(tr => colorOfSample(tr.sampleId)), divider: true, hint: 'One reads track under each coverage track (each sample is decoded separately, so it takes longer)' },
                   ]} />
               );
-            })()}
+            })}
             <PickButton prefix="window ≤" label="Reads window" value={String(readsWindow)} onChange={v => setReadsWindow(readsWindowOf(Number(v)))} width={300}
               title={`Reads window: the widest view whose reads are loaded (IGV's visibility window). Wider views read more of the file each time the view moves, and the track still draws at most ${READS_MAX.toLocaleString('en-US')} reads, sampled over the window: sparser the wider it is.`}
               options={READS_WINDOW_CHOICES_BP.map((bp, i) => ({ value: String(bp), label: formatBp(bp),
@@ -10941,8 +10980,8 @@ export default function SashimiViewer({
             <Pill size="sm" on={consensusMode} onChange={setConsensusMode} label="Consensus" icon="consensus"
               title="Draw mismatches and indels only where a variant site is called (at least 3 reads and Min VAF), so sequencing errors do not paint every read: RNA-seq, genomic DNA and long reads (ONT, PacBio) alike. A rarer change (an RNA-editing site edited in a few reads, a subclonal variant) then shows only with Min VAF lowered, or with Consensus off. Off: every mismatch and indel of every read." />
             <span className="flex flex-wrap items-center gap-2 ml-auto">
-              <Stepper label="min VAF" unit="%" value={minVafPct} onChange={v => setMinVafPct(Math.round(v))} min={1} max={100} ariaLabel="Min VAF"
-                title="Minimum alternate-allele fraction for a variant site to be shown (★ in the reads, bar in the variants track of a DNA sample) and used to collapse reads. Sites also need at least 3 alternate reads (every alternate base counts, whatever its quality; the BQ cell tells the share under 20). On a DNA track without a reads track the sites come from the variants chip next to the sample name." />
+              {readsKinds.map(kind => <Stepper key={kind} label={anyRna && anyDna ? `${kind.toUpperCase()} min VAF` : 'min VAF'} unit="%" value={minVafPct[kind]} onChange={v => setMinVaf(kind, v)} min={1} max={100} ariaLabel={`Min VAF, ${kind.toUpperCase()}`}
+                title="Minimum alternate-allele fraction for a variant site to be shown (★ in the reads, bar in the variants track of a DNA sample) and used to collapse reads. Sites also need at least 3 alternate reads (every alternate base counts, whatever its quality; the BQ cell tells the share under 20). On a DNA track without a reads track the sites come from the variants chip next to the sample name." />)}
               {anyLongReads && (
                 <Stepper label="long reads" unit="%" value={longReadMinVafPct} onChange={v => setLongReadMinVafPct(Math.round(v))} min={1} max={100} ariaLabel="Min VAF (long)"
                   title="Long reads: a variant site needs at least this alternate-allele fraction (the short-read Min VAF is too low for their error rate; 20 % keeps random errors out at usual depths, a mosaic study may lower it)." />
@@ -11368,7 +11407,7 @@ export default function SashimiViewer({
                 <button type="button" data-variant-support
                   className="rounded border border-accent-300 bg-accent-50 px-2 py-0.5 font-semibold text-accent-700 hover:bg-accent-100"
                   title={`The reads tracks show only the reads carrying this ${s.kind === 'snv' ? 'base (quality ≥ 20, as the site counts them)' : s.kind === 'ins' ? 'insertion (same position and length)' : 'deletion (same position and length)'}, in every sample shown; "✕ all reads" in the track brings every read back`}
-                  onClick={() => { showVariantSupport(s); setVariantPanel(null); }}>Show supporting reads</button>
+                  onClick={() => { showVariantSupport(s, variantPanel.sid); setVariantPanel(null); }}>Show supporting reads</button>
                 <span className="text-gray-500">{s.alt_count.toLocaleString('en-US')} read{s.alt_count === 1 ? '' : 's'} carry it here</span>
               </div>
               {(() => {
@@ -11713,7 +11752,7 @@ export default function SashimiViewer({
       {!compact && <div className="px-5 pb-3 flex flex-wrap items-center gap-2" data-track-foot>
         <button type="button" onClick={() => catApi.current?.('tracks')} data-add-track
           className="inline-flex items-center gap-1.5 h-[28px] px-2.5 rounded-[7px] border border-dashed border-slate-300 text-[12px] font-medium text-slate-600 hover:border-accent-300 hover:text-accent-700 hover:bg-accent-50"
-          title="Add an annotation track (dbSNP, phyloP, CADD, ClinVar, GTEx…): opens the Tracks card">
+          title="Add an annotation track (dbSNP, phyloP, CADD, ClinVar, GTEx…): opens the Annotations card">
           <Icon name="plus" size={13} />Add a track
         </button>
         <span className={`text-[11px] ${t.muted}`}>Click a track's <b className="font-semibold">⠿</b> grip for its menu, drag it to move the track · drag to pan · Ctrl + scroll to zoom</span>

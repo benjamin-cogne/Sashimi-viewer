@@ -212,8 +212,8 @@ index also opens a file at once. Its chip says how it is read, its samples and i
   name. A bin's tooltip counts its alleles by class (and the sample's heterozygous / homozygous ones) and names its
   high-impact ones (stop, frameshift, splice donor / acceptor); a click zooms in to it. Zoomed in far enough, the discs
   come back.
-- **Protein view** (*Show › Protein*, or *onto the protein* in a variant track's title): the same view on the transcript's own
-  axis, not another picture. The axis stays the one chosen: the genome, *Equal introns* or *No introns*; nothing is
+- **Protein view** (*Gene view › Protein*, or *onto the protein* in a variant track's title): the same view on the transcript's own
+  axis, not another picture. The axis stays the one chosen: the genome, *Introns: equal* or *none*; nothing is
   compressed unless asked. The **Protein** track, under the DNA
   sequence (right under it by default; its grip opens its menu but does not move it; another track can be dragged
   between the two, the known variants for instance), shows the protein of the transcript,
@@ -221,7 +221,7 @@ index also opens a file at once. Its chip says how it is read, its samples and i
   pieces; a click zooms in to it) and the first residue of each exon. Every other track (gene model, coverage,
   junctions, reads) is drawn on the same axis: a ClinVar hot spot, a domain, a sample's variant and the reads over
   that exon line up, and zoom, pan and clicks work as on the genome. A variant in an intron or a UTR stays at its own
-  place (with *No introns*, intronic ones gather at the exon joins).
+  place (with *Introns: none*, intronic ones gather at the exon joins).
 - **The Protein track moves as any track** (its grip): right under the sequence until moved, then wherever it was
   dropped, with the variant tracks drawn on it or not; any track can stand above or below it.
 - **Variants on the protein.** Switching *Protein* on puts every variant track shown on it: **ClinVar**, each **VCF**
@@ -335,9 +335,9 @@ columns with a number in the fourth, or with a `track type=bedGraph` line, is on
   - It takes the next sample colour (a coloured square before its name), except for log2 ratios and signed scores,
     which keep their two colours.
   - Its axis is in the margin, like the depth axis, with the kind written along it.
-  - *Show* switches each bedGraph sample on and off.
+  - *Gene view* switches each bedGraph sample on and off.
 - **A bigWig is a track** under the gene model, as a reference signal (ENCODE, a consortium's fold enrichment).
-  *Tracks* switches each on and off.
+  *Annotations* switches each on and off.
 - Either can be moved anywhere with its grip.
 
 - **Reading.** A bedGraph is read whole up to 5,000,000 intervals (about 60 MB held: its intervals sorted by contig);
@@ -448,8 +448,8 @@ blood…) can be linked as the conditions of one analysis, in the header, with o
   [Splicing signature](#splicing-signature)).
 - Sessions and exported pages keep the links and the condition names.
 
-The toolbar shows **one chip per category**, each naming what it has on (*Show · Equal introns*,
-*Tracks · dbSNP, ClinVar*, *Filters · MAPQ ≥ 10*). A click on a chip opens its **card** under it: switches with a
+The toolbar shows **one chip per category**, each naming what it has on (*Gene view · equal introns*,
+*Annotations · dbSNP, ClinVar*, *Filters · MAPQ ≥ 10*). A click on a chip opens its **card** under it: switches with a
 one-line hint, its numbers and choices; a click outside or *Esc* closes it. The **pin** keeps a category open under
 the chips as **one compact line**: its name, its controls side by side as small pills (the hints of the card put away;
 their tooltips keep them), then a fold arrow (the line shrinks to its name and summary) and the pin to unpin it. Pinned
@@ -457,18 +457,20 @@ lines sit side by side when they fit, in the bar's order; a click on a pinned ch
 
 | Category | Controls |
 |---|---|
-| **Show** | *All transcripts* · *Protein* · *Equal introns* · *No introns*, and each bedGraph sample |
-| **Tracks** | *dbSNP* + *AF ≥* · *phyloP 100 vert.* · *Multiz 20 vert.* · *CADD* · *Regulatory* (ENCODE cCREs, GRCh38) · one switch a signal file (bedGraph, bigWig) · *ClinVar* · *ClinVar VUS* · *GTEx tissues* (the tissues added named under it) · *Known variants* + *go to…* |
+| **Gene view** | *All transcripts* · *Protein* · *Introns*: *real* (genomic scale) · *equal* · *none*, and each bedGraph sample |
+| **Annotations** | *dbSNP* + *AF ≥* · *phyloP 100 vert.* · *Multiz 20 vert.* · *CADD* · *Regulatory* (ENCODE cCREs, GRCh38) · one switch a signal file (bedGraph, bigWig) · *ClinVar* · *ClinVar VUS* · *GTEx tissues* (the tissues added named under it) · *Known variants* + *go to…* |
 | **VCF** (a VCF is loaded) | *Consequences* · *min VAF* · *gnomAD AF* · *CADD ≥* · *gnomAD API* |
 | **RNA** (an RNA track is shown) | *Reads* · *Strands* · *Variants* + *min VAF* · the junction arcs: labels in *Reads \| % usage*, *min* reads (3) or *min* % (1 %), *Intron retention (IR)* |
 | **DNA** (a DNA track is shown) | The layers **C** Coverage · **V** Variants · **M** Methylation · **R** Reads, for all DNA samples; *CpG islands only*; *min VAF* · *structure · min* reads for a structural hint: 3, or 20 on tracks deeper than 200× (*auto*) · *Read marks* |
 | **Depth** | *shared* (heights comparable) · *own* · *% max* (default: shapes comparable) · *height* · *Autoscale* |
 | **Filters** | *Minimum MAPQ*, *Secondary alignments*, *Minimum read length* |
 
-The chips are always in this order: *Show* first, *Tracks* second, *Filters* last. A view without an alignment has *Show* and
-*Tracks* only (and *VCF* with a VCF); an RNA alignment adds *RNA*, *Depth* and *Filters*, a DNA one *DNA*, *Depth* and *Filters*, each in its
-place. With both, *Reads* and the least number of reads are one setting, found in either card. Each category has its colour
-(Show blue, Tracks green, VCF violet, RNA indigo, DNA amber, Depth grey, Filters orange). Arcs hidden by their ×
+The chips are always in this order: *Gene view* first, *Annotations* second, *Filters* last. A view without an alignment has *Gene view* and
+*Annotations* only (and *VCF* with a VCF); an RNA alignment adds *RNA*, *Depth* and *Filters*, a DNA one *DNA*, *Depth* and *Filters*, each in its
+place. *Reads*, *min VAF* and the least number of reads are set **for each kind apart**: *Reads* of the RNA card shows an RNA
+sample's reads, that of the DNA card a DNA sample's, each under its own coverage. (A session saved when they were one
+setting opens with its values in both.) Each category has its colour
+(Gene view blue, Annotations green, VCF violet, RNA indigo, DNA amber, Depth grey, Filters orange). Arcs hidden by their ×
 (*n hidden · show*) and a picked structural event stay at the end of the bar, outside the cards. **Samples | Groups**
 (one track per sample, or one pooled track per group) is in **⋯ › Draw**, with RNA samples only; while the groups are
 drawn, a *Groups · n ×* chip in the header says so and goes back to the samples.
@@ -486,16 +488,17 @@ Layers are drawn in the order C, V, M, R under each DNA track; a layer switched 
   secondaries MAPQ 0–3, so a threshold ≥ 1 removes most of them again.
 - In the reads track, alignments with **MAPQ < 10 are drawn hollow**.
 
-**Reads strip** (with the reads track): *reads of* (a sample or *all*) · *window ≤* 100 kb (default) to 2 Mb ·
+**Reads strip** (with the reads track): *RNA reads of*, *DNA reads of* (a sample or *all* of that
+kind) · *window ≤* 100 kb (default) to 2 Mb ·
 *Raw | Collapsed* · *group*, or *haplotypes* and *phase* · *colour* (*strand*, *1st-of-pair*: IGV's pink and
-lavender) · *Pairs* · *Clipped* · *Inserted* · *Consensus* · *min VAF* (10 %) · *long reads* (20 %, tracks whose
+lavender) · *Pairs* · *Clipped* · *Inserted* · *Consensus* · *min VAF* (10 %, RNA and DNA each with its own) · *long reads* (20 %, tracks whose
 median aligned length exceeds 1 kb).
 
 **Panels** under the ruler (gene model, sequence strip, known variants, SNPs, transcripts, tracks) each have a
 grip ⋮⋮ at their left: hovering it outlines the panel, **a click opens the panel's menu** (*Settings*: the toolbar card
 that holds its options; *Show its reads* on an RNA sample; *Move up*, *Move down*, *Move to the top*, *Default order*;
 *Hide the track*, or *Remove the track* for a sample; the gene model and the sequence strip stay), and a **drag moves
-it**; double-click a grip to restore the order. Under the tracks, **Add a track** opens the Tracks card, and *All mouse
+it**; double-click a grip to restore the order. Under the tracks, **Add a track** opens the Annotations card, and *All mouse
 gestures* unfolds the list of what the mouse does where. The **sequence strip** under the gene model shows the bases and,
 for every coding gene in view (the gene and its neighbours, one row each, named in the margin), its amino acids in
 its own frame (start green, stop red), once for all tracks.
@@ -555,12 +558,11 @@ to 100 %: canonical, alternative 5′/3′ site, pseudo-exon (A + B)/2, skipping
 **Click an IR pill**: the retained intron's HGVS (`NM_…:r.290_291ins290+1_291-1`), its effect on the protein (frame,
 first stop, NMD likely unless last intron), and per sample the reads unspliced through each boundary, the canonical
 junction, the rMATS-style ratio and an IRFinder-style IR ratio. Retention and cryptic exons are easiest to see at
-genomic scale; *Equal introns* (off by default) compresses introns so exons and junctions dominate. *No introns* (off by default; one
-or the other), with the protein view or not and for non-coding transcripts too, removes them: the exons touch, and
+genomic scale; *Introns: equal* (*Gene view*; *real* by default) compresses introns so exons and junctions dominate. *Introns: none*, with the protein view or not and for non-coding transcripts too, removes them: the exons touch, and
 a pointer on the ruler marks each exon junction (its tooltip: the two exons, the intron removed). What lies in an intron
 (a splice-site variant) stands at its junction; the arcs between neighbouring exons, without width, are not drawn, those
 skipping an exon are. A view inside an intron opens on the bases around its junction. The flanks are compressed as
-*Equal introns* compresses them.
+*equal* compresses them.
 
 **Click an exon**: **ψ** (inclusion / (inclusion + skipping) junction reads) per sample, and the **depth-based
 usage** (median exon depth over the gene's other coding exons) against the other samples, with a robust z-score from
@@ -570,7 +572,7 @@ usage** (median exon depth over the gene's other coding exons) against the other
 opposite strand in violet below. An opposite-strand arc's panel names the gene it joins, or says *likely the gene's
 reads on the wrong strand* under 5 % of an intron with ≥ 20 reads (stranded kits leave about 0.5–3 % there).
 
-**Conservation** (*Tracks › phyloP 100 vert.*, off by default, human builds; views up to 50 kb of displayed bases, as CADD and Multiz, see below): **phyloP across 100
+**Conservation** (*Annotations › phyloP 100 vert.*, off by default, human builds; views up to 50 kb of displayed bases, as CADD and Multiz, see below): **phyloP across 100
 vertebrates** (Pollard et al. 2010; UCSC's `phyloP100way` on hg38, `phyloP100wayAll` on hg19, through its API), each
 base's own score: positive where it changed less than neutral evolution would (conserved), negative where it changed
 more (accelerated). Zoomed in to the bases (7 px a base), each base is drawn as its **letter, as tall as its
@@ -585,8 +587,8 @@ probability (0 to 1) that a base lies in a conserved element, smoothed over its 
 from 0 to 1.
 
 *Displayed bases.* The 50-kb limit of the base-wise tracks (phyloP / phastCons, CADD, Multiz) counts the bases the axis
-draws at full scale, not the view's genomic span: on the genome they are the same; with *Equal introns* or
-*No introns*, the exons (and any intron or flank left uncompressed) only, so the coding exons of a large gene fit
+draws at full scale, not the view's genomic span: on the genome they are the same; with *Introns: equal* or
+*none*, the exons (and any intron or flank left uncompressed) only, so the coding exons of a large gene fit
 though its introns do not. A compressed intron or flank is neither read nor drawn in these tracks (phyloP and CADD
 read a 10-kb tile over its exons only; Multiz reads only its 1-kb tiles holding some), and their *reading…* bands cover
 the exons still to come. Too wide, the status says *zoom in below 50 kb of displayed bases*; a view wholly inside a compressed intron
@@ -595,7 +597,7 @@ or flank says that nothing is read or drawn there (zoom onto an exon, or turn th
 Zooming out, the base-wise tracks (phyloP / phastCons, CADD) follow the zoom without per-base marks (letters and
 tooltips come back when it rests), and are rebuilt a few pieces a frame, so a fast zoom-out from the bases stays fluid.
 
-**Multiz alignment** (*Tracks › Multiz 20 vert.*, off by default, human builds; views up to 50 kb of displayed bases, as phyloP and CADD): the **UCSC multiz
+**Multiz alignment** (*Annotations › Multiz 20 vert.*, off by default, human builds; views up to 50 kb of displayed bases, as phyloP and CADD): the **UCSC multiz
 100-way vertebrate alignment** (Blanchette et al. 2004; `multiz100way` on hg38 and hg19) drawn as a **sequence logo**,
 over **20 of its species**: the best characterised genomes, from the closest to human to the most distant (chimp,
 gorilla, orangutan, rhesus, marmoset; mouse, rat, rabbit; pig, cow, dog, cat, horse; elephant; opossum, platypus;
@@ -654,7 +656,7 @@ together), the 20 kept from them: the logo, the counts and the rows are theirs.
   is 255 blocks and 1.9 MB in 2 requests, a 10 kb one 658 blocks and 4.5 MB in 9, the 100 species' rows being in the
   file (the 20 are kept from them).
 
-**CADD** (*Tracks › CADD*, off by default, human builds; views up to 50 kb of displayed bases, as phyloP and Multiz, the view alone past 10 kb): the **CADD 1.7 PHRED** (Schubach et al.,
+**CADD** (*Annotations › CADD*, off by default, human builds; views up to 50 kb of displayed bases, as phyloP and Multiz, the view alone past 10 kb): the **CADD 1.7 PHRED** (Schubach et al.,
 *Nucleic Acids Res* 2024) of **every possible substitution** of each base, from UCSC's `cadd1_7_A/C/G/T` tracks through
 its API, the same scores as the variant panel's CADD column. PHRED 10 is the top 10 % of all possible substitutions of
 the genome, 20 the top 1 %, 30 the top 0.1 %; the track is drawn up to **30**, higher scores cut there with a dark
@@ -670,7 +672,7 @@ strand, as the Conservation letters); hover a base for its three scores. Wider v
 base, or a pixel's highest (grey) past a base a pixel. Read in 10-kb tiles, the four tracks in one request (about 1 s and 3 MB a tile),
 three at a time, the centre of the view first, each drawn as it arrives (a light band where one is still on its way), a quarter of a view more around it (see *Loading the tracks*); saved with sessions.
 
-**Regulatory** (*Tracks › Regulatory*, off by default, GRCh38 only; views up to 3 Mb): ENCODE's **candidate
+**Regulatory** (*Annotations › Regulatory*, off by default, GRCh38 only; views up to 3 Mb): ENCODE's **candidate
 cis-regulatory elements** (cCRE registry v4; ENCODE Project Consortium, *Nature* 2020;583:699-710), read from the UCSC
 Genome Browser's API (`cCREregistry`) in 500-kb tiles, the centre of the view first, each drawn as it arrives (a light band where one is still on its way). Each element is a box in ENCODE's colour
 for its class, its code inside when it has room: **PLS** promoter-like (within 200 bp of an annotated TSS, high DNase
@@ -822,7 +824,7 @@ both carry it at ≥ 70 %. **Dashed red circle**: *to check* (mosaic, artefact, 
 set is a band in its own hue; a red **⫽** means no read linked two sets. **HP 1 / HP 2 are the tool's labels, not a
 parental origin**, arbitrary within each set, and need not match the `0|1` order of the pipeline's VCF.
 
-**ClinVar track** (*Tracks › ClinVar*; *+ VUS* adds the variants of uncertain significance; off by default, human builds). ClinVar's pathogenic and likely pathogenic
+**ClinVar track** (*Annotations › ClinVar*; *+ VUS* adds the variants of uncertain significance; off by default, human builds). ClinVar's pathogenic and likely pathogenic
 short variants (under 50 bp; UCSC's ClinVar track through its API), drawn as the SV browser draws them: loss of
 function (nonsense, frameshift, splice donor / acceptor, start lost) above the line, in orange when predicted to
 escape NMD on the transcript shown (within 50 nt of the last exon junction, PVS1; red otherwise, a stop 51–55 nt
@@ -856,7 +858,7 @@ and *retry*, never a count; when some could not, the count is a lower bound (*�
 followed by how many tiles were not read.
 *VUS* (beside the switch, off by default) adds the variants of uncertain significance: grey, smaller, on a shorter
 stem, at the place of their kind (conflicting, benign and likely benign classifications are never shown).
-With the protein shown (*Show › Protein*), the ClinVar track is drawn on it (see *Variants on the protein* under the
+With the protein shown (*Gene view › Protein*), the ClinVar track is drawn on it (see *Variants on the protein* under the
 VCF tracks); *off the protein* in its title gives it its own place again. The
 track moves among the others by its grip; sessions keep both. An exported page reads ClinVar online, as it does the
 common SNPs.
@@ -1691,7 +1693,7 @@ genome's 3′ end, a c. name at the transcript's 3′ end, which is the genome's
 the variant editor anywhere in the repeat). Its names stay HGVS names (the 3′ rule). A deletion, substitution or delins
 covers the bases it changes; an insertion or a duplication the two bases around its point, as ClinVar's marks. The
 same allele typed twice is listed once; variants a link or a session brought (saved before this rule too) are realigned
-once the reference answers. Each is drawn on every view; *go to…* (Show) centres on one. In the **Known variants** panel each variant is a **red
+once the reference answers. Each is drawn on every view; *go to…* (Annotations) centres on one. In the **Known variants** panel each variant is a **red
 diamond with its name in a tag** beside it (on the left where it would leave the plot), *predict splicing* after it; the
 variants are on rows under the title, a row holding the diamonds and tags that do not touch (in screen order, a
 minus-strand gene's flipped axis included), a dashed line from each diamond down to the tracks, where its guide line
@@ -1965,7 +1967,7 @@ without the parts drawn for a base up close. The
 Multiz columns are built once per alignment window read, not per frame, and drawn as one path a colour (its letters
 and tooltips only where a codon is wide enough to read them): zooming out from 1 to 7 kb with every clade unfolded,
 main-thread long tasks went from 747 ms (40,000 SVG nodes) to 262 ms (350 nodes); ClinVar's NMD call is made once per variant
-and transcript. Measured in headless Chromium over BRCA1 (a 30× BAM, every track of *Tracks* on), main-thread work
+and transcript. Measured in headless Chromium over BRCA1 (a 30× BAM, every track of *Annotations* on), main-thread work
 per pan frame went from 70–90 ms to 24–37 ms (one BAM alone: about 10 ms); a signal track (bigWig, bedGraph) adds
 about 2.5 ms, ClinVar 5–15 ms (its marks and names follow the view).
 

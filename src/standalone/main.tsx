@@ -13,6 +13,7 @@ import { SignaturePool } from './signatureWorkers';
 import type { A5ssEvent } from './spliceSignature';
 import { svLoadersFor } from './svLoaders';
 import RecorderHost, { type RecorderHandle } from '../components/recorder/RecorderHost';
+import { dnaSettingsOf, readsOnFor, type TrackKind } from '../components/sashimi/trackSettings';
 import SashimiViewer, { DEFAULT_VIEWER_SETTINGS, defaultGeneView, splitsStrands, type IsoformFocus, type ViewerSettings, type ViewerState } from '../components/SashimiViewer';
 import { readsWindowOf } from '../components/sashimi/datasource';
 import { buildSession, defaultSessionName, matchSession, parseSession, viewerSettingsOf, linksOf, type SessionFile } from './session';
@@ -143,6 +144,8 @@ const openedOfState = (st: ViewerState, prev?: Opened): Opened => ({ geneName: s
 /** Largest window fetched around a view (the viewer's own rule), for the export. */
 const MAX_FETCH_BP = 2_000_000;
 /** The reads track of a view exists below its reads window (the viewer's rule, 100 kb unless set otherwise); the export follows it. */
+/** an alignment's kind of track: DNA once known to be, RNA otherwise */
+const trackKind = (s: { lib?: { type?: string } }): TrackKind => (s.lib?.type === 'dna' ? 'dna' : 'rna');
 const readsWindowOfView = (st: ViewerState) => readsWindowOf(st.readsWindow);
 /** Choices of the export dialog: the window exported around each view (coverage, junctions, retention and reads alike) and the reads per sample. */
 interface ExportOptions { window: 'view' | 'margin' | 'max'; readsCap: 'shown' | 'dense' | 'all' }
@@ -1149,7 +1152,7 @@ function App() {
       if (!tabs.length) throw new Error('open a gene first');
       // one step per view (annotation), per sample coverage, per sample reads when exported, plus the file itself
       const dnaSamples = samples.filter(s => s.lib?.type === 'dna');
-      total = 1 + tabs.reduce((n, t) => n + 1 + samples.length + (t.state!.reads && t.state!.view.end - t.state!.view.start + 1 <= readsWindowOfView(t.state!) ? samples.length : 0) + (t.state!.methylation ? dnaSamples.length : 0), 0);
+      total = 1 + tabs.reduce((n, t) => n + 1 + samples.length + (t.state!.view.end - t.state!.view.start + 1 <= readsWindowOfView(t.state!) ? samples.filter(s => readsOnFor(t.state!, trackKind(s))).length : 0) + (t.state!.methylation ? dnaSamples.length : 0), 0);
       progress('Preparing…');
       const session = buildSession({ links, build, folder: null, samples, fasta, annotations, vcfs: vcfRef.current.map(v => ({ file: { name: v.file.name, size: v.file.size, url: isRemote(v.file) ? v.file.url : undefined }, path: v.path, index: v.index ? { name: v.index.name, url: isRemote(v.index) ? v.index.url : undefined } : undefined, indexPath: v.indexPath })), state: tabs[activeIndex].state, views: tabs.map(t => ({ label: t.label, state: t.state! })), activeView: activeIndex, knownVariants: knownVars, signals: signalRef.current.map(x => ({ file: x.info.file })) });
       const evs: EmbeddedView[] = [];
@@ -1279,8 +1282,10 @@ function App() {
         let phase: Record<string, EmbeddedPhase> | undefined;
         // why reads are missing, for the exported page to say it: '*' the whole view, else by sample id
         const readsNotExported: Record<string, string> = {};
-        if (!st.reads) readsNotExported['*'] = 'the reads track was off in this view when it was exported';
-        if (st.reads) {
+        const withReads = samples.filter(s => readsOnFor(st, trackKind(s)));
+        if (!withReads.length) readsNotExported['*'] = 'the reads track was off in this view when it was exported';
+        else for (const s of samples) if (!withReads.includes(s)) readsNotExported[String(s.id)] = `the reads of the ${trackKind(s).toUpperCase()} tracks were off in this view when it was exported`;
+        if (withReads.length) {
           const readsMax = readsWindowOfView(st);
           if (span > readsMax) {
             skipped.push(`${t.label} (window of ${(span / 1000).toFixed(0)} kb, above its ${readsMax / 1000} kb reads window)`);
@@ -1295,8 +1300,9 @@ function App() {
             const m = Math.floor(span * 0.25), pw = { start: Math.max(0, vs - m), end: ve + m };
             const rs = Math.max(0, Math.min(vs - half, phased ? pw.start : Infinity)), re = Math.max(ve + half, phased ? pw.end : 0);
             reads = {};
-            const minVaf = Math.min(1, Math.max(0, st.minVafPct / 100)), longReadMinVaf = (st.longReadMinVafPct ?? 20) / 100;
-            for (const smp of samples) {
+            const longReadMinVaf = (st.longReadMinVafPct ?? 20) / 100;
+            for (const smp of withReads) {
+              const minVaf = Math.min(1, Math.max(0, (trackKind(smp) === 'dna' ? dnaSettingsOf(st).minVafPct : st.minVafPct) / 100));
               setNotes([`Exporting ${t.label}: reads of ${smp.name}…`]);
               progress(`${t.label}: reads of ${smp.name}`);
               try {
@@ -1363,7 +1369,7 @@ function App() {
     setExportProgress(null);
     setBusy(false);
   }, [build, samples, fasta, annotations, sessionName, ds, currentViews, links, knownVars]);
-  const viewsWithReads = views.filter(v => (v.id === activeId ? viewerStateRef.current?.reads : stateOfTab(v).reads)).length;
+  const viewsWithReads = views.filter(v => { const st = v.id === activeId ? viewerStateRef.current : stateOfTab(v); return !!st && samples.some(s => readsOnFor(st, trackKind(s))); }).length;
 
   // ---- Every view on one SVG page: each tab is shown in turn, its plot serialised once loaded, then the current view comes back ----
   const exportAllSvg = useCallback(async () => {
