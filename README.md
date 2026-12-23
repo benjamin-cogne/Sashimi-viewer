@@ -145,7 +145,7 @@ a bookmark to the run folder.
 **Organising the work**
 - One **view** per gene or locus (Shift+**Open** for a second), samples pooled into **groups**, **known variants**
   on every view, panels reordered by dragging.
-- **Filters**: minimum MAPQ (all, 1, 10, 20, 30) and secondary alignments, for coverage, junctions, reads and sites.
+- **Read filters**: minimum MAPQ (all, 1, 10, 20, 30) and secondary alignments, for coverage, junctions, reads and sites.
 - The other build's coordinates over the ruler (GRCh38 ⇄ GRCh37).
 - **Sessions** (JSON, files by name or run folder). The **HTML export** carries each view's coverage, junctions
   and filters, plus its reads, methylation and phasing when they are shown, for readers without the BAM files.

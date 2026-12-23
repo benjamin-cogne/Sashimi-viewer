@@ -1,7 +1,7 @@
 /**
  * The controls of the viewer's toolbars: one look for the whole page.
  *
- * - `Segmented`: one choice among a few (Reads | Usage, shared | own | % max), the active option a raised white chip.
+ * - `Segmented`: one choice among a few (Reads | Usage, same | own | % of maximum), the active option a raised white chip.
  * - `Pill`: an on/off option, tinted with the accent when on.
  * - `Stepper`: a number with − / + buttons, typed in place.
  * - `Select`: a native select dressed as a pill, with its key in grey ("window ≤ 100 kb").
@@ -151,7 +151,7 @@ export function Pill({ on, onChange, label, title, icon, disabled, badge, size =
       {icon && <span className={`w-6 h-6 rounded-md grid place-items-center shrink-0 ${on ? 'bg-accent-50 text-accent-600' : 'bg-slate-100 text-slate-500'}`}><Icon name={icon} size={13} /></span>}
       <span className="flex-1 min-w-0">
         <span className="flex items-center gap-1.5 text-[12.5px] font-semibold text-slate-900">{label}{badge != null && badge !== 0 && <span className="text-[10px] font-bold leading-4 px-1.5 rounded-full bg-accent-600 text-white">{badge}</span>}</span>
-        <span className="block text-[11px] text-slate-500 leading-snug truncate">{hint ?? hintOf(title)}</span>
+        <span className="block text-[11px] text-slate-500 leading-snug">{hint ?? hintOf(title)}</span>
       </span>
       <span className={`relative w-[30px] h-[18px] rounded-full shrink-0 transition-colors ${on ? 'bg-accent-600' : 'bg-slate-300'}`}>
         <span className={`absolute top-[2px] w-[14px] h-[14px] rounded-full bg-white shadow transition-all ${on ? 'left-[14px]' : 'left-[2px]'}`} />
@@ -469,6 +469,13 @@ export function CategoryBar({ pinned, onPinned, children, end, api }: {
 }
 
 /** `order`: its place in the bar, always the same whatever the other categories shown */
+/** A heading inside a category's card, over the controls of one subject; a small key before them in a pinned line. */
+export function CardHead({ children }: { children: React.ReactNode }) {
+  return useContext(InCard) === 'inline'
+    ? <span className="pl-1 text-[11px] font-medium text-slate-500 whitespace-nowrap">{children}</span>
+    : <div className="w-full pt-2 mt-1 border-t border-slate-100 text-[11px] font-bold tracking-wide text-slate-500" data-card-head>{children}</div>;
+}
+
 export function Category({ k, label, tone, summary, title, width = 300, order = 0, children }: {
   k: string; label: string; tone: SectionTone; summary: React.ReactNode; title?: string; width?: number; order?: number; children: React.ReactNode;
 }) {

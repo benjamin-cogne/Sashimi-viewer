@@ -47,7 +47,7 @@ its points, *Open it* opens the SV browser or the CNVs page. **CNV tables** (`.t
 `.fai`, or `.fa.gz` + `.gzi`) in the same drop; without one, bases come from the UCSC/Ensembl APIs: the reference of
 the whole stretch about to be read is then asked at once (128-kb pieces fetched side by side, six at a time, cached),
 rather than slice after slice as each is decoded. The FASTA remains the fastest: nothing waits on the network. Unmapped,
-secondary, QC-fail and duplicate reads are left out, as by `samtools`; see [Filters](#filters).
+secondary, QC-fail and duplicate reads are left out, as by `samtools`; see [Read filters](#read-filters).
 
 **Reading ahead.** A gene typed in a search box is first placed by UCSC's search (about a second), then its
 transcript models arrive (two more rounds). As soon as it is placed, the alignments of the samples its view will show
@@ -449,7 +449,7 @@ blood…) can be linked as the conditions of one analysis, in the header, with o
 - Sessions and exported pages keep the links and the condition names.
 
 The toolbar shows **one chip per category**, each naming what it has on (*Gene view · equal introns*,
-*Annotations · dbSNP, ClinVar*, *Filters · MAPQ ≥ 10*). A click on a chip opens its **card** under it: switches with a
+*Annotations · dbSNP, ClinVar*, *Read filters · MAPQ ≥ 10*). A click on a chip opens its **card** under it: switches with a
 one-line hint, its numbers and choices; a click outside or *Esc* closes it. The **pin** keeps a category open under
 the chips as **one compact line**: its name, its controls side by side as small pills (the hints of the card put away;
 their tooltips keep them), then a fold arrow (the line shrinks to its name and summary) and the pin to unpin it. Pinned
@@ -460,24 +460,24 @@ lines sit side by side when they fit, in the bar's order; a click on a pinned ch
 | **Gene view** | *All transcripts* · *Protein* · *Introns*: *real* (genomic scale) · *equal* · *none*, and each bedGraph sample |
 | **Annotations** | *dbSNP* + *AF ≥* · *phyloP 100 vert.* · *Multiz 20 vert.* · *CADD* · *Regulatory* (ENCODE cCREs, GRCh38) · one switch a signal file (bedGraph, bigWig) · *ClinVar* · *ClinVar VUS* · *GTEx tissues* (the tissues added named under it) · *Known variants* + *go to…* |
 | **VCF** (a VCF is loaded) | *Consequences* · *min VAF* · *gnomAD AF* · *CADD ≥* · *gnomAD API* |
-| **RNA** (an RNA track is shown) | *Reads* · *Strands* · *Variants* + *min VAF* · the junction arcs: labels in *Reads \| % usage*, *min* reads (3) or *min* % (1 %), *Intron retention (IR)* |
-| **DNA** (a DNA track is shown) | The layers **C** Coverage · **V** Variants · **M** Methylation · **R** Reads, for all DNA samples; *CpG islands only*; *min VAF* · *structure · min* reads for a structural hint: 3, or 20 on tracks deeper than 200× (*auto*) · *Read marks* |
-| **Depth** | *shared* (heights comparable) · *own* · *% max* (default: shapes comparable) · *height* · *Autoscale* |
-| **Filters** | *Minimum MAPQ*, *Secondary alignments*, *Minimum read length* |
+| **RNA** (an RNA track is shown) | *Reads* · *Strands* · *Variants in reads* + *min VAF* · **Splice junctions**: *arc label* (*reads \| % usage*), *hide below* 3 reads or 1 %, *Intron retention (IR)* (with *% usage*) |
+| **DNA** (a DNA track is shown) | The layers **C** Coverage · **V** Variants in reads · **M** Methylation · **R** Reads, for all DNA samples; *CpG islands only*; *min VAF* · **Structural variants**: *hide below* n reads for a structural hint: 3, or 20 on tracks deeper than 200× (*auto*) · *Breakpoint marks* |
+| **Coverage scale** | *% of maximum* (default: shapes comparable, not depths) · *own scale* · *same scale* (heights comparable) · *height* · *Autoscale* |
+| **Read filters** | *Minimum MAPQ*, *Secondary alignments*, *Minimum read length* |
 
-The chips are always in this order: *Gene view* first, *Annotations* second, *Filters* last. A view without an alignment has *Gene view* and
-*Annotations* only (and *VCF* with a VCF); an RNA alignment adds *RNA*, *Depth* and *Filters*, a DNA one *DNA*, *Depth* and *Filters*, each in its
+The chips are always in this order: *Gene view* first, *Annotations* second, *Read filters* last. A view without an alignment has *Gene view* and
+*Annotations* only (and *VCF* with a VCF); an RNA alignment adds *RNA*, *Coverage scale* and *Read filters*, a DNA one *DNA* and the same two, each in its
 place. *Reads*, *min VAF* and the least number of reads are set **for each kind apart**: *Reads* of the RNA card shows an RNA
 sample's reads, that of the DNA card a DNA sample's, each under its own coverage. (A session saved when they were one
 setting opens with its values in both.) Each category has its colour
-(Gene view blue, Annotations green, VCF violet, RNA indigo, DNA amber, Depth grey, Filters orange). Arcs hidden by their ×
+(Gene view blue, Annotations green, VCF violet, RNA indigo, DNA amber, Coverage scale grey, Read filters orange). Arcs hidden by their ×
 (*n hidden · show*) and a picked structural event stay at the end of the bar, outside the cards. **Samples | Groups**
 (one track per sample, or one pooled track per group) is in **⋯ › Draw**, with RNA samples only; while the groups are
 drawn, a *Groups · n ×* chip in the header says so and goes back to the samples.
 
 Layers are drawn in the order C, V, M, R under each DNA track; a layer switched off is no longer read.
 
-### Filters
+### Read filters
 
 - **Minimum MAPQ** (*all*, 1, 10, 20, 30; `samtools view -q`) applies to coverage, arcs, variant sites and scans,
   and reads. STAR scores 255 unique and 3/1/0 for 2, 3–4, ≥ 5 loci; HISAT2 60/1/0; bwa and minimap2 0–60. So **≥ 10
@@ -689,7 +689,7 @@ the junction medians at each exon's two boundaries. Its arcs are classed against
 ends are boundaries of its exons, dashed when one is not (a novel or cryptic site), without reading-frame marks. The
 whole track (exon usage and arcs) is the same whichever transcript is shown.
 
-**Variant sites** (*Variants*, on by default): a background scan of every read (views ≤ 3 Mb); ≥ 3 alternate reads
+**Variant sites** (*Variants in reads*, on by default): a background scan of every read (views ≤ 3 Mb); ≥ 3 alternate reads
 and *min VAF*. A star and an allele bar mark each site; click for reads by strand, the **allelic balance** (binomial
 test against 50 %: *balanced*, *tilted*, near-monoallelic; in RNA, NMD, silencing or imprinting tilt it), median
 qualities, the quality cells, whether it is a common SNP, **Copy** chips (`chr1:5291`, `1-5291-C-A`,
