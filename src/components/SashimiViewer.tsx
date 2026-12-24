@@ -10321,7 +10321,7 @@ export default function SashimiViewer({
     return {
       show: list([showAllTx && 'All transcripts', onProtein && 'Protein', equalIntrons && 'equal introns', noIntrons && 'no introns']),
       rna: list([readsOf.rna.on && 'Reads', showStrands && 'Strands', rnaVariants && !!ds.getVariantSites && `Variants ≥ ${minVafPct.rna} %`, `junctions ≥ ${showUsage ? `${minUsagePct} % usage${includeRetention ? ' + IR' : ''}` : `${minJunctionCount} reads`}`]),
-      tracks: list([showSnps && 'dbSNP', showCons && 'phyloP', showMultiz && 'Multiz', showCadd && 'CADD', showReg && 'cCREs', shownSignals.some(f => !isSigSample(f)) && `${shownSignals.filter(f => !isSigSample(f)).length} signal${shownSignals.filter(f => !isSigSample(f)).length === 1 ? '' : 's'}`, showClinvar && (clinvarVus ? 'ClinVar + VUS' : 'ClinVar'), showClinvar && !vcfFiles.length && vcfProtein && 'on the protein', gtexTracks.length > 0 && `GTEx ${gtexTracks.length}`, knownOn && 'Known variants']),
+      tracks: list([showClinvar && (clinvarVus ? 'ClinVar + VUS' : 'ClinVar LP/P'), showClinvar && !vcfFiles.length && vcfProtein && 'on the protein', showCons && 'phyloP', showMultiz && 'Multiz', showCadd && 'CADD', showReg && 'cCREs', shownSignals.some(f => !isSigSample(f)) && `${shownSignals.filter(f => !isSigSample(f)).length} signal${shownSignals.filter(f => !isSigSample(f)).length === 1 ? '' : 's'}`, gtexTracks.length > 0 && `GTEx ${gtexTracks.length}`, knownOn && 'Known variants', showSnps && 'dbSNP']),
       dna: list([showCoverage && 'Coverage', coverageVariants && `Variants ≥ ${minVafPct.dna} %`, showMethyl && !!ds.getMethylation && 'Methylation', readsOf.dna.on && 'Reads', `SV ≥ ${firstDna ? svMinReads(firstDna.sampleId) : dnaMinReads.n} reads`, showClipMarks && 'breakpoint marks']),
       vcf: list([protVcf.length > 0 && 'on the protein', vcfOff.length > 0 && `${CONS_CATS.length - vcfOff.length}/${CONS_CATS.length} classes`, vcfMinVaf > 0 && `VAF ≥ ${vcfMinVaf} %`, vcfMaxAf != null && `AF ≤ ${vcfMaxAf * 100} %`, vcfMinCadd != null && `CADD ≥ ${vcfMinCadd}`, vcfMinDbClass > 0 && `class ≥ ${vcfMinDbClass}`, vcfDbPatients && 'with patients']),
       depth: `${({ relative: '% of maximum', own: 'own scale', shared: 'same scale' })[depthAxis]}${coverageAuto ? ' · autoscale' : coverageH !== COVERAGE_H_DEFAULT ? ` · ${coverageH} px` : ''}`,
@@ -10619,17 +10619,18 @@ export default function SashimiViewer({
               title={`${f.file}: a bedGraph sample, ${f.profile.label} (told from its values: ${f.profile.why}). Off hides its track. Scale, graph and height: click its track's grip.`} />)}
           </Category>
           {(human || primaryKnown.length > 0 || signalFiles.length > 0) && (
-            <Category k="tracks" label="Annotations" tone="tracks" order={1} width={320} summary={catSummary.tracks} title="Annotation tracks under the gene model: common variants, conservation, CADD, ClinVar, GTEx tissues, known variants">
-            {human && <Pill on={showSnps} onChange={setShowSnps} label="dbSNP" icon="snp" hint="common variants (dbSNP 155), by allele frequency"
-              title="Track of common human variants under the transcript (dbSNP 155 common via the UCSC API, Ensembl variation as fallback): lollipop height follows the highest allele frequency across frequency projects, SNVs blue, indels amber. Variant sites called from the reads that match a common SNP get a blue ring." />}
-            {showSnps && (
-              <Segmented size="sm" prefix="AF ≥" label="SNP allele frequency" value={String(snpMinAf)} onChange={v => setSnpMinAf(parseFloat(v))}
-                title="Minimum allele frequency of a common variant to be shown (the highest over the frequency projects: gnomAD, 1000 Genomes, TOPMed…)"
-                options={[
-                  { value: '0.001', label: '0.1 %', hint: 'Variants with an allele frequency of 0.1 % or more somewhere: the densest track' },
-                  { value: '0.01', label: '1 %', hint: 'Polymorphisms in the usual sense (1 % or more)' },
-                  { value: '0.05', label: '5 %', hint: 'Common variants only (5 % or more)' },
-                ]} />
+            <Category k="tracks" label="Annotations" tone="tracks" order={1} width={320} summary={catSummary.tracks} title="Annotation tracks under the gene model: ClinVar, conservation, CADD, GTEx tissues, known variants, common variants">
+            {human && !!ds.getClinvar && (
+              <>
+                <Segmented value={!showClinvar ? 'none' : clinvarVus ? 'all' : 'plp'} onChange={v => { setShowClinvar(v !== 'none'); if (v !== 'none') setClinvarVus(v === 'all'); }} label="ClinVar" prefix="ClinVar"
+                  title="Track of ClinVar's pathogenic and likely pathogenic short variants (under 50 bp; UCSC's ClinVar track, via its API), drawn as in the SV browser: loss of function (nonsense, frameshift, splice donor / acceptor, start lost) above the line, in orange when predicted to escape NMD on the transcript shown (a stop within 50 nt of the last exon junction, PVS1; 51–55 nt: NMD, borderline), missense below it (triangles), the others on it; filled: pathogenic, hollow: likely pathogenic. A mark gathers the variants within 3 px (its tooltip lists them; a click opens the variant's details in the side panel, or zooms in to several). Too many for a mark each (or past 1 Mb): a histogram alone, loss of function above the line, missense below (log heights; a bin's tooltip counts it, a click zooms in). All adds the variants of uncertain significance: grey, smaller, on a shorter stem, at the same place as the pathogenic ones of their kind. Conflicting, benign and likely benign classifications are never shown."
+                  options={[
+                    { value: 'none', label: 'none', hint: 'No ClinVar track' },
+                    { value: 'plp', label: 'LP/P', hint: 'Likely pathogenic and pathogenic short variants (under 50 bp)' },
+                    { value: 'all', label: 'all', hint: 'LP/P, and the variants of uncertain significance (VUS) in grey. Conflicting and benign ones are not shown' },
+                  ]} />
+                <span className="w-full px-2 -mt-1 text-[11px] text-slate-500 leading-snug" data-row-hint>all: LP/P and VUS (in grey), under 50 bp</span>
+              </>
             )}
             {human && !!ds.getConservation && <Pill on={showCons} onChange={setShowCons} label="phyloP 100 vert." icon="depth" hint="conservation of each base, 100 vertebrates"
               title="Track of each base's conservation: phyloP across 100 vertebrates (UCSC, via its API; views up to 100 kb). Zoomed in to the bases, each base is drawn as its letter, as tall as its conservation: conserved bases (phyloP > 0) stand above the line in their colour, accelerated ones (phyloP < 0) hang below it, faded; wider views draw a bar a pixel (the highest above, the lowest below)." />}
@@ -10645,10 +10646,6 @@ export default function SashimiViewer({
             {signalFiles.filter(f => !isSigSample(f)).map(f => <Pill key={f.file} on={!hiddenSignals.includes(f.file)} onChange={v => setHiddenSignals(p => (v ? p.filter(x => x !== f.file) : [...p, f.file]))}
               label={f.track.name || f.file} icon="depth" hint={`${f.format === 'bigwig' ? 'bigWig' : 'bedGraph'} · ${f.profile.label}`}
               title={`${f.file}: ${f.profile.label}, told from its values (${f.profile.why}). Scale, graph and height: click its track's grip.`} />)}
-            {human && !!ds.getClinvar && <Pill on={showClinvar} onChange={setShowClinvar} label="ClinVar" icon="snp" hint="pathogenic and likely pathogenic, under 50 bp"
-              title="Track of ClinVar's pathogenic and likely pathogenic short variants (under 50 bp; UCSC's ClinVar track, via its API), drawn as in the SV browser: loss of function (nonsense, frameshift, splice donor / acceptor, start lost) above the line, in orange when predicted to escape NMD on the transcript shown (a stop within 50 nt of the last exon junction, PVS1; 51–55 nt: NMD, borderline), missense below it (triangles), the others on it; filled: pathogenic, hollow: likely pathogenic. A mark gathers the variants within 3 px (its tooltip lists them; a click opens the variant's details in the side panel, or zooms in to several). Too many for a mark each (or past 1 Mb): a histogram alone, loss of function above the line, missense below (log heights; a bin's tooltip counts it, a click zooms in). Off by default." />}
-            {human && !!ds.getClinvar && <Pill on={clinvarVus} onChange={setClinvarVus} disabled={!showClinvar} label="ClinVar VUS" icon="snp" hint="uncertain significance too, in grey"
-              title="Show ClinVar's variants of uncertain significance too: grey, smaller, on a shorter stem, at the same place as the pathogenic ones of their kind (loss of function above the line, missense below). Conflicting, benign and likely benign classifications are not shown. Off by default." />}
             {human && (
             <div data-card-row className="w-full [&>span]:flex">
             <Popover width={288} open={showGtexPicker} onOpenChange={setShowGtexPicker} flush label="Add a GTEx tissue"
@@ -10707,6 +10704,17 @@ export default function SashimiViewer({
                   </Select>
                 )}
               </>
+            )}
+            {human && <Pill on={showSnps} onChange={setShowSnps} label="dbSNP" icon="snp" hint="common variants (dbSNP 155), by allele frequency"
+              title="Track of common human variants under the transcript (dbSNP 155 common via the UCSC API, Ensembl variation as fallback): lollipop height follows the highest allele frequency across frequency projects, SNVs blue, indels amber. Variant sites called from the reads that match a common SNP get a blue ring." />}
+            {showSnps && (
+              <Segmented size="sm" prefix="AF ≥" label="SNP allele frequency" value={String(snpMinAf)} onChange={v => setSnpMinAf(parseFloat(v))}
+                title="Minimum allele frequency of a common variant to be shown (the highest over the frequency projects: gnomAD, 1000 Genomes, TOPMed…)"
+                options={[
+                  { value: '0.001', label: '0.1 %', hint: 'Variants with an allele frequency of 0.1 % or more somewhere: the densest track' },
+                  { value: '0.01', label: '1 %', hint: 'Polymorphisms in the usual sense (1 % or more)' },
+                  { value: '0.05', label: '5 %', hint: 'Common variants only (5 % or more)' },
+                ]} />
             )}
             </Category>
           )}
@@ -11771,7 +11779,7 @@ export default function SashimiViewer({
       {!compact && <div className="px-5 pb-3 flex flex-wrap items-center gap-2" data-track-foot>
         <button type="button" onClick={() => catApi.current?.('tracks')} data-add-track
           className="inline-flex items-center gap-1.5 h-[28px] px-2.5 rounded-[7px] border border-dashed border-slate-300 text-[12px] font-medium text-slate-600 hover:border-accent-300 hover:text-accent-700 hover:bg-accent-50"
-          title="Add an annotation track (dbSNP, phyloP, CADD, ClinVar, GTEx…): opens the Annotations card">
+          title="Add an annotation track (ClinVar, phyloP, CADD, GTEx, dbSNP…): opens the Annotations card">
           <Icon name="plus" size={13} />Add a track
         </button>
         <span className={`text-[11px] ${t.muted}`}>Click a track's <b className="font-semibold">⠿</b> grip for its menu, drag it to move the track · drag to pan · Ctrl + scroll to zoom</span>

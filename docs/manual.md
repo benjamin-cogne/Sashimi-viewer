@@ -449,7 +449,7 @@ blood…) can be linked as the conditions of one analysis, in the header, with o
 - Sessions and exported pages keep the links and the condition names.
 
 The toolbar shows **one chip per category**, each naming what it has on (*Gene view · equal introns*,
-*Annotations · dbSNP, ClinVar*, *Read filters · MAPQ ≥ 10*). A click on a chip opens its **card** under it: switches with a
+*Annotations · ClinVar LP/P, dbSNP*, *Read filters · MAPQ ≥ 10*). A click on a chip opens its **card** under it: switches with a
 one-line hint, its numbers and choices; a click outside or *Esc* closes it. The **pin** keeps a category open under
 the chips as **one compact line**: its name, its controls side by side as small pills (the hints of the card put away;
 their tooltips keep them), then a fold arrow (the line shrinks to its name and summary) and the pin to unpin it. Pinned
@@ -458,7 +458,7 @@ lines sit side by side when they fit, in the bar's order; a click on a pinned ch
 | Category | Controls |
 |---|---|
 | **Gene view** | *All transcripts* · *Protein* · *Introns*: *real* (genomic scale) · *equal* · *none*, and each bedGraph sample |
-| **Annotations** | *dbSNP* + *AF ≥* · *phyloP 100 vert.* · *Multiz 20 vert.* · *CADD* · *Regulatory* (ENCODE cCREs, GRCh38) · one switch a signal file (bedGraph, bigWig) · *ClinVar* · *ClinVar VUS* · *GTEx tissues* (the tissues added named under it) · *Known variants* + *go to…* |
+| **Annotations** | *ClinVar*: *none* · *LP/P* · *all* (VUS too) · *phyloP 100 vert.* · *Multiz 20 vert.* · *CADD* · *Regulatory* (ENCODE cCREs, GRCh38) · one switch a signal file (bedGraph, bigWig) · *GTEx tissues* (the tissues added named under it) · *Known variants* + *go to…* · *dbSNP* + *AF ≥* |
 | **VCF** (a VCF is loaded) | *Consequences* · *min VAF* · *gnomAD AF* · *CADD ≥* · *gnomAD API* |
 | **RNA** (an RNA track is shown) | *Reads* · *Strands* · *Variants in reads* + *min VAF* · **Splice junctions**: *arc label* (*reads \| % usage*), *hide below* 3 reads or 1 %, *Intron retention (IR)* (with *% usage*) |
 | **DNA** (a DNA track is shown) | The layers **C** Coverage · **V** Variants in reads · **M** Methylation · **R** Reads, for all DNA samples; *CpG islands only*; *min VAF* · **Structural variants**: *hide below* n reads for a structural hint: 3, or 20 on tracks deeper than 200× (*auto*) · *Breakpoint marks* |
@@ -826,7 +826,7 @@ both carry it at ≥ 70 %. **Dashed red circle**: *to check* (mosaic, artefact, 
 set is a band in its own hue; a red **⫽** means no read linked two sets. **HP 1 / HP 2 are the tool's labels, not a
 parental origin**, arbitrary within each set, and need not match the `0|1` order of the pipeline's VCF.
 
-**ClinVar track** (*Annotations › ClinVar*; *+ VUS* adds the variants of uncertain significance; off by default, human builds). ClinVar's pathogenic and likely pathogenic
+**ClinVar track** (*Annotations › ClinVar*: *none*, *LP/P*, or *all*, which adds the variants of uncertain significance; *none* by default, human builds). ClinVar's pathogenic and likely pathogenic
 short variants (under 50 bp; UCSC's ClinVar track through its API), drawn as the SV browser draws them: loss of
 function (nonsense, frameshift, splice donor / acceptor, start lost) above the line, in orange when predicted to
 escape NMD on the transcript shown (within 50 nt of the last exon junction, PVS1; red otherwise, a stop 51–55 nt
@@ -858,7 +858,7 @@ where a tile is still on its way), one tile more around it (see *Loading the tra
 When no tile of the view could be read (offline, the API blocked), the title says *ClinVar not read* with the reason
 and *retry*, never a count; when some could not, the count is a lower bound (*≥ N pathogenic / likely pathogenic*)
 followed by how many tiles were not read.
-*VUS* (beside the switch, off by default) adds the variants of uncertain significance: grey, smaller, on a shorter
+*All* adds the variants of uncertain significance: grey, smaller, on a shorter
 stem, at the place of their kind (conflicting, benign and likely benign classifications are never shown).
 With the protein shown (*Gene view › Protein*), the ClinVar track is drawn on it (see *Variants on the protein* under the
 VCF tracks); *off the protein* in its title gives it its own place again. The
