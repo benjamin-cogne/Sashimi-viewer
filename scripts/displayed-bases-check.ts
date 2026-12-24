@@ -8,7 +8,7 @@
  * run neither read nor a gap; the gaps are the runs; the tile read whole stands for its parts.
  *   npx esbuild scripts/displayed-bases-check.ts --bundle --platform=node --outfile=/tmp/db-check.cjs && node /tmp/db-check.cjs
  */
-import { LINEAR_AXIS, equalIntronAxis, REMOVED_INTRON_V, displayedSegments, displayedBp, type TxModel } from '../src/components/sashimi/geometry';
+import { LINEAR_AXIS, equalIntronAxis, REMOVED_INTRON_V, displayedSegments, displayedBp, holdsRuns, joinRuns, sparseRef, type TxModel } from '../src/components/sashimi/geometry';
 import { TileCache } from '../src/components/sashimi/browserTiles';
 
 let pass = 0, fail = 0;
@@ -75,6 +75,15 @@ async function main() {
     const clip = (a: number, b: number) => displayedSegments(noIntrons, a, b);
     const got = c.collect(99_000, 112_000, 1000, clip);
     ok(JSON.stringify(got.gaps) === '[[100000,100100],[110100,110300],[110350,110450]]', `gaps are the runs: ${JSON.stringify(got.gaps)}`);
+  }
+  // the reference read by pieces, for the bases of a view whose introns are removed
+  {
+    ok(JSON.stringify(joinRuns([[0, 10], [15, 20], [200, 210]], 50)) === '[[0,20],[200,210]]', 'near runs are read as one, far ones apart');
+    const ref = sparseRef([{ start: 100, seq: 'ACGT' }, { start: 110, seq: 'GG' }])!;
+    ok(ref.start === 100 && ref.seq === 'ACGTNNNNNNGG', `each base at its place, N between the pieces: ${ref.seq}`);
+    ok(holdsRuns(ref, [[101, 104], [110, 112]]) && !holdsRuns(ref, [[103, 111]]) && !holdsRuns(ref, [[104, 105]]), 'a run over a gap was not read');
+    ok(holdsRuns({ start: 5, seq: 'AAAA' }, [[5, 9]]) && !holdsRuns({ start: 5, seq: 'AAAA' }, [[5, 10]]), 'a reference read whole holds its own bases');
+    ok(sparseRef([]) === null, 'nothing read, no reference');
   }
   console.log(`${pass} passed, ${fail} failed`);
   if (fail) process.exit(1);

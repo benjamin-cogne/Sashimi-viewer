@@ -14,7 +14,7 @@ import { Q_COLORS, binomialHalf, readEvidence, siteChecks, worstLevel, type QChe
 import { PHASE_HI, PHASE_LO, PHASE_MIN_DEPTH, sitePhase } from './sashimi/sitePhase';
 import { METHYL_BLOCK_BP, callClass, thresholdAt, type MethylWindow } from '../standalone/methylation';
 import {
-  LINEAR_AXIS, equalIntronAxis, REMOVED_INTRON_V, defaultIntronV, displayedSegments, displayedBp, makeScale, panAnchor, makePanScale, panLayerHolds, toTxModel, intronsOf, canonicalContig,
+  LINEAR_AXIS, holdsRuns, joinRuns, sparseRef, type SparseRef, equalIntronAxis, REMOVED_INTRON_V, defaultIntronV, displayedSegments, displayedBp, makeScale, panAnchor, makePanScale, panLayerHolds, toTxModel, intronsOf, canonicalContig,
   buildCoveragePaths, depthAt, maxDepthIn, type CoveragePaths,
   parseCdna, cdnaGenomicRange, parseExonQuery, exonGenomicRange,
   classifyJunction, layerJunctions, junctionKey, arcGeom, arcYAtX, arcPathIn,
@@ -894,6 +894,8 @@ const GROUP_ROW_H = 16;        // consensus row height in collapsed mode
 const AA_ROW_H = 16;           // amino-acid row above the reference bases
 /** Widest stretch whose reference bases are drawn (the sequence strip, the reads track). */
 const SEQ_MAX_BP = 8000;
+/** Runs of bases closer than this are read as one (the introns between them come along). */
+const SEQ_JOIN_BP = 5000;
 /** The sequence strip while zoomed out: one line saying how far to zoom in. */
 const SEQ_NOTE_H = 14;
 
@@ -1742,7 +1744,7 @@ export default function SashimiViewer({
   /** a panel being dragged by its grip: its key and where the pointer is (SVG y) */
   const [panelDrag, setPanelDrag] = useState<{ key: string; y: number } | null>(null);
   const [showMethyl, setShowMethyl] = useState(init.methylation ?? false);
-  const [seqRef, setSeqRef] = useState<{ chrom: string; start: number; seq: string } | null>(null);
+  const [seqRef, setSeqRef] = useState<SparseRef & { chrom: string } | null>(null);
   /** the last fetch for the strip found no reference (no FASTA, the web APIs unreachable) */
   const [seqMiss, setSeqMiss] = useState(false);
   const [showCoverage, setShowCoverage] = useState(init.coverage ?? true);
@@ -3132,20 +3134,32 @@ export default function SashimiViewer({
     }
     return out;
   }, [currentChrom, viewStart, viewEnd, build, human]);
-  // the sequence strip's bases: the view and as much again on each side, fetched once the view is narrow enough to draw them
-  const seqWanted = viewEnd - viewStart <= SEQ_MAX_BP;
+  /**
+   * The sequence strip's bases: those the axis displays (displayedSegments: the exons, with the introns equal or
+   * removed; the whole view on the genome), over the view and as much again on each side, fetched once the view is
+   * narrow enough to draw them. Its width is the axis's, so an intron counts for what it is drawn, not for its length.
+   */
+  const seqSpan = axis.toV(viewEnd) - axis.toV(viewStart);
+  const seqWanted = seqSpan <= SEQ_MAX_BP;
+  /** the displayed runs of the view, widened on each side by so many bases of the axis */
+  const seqRuns = (by: number) => displayedSegments(axis, Math.max(0, Math.floor(axis.fromV(axis.toV(viewStart) - by))), Math.ceil(axis.fromV(axis.toV(viewEnd) + by)));
   useEffect(() => {
-    if (!seqWanted) return;
-    if (seqRef && seqRef.chrom === currentChrom && seqRef.start <= viewStart && seqRef.start + seqRef.seq.length >= viewEnd) return;
+    // with 3 bases on each side: the codon at an edge may end on the next exon
+    if (!seqWanted || (seqRef && seqRef.chrom === currentChrom && holdsRuns(seqRef, seqRuns(axis.segments ? 3 : 0)))) return;
+    const runs = joinRuns(seqRuns(seqSpan), SEQ_JOIN_BP), view = seqRuns(0);
+    if (!view.length) return;
     let live = true;
-    const span = viewEnd - viewStart, a = Math.max(0, viewStart - span), b = viewEnd + span, chrom = currentChrom;
+    const chrom = currentChrom;
     const timer = setTimeout(() => {
-      ds.getReference(chrom, a, b)
-        .then(seq => { if (!live) return; if (seq && !/^N*$/.test(seq)) { setSeqRef({ chrom, start: a, seq }); setSeqMiss(false); } else setSeqMiss(true); })
-        .catch(() => { if (live) setSeqMiss(true); });
+      void Promise.all(runs.map(([a, b]) => ds.getReference(chrom, a, b).then(seq => (seq && !/^N*$/.test(seq) ? { start: a, seq } : null), () => null))).then(got => {
+        if (!live) return;
+        const ref = sparseRef(got.filter((p): p is { start: number; seq: string } => !!p));
+        if (ref) setSeqRef({ chrom, ...ref });
+        setSeqMiss(!ref || !holdsRuns(ref, view));
+      });
     }, 120);
     return () => { live = false; clearTimeout(timer); };
-  }, [seqWanted, currentChrom, viewStart, viewEnd, ds]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [seqWanted, currentChrom, viewStart, viewEnd, ds, axis]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /**
    * Opens the repeat inspector on a known locus (its motifs) or on a stretch picked by hand (the motif of its reference).
@@ -4455,7 +4469,12 @@ export default function SashimiViewer({
           seen.add(c.index);
           const fill = c.aa === '*' ? AA_STOP_COLOR : c.index === 1 && c.aa === 'M' ? AA_START_COLOR : AA_FILLS[c.index % 2];
           const title = gene + (c.aa === '*' ? `stop codon (codon ${c.index})` : `${AA_NAMES[c.aa] ?? c.aa}${c.aa !== 'X' ? ` (${c.aa})` : ''} · codon ${c.index}${c.segments.length > 1 ? ' · spans a splice junction' : ''}`);
-          const spans = c.segments.map(([gs, ge]) => { const a = scale.x(gs), b = scale.x(ge); return { left: Math.min(a, b), w: Math.abs(b - a) }; });
+          // the parts of a codon over a splice junction, one box where they touch (the introns removed)
+          const spans: { left: number; w: number }[] = [];
+          for (const sp of c.segments.map(([gs, ge]) => { const a = scale.x(gs), b = scale.x(ge); return { left: Math.min(a, b), w: Math.abs(b - a) }; }).sort((x, y) => x.left - y.left)) {
+            const last = spans[spans.length - 1];
+            if (last && sp.left - (last.left + last.w) < 0.5) last.w = sp.left + sp.w - last.left; else spans.push(sp);
+          }
           const widest = spans.reduce((best, sp) => (sp.w > best.w ? sp : best), spans[0]);
           els.push(
             <g key={`aa${row}:${c.index}`}>
@@ -5534,13 +5553,14 @@ export default function SashimiViewer({
   }
 
   // the sequence strip under the gene model: the rows once bases can be drawn, else one line saying how far to zoom
-  const stripRef = (() => {
-    if (viewEnd - viewStart > SEQ_MAX_BP) return null;
-    if (seqRef && seqRef.chrom === currentChrom && seqRef.start <= viewStart && seqRef.start + seqRef.seq.length >= viewEnd) return seqRef;
+  const stripRef = ((): SparseRef | null => {
+    const runs = seqWanted ? seqRuns(0) : [];
+    if (!runs.length) return null;
+    if (seqRef && seqRef.chrom === currentChrom && holdsRuns(seqRef, runs)) return seqRef;
     // no FASTA nor network: the reference a reads window came with (an exported page)
     for (const e of Object.values(readsData)) {
       const r = e?.data.reference;
-      if (r && e.fetched.chrom === currentChrom && r.start <= viewStart && r.start + r.seq.length >= viewEnd) return r;
+      if (r && e.fetched.chrom === currentChrom && holdsRuns(r, runs)) return r;
     }
     return null;
   })();
@@ -5548,8 +5568,8 @@ export default function SashimiViewer({
   const seqPanelH = !seqRows ? 0 : seqRows.drawn ? seqRows.aaRowH + seqRows.revRowH + seqRows.seqRowH + 2 : SEQ_NOTE_H;
   /** + strand reference bases [a, b) of the sequence row (the base before the view too: a deletion's VCF anchor), null where not read */
   const editRefAt = (a: number, b: number): string | null => {
-    const r = seqRef && seqRef.chrom === currentChrom && seqRef.start <= a && seqRef.start + seqRef.seq.length >= b ? seqRef : stripRef;
-    return r && a >= r.start && b <= r.start + r.seq.length ? r.seq.slice(a - r.start, b - r.start) : null;
+    const r = seqRef && seqRef.chrom === currentChrom && holdsRuns(seqRef, [[a, b]]) ? seqRef : stripRef;
+    return r && holdsRuns(r, [[a, b]]) ? r.seq.slice(a - r.start, b - r.start) : null;
   };
   /** A created allele's names, as the variant panel gives them: g. on the chromosome's RefSeq accession, c. and p. on the transcript shown (3′ rule, dup). */
   const describeEdit = (a: EditAllele): AlleleNames => {
@@ -7850,9 +7870,9 @@ export default function SashimiViewer({
   /** The sequence strip under the gene model (sequenceRows), or one line saying what it waits for. */
   const renderSequence = (yOff: number) => {
     const rows = sequenceRows(stripRef, yOff, 2);
-    const span = viewEnd - viewStart, bars = Math.min(SEQ_MAX_BP, Math.floor(plotWidth));
-    const note = rows.drawn ? '' : span > bars || rows.note
-      ? `reference sequence · zoom in below ${formatBp(bars)} to see the bases${tx?.cdsStart != null ? `, below ${formatBp(Math.floor(plotWidth / 2))} the amino acids` : ''}`
+    const bars = Math.min(SEQ_MAX_BP, Math.floor(plotWidth));
+    const note = rows.drawn ? '' : baseNoneShown ? `reference sequence · ${baseNoneShown}` : seqSpan > bars || rows.note
+      ? `reference sequence · zoom in below ${formatBp(bars)}${axis.segments ? ' displayed' : ''} to see the bases${tx?.cdsStart != null ? `, below ${formatBp(Math.floor(plotWidth / 2))} the amino acids` : ''}`
       : seqMiss ? 'reference sequence unavailable: add the FASTA, or check that the UCSC / Ensembl APIs are reachable' : 'reference sequence · loading…';
     const label = (y: number, h: number, text: string, title?: string) => h > 0 && (
       <text x={PLOT_LEFT - 6} y={y + h / 2 + 3} textAnchor="end" fill={INK.faint} fontSize={8.5}>{title && <title>{title}</title>}{text}</text>

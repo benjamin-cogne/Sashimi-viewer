@@ -210,6 +210,39 @@ export function displayedBp(axis: VirtualAxis, start: number, end: number): numb
   return displayedSegments(axis, start, end).reduce((t, [a, b]) => t + b - a, 0);
 }
 
+/** Runs [a, b) in order, those less than `gap` apart joined. */
+export function joinRuns(runs: [number, number][], gap: number): [number, number][] {
+  const out: [number, number][] = [];
+  for (const [a, b] of runs) {
+    const last = out[out.length - 1];
+    if (last && a - last[1] < gap) last[1] = Math.max(last[1], b); else out.push([a, b]);
+  }
+  return out;
+}
+
+/** Reference bases from `start`, read by pieces: `have` the runs read, N between them; absent, `seq` was read whole. */
+export interface SparseRef { start: number; seq: string; have?: [number, number][] }
+
+/** The pieces read (in order, apart from each other) as one stretch of reference; null without any. */
+export function sparseRef(pieces: { start: number; seq: string }[]): SparseRef | null {
+  if (!pieces.length) return null;
+  const parts: string[] = [], have: [number, number][] = [];
+  let at = pieces[0].start;
+  for (const p of pieces) {
+    if (p.start > at) parts.push('N'.repeat(p.start - at));
+    parts.push(p.seq);
+    at = p.start + p.seq.length;
+    have.push([p.start, at]);
+  }
+  return { start: pieces[0].start, seq: parts.join(''), have };
+}
+
+/** Whether the bases of every run were read. */
+export function holdsRuns(ref: SparseRef, runs: [number, number][]): boolean {
+  const have = ref.have ?? [[ref.start, ref.start + ref.seq.length]];
+  return runs.every(([a, b]) => have.some(([x, y]) => x <= a && y >= b));
+}
+
 // ======================== Pixel scale ========================
 
 export interface Scale {

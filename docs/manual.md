@@ -501,7 +501,9 @@ that holds its options; *Show its reads* on an RNA sample; *Move up*, *Move down
 it**; double-click a grip to restore the order. Under the tracks, **Add a track** opens the Annotations card, and *All mouse
 gestures* unfolds the list of what the mouse does where. The **sequence strip** under the gene model shows the bases and,
 for every coding gene in view (the gene and its neighbours, one row each, named in the margin), its amino acids in
-its own frame (start green, stop red), once for all tracks.
+its own frame (start green, stop red), once for all tracks. The bases show from 1 pixel a base (about 1.4 kb on a wide window), the
+amino acids from 2. With *Introns: equal* or *none*, only the width drawn counts: with no introns, several exons
+show their bases and amino acids side by side, however long the introns between them.
 
 ## RNA-seq
 
